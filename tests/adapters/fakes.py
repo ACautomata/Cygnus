@@ -1,5 +1,17 @@
+from pathlib import Path
+
 from cygnus.adapters.data import DatasetSpec, EvalExample
 from cygnus.adapters.generator import GenerationRequest, GenerationResponse
+
+
+class RecordingParquetWriter:
+    """Parquet writer double that records rows and target paths."""
+
+    def __init__(self):
+        self.calls = []
+
+    def write(self, rows, path):
+        self.calls.append((list(rows), Path(path)))
 
 
 class ScriptedGenerator:

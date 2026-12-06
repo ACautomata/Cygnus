@@ -81,9 +81,11 @@ class HuggingFaceDatasetLoader:
 class VerlPromptExample:
     """One row of the verl training parquet.
 
-    ``prompt`` is the paper's ``gen`` conversation: the system prompt and the
-    ``\\n\\nPROBLEM: {question}\\n\\n`` user turn. ``extra_info.question`` lets
-    the reward adapter recover the raw problem without parsing prompt text.
+    ``prompt`` is the selected paper conversation: the system prompt and the
+    ``\\n\\nPROBLEM: {question}\\n\\n`` user turn. ``prompt_name`` selects the
+    catalog variant: ``gen`` for standard GRPO, ``tabc`` for RLCR. The reward
+    side recovers the problem and the ground truth from ``extra_info`` and
+    ``reward_model``, so it does not depend on the prompt text.
     """
 
     question: str
@@ -91,9 +93,14 @@ class VerlPromptExample:
     split: str
     index: int
     data_source: str = "cygnus/big-math-digits"
+    prompt_name: str = "gen"
 
     def as_row(self) -> dict[str, object]:
-        messages = PaperPromptCatalog().eval_prompt("gen").messages(self.question)
+        messages = (
+            PaperPromptCatalog()
+            .eval_prompt(self.prompt_name)
+            .messages(self.question)
+        )
         return {
             "data_source": self.data_source,
             "prompt": [
@@ -150,6 +157,7 @@ class BigMathDigitsParquetExporter:
         spec: DatasetSpec,
         output_dir: Path,
         limit: int | None = None,
+        prompt_name: str = "gen",
     ) -> Path:
         examples = self.dataset_loader.load(spec, limit=limit)
         rows = [
@@ -158,6 +166,7 @@ class BigMathDigitsParquetExporter:
                 gold_answer=example.gold_answer,
                 split=spec.split,
                 index=index,
+                prompt_name=prompt_name,
             ).as_row()
             for index, example in enumerate(examples)
         ]

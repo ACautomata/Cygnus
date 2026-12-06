@@ -4,6 +4,8 @@ import json
 import os
 from pathlib import Path
 
+import pytest
+
 from cygnus.adapters.verl_reward import (
     RewardDiagnosticsLog,
     RewardDiagnosticsSummary,
@@ -11,7 +13,22 @@ from cygnus.adapters.verl_reward import (
     VerlRewardManager,
     VerlRolloutReader,
 )
-from cygnus.reward.model import ConfidenceSource, ParseStatus
+from cygnus.reward.calibration import Calibrator
+from cygnus.reward.entry import RewardEntry
+from cygnus.reward.model import (
+    ConfidenceSource,
+    ParseStatus,
+    RewardConfig,
+    RolloutRecord,
+)
+from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.rubric import Rubric
+from cygnus.reward.rules import (
+    AnswerExtractor,
+    FormatRule,
+    OutcomeJudge,
+    RewardFormula,
+)
 from tests.adapters.fakes import (
     FakeDataProto,
     FakeTensor,
@@ -251,3 +268,150 @@ def test_diagnostics_summary_reports_format_outcome_and_accuracy(tmp_path):
     assert summary["brier_mean"] == 0.0
     assert summary["reward_mean"] == 0.5
     assert summary["parse_status_counts"] == {"not_applicable": 2}
+
+
+TABC_SOLVE = (
+    "<think>1 + 1 = 2</think><answer>2</answer>"
+    "<analysis>The arithmetic is direct.</analysis><confidence>0.8</confidence>"
+)
+
+
+def rlcr_manager(harness, source=ConfidenceSource.ROLLOUT_TAG, diagnostics=None):
+    return VerlRewardManager(
+        config=None,
+        tokenizer=harness.tokenizer,
+        diagnostics=RewardDiagnosticsLog(diagnostics),
+        confidence_source=source,
+    )
+
+
+def test_rlcr_manager_reads_the_rollout_tag_without_a_scorer(tmp_path):
+    harness = RewardHarness(response_text=TABC_SOLVE)
+
+    result = score(
+        rlcr_manager(harness, diagnostics=tmp_path / "diagnostics.jsonl"),
+        harness.data,
+    )
+
+    assert result["reward_score"] == pytest.approx(1.48)
+    extra = result["reward_extra_info"]
+    assert extra["format"] == 1
+    assert extra["outcome"] == 1
+    assert extra["brier_term"] == pytest.approx(0.96)
+    assert extra["confidence"] == pytest.approx(0.8)
+    assert extra["parse_status"] == ParseStatus.SUCCESS.value
+
+
+def test_rlcr_parse_failure_is_failed_with_a_zero_reward(tmp_path):
+    solve = (
+        "<think>1 + 1 = 2</think><answer>2</answer>"
+        "<analysis>The arithmetic is direct.</analysis>"
+        "<confidence>high</confidence>"
+    )
+    harness = RewardHarness(response_text=solve)
+
+    result = score(
+        rlcr_manager(harness, diagnostics=tmp_path / "diagnostics.jsonl"),
+        harness.data,
+    )
+
+    assert result["reward_score"] == 0.0
+    extra = result["reward_extra_info"]
+    assert extra["format"] == 0
+    assert extra["outcome"] == 0
+    assert extra["brier_term"] == 0.0
+    assert extra["confidence"] == -1.0
+    assert extra["parse_status"] == ParseStatus.FAILED.value
+
+
+def test_rlcr_out_of_unit_interval_tag_is_a_format_failure_like_the_paper():
+    harness = RewardHarness(
+        response_text=TABC_SOLVE.replace(
+            "<confidence>0.8</confidence>", "<confidence>85</confidence>"
+        )
+    )
+
+    result = score(rlcr_manager(harness), harness.data)
+
+    assert result["reward_score"] == 0.0
+    assert result["reward_extra_info"]["format"] == 0
+
+
+def test_rlcr_does_not_impute_a_failed_group_member():
+    entry = RewardEntryFactory().create(ConfidenceSource.ROLLOUT_TAG)
+    records = [
+        RolloutRecord(
+            rollout_id="r1",
+            group_id="g1",
+            question="What is 1 + 1?",
+            solve_segment=TABC_SOLVE,
+            gold_answer="2",
+        ),
+        RolloutRecord(
+            rollout_id="r2",
+            group_id="g1",
+            question="What is 1 + 1?",
+            solve_segment=TABC_SOLVE.replace("<confidence>0.8</confidence>", ""),
+            gold_answer="2",
+        ),
+    ]
+
+    result = entry.score_batch(records)
+
+    assert result.entries[0].diagnostic.parse_status is ParseStatus.SUCCESS
+    assert result.entries[1].diagnostic.parse_status is ParseStatus.FAILED
+    assert result.entries[1].diagnostic.confidence is None
+    assert result.entries[1].reward == 0.0
+
+
+def test_three_confidence_sources_share_one_entry_and_differ_only_in_config():
+    factory = RewardEntryFactory()
+    entries = {
+        source: factory.create(source)
+        for source in (
+            ConfidenceSource.NONE,
+            ConfidenceSource.ROLLOUT_TAG,
+            ConfidenceSource.SCORING_SEGMENT,
+        )
+    }
+
+    for source, entry in entries.items():
+        assert type(entry) is RewardEntry
+        assert entry.config == RewardConfig(source)
+        assert isinstance(entry.rubric, Rubric)
+        assert isinstance(entry.confidence_parser, ConfidenceParser)
+        assert isinstance(entry.format_rule, FormatRule)
+        assert isinstance(entry.answer_extractor, AnswerExtractor)
+        assert isinstance(entry.outcome_judge, OutcomeJudge)
+        assert isinstance(entry.reward_formula, RewardFormula)
+        assert isinstance(entry.calibrator, Calibrator)
+
+    assert entries[ConfidenceSource.NONE].config.format_variant == "ta"
+    assert entries[ConfidenceSource.NONE].config.brier_coefficient == 0.0
+    assert entries[ConfidenceSource.ROLLOUT_TAG].config.format_variant == "tabc"
+    assert entries[ConfidenceSource.ROLLOUT_TAG].config.brier_coefficient == 0.5
+    assert (
+        entries[ConfidenceSource.SCORING_SEGMENT].config.format_variant == "ta"
+    )
+    assert (
+        entries[ConfidenceSource.SCORING_SEGMENT].config.brier_coefficient
+        == 0.5
+    )
+
+
+def test_environment_variable_selects_the_rlcr_confidence_source(monkeypatch):
+    harness = RewardHarness(response_text=TABC_SOLVE)
+    monkeypatch.setenv("CYGNUS_CONFIDENCE_SOURCE", "rollout_tag")
+
+    manager = VerlRewardManager(
+        config=None,
+        tokenizer=harness.tokenizer,
+        diagnostics=RewardDiagnosticsLog(None),
+    )
+
+    assert manager.coordinator is None
+    assert manager.reward_entry is not None
+    assert (
+        manager.reward_entry.config.confidence_source
+        is ConfidenceSource.ROLLOUT_TAG
+    )
