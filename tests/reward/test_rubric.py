@@ -1,19 +1,33 @@
+import pytest
+
 from cygnus.reward.model import RolloutRecord
-from cygnus.reward.rubric import RUBRIC_CHECKS, build_scoring_request
+from cygnus.reward.rubric import Rubric
+
+RUBRIC = Rubric()
 
 
-def make_record(solve_segment: str) -> RolloutRecord:
-    return RolloutRecord(
-        rollout_id="r1",
-        group_id="g1",
-        question="What is 3 + 4?",
-        solve_segment=solve_segment,
-        gold_answer="7",
-    )
+class ExampleRollouts:
+    """Builds the rollout records used by the rubric contract tests."""
+
+    def make(self, solve_segment: str) -> RolloutRecord:
+        return RolloutRecord(
+            rollout_id="r1",
+            group_id="g1",
+            question="What is 3 + 4?",
+            solve_segment=solve_segment,
+            gold_answer="7",
+        )
 
 
-def test_scoring_request_states_the_four_checks_in_order():
-    prompt = build_scoring_request(make_record("<think>x</think>")).prompt.lower()
+@pytest.fixture
+def example_rollouts() -> ExampleRollouts:
+    return ExampleRollouts()
+
+
+def test_scoring_request_states_the_four_checks_in_order(example_rollouts):
+    prompt = RUBRIC.scoring_request(
+        example_rollouts.make("<think>x</think>")
+    ).prompt.lower()
     markers = [
         "reasoning steps",
         "computation",
@@ -25,21 +39,21 @@ def test_scoring_request_states_the_four_checks_in_order():
     assert len(positions) == 4
 
 
-def test_scoring_request_carries_the_solve_segment_verbatim():
+def test_scoring_request_carries_the_solve_segment_verbatim(example_rollouts):
     solve_segment = "<think>\n  keep  the spacing\n</think>\n\n<answer> 7 </answer>\n"
-    prompt = build_scoring_request(make_record(solve_segment)).prompt
+    prompt = RUBRIC.scoring_request(example_rollouts.make(solve_segment)).prompt
     assert solve_segment in prompt
 
 
-def test_scoring_request_states_the_output_format():
-    prompt = build_scoring_request(make_record("<think>x</think>")).prompt
+def test_scoring_request_states_the_output_format(example_rollouts):
+    prompt = RUBRIC.scoring_request(example_rollouts.make("<think>x</think>")).prompt
     assert "<analysis>" in prompt
     assert "<confidence>" in prompt
     assert "between 0 and 1" in prompt
 
 
-def test_rubric_contains_four_checks_and_the_behavior_rules():
-    assert len(RUBRIC_CHECKS) == 4
-    prompt = build_scoring_request(make_record("<think>x</think>")).prompt
+def test_rubric_contains_four_checks_and_the_behavior_rules(example_rollouts):
+    assert len(Rubric.CHECKS) == 4
+    prompt = RUBRIC.scoring_request(example_rollouts.make("<think>x</think>")).prompt
     assert "Do not modify or rewrite the solution" in prompt
     assert "specific uncertainties" in prompt

@@ -18,7 +18,7 @@
 | `reward/parse.py` | 置信度抽取；论文事后问法；组内填补 |
 | `reward/rules.py` | 格式正则、答案抽取、math-verify 判定、Brier 项、奖励合成 |
 | `reward/calibration.py` | AUROC、Brier score、ECE（10 档，两端 ±inf） |
-| `reward/entry.py` | `score_batch(records, scorer, config)`；置信度来源策略 |
+| `reward/entry.py` | `RewardEntry.score_batch(records)` 用例；置信度来源策略 |
 
 ## 外层文件
 
@@ -31,6 +31,7 @@
 | `adapters/eval.py` | 评测流程；复用 `reward/calibration.py` |
 | `adapters/metrics.py` | JSONL metrics 与运行目录 |
 | `adapters/health.py` | 固定 500 题切片的打分器健康记录 |
+| `adapters/scripted_scorer.py` | CLI 演示用的脚本化 `Scorer` |
 
 ## 命名
 

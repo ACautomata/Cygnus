@@ -6,78 +6,92 @@ import re
 
 from math_verify import parse, verify
 
-from .parse import last_confidence_content
-
-_FORMAT_PATTERNS = {
-    "ta": r".*?</think>\s*<answer>.*?</answer>\s*\Z",
-    "tabc": (
-        r".*?</think>\s*<answer>.*?</answer>\s*"
-        r"<analysis>.*?</analysis>\s*"
-        r"<confidence>.*?</confidence>\s*\Z"
-    ),
-}
+from cygnus.reward.parse import ConfidenceParser
 
 
-def format_ok(content: str, variant: str) -> bool:
-    """Return whether ``content`` follows the paper's format pattern.
+class FormatRule:
+    """The paper's solve-segment format check."""
 
-    ``variant`` is ``"ta"`` or ``"tabc"``. For a variant with a confidence
-    tag, the paper also requires the last tag to hold a float in [0, 1].
-    """
-    try:
-        pattern = _FORMAT_PATTERNS[variant]
-    except KeyError as exc:
-        raise ValueError(f"unknown format variant: {variant!r}") from exc
+    PATTERNS = {
+        "ta": r".*?</think>\s*<answer>.*?</answer>\s*\Z",
+        "tabc": (
+            r".*?</think>\s*<answer>.*?</answer>\s*"
+            r"<analysis>.*?</analysis>\s*"
+            r"<confidence>.*?</confidence>\s*\Z"
+        ),
+    }
 
-    if re.match(pattern, content, re.DOTALL | re.MULTILINE) is None:
-        return False
+    def __init__(self, confidence_parser: ConfidenceParser | None = None) -> None:
+        self.confidence_parser = confidence_parser or ConfidenceParser()
 
-    if "c" in variant:
-        raw = last_confidence_content(content)
-        if raw is None:
-            return False
+    def accepts(self, content: str, variant: str) -> bool:
+        """Return whether ``content`` follows the paper's format pattern.
+
+        ``variant`` is ``"ta"`` or ``"tabc"``. For a variant with a confidence
+        tag, the paper also requires the last tag to hold a float in [0, 1].
+        """
         try:
-            confidence = float(raw)
-        except ValueError:
+            pattern = self.PATTERNS[variant]
+        except KeyError as exc:
+            raise ValueError(f"unknown format variant: {variant!r}") from exc
+
+        if re.match(pattern, content, re.DOTALL | re.MULTILINE) is None:
             return False
-        return 0.0 <= confidence <= 1.0
 
-    return True
+        if "c" in variant:
+            raw = self.confidence_parser.last_confidence_content(content)
+            if raw is None:
+                return False
+            try:
+                confidence = float(raw)
+            except ValueError:
+                return False
+            return 0.0 <= confidence <= 1.0
 
-
-_ANSWER_RE = re.compile(r"<answer>(.*?)</answer>", re.DOTALL | re.MULTILINE)
-
-
-def extract_last_answer(content: str) -> str | None:
-    """Return the content of the last <answer> tag, as the paper code does."""
-    matches = _ANSWER_RE.findall(content)
-    return matches[-1] if matches else None
-
-
-def is_correct(gold_answer: str, answer: str) -> bool:
-    """Grade ``answer`` with math-verify, in the paper's argument order."""
-    try:
-        return bool(verify(gold_answer, parse(answer)))
-    except Exception:
-        return False
+        return True
 
 
-def brier_term(outcome: int, confidence: float) -> float:
-    """Return ``1 - (outcome - confidence) ** 2``."""
-    return 1.0 - (float(outcome) - float(confidence)) ** 2
+class AnswerExtractor:
+    """Reads the final answer tag from a solve segment."""
+
+    ANSWER_PATTERN = re.compile(r"<answer>(.*?)</answer>", re.DOTALL | re.MULTILINE)
+
+    def last_answer(self, content: str) -> str | None:
+        """Return the content of the last <answer> tag, as the paper code does."""
+        matches = self.ANSWER_PATTERN.findall(content)
+        return matches[-1] if matches else None
 
 
-def compose_reward(
-    format_valid: bool,
-    outcome: int,
-    brier: float,
-    brier_coefficient: float,
-) -> float:
-    """Compose the paper-code reward.
+class OutcomeJudge:
+    """Grades an extracted answer with math-verify."""
 
-    Format failure zeroes all three terms. The outcome term and the Brier
-    term are already zero in that case, so the reward is zero.
-    """
-    if not format_valid:
-        return 0.0
-    return 0.5 + 0.5 * float(outcome) + brier_coefficient * brier
+    def is_correct(self, gold_answer: str, answer: str) -> bool:
+        """Grade ``answer`` with math-verify, in the paper's argument order."""
+        try:
+            return bool(verify(gold_answer, parse(answer)))
+        except Exception:
+            return False
+
+
+class RewardFormula:
+    """The Brier term and the reward composition from the paper code."""
+
+    def brier_term(self, outcome: int, confidence: float) -> float:
+        """Return ``1 - (outcome - confidence) ** 2``."""
+        return 1.0 - (float(outcome) - float(confidence)) ** 2
+
+    def compose(
+        self,
+        format_valid: bool,
+        outcome: int,
+        brier: float,
+        brier_coefficient: float,
+    ) -> float:
+        """Compose the paper-code reward.
+
+        Format failure zeroes all three terms. The outcome term and the Brier
+        term are already zero in that case, so the reward is zero.
+        """
+        if not format_valid:
+            return 0.0
+        return 0.5 + 0.5 * float(outcome) + brier_coefficient * brier
