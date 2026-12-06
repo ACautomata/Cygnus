@@ -15,7 +15,11 @@ SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROJECT_ROOT=${PROJECT_ROOT:-$(cd "${REPO_ROOT}/.." && pwd)}
 VERL_DAS_ROOT=${VERL_DAS_ROOT:-${PROJECT_ROOT}/src/third_party/verl-das}
-MODEL_PATH=${MODEL_PATH:-${PROJECT_ROOT}/data/models/Qwen2.5-0.5B}
+# Qwen2.5-0.5B is a base (non-chat) checkpoint. verl's single-turn agent loop
+# always applies the tokenizer chat template, and the stock Qwen chat template
+# makes the base model emit degenerate GSM8K completions (zero exact matches).
+# The -raw directory symlinks the same weights and supplies a no-op template.
+MODEL_PATH=${MODEL_PATH:-${PROJECT_ROOT}/data/models/Qwen2.5-0.5B-raw}
 DATA_DIR=${DATA_DIR:-${PROJECT_ROOT}/data/gsm8k}
 RUN_SHA=${RUN_SHA:-$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo nogit)}
 RUN_NAME=${RUN_NAME:-$(date +%Y%m%d-%H%M%S)-${RUN_SHA}}
