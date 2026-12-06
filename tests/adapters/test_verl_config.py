@@ -80,6 +80,14 @@ def test_rubric_rlcr_preset_keeps_the_grpo_training_recipe():
     assert rubric_rlcr.values == grpo.values
 
 
+def test_rlcr_preset_keeps_the_grpo_training_recipe():
+    grpo = GrpoRecipe.load(ROOT / "configs" / "verl" / "grpo.yaml")
+    rlcr = GrpoRecipe.load(ROOT / "configs" / "verl" / "rlcr.yaml")
+
+    rlcr.validate()
+    assert rlcr.values == grpo.values
+
+
 def test_rubric_agent_loop_preset_configures_the_scoring_segment():
     payload = yaml.safe_load(
         (ROOT / "configs" / "verl" / "rubric_agent_loop.yaml").read_text(
@@ -115,3 +123,54 @@ def test_rubric_launcher_wires_the_agent_loop_and_buffered_reward():
     assert 'reward.num_workers="${REWARD_NUM_WORKERS}"' in text
     assert 'CYGNUS_ROLLOUT_N=\\"${ROLLOUT_N}\\"' in text
     assert 'CYGNUS_GROUP_TIMEOUT_S=\\"${GROUP_TIMEOUT_S}\\"' in text
+
+
+def test_rlcr_launcher_uses_the_tabc_data_and_the_rollout_tag_source():
+    text = (
+        ROOT / "scripts" / "launch_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-rollout_tag}" in text
+    assert (
+        "DATA_DIR=${DATA_DIR:-${PROJECT_ROOT}/data/big-math-digits-tabc}"
+        in text
+    )
+    assert (
+        "RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rlcr.yaml}"
+        in text
+    )
+    assert 'CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"' in text
+    assert "default_agent_loop" not in text
+    assert "agent_loop_config_path" not in text
+    assert "REWARD_NUM_WORKERS" not in text
+
+
+def test_three_launchers_share_one_reward_manager_and_differ_only_in_source():
+    launchers = {
+        "grpo": (
+            ROOT / "scripts" / "launch_grpo_cygnus.sh"
+        ).read_text(encoding="utf-8"),
+        "rlcr": (
+            ROOT / "scripts" / "launch_rlcr_cygnus.sh"
+        ).read_text(encoding="utf-8"),
+        "rubric-rlcr": (
+            ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+        ).read_text(encoding="utf-8"),
+    }
+    expected_defaults = {
+        "grpo": "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-none}",
+        "rlcr": "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-rollout_tag}",
+        "rubric-rlcr": (
+            "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}"
+        ),
+    }
+
+    for name, text in launchers.items():
+        assert "reward.reward_manager.source=importlib" in text
+        assert "reward.reward_manager.name=VerlRewardManager" in text
+        assert (
+            'reward.reward_manager.module.path='
+            '"${REPO_ROOT}/cygnus/adapters/verl_reward.py"' in text
+        )
+        assert expected_defaults[name] in text
+        assert 'CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"' in text

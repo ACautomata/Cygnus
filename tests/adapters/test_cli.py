@@ -1,9 +1,28 @@
+import importlib.util
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+from cygnus.adapters.prompts import TABC_PROMPT
+from tests.adapters.fakes import (
+    ExampleDatasets,
+    RecordingParquetWriter,
+    StaticDatasetLoader,
+)
+
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class ScriptModuleLoader:
+    """Loads one scripts/*.py entry point as an importable module."""
+
+    def load(self, name: str):
+        path = ROOT / "scripts" / f"{name}.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
 
 def test_entry_point_explains_the_server_options_without_touching_a_server():
@@ -21,3 +40,31 @@ def test_entry_point_explains_the_server_options_without_touching_a_server():
     assert "--base-url" in result.stdout
     assert "--datasets" in result.stdout
     assert "--output" in result.stdout
+
+
+def test_build_command_exports_the_requested_prompt_variant(tmp_path):
+    module = ScriptModuleLoader().load("build_big_math_digits")
+    examples = ExampleDatasets()
+    loader = StaticDatasetLoader(
+        {"big-math-digits": [examples.make("q1", "What is 3 + 4?", "7")]}
+    )
+    writer = RecordingParquetWriter()
+
+    exit_code = module.BigMathDigitsBuild(loader, writer).run(
+        [
+            "--output-dir",
+            str(tmp_path),
+            "--prompt-name",
+            "tabc",
+            "--limit-train",
+            "1",
+            "--limit-test",
+            "1",
+        ]
+    )
+
+    assert exit_code == 0
+    train_rows, _ = writer.calls[0]
+    assert train_rows[0]["prompt"][0]["content"] == TABC_PROMPT
+    assert train_rows[0]["reward_model"]["ground_truth"] == "7"
+    assert train_rows[0]["extra_info"]["question"] == "What is 3 + 4?"
