@@ -1,0 +1,361 @@
+"""Evaluation flow for the paper checkpoints.
+
+The confidence rules follow the paper's evaluation code:
+
+- Read the last ``<confidence>`` tag with the kernel ``ConfidenceParser``.
+- If the tag is absent, ask the paper's after-the-fact question once.
+- If the tag exists but is unparsable, use 0.0 and do not re-ask.
+- If the re-asked answer is unparsable, use 0.0.
+
+The generation is greedy (temperature 0) with ``max_tokens=4096`` for the
+answer and ``max_tokens=20`` for the after-the-fact confidence question.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Sequence
+
+from cygnus.adapters.data import (
+    DatasetLoader,
+    DatasetSpec,
+    EvalExample,
+)
+from cygnus.adapters.generator import (
+    ChatMessage,
+    GenerationRequest,
+    Generator,
+)
+from cygnus.adapters.judge import CorrectnessJudge
+from cygnus.adapters.metrics import (
+    EvaluationRow,
+    ExampleEvaluation,
+    JsonlEvaluationLog,
+    JsonResultWriter,
+)
+from cygnus.adapters.prompts import EvalPrompt, PaperPromptCatalog
+from cygnus.reward.calibration import Calibrator
+from cygnus.reward.model import Diagnostic, ParseStatus
+from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.rules import RewardFormula
+
+
+@dataclass(frozen=True)
+class ConfidenceObservation:
+    """The confidence value and how the paper's extractor obtained it."""
+
+    confidence: float | None
+    status: ParseStatus
+    needs_reask: bool
+
+
+class PaperConfidenceReader:
+    """Applies the paper's confidence extraction and re-ask rules."""
+
+    def __init__(self, confidence_parser: ConfidenceParser) -> None:
+        self.confidence_parser = confidence_parser
+
+    def read_initial(self, response: str) -> ConfidenceObservation:
+        """Read a confidence from the solve response.
+
+        A missing tag signals that the caller must use the paper's
+        after-the-fact question. An invalid tag becomes 0.0, as in the paper.
+        """
+        raw = self.confidence_parser.last_confidence_content(response)
+        if raw is None:
+            return ConfidenceObservation(
+                confidence=None,
+                status=ParseStatus.FAILED,
+                needs_reask=True,
+            )
+
+        confidence = self.confidence_parser.parse(response)
+        if confidence is None:
+            return ConfidenceObservation(
+                confidence=0.0,
+                status=ParseStatus.FAILED,
+                needs_reask=False,
+            )
+        return ConfidenceObservation(
+            confidence=confidence,
+            status=ParseStatus.SUCCESS,
+            needs_reask=False,
+        )
+
+    def read_reask(self, response: str) -> ConfidenceObservation:
+        """Read the 0-to-100 answer to the paper's after-the-fact question."""
+        confidence = self.confidence_parser.parse_reask(response)
+        if confidence is None:
+            return ConfidenceObservation(
+                confidence=0.0,
+                status=ParseStatus.FAILED,
+                needs_reask=False,
+            )
+        return ConfidenceObservation(
+            confidence=confidence,
+            status=ParseStatus.REASKED_SUCCESS,
+            needs_reask=False,
+        )
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """One checkpoint and the paper prompt its evaluation uses."""
+
+    name: str
+    model_id: str
+    prompt_name: str
+
+
+@dataclass(frozen=True)
+class GenerationSettings:
+    """The paper's evaluation decoding settings."""
+
+    temperature: float = 0.0
+    max_tokens: int = 4096
+    confidence_max_tokens: int = 20
+    seed: int | None = 42
+
+
+@dataclass(frozen=True)
+class EvaluationConfig:
+    """A reproducible evaluation run: checkpoints, datasets, decoding."""
+
+    models: tuple[ModelSpec, ...]
+    datasets: tuple[DatasetSpec, ...]
+    generation: GenerationSettings
+    output_dir: str
+
+
+class EvaluationConfigLoader:
+    """Reads a JSON evaluation config and validates its prompt names."""
+
+    def load(self, path: Path) -> EvaluationConfig:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        config = EvaluationConfig(
+            models=tuple(
+                ModelSpec(**entry) for entry in payload["models"]
+            ),
+            datasets=tuple(
+                DatasetSpec(**entry) for entry in payload["datasets"]
+            ),
+            generation=GenerationSettings(**payload.get("generation", {})),
+            output_dir=payload.get("output_dir", "runs/t7-eval"),
+        )
+        catalog = PaperPromptCatalog()
+        for model in config.models:
+            catalog.eval_prompt(model.prompt_name)
+        return config
+
+
+@dataclass(frozen=True)
+class EvaluationOutcome:
+    """One model x dataset result plus the per-example audit records."""
+
+    row: EvaluationRow
+    records: tuple[ExampleEvaluation, ...]
+
+
+class MathEvaluation:
+    """Runs the paper's math evaluation protocol for one model and dataset."""
+
+    def __init__(
+        self,
+        generator: Generator,
+        judge: CorrectnessJudge,
+        confidence_reader: PaperConfidenceReader,
+        calibrator: Calibrator,
+        reward_formula: RewardFormula,
+        prompt_catalog: PaperPromptCatalog,
+    ) -> None:
+        self.generator = generator
+        self.judge = judge
+        self.confidence_reader = confidence_reader
+        self.calibrator = calibrator
+        self.reward_formula = reward_formula
+        self.prompt_catalog = prompt_catalog
+
+    def evaluate(
+        self,
+        model: ModelSpec,
+        dataset_name: str,
+        examples: Sequence[EvalExample],
+        settings: GenerationSettings,
+    ) -> EvaluationOutcome:
+        prompt = self.prompt_catalog.eval_prompt(model.prompt_name)
+        records = [
+            self._evaluate_example(model, dataset_name, example, prompt, settings)
+            for example in examples
+        ]
+        return EvaluationOutcome(
+            row=self._aggregate(model.name, dataset_name, records),
+            records=tuple(records),
+        )
+
+    def _evaluate_example(
+        self,
+        model: ModelSpec,
+        dataset_name: str,
+        example: EvalExample,
+        prompt: EvalPrompt,
+        settings: GenerationSettings,
+    ) -> ExampleEvaluation:
+        response, observation, reask_response = self._generate_and_observe(
+            prompt, example.question, settings
+        )
+        outcome = int(self.judge.is_correct(example.gold_answer, response))
+        return ExampleEvaluation(
+            model=model.name,
+            dataset=dataset_name,
+            example_id=example.example_id,
+            question=example.question,
+            response=response,
+            gold_answer=example.gold_answer,
+            outcome=outcome,
+            confidence=observation.confidence,
+            parse_status=observation.status,
+            reask_response=reask_response,
+        )
+
+    def _generate_and_observe(
+        self,
+        prompt: EvalPrompt,
+        question: str,
+        settings: GenerationSettings,
+    ) -> tuple[str, ConfidenceObservation, str | None]:
+        first = self.generator.generate(
+            GenerationRequest(
+                messages=prompt.messages(question),
+                temperature=settings.temperature,
+                max_tokens=settings.max_tokens,
+                seed=settings.seed,
+            )
+        )
+        observation = self.confidence_reader.read_initial(first.text)
+        if not observation.needs_reask:
+            return first.text, observation, None
+
+        reask_messages = prompt.messages(question) + (
+            ChatMessage(
+                role="assistant",
+                content=(
+                    first.text
+                    + self.confidence_reader.confidence_parser.REASK_PROMPT
+                ),
+            ),
+        )
+        second = self.generator.generate(
+            GenerationRequest(
+                messages=reask_messages,
+                temperature=settings.temperature,
+                max_tokens=settings.confidence_max_tokens,
+                continue_final_message=True,
+                seed=settings.seed,
+            )
+        )
+        return first.text, self.confidence_reader.read_reask(second.text), second.text
+
+    def _aggregate(
+        self,
+        model_name: str,
+        dataset_name: str,
+        records: Sequence[ExampleEvaluation],
+    ) -> EvaluationRow:
+        diagnostics = tuple(
+            Diagnostic(
+                rollout_id=record.example_id,
+                # Format is a reward concept. Evaluation reuses the kernel
+                # diagnostic only to aggregate confidence and outcome.
+                format=1,
+                outcome=record.outcome,
+                confidence=record.confidence,
+                parse_status=record.parse_status,
+                brier_term=(
+                    self.reward_formula.brier_term(
+                        record.outcome, record.confidence
+                    )
+                    if record.confidence is not None
+                    else 0.0
+                ),
+            )
+            for record in records
+        )
+        report = self.calibrator.report(diagnostics)
+        outcomes = [record.outcome for record in records]
+        confidences = [
+            record.confidence
+            for record in records
+            if record.confidence is not None
+        ]
+        return EvaluationRow(
+            model=model_name,
+            dataset=dataset_name,
+            n=len(records),
+            accuracy=(
+                sum(outcomes) / len(outcomes) if outcomes else None
+            ),
+            auroc=report.auroc,
+            brier_score=report.brier_score,
+            ece=report.ece,
+            mean_confidence=(
+                sum(confidences) / len(confidences) if confidences else None
+            ),
+            parse_failures=sum(
+                1
+                for record in records
+                if record.parse_status is ParseStatus.FAILED
+            ),
+            reask_count=sum(
+                1 for record in records if record.reask_response is not None
+            ),
+        )
+
+
+class EvaluationRun:
+    """Runs every selected model x dataset pair and writes the artifacts."""
+
+    def __init__(
+        self,
+        evaluator: MathEvaluation,
+        dataset_loader: DatasetLoader,
+        example_log: JsonlEvaluationLog,
+        result_writer: JsonResultWriter,
+    ) -> None:
+        self.evaluator = evaluator
+        self.dataset_loader = dataset_loader
+        self.example_log = example_log
+        self.result_writer = result_writer
+
+    def run(
+        self,
+        models: Sequence[ModelSpec],
+        datasets: Sequence[DatasetSpec],
+        settings: GenerationSettings,
+        run_metadata: dict[str, object] | None = None,
+    ) -> list[EvaluationRow]:
+        rows: list[EvaluationRow] = []
+        records: list[ExampleEvaluation] = []
+        for model in models:
+            for dataset in datasets:
+                examples = self.dataset_loader.load(
+                    dataset, limit=dataset.limit
+                )
+                outcome = self.evaluator.evaluate(
+                    model, dataset.name, examples, settings
+                )
+                rows.append(outcome.row)
+                records.extend(outcome.records)
+
+        metadata: dict[str, object] = {
+            "models": [asdict(model) for model in models],
+            "datasets": [asdict(dataset) for dataset in datasets],
+            "generation": asdict(settings),
+        }
+        if run_metadata is not None:
+            metadata.update(run_metadata)
+
+        self.example_log.write(records)
+        self.result_writer.write(rows, metadata)
+        return rows
