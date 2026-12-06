@@ -1,0 +1,96 @@
+# Cygnus
+
+Cygnus 研究一种训练推理模型的方法：模型先答题，再用 rubric 给自己的解答打分，打分给出的置信度参与训练奖励。本词表统一讨论这个方法时的用词。
+
+## Language
+
+### 方法
+
+**rubric-rlcr**:
+本项目的方法。policy 先给出解题段，再用 rubric 打分给出置信度。奖励的组成和 RLCR 相同，区别是置信度来自打分段。
+_Avoid_: 我们的方法, RS-RLCR
+
+**标准 GRPO (Standard GRPO)**:
+只用格式和答案正确性做奖励的基线方法。它是 RLCR 论文里的 RLVR。
+_Avoid_: RLVR, RLVR 基线
+
+**RLCR**:
+论文 arXiv:2507.16806 提出的方法。policy 在回答中同时输出不确定性分析和置信度。奖励由格式、答案正确性和 Brier 项组成。
+_Avoid_: confidence reward, 校准奖励法
+
+**对比组 (Baseline Arm)**:
+和 rubric-rlcr 用同样数据、同样步数训练出来的另一个方法的结果。本项目有两个：标准 GRPO 和 RLCR。
+_Avoid_: baseline（不加说明时）
+
+### 一条 rollout 的组成
+
+**解题段 (Solve Segment)**:
+一条 rollout 中 policy 回答题目的部分。它包含思考和最终答案，不表达置信度。
+_Avoid_: 答案段, 第一轮, solve turn
+
+**打分段 (Scoring Segment)**:
+policy 在解题段之后生成的部分。它依据 rubric 评估解题段，并给出置信度。它是对已有解答的评估，不是对题目的回答。
+_Avoid_: 第二次 forward, 第二轮, turn, 评判段
+
+**打分器 (Scorer)**:
+生成打分段的一方。在本项目里，打分器就是被训练的 policy 自己。
+_Avoid_: judge, 评判模型
+
+**rubric 打分 (Rubric Scoring)**:
+policy 依据 rubric 逐条检查一段解题段并给出置信度的活动。
+_Avoid_: forward, 自评, 评判
+
+**rubric**:
+一组固定的通用检查项。所有题目共用同一份 rubric。
+_Avoid_: checklist, 检查表, 评分标准, 每题 rubric
+
+**检查项 (Check)**:
+rubric 中的一条。每一条要求打分段检查解答的一个方面。
+_Avoid_: criterion, 判据
+
+**置信度 (Confidence)**:
+打分段给出的一个 0 到 1 之间的数。它表示 policy 认为解题段答案正确的概率。
+_Avoid_: confidence score, 确定性
+
+**解析失败 (Parse Failure)**:
+打分段没有给出一个可以读取的置信度。
+_Avoid_: 格式错误（这是解题段的概念）
+
+**截断的 rollout (Truncated Rollout)**:
+解题段写到长度上限还没有结束的 rollout。它不参与训练。
+_Avoid_: 超长样本, overlong
+
+**组 (Group)**:
+同一道题目的一批 rollout。
+_Avoid_: batch
+
+### 奖励
+
+**奖励 (Reward)**:
+训练时给每条 rollout 的一个数。它由格式、目标值和 Brier 项组成。
+_Avoid_: score, 分数
+
+**格式 (Format)**:
+解题段的输出是否符合约定的标签顺序。符合为 1，不符合为 0。
+_Avoid_: format reward, 格式奖励
+
+**目标值 (Outcome)**:
+解题段的答案是否正确。正确为 1，错误为 0。
+_Avoid_: 标签, label, ground truth, accuracy
+
+**Brier score**:
+评测用的指标。它是置信度与目标值之差的平方，在全部样本上取平均。越小越好。
+
+**Brier 项 (Brier Term)**:
+奖励里对应 Brier score 的那一项。一条 rollout 的 Brier 项是 1 减去它的 Brier score。越大越好。
+_Avoid_: 校准奖励, calibration reward
+
+**填补 (Imputation)**:
+解析失败时给置信度补一个值的作法。补的值是该组内其它置信度的均值。
+_Avoid_: 默认值, fallback
+
+### 评测
+
+**校准指标 (Calibration Metric)**:
+衡量置信度与实际正确率是否一致的指标。本项目用 AUROC、Brier score 和 ECE。
+_Avoid_: 置信度指标
