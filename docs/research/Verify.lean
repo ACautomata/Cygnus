@@ -171,3 +171,64 @@ theorem const_q_centered_code {n : ℕ} (hn : n ≠ 0) (c : Fin n → ℝ)
   rw [h2]
   have h := const_q_centered hn c hc q i
   linarith
+
+/-! ## Part 6: which scorer version the importance-sampling estimator targets -/
+
+variable {S C : Type*} [Fintype S] [Fintype C]
+
+/-- Mean reward of the confidence that scorer `g` gives to the solve segment `s`. -/
+def expConf (g : S → C → ℝ) (r : S → C → ℝ) (s : S) : ℝ := ∑ c, g s c * r s c
+
+/-- Objective with solve segments from `t` and confidence from scorer `h`. -/
+def obj (t : S → ℝ) (h : S → C → ℝ) (r : S → C → ℝ) : ℝ := ∑ s, t s * expConf h r s
+
+/-- Importance-sampling estimator over solve segments. The confidence of `s` comes from scorer `g`. -/
+def isEst (b t : S → ℝ) (g : S → C → ℝ) (r : S → C → ℝ) : ℝ :=
+  ∑ s, (t s / b s) * expConf g r s * b s
+
+/-- The ratio on the solve segment corrects the behaviour policy. It leaves the scorer at the
+version that produced the confidence. -/
+theorem isEst_eq_obj (b t : S → ℝ) (g : S → C → ℝ) (r : S → C → ℝ) (hsup : ∀ s, b s = 0 → t s = 0) :
+    isEst b t g r = obj t g r := by
+  rw [isEst, obj]
+  exact is_identity b t (fun s => expConf g r s) hsup
+
+/-- If the confidence is drawn from the target scorer, the estimator is exact for the target
+objective. -/
+theorem isEst_eq_obj_self (b t : S → ℝ) (h : S → C → ℝ) (r : S → C → ℝ)
+    (hsup : ∀ s, b s = 0 → t s = 0) : isEst b t h r = obj t h r :=
+  isEst_eq_obj b t h r hsup
+
+/-! Two solve segments; the target policy keeps only the second one. The reward of a solve segment
+is its index. One confidence value, so the scorer has no choice. -/
+
+def bS : Fin 2 → ℝ := fun _ => 1 / 2
+def tS : Fin 2 → ℝ := fun x => if x = 1 then 1 else 0
+def rS : Fin 2 → Fin 1 → ℝ := fun s _ => (s : ℝ)
+def gS : Fin 2 → Fin 1 → ℝ := fun _ _ => 1
+
+/-- A fresh scorer on stale rollouts still needs the ratio. Without the ratio the stale rollout
+contributes: the estimate is `1/2` instead of `1`. -/
+theorem fresh_scorer_needs_ratio :
+    (∑ s : Fin 2, bS s * expConf gS rS s) = 1 / 2 ∧ isEst bS tS gS rS = 1 := by
+  have hsup : ∀ s : Fin 2, bS s = 0 → tS s = 0 := fun s h => absurd h (by simp [bS])
+  constructor
+  · rw [Fin.sum_univ_two]
+    simp [expConf, gS, rS, bS]
+  · rw [isEst_eq_obj bS tS gS rS hsup, obj]
+    simp [expConf, gS, rS, tS]
+
+/-! One solve segment, on policy. Two confidence values, 0 and 1. The reward is the confidence. -/
+
+def g0 : Fin 1 → Fin 2 → ℝ := fun _ c => if c = 0 then 1 else 0
+def h1 : Fin 1 → Fin 2 → ℝ := fun _ c => if c = 1 then 1 else 0
+def rC : Fin 1 → Fin 2 → ℝ := fun _ c => (c : ℝ)
+
+/-- A recorded confidence keeps the old scorer's objective. The solve segment is on policy here, so
+the ratio is 1 and cannot see the scorer's version: the estimate is `0`, the target objective is
+`1`. -/
+theorem recorded_conf_keeps_old_scorer :
+    isEst (fun _ => 1) (fun _ => 1) g0 rC = 0 ∧ obj (fun _ => 1) h1 rC = 1 := by
+  constructor
+  · simp [isEst, expConf, g0, rC]
+  · simp [obj, expConf, h1, rC]
