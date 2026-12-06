@@ -1,0 +1,73 @@
+name: PR Agent
+
+# PR-Agent (The-PR-Agent/pr-agent) runs /describe, /review and /improve automatically when a PR
+# is opened or receives new commits, and answers /commands posted as PR comments.
+# Models: GLM Coding Plan (CN) primary, Kimi Code (CN) fallback, both over the OpenAI protocol.
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  pr_agent_job:
+    name: PR Agent (GLM, Kimi fallback)
+    # issue_comment also fires for issue comments; only PR comments carry a pull_request object.
+    # Bot senders are skipped so the agent never replies to itself.
+    if: >-
+      github.event.sender.type != 'Bot' &&
+      (github.event_name == 'pull_request' || github.event.issue.pull_request)
+    runs-on: ubuntu-latest
+    concurrency:
+      # One run per PR; a newer push cancels an older run instead of stacking model calls.
+      group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: true
+    steps:
+      - name: PR Agent action step
+        id: pragent
+        # v0.51.0
+        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+          # ---- models ----
+          # GLM-5.4 reviews; GLM-5.3-Flash handles the lighter /describe and /ask calls.
+          # A rejected call (429, 5xx, connection error) is retried on the same model
+          # (config.num_retries, default 4) before Kimi K3.1 Pro takes over.
+          config.model: "openai/glm-5.4"
+          config.model_weak: "openai/glm-5.3-flash"
+          config.fallback_models: '["moonshot/k3.1-pro"]'
+          # None of these IDs are in PR-Agent's token table; 262144 is the lowest input
+          # limit among them (k3.1-pro on the Plus tier). PR-Agent's own max_model_tokens
+          # (256000) is the effective ceiling.
+          config.custom_model_max_tokens: "262144"
+          # Env values replace the whole list. Kimi reasoning endpoints reject temperature,
+          # so both Kimi IDs are listed; GLM models keep their default behaviour.
+          config.no_temperature_models: '["k3.1-pro", "kimi-for-coding"]'
+          # Appends model, token and timing details to each comment, which shows whether
+          # GLM or the Kimi fallback served a given PR.
+          config.output_run_details: "true"
+          # Thinking models can take minutes per call. 21600 s matches the GitHub job
+          # limit, so a slow provider is bounded by the job instead of by PR-Agent.
+          config.ai_timeout: "21600"
+
+          # ---- GLM Coding Plan (CN), OpenAI Chat Completion protocol ----
+          openai.key: ${{ secrets.GLM_CODING_PLAN_API_KEY }}
+          openai.api_base: "https://open.bigmodel.cn/api/coding/paas/v4"
+
+          # ---- Kimi Code (CN), OpenAI Chat Completion protocol ----
+          moonshot.key: ${{ secrets.KIMI_CODING_PLAN_API_KEY }}
+          moonshot.api_base: "https://api.kimi.com/coding/v1"
+
+          # ---- automatic commands on PR events ----
+          # synchronize is skipped by default; listing it here covers "PR modified".
+          github_action_config.auto_review: "true"
+          github_action_config.auto_describe: "true"
+          github_action_config.auto_improve: "true"
+          github_action_config.pr_actions: '["opened", "reopened", "ready_for_review", "synchronize"]'
