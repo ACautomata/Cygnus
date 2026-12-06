@@ -199,7 +199,7 @@ v1 trainer 的 `_step_once` 顺序是：
 #### 5.4 重要性比值如何进入估计量
 
 - `compute_rollout_correction_and_add_to_batch` 用 `rollout_log_probs` 和 `old_log_probs` 计算 `rollout_is_weights`，写回 batch。
-- `verl/workers/utils/losses.py` 选择 `rollout_is_weights`，传给 policy loss。policy loss 在算策略梯度时乘上它。
+- `verl/workers/utils/losses.py` 选择 `rollout_is_weights`，传给 policy loss。policy loss 在算策略梯度时乘上它：`compute_policy_loss_vanilla`、`gspo` 等函数里执行 `pg_losses = pg_losses * rollout_is_weights`。
 - reward manager 在 `old_log_probs` 计算之前运行，拿不到训练步的 actor logprob。所以 reward manager 自己没法算这个比值。
 - 对 GRPO 路线，loss 侧的 IS 权重会把解题段的比值乘到由奖励得到的 advantage 上。sequence 级 IS 与奖励算术第 9 节的「置信度来自当前打分器、解题段带比值」一致。token 级 TIS 是逐 token 的近似。
 - 打分 token 的 `response_mask=0`，所以它们不进入 IS 权重的计算。
@@ -276,7 +276,7 @@ verl 0.9.0 的 `setup.py` 要求 `vllm>=0.18.0`。当前 0.11.0 不满足。异�
 
 - `tests/hcu/ci/prepare_workspace.sh` 把 `hcu_verl/patch_init.py` 复制到 `third_party/verl/verl/__init__.py`。
 - `patch_init.py` 是上游 `verl/__init__.py` 加两处：`import torch`，以及末尾的 `if torch.version.hip is not None: from hcu_verl import verl_adaptor`。
-- `hcu_verl` 包必须在 `PYTHONPATH` 上。HCU 示例的 `PYTHONPATH` 包含仓库根、`third_party/verl`、`third_party/Megatron-LM`、`third_party/Verl-SpeCo`。
+- `hcu_verl` 包必须在 `PYTHONPATH` 上。HCU 示例的 `PYTHONPATH` 包含仓库根、`third_party/verl`、`third_party/Megatron-LM`、`third_party/verl-SpeCo`。
 
 `hcu_verl/adaptor/verl_adaptor.py` 注册的 patch：
 
