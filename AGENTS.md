@@ -1,0 +1,15 @@
+# Agent Guide
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs live as GitHub issues, driven with the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five canonical triage roles keep their default label strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`); `/wayfinder` adds the `wayfinder:` ticket-type labels. See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+single-context — one root `GLOSSARY.md` and root `docs/adr/`. See `docs/agents/domain.md`.
