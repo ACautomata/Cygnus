@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # rubric-rlcr (paper recipe) on 8 DCU cards.
 #
-# Mirrors scripts/launch_grpo_cygnus.sh, with four rubric-rlcr specifics:
+# Mirrors scripts/launch_grpo_cygnus.sh, with five rubric-rlcr specifics:
 #   1. configs/verl/rubric-rlcr.yaml (same training recipe as grpo.yaml)
 #   2. the rubric AgentLoop from configs/verl/rubric_agent_loop.yaml
 #   3. confidence from the scoring segment
 #   4. reward.num_workers=1 so one uid group reaches one buffering reward worker
+#   5. the scorer health record on a fixed slice at step 0 and every 10 steps
+#      (HEALTH_ENABLED=1 by default; it never changes the training batch)
 #
 # The defaults below are a smoke run (2 prompts x 32 rollouts). For the full
 # paper recipe pass TRAIN_BATCH=64 ROLLOUT_N=32 MINI_BATCH=64 TOTAL_STEPS=234.
@@ -16,7 +18,9 @@
 #   TRAIN_BATCH, ROLLOUT_N, MINI_BATCH, MICRO_BATCH, MAX_PROMPT_LEN,
 #   MAX_RESPONSE_LEN, MAX_MODEL_LEN, GPU_MEM_UTIL, TENSOR_PARALLEL,
 #   OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY, REWARD_NUM_WORKERS,
-#   GROUP_TIMEOUT_S
+#   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_INTERVAL,
+#   HEALTH_SLICE_SIZE, HEALTH_ROLLOUTS_PER_QUESTION, HEALTH_CONCURRENCY,
+#   HEALTH_SOLVE_MAX_TOKENS, HEALTH_OUTPUT_DIR
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -46,6 +50,18 @@ GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.40}
 TENSOR_PARALLEL=${TENSOR_PARALLEL:-1}
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
 FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-true}
+HEALTH_ENABLED=${HEALTH_ENABLED:-1}
+HEALTH_SLICE_PATH=${HEALTH_SLICE_PATH:-${PROJECT_ROOT}/data/health-slice/health-slice-500.jsonl}
+HEALTH_OUTPUT_DIR=${HEALTH_OUTPUT_DIR:-${PROJECT_ROOT}/runs/${RUN_NAME}}
+HEALTH_INTERVAL=${HEALTH_INTERVAL:-10}
+HEALTH_SLICE_SIZE=${HEALTH_SLICE_SIZE:-500}
+HEALTH_ROLLOUTS_PER_QUESTION=${HEALTH_ROLLOUTS_PER_QUESTION:-4}
+HEALTH_CONCURRENCY=${HEALTH_CONCURRENCY:-64}
+HEALTH_SOLVE_MAX_TOKENS=${HEALTH_SOLVE_MAX_TOKENS:-${MAX_RESPONSE_LEN}}
+HEALTH_SCORING_MAX_TOKENS=${HEALTH_SCORING_MAX_TOKENS:-512}
+HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS:-20}
+HEALTH_SEED=${HEALTH_SEED:-43}
+HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE:-0.7}
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
 if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
@@ -93,6 +109,18 @@ GPU_MEM_UTIL=${GPU_MEM_UTIL}
 TENSOR_PARALLEL=${TENSOR_PARALLEL}
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD}
 FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY}
+HEALTH_ENABLED=${HEALTH_ENABLED}
+HEALTH_SLICE_PATH=${HEALTH_SLICE_PATH}
+HEALTH_OUTPUT_DIR=${HEALTH_OUTPUT_DIR}
+HEALTH_INTERVAL=${HEALTH_INTERVAL}
+HEALTH_SLICE_SIZE=${HEALTH_SLICE_SIZE}
+HEALTH_ROLLOUTS_PER_QUESTION=${HEALTH_ROLLOUTS_PER_QUESTION}
+HEALTH_CONCURRENCY=${HEALTH_CONCURRENCY}
+HEALTH_SOLVE_MAX_TOKENS=${HEALTH_SOLVE_MAX_TOKENS}
+HEALTH_SCORING_MAX_TOKENS=${HEALTH_SCORING_MAX_TOKENS}
+HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS}
+HEALTH_SEED=${HEALTH_SEED}
+HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE}
 EOF
 
 # Tee everything to the run log while keeping the exit code.
@@ -117,6 +145,18 @@ export CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"
 export CYGNUS_ROLLOUT_N="${ROLLOUT_N}"
 export CYGNUS_GROUP_TIMEOUT_S="${GROUP_TIMEOUT_S}"
 export CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}"
+export CYGNUS_HEALTH_ENABLED="${HEALTH_ENABLED}"
+export CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}"
+export CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}"
+export CYGNUS_HEALTH_INTERVAL="${HEALTH_INTERVAL}"
+export CYGNUS_HEALTH_SLICE_SIZE="${HEALTH_SLICE_SIZE}"
+export CYGNUS_HEALTH_ROLLOUTS_PER_QUESTION="${HEALTH_ROLLOUTS_PER_QUESTION}"
+export CYGNUS_HEALTH_CONCURRENCY="${HEALTH_CONCURRENCY}"
+export CYGNUS_HEALTH_SOLVE_MAX_TOKENS="${HEALTH_SOLVE_MAX_TOKENS}"
+export CYGNUS_HEALTH_SCORING_MAX_TOKENS="${HEALTH_SCORING_MAX_TOKENS}"
+export CYGNUS_HEALTH_REASK_MAX_TOKENS="${HEALTH_REASK_MAX_TOKENS}"
+export CYGNUS_HEALTH_SEED="${HEALTH_SEED}"
+export CYGNUS_HEALTH_TEMPERATURE="${HEALTH_TEMPERATURE}"
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
 # Do not export HIP_VISIBLE_DEVICES: Ray assigns one card per actor.
@@ -131,6 +171,9 @@ export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
     echo "agent_loop_config=${AGENT_LOOP_CONFIG}"
     echo "default_agent_loop=${DEFAULT_AGENT_LOOP}"
     echo "confidence_source=${CONFIDENCE_SOURCE} reward_num_workers=${REWARD_NUM_WORKERS} group_timeout_s=${GROUP_TIMEOUT_S}"
+    echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
+    echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
+    echo "health_solve_max_tokens=${HEALTH_SOLVE_MAX_TOKENS} health_scoring_max_tokens=${HEALTH_SCORING_MAX_TOKENS} health_reask_max_tokens=${HEALTH_REASK_MAX_TOKENS} health_seed=${HEALTH_SEED} health_temperature=${HEALTH_TEMPERATURE}"
     echo "train_batch=${TRAIN_BATCH} rollout_n=${ROLLOUT_N} mini_batch=${MINI_BATCH} micro_batch=${MICRO_BATCH} sequences_per_step=${SEQUENCES_PER_STEP}"
     echo "max_prompt_len=${MAX_PROMPT_LEN} max_response_len=${MAX_RESPONSE_LEN} max_model_len=${MAX_MODEL_LEN}"
     echo "total_steps=${TOTAL_STEPS} save_freq=${SAVE_FREQ}"
@@ -196,6 +239,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     actor_rollout_ref.rollout.enforce_eager=True \
     actor_rollout_ref.rollout.agent.default_agent_loop="${DEFAULT_AGENT_LOOP}" \
     actor_rollout_ref.rollout.agent.agent_loop_config_path="${AGENT_LOOP_CONFIG}" \
+    +actor_rollout_ref.rollout.agent.agent_loop_manager_class="cygnus.adapters.health.HealthAgentLoopManager" \
     reward.num_workers="${REWARD_NUM_WORKERS}" \
     reward.reward_manager.source=importlib \
     reward.reward_manager.name=VerlRewardManager \
@@ -224,6 +268,18 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_ROLLOUT_N=\"${ROLLOUT_N}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_GROUP_TIMEOUT_S=\"${GROUP_TIMEOUT_S}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ENABLED=\"${HEALTH_ENABLED}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_INTERVAL=\"${HEALTH_INTERVAL}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SLICE_SIZE=\"${HEALTH_SLICE_SIZE}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ROLLOUTS_PER_QUESTION=\"${HEALTH_ROLLOUTS_PER_QUESTION}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_CONCURRENCY=\"${HEALTH_CONCURRENCY}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SOLVE_MAX_TOKENS=\"${HEALTH_SOLVE_MAX_TOKENS}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SCORING_MAX_TOKENS=\"${HEALTH_SCORING_MAX_TOKENS}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_REASK_MAX_TOKENS=\"${HEALTH_REASK_MAX_TOKENS}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SEED=\"${HEALTH_SEED}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_TEMPERATURE=\"${HEALTH_TEMPERATURE}\" \
     hydra.run.dir="${RUN_DIR}/hydra"
 
 /usr/bin/python3 "${REPO_ROOT}/scripts/summarize_reward_diagnostics.py" \
@@ -231,3 +287,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
 /usr/bin/python3 "${REPO_ROOT}/scripts/summarize_scoring_costs.py" \
     "${RUN_DIR}/reward_summary.json" "${RUN_DIR}/metrics.jsonl" \
     "${RUN_DIR}/scoring_costs.json"
+if [[ -f "${HEALTH_OUTPUT_DIR}/health_summary.json" ]]; then
+    echo "HEALTH_SUMMARY ${HEALTH_OUTPUT_DIR}/health_summary.json"
+    cat "${HEALTH_OUTPUT_DIR}/health_summary.json"
+fi
