@@ -1,0 +1,10 @@
+# AgentLoop registry entry for rubric-rlcr.
+#
+# actor_rollout_ref.rollout.agent.agent_loop_config_path points here, and
+# actor_rollout_ref.rollout.agent.default_agent_loop=rubric_agent selects it.
+# The solve segment uses verl's single-turn path; RubricAgentLoop appends one
+# greedy scoring generation whose tokens do not enter response_ids.
+- name: rubric_agent
+  _target_: cygnus.adapters.rubric_agent_loop.RubricAgentLoop
+  scoring_max_tokens: 512
+  reask_max_tokens: 20

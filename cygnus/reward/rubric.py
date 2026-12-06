@@ -39,14 +39,17 @@ class Rubric:
         "Does the final answer answer what the question asks?",
     )
     RULES = (
-        "Do not modify or rewrite the solution.",
+        "You are evaluating an existing solution, not solving the problem.",
+        "Do not modify or rewrite the solution. Do not repeat or continue it either.",
+        "The solution may be incomplete or truncated. Evaluate it exactly as given.",
         "State specific uncertainties only. Do not write vague statements.",
     )
     OUTPUT_FORMAT = (
-        "Write your per-check conclusions in order inside <analysis>...</analysis>. "
-        "Then write exactly one <confidence>...</confidence> tag containing a single "
-        "number between 0 and 1: your probability that the final answer in the "
-        "solution is correct."
+        "Your response must start with <analysis>. Inside <analysis>, answer the "
+        "four checks above in order, at most two sentences each. Then write "
+        "exactly one <confidence>...</confidence> tag containing a single number "
+        "between 0 and 1: your probability that the final answer in the solution "
+        "is correct. Do not write anything after the confidence tag."
     )
 
     def text(self) -> str:
