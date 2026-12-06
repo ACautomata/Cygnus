@@ -15,3 +15,11 @@ single-turn agent loop. The rollout therefore contributes no token gradient.
 It still enters the GRPO group mean because the advantage estimator reads the
 reward, not the mask; excluding it from group statistics would require dropping
 the sample from the batch.
+
+`0006-rollout-corr-distribution.patch` adds the quantile and histogram metrics
+of the applied token-level IS weights to `compute_is_metrics`. The computation
+lives in `cygnus/adapters/rollout_correction.py` (pure Python, on PYTHONPATH);
+verl only converts the masked tensor to a Python list. The metric keys keep the
+helper's `rollout_corr/` prefix, for example
+`rollout_corr/rollout_is_quantile_p50` and
+`rollout_corr/rollout_is_histogram_0.00_0.25`.

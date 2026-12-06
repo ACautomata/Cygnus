@@ -33,8 +33,13 @@ class TokenizerDouble:
 class GeneratorDouble:
     """Scripted text generator that records every generation request."""
 
-    def __init__(self, responses):
+    def __init__(self, responses, weight_steps=None):
         self.responses = list(responses)
+        self.weight_steps = (
+            list(weight_steps)
+            if weight_steps is not None
+            else [None] * len(self.responses)
+        )
         self.requests = []
 
     async def generate(self, prompt_ids, sampling_params):
@@ -45,6 +50,7 @@ class GeneratorDouble:
             text=self.responses.pop(0),
             token_ids=[1, 2, 3],
             stop_reason="completed",
+            weight_step=self.weight_steps.pop(0),
         )
 
 
@@ -234,3 +240,50 @@ def test_scoring_configuration_is_a_value_object():
     assert config.temperature == 0.0
     assert config.top_p == 1.0
     assert config.top_k == -1
+
+
+def test_scoring_result_reports_the_rollout_server_weight_step(harness):
+    import asyncio
+
+    tokenizer = TokenizerDouble()
+    generator = GeneratorDouble(
+        ["<analysis>ok</analysis><confidence>0.8</confidence>"],
+        weight_steps=[7],
+    )
+    runner = ScoringSegmentRunner(
+        template=tokenizer,
+        generator=generator,
+        parser=ConfidenceParser(),
+        rubric=Rubric(),
+        config=ScoringSegmentConfig(),
+        clock=Clock(),
+    )
+
+    result = asyncio.run(runner.score(MESSAGES, harness.record()))
+
+    assert result.weight_step == 7
+    assert result.reask_weight_step is None
+
+
+def test_reask_reports_both_scoring_weight_steps(harness):
+    import asyncio
+
+    tokenizer = TokenizerDouble()
+    generator = GeneratorDouble(
+        ["no number here", "My confidence is 80"],
+        weight_steps=[7, 8],
+    )
+    runner = ScoringSegmentRunner(
+        template=tokenizer,
+        generator=generator,
+        parser=ConfidenceParser(),
+        rubric=Rubric(),
+        config=ScoringSegmentConfig(),
+        clock=Clock(),
+    )
+
+    result = asyncio.run(runner.score(MESSAGES, harness.record()))
+
+    assert result.parse_status is ParseStatus.REASKED_SUCCESS
+    assert result.weight_step == 7
+    assert result.reask_weight_step == 8

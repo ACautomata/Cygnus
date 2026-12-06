@@ -1,0 +1,67 @@
+# rubric-rlcr async preset: colocate_async plus token-level truncated IS.
+#
+# The training recipe is identical to configs/verl/rubric-rlcr.yaml. The
+# differences are the trainer mode and the rollout-correction preset:
+#   - trainer.v1.trainer_mode=colocate_async (trainer and rollout share the 8
+#     cards; partial rollout and a replay buffer are enabled)
+#   - token-level truncated importance sampling with threshold 2.0
+#   - the rollout engine returns per-token logprobs so verl can form the ratio
+#
+# Scoring is deliberately NOT done in the AgentLoop for this preset. The
+# launcher loads cygnus/adapters/deferred_scoring.py as the custom replay
+# buffer; it scores each sampled batch after the previous step's weight sync
+# and before the trainer pauses the rollout engine, so the scoring segment
+# uses the training step's policy weights even for stale rollouts. The reward
+# manager still runs at rollout time with CYGNUS_CONFIDENCE_SOURCE=none; its
+# placeholder reward is overwritten by the deferred pass.
+#
+# This file contains the paper recipe plus the async switches. Runtime values
+# (model path, data path, run directories, total steps, smoke-run batch
+# reductions) are appended by scripts/launch_rubric_rlcr_async_cygnus.sh and
+# override these keys.
+
+trainer.total_epochs: 0.5
+trainer.total_training_steps: 234
+
+data.train_batch_size: 64
+data.max_prompt_length: 1024
+data.max_response_length: 4096
+data.filter_overlong_prompts: true
+data.truncation: error
+data.shuffle: true
+data.seed: 43
+
+actor_rollout_ref.rollout.n: 32
+actor_rollout_ref.rollout.temperature: 0.7
+actor_rollout_ref.rollout.seed: 43
+actor_rollout_ref.rollout.calculate_log_probs: true
+
+actor_rollout_ref.actor.optim.lr: 5.0e-6
+actor_rollout_ref.actor.optim.lr_scheduler_type: linear
+actor_rollout_ref.actor.optim.lr_warmup_steps_ratio: 0.20
+actor_rollout_ref.actor.use_kl_loss: false
+actor_rollout_ref.actor.kl_loss_coef: 0.0
+actor_rollout_ref.actor.entropy_coeff: 0
+actor_rollout_ref.actor.loss_agg_mode: token-mean
+actor_rollout_ref.actor.clip_ratio: 0.2
+actor_rollout_ref.actor.ppo_mini_batch_size: 64
+actor_rollout_ref.actor.ppo_epochs: 1
+actor_rollout_ref.actor.data_loader_seed: 43
+actor_rollout_ref.actor.fsdp_config.seed: 43
+actor_rollout_ref.actor.strategy: fsdp2
+
+algorithm.adv_estimator: grpo
+algorithm.norm_adv_by_std_in_grpo: false
+algorithm.use_kl_in_reward: false
+algorithm.kl_ctrl.kl_coef: 0.0
+
+# Asynchronous training and token-level truncated importance sampling.
+trainer.v1.trainer_mode: colocate_async
+trainer.v1.colocate_async.num_warmup_batches: 1
+trainer.v1.sampler.max_off_policy_threshold: 8
+algorithm.rollout_correction.rollout_is: token
+algorithm.rollout_correction.rollout_is_threshold: 2.0
+algorithm.rollout_correction.rollout_is_batch_normalize: false
+
+# Added to the base config at run time; the base config has no such key.
+"+actor_rollout_ref.rollout.enable_sleep_mode": false

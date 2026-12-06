@@ -129,10 +129,15 @@ class RolloutServerGenerator:
             sampling_params=dict(sampling_params),
         )
         token_ids = list(output.token_ids)
+        extra_fields = getattr(output, "extra_fields", None) or {}
+        weight_step = extra_fields.get("global_steps")
         return TextGeneration(
             text=self.tokenizer.decode(token_ids, skip_special_tokens=True),
             token_ids=tuple(token_ids),
             stop_reason=getattr(output, "stop_reason", None),
+            weight_step=(
+                int(weight_step) if weight_step is not None else None
+            ),
         )
 
 

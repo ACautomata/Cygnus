@@ -4,6 +4,7 @@
 # The base tree is expected to contain exactly these changes afterwards:
 #   third_party/verl:          M verl/__init__.py
 #                              M verl/experimental/agent_loop/single_turn_agent_loop.py
+#                              M verl/trainer/ppo/rollout_corr_helper.py
 #                              M verl/utils/torch_functional.py
 #                              M verl/utils/vllm/rocm_vllm_moe_expert_map.py
 #                              M verl/workers/config/optimizer.py
@@ -45,9 +46,10 @@ apply_one "${VERL_SUBMODULE}" "${PATCH_DIR}/0003-vllm-moe-expert-map-guard.patch
 apply_one "${VERL_DAS_ROOT}" "${PATCH_DIR}/0002-hcu-adaptor-optional-megatron.patch"
 apply_one "${VERL_SUBMODULE}" "${PATCH_DIR_VERL}/0004-linear-lr-scheduler.patch"
 apply_one "${VERL_SUBMODULE}" "${PATCH_DIR_VERL}/0005-truncated-rollout-mask.patch"
+apply_one "${VERL_SUBMODULE}" "${PATCH_DIR_VERL}/0006-rollout-corr-distribution.patch"
 
 sub_status=$(git -C "${VERL_SUBMODULE}" status --porcelain --untracked-files=no)
-expected_sub=$' M verl/__init__.py\n M verl/experimental/agent_loop/single_turn_agent_loop.py\n M verl/utils/torch_functional.py\n M verl/utils/vllm/rocm_vllm_moe_expert_map.py\n M verl/workers/config/optimizer.py\n M verl/workers/engine/fsdp/transformer_impl.py\n M verl/workers/rollout/vllm_rollout/vllm_async_server.py'
+expected_sub=$' M verl/__init__.py\n M verl/experimental/agent_loop/single_turn_agent_loop.py\n M verl/trainer/ppo/rollout_corr_helper.py\n M verl/utils/torch_functional.py\n M verl/utils/vllm/rocm_vllm_moe_expert_map.py\n M verl/workers/config/optimizer.py\n M verl/workers/engine/fsdp/transformer_impl.py\n M verl/workers/rollout/vllm_rollout/vllm_async_server.py'
 if [[ "${sub_status}" != "${expected_sub}" ]]; then
     echo "ERROR: unexpected tracked changes in third_party/verl:" >&2
     echo "${sub_status}" >&2

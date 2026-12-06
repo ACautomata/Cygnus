@@ -24,6 +24,7 @@ class TextGeneration:
     text: str
     token_ids: tuple[int, ...]
     stop_reason: str | None = None
+    weight_step: int | None = None
 
 
 @dataclass(frozen=True)
@@ -50,6 +51,8 @@ class ScoringSegmentResult:
     reask_generate_s: float
     scoring_prompt_tokens: int
     scoring_completion_tokens: int
+    weight_step: int | None = None
+    reask_weight_step: int | None = None
 
 
 class ChatTokenizer(Protocol):
@@ -117,6 +120,7 @@ class ScoringSegmentRunner:
                 reask_generate_s=0.0,
                 scoring_prompt_tokens=len(prompt_ids),
                 scoring_completion_tokens=len(first.token_ids),
+                weight_step=first.weight_step,
             )
 
         reask_messages = self._reask_messages(scoring_messages, first.text)
@@ -146,6 +150,8 @@ class ScoringSegmentRunner:
             scoring_prompt_tokens=len(reask_prompt_ids),
             scoring_completion_tokens=len(first.token_ids)
             + len(second.token_ids),
+            weight_step=first.weight_step,
+            reask_weight_step=second.weight_step,
         )
 
     def _scoring_messages(
