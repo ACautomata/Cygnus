@@ -8,26 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .model import RolloutRecord
-
-RUBRIC_CHECKS = (
-    "Which reasoning steps are you not sure about? Point to the specific places.",
-    "Where could the computation be wrong: arithmetic, signs, units, or transcription?",
-    "Did you do an independent check? Do the results agree?",
-    "Does the final answer answer what the question asks?",
-)
-
-RUBRIC_RULES = (
-    "Do not modify or rewrite the solution.",
-    "State specific uncertainties only. Do not write vague statements.",
-)
-
-SCORING_OUTPUT_FORMAT = (
-    "Write your per-check conclusions in order inside <analysis>...</analysis>. "
-    "Then write exactly one <confidence>...</confidence> tag containing a single "
-    "number between 0 and 1: your probability that the final answer in the "
-    "solution is correct."
-)
+from cygnus.reward.model import RolloutRecord
 
 
 @dataclass(frozen=True)
@@ -48,24 +29,46 @@ class ScoringRequest:
         return "\n\n".join(turn.content for turn in self.turns)
 
 
-def rubric_text() -> str:
-    checks = "\n".join(
-        f"{index}. {check}" for index, check in enumerate(RUBRIC_CHECKS, start=1)
-    )
-    rules = "\n".join(f"- {rule}" for rule in RUBRIC_RULES)
-    return f"Rubric:\n{checks}\n\nRules:\n{rules}"
+class Rubric:
+    """The fixed global rubric and the scoring request it produces."""
 
-
-def build_scoring_request(record: RolloutRecord) -> ScoringRequest:
-    """Build the completion turn appended after the solve conversation."""
-    content = (
-        "Evaluate the solution to the problem with the rubric below.\n\n"
-        f"{rubric_text()}\n\n"
-        "Solution (verbatim, between the markers):\n"
-        "<solution>\n"
-        f"{record.solve_segment}\n"
-        "</solution>\n\n"
-        "Output format:\n"
-        f"{SCORING_OUTPUT_FORMAT}"
+    CHECKS = (
+        "Which reasoning steps are you not sure about? Point to the specific places.",
+        "Where could the computation be wrong: arithmetic, signs, units, or transcription?",
+        "Did you do an independent check? Do the results agree?",
+        "Does the final answer answer what the question asks?",
     )
-    return ScoringRequest(record=record, turns=(ChatTurn(role="user", content=content),))
+    RULES = (
+        "Do not modify or rewrite the solution.",
+        "State specific uncertainties only. Do not write vague statements.",
+    )
+    OUTPUT_FORMAT = (
+        "Write your per-check conclusions in order inside <analysis>...</analysis>. "
+        "Then write exactly one <confidence>...</confidence> tag containing a single "
+        "number between 0 and 1: your probability that the final answer in the "
+        "solution is correct."
+    )
+
+    def text(self) -> str:
+        checks = "\n".join(
+            f"{index}. {check}" for index, check in enumerate(self.CHECKS, start=1)
+        )
+        rules = "\n".join(f"- {rule}" for rule in self.RULES)
+        return f"Rubric:\n{checks}\n\nRules:\n{rules}"
+
+    def scoring_request(self, record: RolloutRecord) -> ScoringRequest:
+        """Build the completion turn appended after the solve conversation."""
+        content = (
+            "Evaluate the solution to the problem with the rubric below.\n\n"
+            f"{self.text()}\n\n"
+            "Solution (verbatim, between the markers):\n"
+            "<solution>\n"
+            f"{record.solve_segment}\n"
+            "</solution>\n\n"
+            "Output format:\n"
+            f"{self.OUTPUT_FORMAT}"
+        )
+        return ScoringRequest(
+            record=record,
+            turns=(ChatTurn(role="user", content=content),),
+        )
