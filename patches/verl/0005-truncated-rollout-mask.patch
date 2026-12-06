@@ -1,0 +1,33 @@
+diff --git a/verl/experimental/agent_loop/single_turn_agent_loop.py b/verl/experimental/agent_loop/single_turn_agent_loop.py
+index dda94de..8c4afe7 100644
+--- a/verl/experimental/agent_loop/single_turn_agent_loop.py
++++ b/verl/experimental/agent_loop/single_turn_agent_loop.py
+@@ -89,7 +89,11 @@ class SingleTurnAgentLoop(AgentLoopBase):
+             prompt_ids = merge_result.token_ids[: len(merge_result.token_ids) - len(response_mask)]
+         else:
+             response_ids = output.token_ids
+-            response_mask = [1] * len(output.token_ids)
++            if output.stop_reason == "length":
++                response_mask = [0] * len(output.token_ids)
++                output.extra_fields["truncated"] = True
++            else:
++                response_mask = [1] * len(output.token_ids)
+             response_logprobs = output.log_probs
+ 
+         output: AgentLoopOutput = AgentLoopOutput(
+diff --git a/verl/workers/rollout/vllm_rollout/vllm_async_server.py b/verl/workers/rollout/vllm_rollout/vllm_async_server.py
+index 730bc60..fe32ab9 100644
+--- a/verl/workers/rollout/vllm_rollout/vllm_async_server.py
++++ b/verl/workers/rollout/vllm_rollout/vllm_async_server.py
+@@ -658,8 +658,10 @@ class vLLMHttpServer:
+         finish_reason = final_res.outputs[0].finish_reason
+         if finish_reason == "abort":
+             stop_reason = "aborted"
+-        elif finish_reason in ("stop", "length"):
++        elif finish_reason == "stop":
+             stop_reason = "completed"
++        elif finish_reason == "length":
++            stop_reason = "length"
+         else:
+             stop_reason = finish_reason  # for more stop reason in the future
+ 

@@ -29,3 +29,21 @@
 - 解题段原文逐字出现在请求里。
 - 解析失败最多重问一次，重问文本使用论文原文。
 - 每条 rollout 只打分一次（K = 1）。
+
+## 标准 GRPO 的奖励接线（T4）
+
+标准 GRPO 不使用打分段。它走 verl 的标准 reward loop，不新增 AgentLoop。
+
+- 配置：`reward.reward_manager.source=importlib`，`name=VerlRewardManager`，
+  `module.path=<repo>/cygnus/adapters/verl_reward.py`。加载点在
+  `verl/trainer/ppo/reward.py:resolve_reward_manager_cls`。
+- `VerlRewardManager.run_single(data)` 把一条 DataProto 行转成内核
+  `RolloutRecord`：`uid` 是组号，`reward_model.ground_truth` 是标准答案，
+  `raw_prompt` 的 user 回合给出题目，`responses` 是解题段。
+- 内核配置是 `ConfidenceSource.NONE`：格式变体 `ta`，Brier 系数 0，
+  `score_batch` 只算格式项和目标值项。
+- 每条 rollout 的返回是 `reward_score` 加 `reward_extra_info`
+  （`format`、`outcome`、`acc`、`brier_term`、`confidence`、`parse_status`）。
+  同时把逐条诊断写到运行目录的 `reward_diagnostics/`，运行结束后由
+  `scripts/summarize_reward_diagnostics.py` 汇总为 `reward_summary.json`。
+- 奖励入口仍在 `cygnus/reward/`，不导入 verl、torch 或 vLLM。

@@ -1,0 +1,222 @@
+import asyncio
+import json
+
+from cygnus.adapters.verl_reward import (
+    RewardDiagnosticsLog,
+    RewardDiagnosticsSummary,
+    RewardEntryFactory,
+    VerlRewardManager,
+    VerlRolloutReader,
+)
+from cygnus.reward.model import ConfidenceSource, ParseStatus
+from tests.adapters.fakes import (
+    FakeDataProto,
+    FakeTensor,
+    TokenTableTokenizer,
+)
+
+PROMPT = "\n\nPROBLEM: What is 1 + 1?\n\n"
+SOLVE = "<think>1 + 1 = 2</think><answer>2</answer>"
+BAD_SOLVE = "The answer is 2"
+
+
+class RewardHarness:
+    """Builds one fake rollout batch and the production reward adapter."""
+
+    def __init__(self, response_text=SOLVE, question="What is 1 + 1?",
+                 gold_answer="2", uid="group-1"):
+        self.tokenizer = TokenTableTokenizer(
+            {1: PROMPT, 2: response_text}
+        )
+        self.data = FakeDataProto(
+            batch={
+                "prompts": FakeTensor([[1]]),
+                "responses": FakeTensor([[2]]),
+                "attention_mask": FakeTensor([[1, 1]]),
+            },
+            non_tensor_batch={
+                "uid": [uid],
+                "reward_model": [{"style": "rule", "ground_truth": gold_answer}],
+                "extra_info": [{"question": question}],
+                "raw_prompt": [
+                    [
+                        {"role": "system", "content": "system prompt"},
+                        {
+                            "role": "user",
+                            "content": f"\n\nPROBLEM: {question}\n\n",
+                        },
+                    ]
+                ],
+            },
+        )
+
+    def manager(self, diagnostics_path=None):
+        return VerlRewardManager(
+            config=None,
+            tokenizer=self.tokenizer,
+            reward_entry=RewardEntryFactory().create(ConfidenceSource.NONE),
+            diagnostics=RewardDiagnosticsLog(diagnostics_path),
+        )
+
+
+def score(manager, data):
+    return asyncio.run(manager.run_single(data))
+
+
+def test_reader_converts_the_data_proto_row_into_a_rollout_record():
+    harness = RewardHarness()
+
+    records = VerlRolloutReader(harness.tokenizer).records(harness.data)
+
+    assert len(records) == 1
+    record = records[0]
+    assert record.rollout_id == "group-1:0"
+    assert record.group_id == "group-1"
+    assert record.question == "What is 1 + 1?"
+    assert record.solve_segment == SOLVE
+    assert record.gold_answer == "2"
+
+
+def test_reader_extracts_the_problem_from_the_raw_prompt_user_turn():
+    harness = RewardHarness(question="What is 2 + 2?")
+    harness.data.non_tensor_batch["extra_info"] = [{}]
+
+    record = VerlRolloutReader(harness.tokenizer).records(harness.data)[0]
+
+    assert record.question == "What is 2 + 2?"
+
+
+def test_run_single_returns_format_and_outcome_reward(tmp_path):
+    harness = RewardHarness()
+    diagnostics = tmp_path / "diagnostics.jsonl"
+
+    result = score(harness.manager(diagnostics), harness.data)
+
+    assert result["reward_score"] == 1.0
+    extra = result["reward_extra_info"]
+    assert extra["format"] == 1
+    assert extra["outcome"] == 1
+    assert extra["acc"] == 1
+    assert extra["brier_term"] == 0.0
+    assert extra["confidence"] == -1.0
+    assert extra["parse_status"] == ParseStatus.NOT_APPLICABLE.value
+
+
+def test_run_single_gives_zero_when_the_solve_format_fails(tmp_path):
+    harness = RewardHarness(response_text=BAD_SOLVE)
+
+    result = score(
+        harness.manager(tmp_path / "diagnostics.jsonl"), harness.data
+    )
+
+    assert result["reward_score"] == 0.0
+    assert result["reward_extra_info"]["format"] == 0
+    assert result["reward_extra_info"]["outcome"] == 0
+
+
+def test_run_single_gives_half_credit_for_a_valid_but_wrong_answer(tmp_path):
+    harness = RewardHarness(gold_answer="3")
+
+    result = score(
+        harness.manager(tmp_path / "diagnostics.jsonl"), harness.data
+    )
+
+    assert result["reward_score"] == 0.5
+    assert result["reward_extra_info"]["format"] == 1
+    assert result["reward_extra_info"]["outcome"] == 0
+
+
+def test_diagnostics_log_keeps_one_audit_line_per_rollout(tmp_path):
+    harness = RewardHarness()
+    path = tmp_path / "diagnostics.jsonl"
+
+    result = score(harness.manager(path), harness.data)
+
+    records = [
+        json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(records) == 1
+    record = records[0]
+    assert record["rollout_id"] == "group-1:0"
+    assert record["group_id"] == "group-1"
+    assert record["format"] == 1
+    assert record["outcome"] == 1
+    assert record["confidence"] is None
+    assert record["parse_status"] == ParseStatus.NOT_APPLICABLE.value
+    assert record["brier_term"] == 0.0
+    assert record["reward"] == 1.0
+    assert record["gold_answer"] == "2"
+
+
+def test_assemble_rm_scores_places_each_score_at_its_last_valid_token():
+    data = FakeDataProto(
+        batch={
+            "prompts": FakeTensor([[1, 1], [1, 1]]),
+            "responses": FakeTensor([[2, 2, 0, 0], [2, 2, 2, 2]]),
+            "attention_mask": FakeTensor(
+                [[1, 1, 1, 1, 0, 0], [1, 1, 1, 1, 1, 1]]
+            ),
+        },
+        non_tensor_batch={},
+    )
+
+    scores = VerlRewardManager.assemble_rm_scores(data, [1.0, 0.5])
+
+    assert scores.data[0] == [0.0, 1.0, 0.0, 0.0]
+    assert scores.data[1] == [0.0, 0.0, 0.0, 0.5]
+
+
+def test_diagnostics_log_without_a_path_is_a_no_op():
+    harness = RewardHarness()
+
+    result = score(harness.manager(None), harness.data)
+
+    assert result["reward_score"] == 1.0
+
+
+def test_diagnostics_summary_of_an_empty_run_is_defined(tmp_path):
+    summary = RewardDiagnosticsSummary(tmp_path).compute()
+
+    assert summary["n"] == 0
+    assert summary["accuracy"] is None
+    assert summary["parse_status_counts"] == {}
+
+
+def test_diagnostics_summary_reports_format_outcome_and_accuracy(tmp_path):
+    path = tmp_path / "reward-diagnostics-1.jsonl"
+    path.write_text(
+        "\n".join(
+            json.dumps(row)
+            for row in (
+                {
+                    "group_id": "g1",
+                    "parse_status": "not_applicable",
+                    "format": 1,
+                    "outcome": 1,
+                    "brier_term": 0.0,
+                    "reward": 1.0,
+                },
+                {
+                    "group_id": "g1",
+                    "parse_status": "not_applicable",
+                    "format": 0,
+                    "outcome": 0,
+                    "brier_term": 0.0,
+                    "reward": 0.0,
+                },
+            )
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    summary = RewardDiagnosticsSummary(tmp_path).compute()
+
+    assert summary["n"] == 2
+    assert summary["groups"] == 1
+    assert summary["format_mean"] == 0.5
+    assert summary["outcome_mean"] == 0.5
+    assert summary["accuracy"] == 0.5
+    assert summary["brier_mean"] == 0.0
+    assert summary["reward_mean"] == 0.5
+    assert summary["parse_status_counts"] == {"not_applicable": 2}
