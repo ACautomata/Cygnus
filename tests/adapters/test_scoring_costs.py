@@ -1,0 +1,61 @@
+import pytest
+
+from cygnus.adapters.metrics import ScoringCostReport
+
+
+class CostHarness:
+    def make(self):
+        summary = {
+            "by_step": {
+                "1": {
+                    "n": 64,
+                    "scoring_generate_sum_s": 10.0,
+                    "solve_generate_sum_s": 30.0,
+                },
+                "2": {
+                    "n": 64,
+                    "scoring_generate_sum_s": 20.0,
+                    "solve_generate_sum_s": 60.0,
+                },
+            }
+        }
+        metrics = [
+            {
+                "step": 1,
+                "data": {"timing_s/step": 100.0, "timing_s/gen": 50.0},
+            },
+            {
+                "step": 2,
+                "data": {"timing_s/step": 200.0, "timing_s/gen": 100.0},
+            },
+        ]
+        return summary, metrics
+
+
+def test_scoring_cost_report_joins_step_and_generation_times():
+    summary, metrics = CostHarness().make()
+
+    payload = ScoringCostReport().compute(summary, metrics)
+
+    assert payload["steps"] == 2
+    step = payload["by_step"]["1"]
+    assert step["n"] == 64
+    assert step["scoring_share_of_generation"] == pytest.approx(0.25)
+    assert step["scoring_share_of_step"] == pytest.approx(0.10)
+    assert step["scoring_share_of_gen_window"] == pytest.approx(0.20)
+    assert payload["overall"]["scoring_share_of_generation"] == pytest.approx(
+        30.0 / 120.0
+    )
+    assert payload["overall"]["scoring_share_of_step"] == pytest.approx(
+        30.0 / 300.0
+    )
+
+
+def test_scoring_cost_report_leaves_missing_timing_as_none():
+    summary, _ = CostHarness().make()
+
+    payload = ScoringCostReport().compute(summary, [])
+
+    assert payload["by_step"]["1"]["step_time_s"] is None
+    assert payload["by_step"]["1"]["scoring_share_of_step"] is None
+    assert payload["overall"]["scoring_share_of_step"] is None

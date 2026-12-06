@@ -104,3 +104,114 @@ class JsonResultWriter:
         with self.path.open("w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
+
+
+class ScoringCostReport:
+    """Join per-step scoring time from reward diagnostics with step timing.
+
+    ``reward_summary.json`` supplies the per-step scoring and solve generation
+    seconds gathered in the AgentLoop. ``metrics.jsonl`` supplies the step and
+    generation wall times. The report answers two questions per step:
+    how much of the generation time was scoring, and how much of the whole
+    training step was scoring.
+    """
+
+    def compute(
+        self,
+        reward_summary: dict[str, object],
+        metrics: Sequence[dict[str, object]],
+    ) -> dict[str, object]:
+        by_step = reward_summary.get("by_step") or {}
+        metrics_by_step = self._metrics_by_step(metrics)
+        rows: dict[str, dict[str, object]] = {}
+        for key, step_summary in by_step.items():
+            step = int(key)
+            timing = metrics_by_step.get(step, {})
+            rows[key] = self._row(step_summary, timing)
+        return {
+            "steps": len(rows),
+            "by_step": rows,
+            "overall": self._overall(by_step, rows),
+        }
+
+    def _metrics_by_step(
+        self, metrics: Sequence[dict[str, object]]
+    ) -> dict[int, dict[str, float]]:
+        by_step: dict[int, dict[str, float]] = {}
+        for entry in metrics:
+            step = entry.get("step")
+            data = entry.get("data") or {}
+            if step is None or not isinstance(data, dict):
+                continue
+            by_step[int(step)] = {
+                key: float(value)
+                for key, value in data.items()
+                if key in {"timing_s/step", "timing_s/gen"}
+                and isinstance(value, (int, float))
+            }
+        return by_step
+
+    def _row(
+        self,
+        step_summary: dict[str, object],
+        timing: dict[str, float],
+    ) -> dict[str, object]:
+        scoring = float(step_summary.get("scoring_generate_sum_s") or 0.0)
+        solve = float(step_summary.get("solve_generate_sum_s") or 0.0)
+        step_time = timing.get("timing_s/step")
+        gen_time = timing.get("timing_s/gen")
+        return {
+            "n": int(step_summary.get("n") or 0),
+            "scoring_generate_s": scoring,
+            "solve_generate_s": solve,
+            "scoring_share_of_generation": self._share(scoring, solve + scoring),
+            "step_time_s": step_time,
+            "gen_time_s": gen_time,
+            "scoring_share_of_step": self._share(scoring, step_time),
+            "scoring_share_of_gen_window": self._share(scoring, gen_time),
+        }
+
+    def _overall(
+        self,
+        by_step: dict[str, dict[str, object]],
+        rows: dict[str, dict[str, object]],
+    ) -> dict[str, object]:
+        scoring = sum(
+            float(step.get("scoring_generate_sum_s") or 0.0)
+            for step in by_step.values()
+        )
+        solve = sum(
+            float(step.get("solve_generate_sum_s") or 0.0)
+            for step in by_step.values()
+        )
+        step_time = sum(
+            row["step_time_s"]
+            for row in rows.values()
+            if row["step_time_s"] is not None
+        )
+        gen_time = sum(
+            row["gen_time_s"]
+            for row in rows.values()
+            if row["gen_time_s"] is not None
+        )
+        return {
+            "scoring_generate_s": scoring,
+            "solve_generate_s": solve,
+            "scoring_share_of_generation": self._share(scoring, solve + scoring),
+            "step_time_s": step_time if step_time else None,
+            "gen_time_s": gen_time if gen_time else None,
+            "scoring_share_of_step": (
+                self._share(scoring, step_time) if step_time else None
+            ),
+            "scoring_share_of_gen_window": (
+                self._share(scoring, gen_time) if gen_time else None
+            ),
+        }
+
+    def _share(
+        self, numerator: float, denominator: float | None
+    ) -> float | None:
+        if denominator is None or denominator <= 0.0:
+            return None
+        return numerator / denominator
+

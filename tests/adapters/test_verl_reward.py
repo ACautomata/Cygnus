@@ -1,5 +1,8 @@
 import asyncio
+import importlib.util
 import json
+import os
+from pathlib import Path
 
 from cygnus.adapters.verl_reward import (
     RewardDiagnosticsLog,
@@ -14,6 +17,34 @@ from tests.adapters.fakes import (
     FakeTensor,
     TokenTableTokenizer,
 )
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class ExternalModuleLoader:
+    """Reproduce verl's custom module loader without registering the module.
+
+    verl's ``load_extern_object`` executes the file through
+    ``importlib.util.module_from_spec`` and leaves it out of ``sys.modules``.
+    Python 3.10 dataclasses fail under this loader, so the reward adapter must
+    stay dataclass-free.
+    """
+
+    def load(self, path):
+        spec_name = f"custom_module_{hash(os.path.abspath(path))}"
+        spec = importlib.util.spec_from_file_location(spec_name, path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+
+def test_reward_adapter_loads_without_being_registered_in_sys_modules():
+    module = ExternalModuleLoader().load(
+        ROOT / "cygnus" / "adapters" / "verl_reward.py"
+    )
+
+    assert hasattr(module, "VerlRewardManager")
+    assert hasattr(module, "RecordedScorer")
 
 PROMPT = "\n\nPROBLEM: What is 1 + 1?\n\n"
 SOLVE = "<think>1 + 1 = 2</think><answer>2</answer>"
