@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -9,6 +10,7 @@ def test_entry_point_explains_the_server_options_without_touching_a_server():
     result = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "eval_math.py"), "--help"],
         cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": str(ROOT)},
         capture_output=True,
         text=True,
         check=False,
