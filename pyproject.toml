@@ -5,6 +5,7 @@ description = "rubric-rlcr training research framework"
 requires-python = ">=3.10"
 dependencies = [
     "math-verify>=0.7",
+    "pyyaml>=6",
 ]
 
 [dependency-groups]
