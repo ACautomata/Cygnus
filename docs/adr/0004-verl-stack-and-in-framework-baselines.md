@@ -14,5 +14,5 @@ status: accepted
 
 - 两个基线组同时是管线校验。先在本框架里复现论文的数字（Math：标准 GRPO 72.9 / AUROC 0.47，RLCR 72.7 / 0.67），再解释 rubric-rlcr 的结果。
 - 论文发布的 checkpoint 要用我们的评测代码跑一遍，校验指标实现。
-- DCU 上 vLLM sleep mode 不可用。权重同步和显存安排按服务器的实测来。
-- 基座版本等服务器核对后最终确认。如果 verl 0.9 在 DCU 上跑不通，承接打分段的路线要重新选。
+- DCU 上 vLLM sleep mode 不可用。已核对（2026-12-07）：当前镜像的 vLLM 0.11.0 没有 cumem allocator（源码注释「rocm platform does not support cumem allocator」）。`actor_rollout_ref.rollout.enable_sleep_mode` 和 `free_cache_engine` 必须为 false。权重同步和显存安排按服务器的实测来。
+- 基座版本已核对（2026-12-07）：`HYGON-AI/verl-das` 的 `main`（commit `580141f9b7e008d8ea38a7035bfb20b7fc441e86`，版本 `0.9.0.dev`）；子模块 `third_party/verl` 固定到 `verl-project/verl` 的 `release/v0.9.0`（commit `88512193628b95f24916c0898d51a8a877d09203`，版本 `0.9.0`）。源码部署在 `/openbayes/home/cygnus/src/third_party/verl-das`。决策方向不变：继续用这个固定基座。注意：当前镜像不满足 verl 0.9.0 的依赖下限（vLLM 0.11.0、transformers 5.3.0；verl 要求 vLLM >= 0.18.0、transformers >= 5.5.3,<5.11，且缺少 tensordict、TransferQueue、math_verify）。vLLM 0.11 还缺少 `AsyncLLM.pause_generation`/`resume_generation`，`colocate_async` 在源码层面不兼容。训练前必须先解决镜像依赖。详见 `docs/research/verl-server-facts.md`。
