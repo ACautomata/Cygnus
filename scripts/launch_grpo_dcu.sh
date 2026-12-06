@@ -99,6 +99,8 @@ echo "CKPT_DIR ${CKPT_DIR}"
     data.max_response_length="${MAX_RESPONSE_LEN}" \
     data.filter_overlong_prompts=True \
     data.truncation=error \
+    data.shuffle=False \
+    data.dataloader_num_workers=0 \
     actor_rollout_ref.model.path="${MODEL_PATH}" \
     actor_rollout_ref.model.enable_gradient_checkpointing=True \
     actor_rollout_ref.model.use_remove_padding=True \
