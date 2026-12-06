@@ -79,6 +79,89 @@ class RewardEntryFactory:
         )
 
 
+class OverlongPenalty:
+    """DAPO's linear penalty for responses that approach the length limit.
+
+    The formula matches the server's verl 0.9.0
+    ``verl/workers/reward_manager/dapo.py``::
+
+        expected_len = max_resp_len - buffer_len
+        exceed_len = response_length - expected_len
+        penalty = min(-exceed_len / buffer_len * penalty_factor, 0)
+
+    The rubric-rlcr manager replaces verl's DAPO reward manager, so it reads
+    the same ``reward.reward_kwargs`` keys and applies the same adjustment.
+    A missing or disabled configuration leaves every reward unchanged.
+    """
+
+    def __init__(
+        self,
+        enabled: bool = False,
+        buffer_len: int = 0,
+        penalty_factor: float = 0.0,
+        max_resp_len: int = 0,
+        log: bool = False,
+    ) -> None:
+        self.enabled = bool(enabled)
+        self.buffer_len = int(buffer_len)
+        self.penalty_factor = float(penalty_factor)
+        self.max_resp_len = int(max_resp_len)
+        self.log = bool(log)
+        if self.enabled:
+            if self.max_resp_len <= 0:
+                raise ValueError(
+                    "max_resp_len must be positive when the overlong "
+                    "penalty is enabled"
+                )
+            if self.buffer_len <= 0:
+                raise ValueError(
+                    "overlong_buffer.len must be positive when the "
+                    "overlong penalty is enabled"
+                )
+            if self.max_resp_len < self.buffer_len:
+                raise ValueError(
+                    "max_resp_len must be larger than overlong_buffer.len"
+                )
+
+    @classmethod
+    def from_config(cls, config: Any) -> OverlongPenalty:
+        """Read verl's ``reward.reward_kwargs`` DAPO keys."""
+        if config is None or not hasattr(config, "get"):
+            return cls()
+        reward = config.get("reward")
+        if reward is None:
+            return cls()
+        kwargs = reward.get("reward_kwargs")
+        if kwargs is None:
+            return cls()
+        buffer_cfg = kwargs.get("overlong_buffer_cfg")
+        if buffer_cfg is None:
+            return cls()
+        max_resp_len = kwargs.get("max_resp_len")
+        if max_resp_len is None:
+            data = config.get("data")
+            max_resp_len = (
+                data.get("max_response_length") if data is not None else None
+            )
+        return cls(
+            enabled=bool(buffer_cfg.get("enable", False)),
+            buffer_len=int(buffer_cfg.get("len") or 0),
+            penalty_factor=float(buffer_cfg.get("penalty_factor") or 0.0),
+            max_resp_len=int(max_resp_len or 0),
+            log=bool(buffer_cfg.get("log", False)),
+        )
+
+    def adjust(self, response_length: int) -> float:
+        """Return the non-positive reward adjustment for one response."""
+        if not self.enabled:
+            return 0.0
+        expected_len = self.max_resp_len - self.buffer_len
+        exceed_len = int(response_length) - expected_len
+        return min(
+            -exceed_len / self.buffer_len * self.penalty_factor, 0.0
+        )
+
+
 class RolloutScoreRecording:
     """Scoring-segment facts recorded by the AgentLoop for one rollout.
 
@@ -142,6 +225,7 @@ class VerlRolloutRow:
         session_id: int | None,
         global_steps: int | None,
         recording: RolloutScoreRecording,
+        response_length: int = 0,
     ) -> None:
         self.rollout_id = rollout_id
         self.solve_segment = solve_segment
@@ -152,6 +236,7 @@ class VerlRolloutRow:
         self.session_id = session_id
         self.global_steps = global_steps
         self.recording = recording
+        self.response_length = int(response_length)
 
     def record(self) -> RolloutRecord:
         return RolloutRecord(
@@ -208,6 +293,7 @@ class VerlRolloutReader:
             session_id=session_id,
             global_steps=self._global_steps(item),
             recording=self._recording(item),
+            response_length=valid_response_length,
         )
 
     def _decode(self, token_ids: Any) -> str:
@@ -310,16 +396,25 @@ class RewardDiagnosticsLog:
         self,
         rows: Sequence[VerlRolloutRow],
         entries: Sequence[RolloutReward],
+        penalties: Sequence[float] | None = None,
     ) -> None:
         if self.path is None:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as handle:
-            for row, entry in zip(rows, entries):
-                handle.write(json.dumps(self._payload(row, entry)) + "\n")
+            for index, (row, entry) in enumerate(zip(rows, entries)):
+                penalty = (
+                    float(penalties[index]) if penalties is not None else 0.0
+                )
+                handle.write(
+                    json.dumps(self._payload(row, entry, penalty)) + "\n"
+                )
 
     def _payload(
-        self, row: VerlRolloutRow, entry: RolloutReward
+        self,
+        row: VerlRolloutRow,
+        entry: RolloutReward,
+        penalty: float = 0.0,
     ) -> dict[str, object]:
         diagnostic = entry.diagnostic
         recording = row.recording
@@ -333,7 +428,8 @@ class RewardDiagnosticsLog:
             "confidence": diagnostic.confidence,
             "parse_status": diagnostic.parse_status.value,
             "brier_term": diagnostic.brier_term,
-            "reward": entry.reward,
+            "reward": float(entry.reward) + penalty,
+            "overlong_penalty": penalty,
             "gold_answer": row.gold_answer,
             "scoring_parse_status": recording.parse_status,
             "scoring_elapsed_s": recording.scoring_elapsed_s,
@@ -375,11 +471,13 @@ class GroupScoreCoordinator:
         group_size: int,
         timeout_s: float,
         diagnostics: RewardDiagnosticsLog,
+        overlong_penalty: OverlongPenalty | None = None,
     ) -> None:
         self.entry_factory = entry_factory
         self.group_size = max(1, int(group_size))
         self.timeout_s = float(timeout_s)
         self.diagnostics = diagnostics
+        self.overlong_penalty = overlong_penalty or OverlongPenalty()
         self.slots: dict[str, GroupSlot] = {}
         self.finished_groups: set[str] = set()
 
@@ -411,7 +509,8 @@ class GroupScoreCoordinator:
             RecordedScorer({row.rollout_id: row.recording}),
         )
         result = entry.score_batch([row.record()])
-        self.diagnostics.append([row], result.entries)
+        penalties = [self.overlong_penalty.adjust(row.response_length)]
+        self.diagnostics.append([row], result.entries, penalties)
         return result.entries[0]
 
     def _flush(self, slot: GroupSlot) -> None:
@@ -428,7 +527,11 @@ class GroupScoreCoordinator:
                 ConfidenceSource.SCORING_SEGMENT, RecordedScorer(recordings)
             )
             result = entry.score_batch(records)
-            self.diagnostics.append(rows, result.entries)
+            penalties = [
+                self.overlong_penalty.adjust(row.response_length)
+                for row in rows
+            ]
+            self.diagnostics.append(rows, result.entries, penalties)
             slot.results = {
                 item.diagnostic.rollout_id: item for item in result.entries
             }
@@ -461,6 +564,13 @@ class RewardDiagnosticsSummary:
             "accuracy": self._mean(rows, "outcome"),
             "brier_mean": self._mean(rows, "brier_term"),
             "reward_mean": self._mean(rows, "reward"),
+            "overlong_penalty_mean": (
+                sum(
+                    float(row.get("overlong_penalty") or 0.0)
+                    for row in rows
+                )
+                / len(rows)
+            ),
             "parse_status_counts": self._status_counts(rows),
         }
         summary.update(self._parse_failure_rates(rows))
@@ -487,6 +597,7 @@ class RewardDiagnosticsSummary:
             "accuracy": None,
             "brier_mean": None,
             "reward_mean": None,
+            "overlong_penalty_mean": None,
             "parse_status_counts": {},
             "reask_parse_failure_rate_before": None,
             "reask_parse_failure_rate_after": None,
@@ -659,15 +770,18 @@ class RewardDiagnosticsSummary:
 class RewardExtraInfo:
     """The per-rollout audit fields verl writes next to the scalar reward."""
 
-    def fields(self, entry: RolloutReward) -> dict[str, object]:
+    def fields(
+        self, entry: RolloutReward, overlong_penalty: float = 0.0
+    ) -> dict[str, object]:
         """Map one kernel reward to verl's reward-extra-info contract."""
         diagnostic = entry.diagnostic
         return {
-            "reward": float(entry.reward),
+            "reward": float(entry.reward) + overlong_penalty,
             "format": int(diagnostic.format),
             "outcome": int(diagnostic.outcome),
             "acc": int(diagnostic.outcome),
             "brier_term": float(diagnostic.brier_term),
+            "overlong_penalty": float(overlong_penalty),
             "confidence": (
                 -1.0
                 if diagnostic.confidence is None
@@ -692,6 +806,7 @@ class VerlRewardManager:
         confidence_source: ConfidenceSource | str | None = None,
         group_size: int | None = None,
         group_timeout_s: float | None = None,
+        overlong_penalty: OverlongPenalty | None = None,
     ) -> None:
         self.config = config
         self.tokenizer = tokenizer
@@ -701,6 +816,9 @@ class VerlRewardManager:
         self.reader = VerlRolloutReader(tokenizer)
         self.diagnostics = diagnostics or RewardDiagnosticsLog.from_directory(
             os.environ.get("CYGNUS_REWARD_DIAGNOSTICS_DIR")
+        )
+        self.overlong_penalty = (
+            overlong_penalty or OverlongPenalty.from_config(config)
         )
         source = self._source(confidence_source)
         self.reward_entry: RewardEntry | None = None
@@ -713,6 +831,7 @@ class VerlRewardManager:
                 group_size=self._group_size(group_size),
                 timeout_s=self._group_timeout(group_timeout_s),
                 diagnostics=self.diagnostics,
+                overlong_penalty=self.overlong_penalty,
             )
         else:
             self.reward_entry = RewardEntryFactory().create(source)
@@ -723,19 +842,20 @@ class VerlRewardManager:
         row = self.reader.row(data[0], 0)
         if self.coordinator is not None:
             entry = await self.coordinator.score(row)
-            return self._result(entry)
+            return self._result(entry, row)
         result = self.reward_entry.score_batch([row.record()])
-        self.diagnostics.append([row], result.entries)
-        return self._result(result.entries[0])
+        penalties = [self.overlong_penalty.adjust(row.response_length)]
+        self.diagnostics.append([row], result.entries, penalties)
+        return self._result(result.entries[0], row)
 
-    def _result(self, entry: RolloutReward) -> dict[str, Any]:
+    def _result(
+        self, entry: RolloutReward, row: VerlRolloutRow
+    ) -> dict[str, Any]:
+        penalty = self.overlong_penalty.adjust(row.response_length)
         return {
-            "reward_score": float(entry.reward),
-            "reward_extra_info": self._extra_info(entry),
+            "reward_score": float(entry.reward) + penalty,
+            "reward_extra_info": RewardExtraInfo().fields(entry, penalty),
         }
-
-    def _extra_info(self, entry: RolloutReward) -> dict[str, object]:
-        return RewardExtraInfo().fields(entry)
 
     def _source(
         self, explicit: ConfidenceSource | str | None
