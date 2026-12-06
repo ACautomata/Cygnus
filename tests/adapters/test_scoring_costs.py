@@ -41,13 +41,14 @@ def test_scoring_cost_report_joins_step_and_generation_times():
     step = payload["by_step"]["1"]
     assert step["n"] == 64
     assert step["scoring_share_of_generation"] == pytest.approx(0.25)
-    assert step["scoring_share_of_step"] == pytest.approx(0.10)
-    assert step["scoring_share_of_gen_window"] == pytest.approx(0.20)
+    assert step["scoring_generate_s_per_rollout"] == pytest.approx(10.0 / 64)
+    assert step["solve_generate_s_per_rollout"] == pytest.approx(30.0 / 64)
+    assert step["step_time_s"] == pytest.approx(100.0)
     assert payload["overall"]["scoring_share_of_generation"] == pytest.approx(
         30.0 / 120.0
     )
-    assert payload["overall"]["scoring_share_of_step"] == pytest.approx(
-        30.0 / 300.0
+    assert payload["overall"]["scoring_generate_s_per_rollout"] == pytest.approx(
+        30.0 / 128
     )
 
 
@@ -57,5 +58,4 @@ def test_scoring_cost_report_leaves_missing_timing_as_none():
     payload = ScoringCostReport().compute(summary, [])
 
     assert payload["by_step"]["1"]["step_time_s"] is None
-    assert payload["by_step"]["1"]["scoring_share_of_step"] is None
-    assert payload["overall"]["scoring_share_of_step"] is None
+    assert payload["by_step"]["1"]["gen_time_s"] is None

@@ -111,9 +111,14 @@ class ScoringCostReport:
 
     ``reward_summary.json`` supplies the per-step scoring and solve generation
     seconds gathered in the AgentLoop. ``metrics.jsonl`` supplies the step and
-    generation wall times. The report answers two questions per step:
-    how much of the generation time was scoring, and how much of the whole
-    training step was scoring.
+    generation wall times.
+
+    The scoring and solve generations run concurrently on the same rollout
+    replicas, so summed per-rollout durations must not be divided by a step
+    wall time (that ratio can exceed 1). The report therefore reports the
+    per-rollout generation share, per-rollout seconds, and the wall times as
+    separate context columns. Under a saturated rollout server the model-time
+    share is also the approximate wall-clock share of the generation window.
     """
 
     def compute(
@@ -131,7 +136,7 @@ class ScoringCostReport:
         return {
             "steps": len(rows),
             "by_step": rows,
-            "overall": self._overall(by_step, rows),
+            "overall": self._overall(by_step),
         }
 
     def _metrics_by_step(
@@ -156,25 +161,23 @@ class ScoringCostReport:
         step_summary: dict[str, object],
         timing: dict[str, float],
     ) -> dict[str, object]:
+        n = int(step_summary.get("n") or 0)
         scoring = float(step_summary.get("scoring_generate_sum_s") or 0.0)
         solve = float(step_summary.get("solve_generate_sum_s") or 0.0)
-        step_time = timing.get("timing_s/step")
-        gen_time = timing.get("timing_s/gen")
         return {
-            "n": int(step_summary.get("n") or 0),
+            "n": n,
             "scoring_generate_s": scoring,
             "solve_generate_s": solve,
+            "scoring_generate_s_per_rollout": self._per_rollout(scoring, n),
+            "solve_generate_s_per_rollout": self._per_rollout(solve, n),
             "scoring_share_of_generation": self._share(scoring, solve + scoring),
-            "step_time_s": step_time,
-            "gen_time_s": gen_time,
-            "scoring_share_of_step": self._share(scoring, step_time),
-            "scoring_share_of_gen_window": self._share(scoring, gen_time),
+            "step_time_s": timing.get("timing_s/step"),
+            "gen_time_s": timing.get("timing_s/gen"),
         }
 
     def _overall(
         self,
         by_step: dict[str, dict[str, object]],
-        rows: dict[str, dict[str, object]],
     ) -> dict[str, object]:
         scoring = sum(
             float(step.get("scoring_generate_sum_s") or 0.0)
@@ -184,29 +187,18 @@ class ScoringCostReport:
             float(step.get("solve_generate_sum_s") or 0.0)
             for step in by_step.values()
         )
-        step_time = sum(
-            row["step_time_s"]
-            for row in rows.values()
-            if row["step_time_s"] is not None
-        )
-        gen_time = sum(
-            row["gen_time_s"]
-            for row in rows.values()
-            if row["gen_time_s"] is not None
-        )
+        n = sum(int(step.get("n") or 0) for step in by_step.values())
         return {
+            "n": n,
             "scoring_generate_s": scoring,
             "solve_generate_s": solve,
+            "scoring_generate_s_per_rollout": self._per_rollout(scoring, n),
+            "solve_generate_s_per_rollout": self._per_rollout(solve, n),
             "scoring_share_of_generation": self._share(scoring, solve + scoring),
-            "step_time_s": step_time if step_time else None,
-            "gen_time_s": gen_time if gen_time else None,
-            "scoring_share_of_step": (
-                self._share(scoring, step_time) if step_time else None
-            ),
-            "scoring_share_of_gen_window": (
-                self._share(scoring, gen_time) if gen_time else None
-            ),
         }
+
+    def _per_rollout(self, total: float, n: int) -> float | None:
+        return total / n if n > 0 else None
 
     def _share(
         self, numerator: float, denominator: float | None
