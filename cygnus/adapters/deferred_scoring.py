@@ -270,6 +270,8 @@ class DeferredScoringPass:
             RecordedScorer(recordings),
         )
         result = entry.score_batch(records)
+        for item in scored:
+            item.deferred.row.recording = item.recording
         self.evidence.append(scored, result.entries)
         self.diagnostics.append(
             [item.deferred.row for item in scored], result.entries

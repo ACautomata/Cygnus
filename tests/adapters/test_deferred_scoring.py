@@ -133,6 +133,10 @@ class RecordingScoringRunner:
                         f"<confidence>{confidence}</confidence>"
                     ),
                     parse_status=ParseStatus.SUCCESS.value,
+                    scoring_elapsed_s=2.5,
+                    scoring_generate_s=2.0,
+                    scoring_prompt_tokens=120,
+                    scoring_completion_tokens=30,
                 )
             scored.append(
                 ScoredRow(
@@ -274,6 +278,10 @@ def test_pass_scores_the_group_then_writes_rewards_and_evidence():
         "g2:0",
     ]
     assert len(diagnostic_entries) == 3
+    assert diagnostic_rows[0].recording is evidence_rows[0].recording
+    assert diagnostic_rows[0].recording.scoring_elapsed_s == pytest.approx(
+        2.5
+    )
 
 
 def test_pass_does_nothing_for_an_empty_batch():
