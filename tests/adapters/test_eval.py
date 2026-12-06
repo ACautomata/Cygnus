@@ -1,0 +1,198 @@
+import pytest
+
+from cygnus.adapters.eval import (
+    GenerationSettings,
+    MathEvaluation,
+    ModelSpec,
+    PaperConfidenceReader,
+)
+from cygnus.adapters.judge import MathCorrectnessJudge
+from cygnus.adapters.prompts import PaperPromptCatalog
+from cygnus.reward.calibration import Calibrator
+from cygnus.reward.model import ParseStatus
+from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.rules import AnswerExtractor, OutcomeJudge, RewardFormula
+from tests.adapters.fakes import ExampleDatasets, ScriptedGenerator
+
+SETTINGS = GenerationSettings()
+CATALOG = PaperPromptCatalog()
+
+
+class EvaluationHarness:
+    """Builds the evaluation use case with its real collaborators."""
+
+    def evaluate(self, responses, prompt_name, examples, model_name="RLCR-math"):
+        generator = ScriptedGenerator(responses)
+        evaluator = MathEvaluation(
+            generator=generator,
+            judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
+            confidence_reader=PaperConfidenceReader(ConfidenceParser()),
+            calibrator=Calibrator(),
+            reward_formula=RewardFormula(),
+            prompt_catalog=CATALOG,
+        )
+        outcome = evaluator.evaluate(
+            ModelSpec(
+                name=model_name,
+                model_id="org/model",
+                prompt_name=prompt_name,
+            ),
+            "MATH-500",
+            examples,
+            SETTINGS,
+        )
+        return generator, outcome
+
+
+@pytest.fixture
+def evaluation_harness() -> EvaluationHarness:
+    return EvaluationHarness()
+
+
+@pytest.fixture
+def example_datasets() -> ExampleDatasets:
+    return ExampleDatasets()
+
+
+def test_rlcr_uses_tabc_and_reads_confidence_from_the_response(
+    evaluation_harness, example_datasets
+):
+    response = (
+        "<think>3 + 4 = 7</think><answer>7</answer>"
+        "<analysis>checked</analysis><confidence>0.8</confidence>"
+    )
+    generator, outcome = evaluation_harness.evaluate(
+        [response],
+        "tabc",
+        [example_datasets.make()],
+    )
+
+    assert len(generator.requests) == 1
+    request = generator.requests[0]
+    assert request.messages[0].content == CATALOG.eval_prompt("tabc").system_prompt
+    assert request.temperature == 0.0
+    assert request.max_tokens == 4096
+
+    record = outcome.records[0]
+    assert record.confidence == pytest.approx(0.8)
+    assert record.parse_status is ParseStatus.SUCCESS
+    assert record.outcome == 1
+    assert record.reask_response is None
+
+
+def test_rlvr_uses_gen_then_asks_confidence_after_the_answer(
+    evaluation_harness, example_datasets
+):
+    solve_response = "<think>3 + 4 = 7</think><answer>7</answer>"
+    generator, outcome = evaluation_harness.evaluate(
+        [solve_response, "80"],
+        "gen",
+        [example_datasets.make()],
+        model_name="RLVR-math",
+    )
+
+    assert len(generator.requests) == 2
+    first, second = generator.requests
+    assert first.messages[0].content == CATALOG.eval_prompt("gen").system_prompt
+    assert first.max_tokens == 4096
+
+    assert second.continue_final_message is True
+    assert second.temperature == 0.0
+    assert second.max_tokens == 20
+    assert second.messages[-1].role == "assistant"
+    assert second.messages[-1].content == (
+        solve_response + ConfidenceParser.REASK_PROMPT
+    )
+
+    record = outcome.records[0]
+    assert record.confidence == pytest.approx(0.8)
+    assert record.parse_status is ParseStatus.REASKED_SUCCESS
+    assert record.reask_response == "80"
+    assert record.outcome == 1
+
+
+def test_rlcr_missing_confidence_tag_is_reasked_once(
+    evaluation_harness, example_datasets
+):
+    response = "<think>3 + 4 = 7</think><answer>7</answer>"
+    generator, outcome = evaluation_harness.evaluate(
+        [response, "I would say 60."],
+        "tabc",
+        [example_datasets.make()],
+    )
+
+    assert len(generator.requests) == 2
+    record = outcome.records[0]
+    assert record.confidence == pytest.approx(0.6)
+    assert record.parse_status is ParseStatus.REASKED_SUCCESS
+    assert record.reask_response == "I would say 60."
+
+
+def test_invalid_confidence_tag_is_not_reasked_and_defaults_to_zero(
+    evaluation_harness, example_datasets
+):
+    response = (
+        "<think>3 + 4 = 7</think><answer>7</answer>"
+        "<analysis>checked</analysis><confidence>high</confidence>"
+    )
+    generator, outcome = evaluation_harness.evaluate(
+        [response],
+        "tabc",
+        [example_datasets.make()],
+    )
+
+    assert len(generator.requests) == 1
+    record = outcome.records[0]
+    assert record.confidence == 0.0
+    assert record.parse_status is ParseStatus.FAILED
+    assert outcome.row.brier_score == pytest.approx(1.0)
+
+
+def test_result_row_reuses_the_calibration_metrics(
+    evaluation_harness, example_datasets
+):
+    responses = [
+        "<think>3 + 4 = 7</think><answer>7</answer>"
+        "<analysis>checked</analysis><confidence>0.9</confidence>",
+        "<think>3 + 4 = 8</think><answer>8</answer>"
+        "<analysis>checked</analysis><confidence>0.4</confidence>",
+    ]
+    _, outcome = evaluation_harness.evaluate(
+        responses,
+        "tabc",
+        [
+            example_datasets.make("e1", gold_answer="7"),
+            example_datasets.make("e2", gold_answer="7"),
+        ],
+    )
+
+    row = outcome.row
+    assert row.n == 2
+    assert row.accuracy == pytest.approx(0.5)
+    assert row.auroc == pytest.approx(1.0)
+    assert row.brier_score == pytest.approx(0.085)
+    assert row.ece == pytest.approx(0.25)
+    assert row.mean_confidence == pytest.approx(0.65)
+    assert row.parse_failures == 0
+    assert row.reask_count == 0
+
+
+def test_records_keep_the_inputs_needed_for_audit(
+    evaluation_harness, example_datasets
+):
+    response = (
+        "<think>3 + 4 = 7</think><answer>7</answer>"
+        "<analysis>checked</analysis><confidence>0.8</confidence>"
+    )
+    _, outcome = evaluation_harness.evaluate(
+        [response],
+        "tabc",
+        [example_datasets.make("MATH-500:12")],
+    )
+
+    record = outcome.records[0]
+    assert record.example_id == "MATH-500:12"
+    assert record.question == "What is 3 + 4?"
+    assert record.gold_answer == "7"
+    assert record.response == response
+    assert record.outcome == 1
