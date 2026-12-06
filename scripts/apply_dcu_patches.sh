@@ -3,6 +3,7 @@
 #
 # The base tree is expected to contain exactly these changes afterwards:
 #   third_party/verl:          M verl/__init__.py
+#                              M verl/utils/vllm/rocm_vllm_moe_expert_map.py
 #   verl-das root:             M hcu_verl/adaptor/verl_adaptor.py
 #                              (plus the dirty submodule marker for third_party/verl)
 set -eo pipefail
@@ -34,10 +35,12 @@ apply_one() {
 }
 
 apply_one "${VERL_SUBMODULE}" "${PATCH_DIR}/0001-hcu-init.patch"
+apply_one "${VERL_SUBMODULE}" "${PATCH_DIR}/0003-vllm-moe-expert-map-guard.patch"
 apply_one "${VERL_DAS_ROOT}" "${PATCH_DIR}/0002-hcu-adaptor-optional-megatron.patch"
 
 sub_status=$(git -C "${VERL_SUBMODULE}" status --porcelain --untracked-files=no)
-if [[ "${sub_status}" != " M verl/__init__.py" ]]; then
+expected_sub=$' M verl/__init__.py\n M verl/utils/vllm/rocm_vllm_moe_expert_map.py'
+if [[ "${sub_status}" != "${expected_sub}" ]]; then
     echo "ERROR: unexpected tracked changes in third_party/verl:" >&2
     echo "${sub_status}" >&2
     exit 1
