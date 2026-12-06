@@ -128,7 +128,7 @@ def test_async_launcher_uses_the_custom_sampler_and_a_checkpoint_root():
     )
     assert (
         "trainer.v1.sampler.custom_sampler.path="
-        '"${REPO_ROOT}/cygnus/adapters/deferred_scoring.py"' in text
+        '"${REPO_ROOT}/cygnus/adapters/deferred_sampling.py"' in text
     )
     assert (
         "trainer.v1.sampler.custom_sampler.name="

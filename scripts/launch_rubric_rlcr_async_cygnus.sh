@@ -218,7 +218,7 @@ echo "EVIDENCE_DIR ${EVIDENCE_DIR}"
     actor_rollout_ref.rollout.gpu_memory_utilization="${GPU_MEM_UTIL}" \
     actor_rollout_ref.rollout.free_cache_engine=false \
     actor_rollout_ref.rollout.enforce_eager=True \
-    trainer.v1.sampler.custom_sampler.path="${REPO_ROOT}/cygnus/adapters/deferred_scoring.py" \
+    trainer.v1.sampler.custom_sampler.path="${REPO_ROOT}/cygnus/adapters/deferred_sampling.py" \
     trainer.v1.sampler.custom_sampler.name=CygnusDeferredScoringReplayBuffer \
     reward.num_workers="${REWARD_NUM_WORKERS}" \
     reward.reward_manager.source=importlib \

@@ -640,6 +640,18 @@ def test_reward_extra_info_matches_the_t5_reward_manager_fields():
     }
 
 
+def test_custom_sampler_entry_point_reexports_the_same_class():
+    from cygnus.adapters.deferred_sampling import (
+        CygnusDeferredScoringReplayBuffer as EntryPointClass,
+    )
+    from cygnus.adapters.deferred_scoring import (
+        CygnusDeferredScoringReplayBuffer as AdapterClass,
+    )
+
+    assert EntryPointClass is AdapterClass
+
+
+
 
 
 
