@@ -656,6 +656,27 @@ class RewardDiagnosticsSummary:
         return summaries
 
 
+class RewardExtraInfo:
+    """The per-rollout audit fields verl writes next to the scalar reward."""
+
+    def fields(self, entry: RolloutReward) -> dict[str, object]:
+        """Map one kernel reward to verl's reward-extra-info contract."""
+        diagnostic = entry.diagnostic
+        return {
+            "reward": float(entry.reward),
+            "format": int(diagnostic.format),
+            "outcome": int(diagnostic.outcome),
+            "acc": int(diagnostic.outcome),
+            "brier_term": float(diagnostic.brier_term),
+            "confidence": (
+                -1.0
+                if diagnostic.confidence is None
+                else float(diagnostic.confidence)
+            ),
+            "parse_status": diagnostic.parse_status.value,
+        }
+
+
 class VerlRewardManager:
     """The reward manager verl instantiates through its importlib source."""
 
@@ -714,20 +735,7 @@ class VerlRewardManager:
         }
 
     def _extra_info(self, entry: RolloutReward) -> dict[str, object]:
-        diagnostic = entry.diagnostic
-        return {
-            "reward": float(entry.reward),
-            "format": int(diagnostic.format),
-            "outcome": int(diagnostic.outcome),
-            "acc": int(diagnostic.outcome),
-            "brier_term": float(diagnostic.brier_term),
-            "confidence": (
-                -1.0
-                if diagnostic.confidence is None
-                else float(diagnostic.confidence)
-            ),
-            "parse_status": diagnostic.parse_status.value,
-        }
+        return RewardExtraInfo().fields(entry)
 
     def _source(
         self, explicit: ConfidenceSource | str | None

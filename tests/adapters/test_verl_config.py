@@ -88,6 +88,62 @@ def test_rlcr_preset_keeps_the_grpo_training_recipe():
     assert rlcr.values == grpo.values
 
 
+def test_rubric_rlcr_async_preset_keeps_the_shared_training_recipe():
+    grpo = GrpoRecipe.load(ROOT / "configs" / "verl" / "grpo.yaml")
+    asynchronous = GrpoRecipe.load(
+        ROOT / "configs" / "verl" / "rubric-rlcr-async.yaml"
+    )
+
+    asynchronous.validate()
+    assert {
+        key: asynchronous.values[key] for key in grpo.values
+    } == grpo.values
+
+
+def test_rubric_rlcr_async_preset_switches_on_colocate_async_and_token_tis():
+    values = GrpoRecipe.load(
+        ROOT / "configs" / "verl" / "rubric-rlcr-async.yaml"
+    ).values
+
+    assert values["trainer.v1.trainer_mode"] == "colocate_async"
+    assert values["trainer.v1.colocate_async.num_warmup_batches"] == 1
+    assert values["trainer.v1.sampler.max_off_policy_threshold"] == 8
+    assert values["algorithm.rollout_correction.rollout_is"] == "token"
+    assert values["algorithm.rollout_correction.rollout_is_threshold"] == 2.0
+    assert (
+        values["algorithm.rollout_correction.rollout_is_batch_normalize"]
+        is False
+    )
+    assert values["actor_rollout_ref.rollout.calculate_log_probs"] is True
+
+
+def test_async_launcher_uses_the_custom_sampler_and_a_checkpoint_root():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_async_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert (
+        "RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/"
+        "rubric-rlcr-async.yaml}" in text
+    )
+    assert (
+        "trainer.v1.sampler.custom_sampler.path="
+        '"${REPO_ROOT}/cygnus/adapters/deferred_scoring.py"' in text
+    )
+    assert (
+        "trainer.v1.sampler.custom_sampler.name="
+        "CygnusDeferredScoringReplayBuffer" in text
+    )
+    assert "CKPT_ROOT=${CKPT_ROOT:-${PROJECT_ROOT}/checkpoints}" in text
+    assert 'CKPT_DIR="${CKPT_ROOT}/${RUN_NAME}"' in text
+    assert "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-none}" in text
+    assert "HEALTH_ENABLED=${HEALTH_ENABLED:-0}" in text
+    assert "CYGNUS_DEFERRED_SCORING=" in text
+    assert "default_agent_loop" not in text
+    assert "agent_loop_config_path" not in text
+
+
+
 def test_rubric_agent_loop_preset_configures_the_scoring_segment():
     payload = yaml.safe_load(
         (ROOT / "configs" / "verl" / "rubric_agent_loop.yaml").read_text(

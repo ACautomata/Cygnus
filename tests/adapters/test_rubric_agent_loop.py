@@ -249,3 +249,47 @@ def test_chat_template_reads_tensor_input_ids():
     template = TokenizerChatTemplate(TokenizerWithTensor())
 
     assert template.tokenize(RAW_PROMPT) == [21, 22]
+
+
+class FakeTokenOutput:
+    def __init__(self, token_ids, extra_fields):
+        self.token_ids = token_ids
+        self.extra_fields = extra_fields
+
+
+class FakeServerManager:
+    def __init__(self, output):
+        self.output = output
+        self.requests = []
+
+    async def generate(self, request_id, prompt_ids, sampling_params):
+        self.requests.append(
+            (request_id, list(prompt_ids), dict(sampling_params))
+        )
+        return self.output
+
+
+def test_rollout_server_generator_records_the_policy_weight_step():
+    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
+
+    manager = FakeServerManager(
+        FakeTokenOutput([1, 2], {"global_steps": 11, "min_global_steps": 11})
+    )
+    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a", 2: "b"}))
+
+    generation = asyncio.run(generator.generate([5, 6], {"max_tokens": 8}))
+
+    assert generation.text == "ab"
+    assert generation.token_ids == (1, 2)
+    assert generation.weight_step == 11
+
+
+def test_rollout_server_generator_reports_no_weight_step_without_the_field():
+    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
+
+    manager = FakeServerManager(FakeTokenOutput([1], {}))
+    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+
+    generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+
+    assert generation.weight_step is None
