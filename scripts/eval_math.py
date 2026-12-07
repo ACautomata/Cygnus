@@ -30,7 +30,10 @@ from cygnus.adapters.eval import (
     ModelSpec,
     PaperConfidenceReader,
 )
-from cygnus.adapters.generator import OpenAICompatibleGenerator
+from cygnus.adapters.generator import (
+    OpenAICompatibleGenerator,
+    RoundRobinGenerator,
+)
 from cygnus.adapters.judge import MathCorrectnessJudge
 from cygnus.adapters.metrics import (
     EvaluationRow,
@@ -57,6 +60,14 @@ class MathEvalCommand:
         datasets = self.select_datasets(config, args.datasets, args.limit)
         model = models[0]
         served_model = args.served_model or model.model_id
+        urls = self.endpoint_urls(args.base_url)
+        concurrency = (
+            config.concurrency
+            if args.concurrency is None
+            else args.concurrency
+        )
+        if concurrency < 1:
+            raise SystemExit("concurrency must be at least 1")
         output_dir = (
             Path(args.output)
             if args.output is not None
@@ -64,11 +75,7 @@ class MathEvalCommand:
         )
 
         evaluator = MathEvaluation(
-            generator=OpenAICompatibleGenerator(
-                base_url=args.base_url,
-                model=served_model,
-                timeout_seconds=args.timeout,
-            ),
+            generator=self.build_generator(urls, served_model, args.timeout),
             judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
             confidence_reader=PaperConfidenceReader(ConfidenceParser()),
             calibrator=Calibrator(),
@@ -87,14 +94,46 @@ class MathEvalCommand:
             models,
             datasets,
             config.generation,
+            concurrency=concurrency,
+            resume=args.resume,
             run_metadata={
                 "config": str(args.config),
                 "base_url": args.base_url,
+                "base_urls": list(urls),
                 "served_model": served_model,
+                "concurrency": concurrency,
+                "resume": args.resume,
             },
         )
         self.print_rows(rows)
         return 0
+
+    def endpoint_urls(self, value: str) -> tuple[str, ...]:
+        """Split a comma-separated endpoint list and reject an empty result."""
+        urls = tuple(
+            url.strip() for url in value.split(",") if url.strip()
+        )
+        if not urls:
+            raise SystemExit("at least one --base-url endpoint is required")
+        return urls
+
+    def build_generator(
+        self,
+        urls: Sequence[str],
+        served_model: str,
+        timeout: float,
+    ) -> OpenAICompatibleGenerator | RoundRobinGenerator:
+        generators = [
+            OpenAICompatibleGenerator(
+                base_url=url,
+                model=served_model,
+                timeout_seconds=timeout,
+            )
+            for url in urls
+        ]
+        if len(generators) == 1:
+            return generators[0]
+        return RoundRobinGenerator(generators)
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
@@ -121,12 +160,30 @@ class MathEvalCommand:
         parser.add_argument(
             "--base-url",
             default="http://127.0.0.1:8000/v1",
-            help="OpenAI-compatible server base URL, including /v1",
+            help=(
+                "OpenAI-compatible server base URL including /v1; "
+                "comma-separated list for multiple replicas"
+            ),
         )
         parser.add_argument(
             "--served-model",
             default=None,
             help="name the server exposes; default: the config model_id",
+        )
+        parser.add_argument(
+            "--concurrency",
+            type=int,
+            default=None,
+            help=(
+                "concurrent generation requests; "
+                "default: the config concurrency"
+            ),
+        )
+        parser.add_argument(
+            "--no-resume",
+            dest="resume",
+            action="store_false",
+            help="ignore and rewrite an existing generations.jsonl",
         )
         parser.add_argument(
             "--output",

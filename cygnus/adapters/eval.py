@@ -14,9 +14,10 @@ answer and ``max_tokens=20`` for the after-the-fact confidence question.
 from __future__ import annotations
 
 import json
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Iterator, Sequence
 
 from cygnus.adapters.data import (
     DatasetLoader,
@@ -127,6 +128,7 @@ class EvaluationConfig:
     datasets: tuple[DatasetSpec, ...]
     generation: GenerationSettings
     output_dir: str
+    concurrency: int = 1
 
 
 class EvaluationConfigLoader:
@@ -134,6 +136,9 @@ class EvaluationConfigLoader:
 
     def load(self, path: Path) -> EvaluationConfig:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        concurrency = int(payload.get("concurrency", 1))
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
         config = EvaluationConfig(
             models=tuple(
                 ModelSpec(**entry) for entry in payload["models"]
@@ -143,6 +148,7 @@ class EvaluationConfigLoader:
             ),
             generation=GenerationSettings(**payload.get("generation", {})),
             output_dir=payload.get("output_dir", "runs/t7-eval"),
+            concurrency=concurrency,
         )
         catalog = PaperPromptCatalog()
         for model in config.models:
@@ -183,16 +189,72 @@ class MathEvaluation:
         dataset_name: str,
         examples: Sequence[EvalExample],
         settings: GenerationSettings,
+        concurrency: int = 1,
     ) -> EvaluationOutcome:
-        prompt = self.prompt_catalog.eval_prompt(model.prompt_name)
-        records = [
-            self._evaluate_example(model, dataset_name, example, prompt, settings)
-            for example in examples
-        ]
-        return EvaluationOutcome(
-            row=self._aggregate(model.name, dataset_name, records),
-            records=tuple(records),
+        records = tuple(
+            self.evaluate_stream(
+                model,
+                dataset_name,
+                examples,
+                settings,
+                concurrency=concurrency,
+            )
         )
+        return EvaluationOutcome(
+            row=self.aggregate(model.name, dataset_name, records),
+            records=records,
+        )
+
+    def evaluate_stream(
+        self,
+        model: ModelSpec,
+        dataset_name: str,
+        examples: Sequence[EvalExample],
+        settings: GenerationSettings,
+        concurrency: int = 1,
+    ) -> Iterator[ExampleEvaluation]:
+        """Yield one audit record per example, in dataset order.
+
+        With ``concurrency`` greater than one the requests run in a thread
+        pool, but the yielded records stay in dataset order. A failed request
+        stops the stream; records yielded before it are already persisted by
+        the caller.
+        """
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
+        prompt = self.prompt_catalog.eval_prompt(model.prompt_name)
+        if concurrency == 1:
+            for example in examples:
+                yield self._evaluate_example(
+                    model, dataset_name, example, prompt, settings
+                )
+            return
+
+        with ThreadPoolExecutor(max_workers=concurrency) as executor:
+            futures = [
+                executor.submit(
+                    self._evaluate_example,
+                    model,
+                    dataset_name,
+                    example,
+                    prompt,
+                    settings,
+                )
+                for example in examples
+            ]
+            completed = 0
+            try:
+                for future in futures:
+                    yield future.result()
+                    completed += 1
+            finally:
+                self._cancel_pending(futures[completed:])
+
+    def _cancel_pending(
+        self, futures: Sequence[Future[ExampleEvaluation]]
+    ) -> None:
+        for future in futures:
+            future.cancel()
 
     def _evaluate_example(
         self,
@@ -257,7 +319,7 @@ class MathEvaluation:
         )
         return first.text, self.confidence_reader.read_reask(second.text), second.text
 
-    def _aggregate(
+    def aggregate(
         self,
         model_name: str,
         dataset_name: str,
@@ -333,29 +395,82 @@ class EvaluationRun:
         models: Sequence[ModelSpec],
         datasets: Sequence[DatasetSpec],
         settings: GenerationSettings,
+        concurrency: int = 1,
         run_metadata: dict[str, object] | None = None,
+        resume: bool = True,
     ) -> list[EvaluationRow]:
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
+        if resume:
+            stored = self.example_log.load()
+        else:
+            self.example_log.reset()
+            stored = []
+
         rows: list[EvaluationRow] = []
-        records: list[ExampleEvaluation] = []
         for model in models:
             for dataset in datasets:
                 examples = self.dataset_loader.load(
                     dataset, limit=dataset.limit
                 )
-                outcome = self.evaluator.evaluate(
-                    model, dataset.name, examples, settings
+                records = self._records_for(stored, model, dataset)
+                completed = {record.example_id for record in records}
+                pending = [
+                    example
+                    for example in examples
+                    if example.example_id not in completed
+                ]
+                for record in self.evaluator.evaluate_stream(
+                    model,
+                    dataset.name,
+                    pending,
+                    settings,
+                    concurrency=concurrency,
+                ):
+                    self.example_log.append(record)
+                    records.append(record)
+                rows.append(
+                    self.evaluator.aggregate(
+                        model.name,
+                        dataset.name,
+                        self._ordered(records, examples),
+                    )
                 )
-                rows.append(outcome.row)
-                records.extend(outcome.records)
 
         metadata: dict[str, object] = {
             "models": [asdict(model) for model in models],
             "datasets": [asdict(dataset) for dataset in datasets],
             "generation": asdict(settings),
+            "concurrency": concurrency,
+            "resume": resume,
         }
         if run_metadata is not None:
             metadata.update(run_metadata)
 
-        self.example_log.write(records)
         self.result_writer.write(rows, metadata)
         return rows
+
+    def _records_for(
+        self,
+        stored: Sequence[ExampleEvaluation],
+        model: ModelSpec,
+        dataset: DatasetSpec,
+    ) -> list[ExampleEvaluation]:
+        return [
+            record
+            for record in stored
+            if record.model == model.name and record.dataset == dataset.name
+        ]
+
+    def _ordered(
+        self,
+        records: Sequence[ExampleEvaluation],
+        examples: Sequence[EvalExample],
+    ) -> list[ExampleEvaluation]:
+        by_id = {record.example_id: record for record in records}
+        return [
+            by_id[example.example_id]
+            for example in examples
+            if example.example_id in by_id
+        ]
+

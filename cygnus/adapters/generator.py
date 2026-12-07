@@ -8,10 +8,11 @@ torch, or a GPU runtime.
 from __future__ import annotations
 
 import json
+import threading
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from typing import Protocol
+from typing import Protocol, Sequence
 
 
 @dataclass(frozen=True)
@@ -104,3 +105,35 @@ class OpenAICompatibleGenerator:
             raise RuntimeError(
                 f"unexpected generation response: {response_payload!r}"
             ) from error
+
+
+class RoundRobinGenerator:
+    """Distributes requests across equivalent OpenAI-compatible endpoints.
+
+    Each call reserves the next endpoint under a lock, so concurrent callers
+    spread evenly. A failed endpoint fails over to the following endpoints in
+    rotation; the call raises only when every endpoint fails.
+    """
+
+    def __init__(self, generators: Sequence[Generator]) -> None:
+        if not generators:
+            raise ValueError("RoundRobinGenerator needs at least one endpoint")
+        self.generators = tuple(generators)
+        self._cursor = 0
+        self._lock = threading.Lock()
+
+    def generate(self, request: GenerationRequest) -> GenerationResponse:
+        with self._lock:
+            start = self._cursor
+            self._cursor = (start + 1) % len(self.generators)
+
+        last_error: Exception | None = None
+        for offset in range(len(self.generators)):
+            generator = self.generators[
+                (start + offset) % len(self.generators)
+            ]
+            try:
+                return generator.generate(request)
+            except Exception as error:
+                last_error = error
+        raise RuntimeError("all generation endpoints failed") from last_error

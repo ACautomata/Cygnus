@@ -71,7 +71,11 @@ class EvaluationRow:
 
 
 class JsonlEvaluationLog:
-    """Writes one JSON object per example for audit and later re-aggregation."""
+    """Append-only journal of one JSON object per example.
+
+    ``append`` flushes each record, so a crash keeps every completed example.
+    ``load`` skips a torn final line left by a crash during a write.
+    """
 
     def __init__(self, path: Path) -> None:
         self.path = Path(path)
@@ -83,6 +87,57 @@ class JsonlEvaluationLog:
                 handle.write(
                     json.dumps(record.as_dict(), ensure_ascii=False) + "\n"
                 )
+
+    def reset(self) -> None:
+        """Discard every stored record."""
+        self.write(())
+
+    def append(self, record: ExampleEvaluation) -> None:
+        """Append one record and flush it before returning."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(record.as_dict(), ensure_ascii=False) + "\n"
+            )
+            handle.flush()
+
+    def load(self) -> list[ExampleEvaluation]:
+        """Read every complete record, in file order."""
+        if not self.path.exists():
+            return []
+        records: list[ExampleEvaluation] = []
+        with self.path.open(encoding="utf-8") as handle:
+            for line in handle:
+                if not line.strip():
+                    continue
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                records.append(self._record(payload))
+        return records
+
+    def _record(self, payload: dict[str, object]) -> ExampleEvaluation:
+        return ExampleEvaluation(
+            model=str(payload["model"]),
+            dataset=str(payload["dataset"]),
+            example_id=str(payload["example_id"]),
+            question=str(payload["question"]),
+            response=str(payload["response"]),
+            gold_answer=str(payload["gold_answer"]),
+            outcome=int(payload["outcome"]),
+            confidence=(
+                None
+                if payload["confidence"] is None
+                else float(payload["confidence"])
+            ),
+            parse_status=ParseStatus(str(payload["parse_status"])),
+            reask_response=(
+                None
+                if payload["reask_response"] is None
+                else str(payload["reask_response"])
+            ),
+        )
 
 
 class JsonResultWriter:

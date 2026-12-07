@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from cygnus.adapters.eval import (
@@ -6,6 +9,7 @@ from cygnus.adapters.eval import (
     ModelSpec,
     PaperConfidenceReader,
 )
+from cygnus.adapters.generator import GenerationResponse
 from cygnus.adapters.judge import MathCorrectnessJudge
 from cygnus.adapters.prompts import PaperPromptCatalog
 from cygnus.reward.calibration import Calibrator
@@ -21,9 +25,8 @@ CATALOG = PaperPromptCatalog()
 class EvaluationHarness:
     """Builds the evaluation use case with its real collaborators."""
 
-    def evaluate(self, responses, prompt_name, examples, model_name="RLCR-math"):
-        generator = ScriptedGenerator(responses)
-        evaluator = MathEvaluation(
+    def make_evaluator(self, generator):
+        return MathEvaluation(
             generator=generator,
             judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
             confidence_reader=PaperConfidenceReader(ConfidenceParser()),
@@ -31,7 +34,10 @@ class EvaluationHarness:
             reward_formula=RewardFormula(),
             prompt_catalog=CATALOG,
         )
-        outcome = evaluator.evaluate(
+
+    def evaluate(self, responses, prompt_name, examples, model_name="RLCR-math"):
+        generator = ScriptedGenerator(responses)
+        outcome = self.make_evaluator(generator).evaluate(
             ModelSpec(
                 name=model_name,
                 model_id="org/model",
@@ -196,3 +202,57 @@ def test_records_keep_the_inputs_needed_for_audit(
     assert record.gold_answer == "7"
     assert record.response == response
     assert record.outcome == 1
+
+
+class DelayedGenerator:
+    """Generator double that reports how many requests overlap in time."""
+
+    def __init__(self, delay=0.02):
+        self.delay = delay
+        self.active = 0
+        self.max_active = 0
+        self._lock = threading.Lock()
+
+    def generate(self, request):
+        with self._lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        time.sleep(self.delay)
+        with self._lock:
+            self.active -= 1
+        return GenerationResponse(
+            text=(
+                "<think>3 + 4 = 7</think><answer>7</answer>"
+                "<analysis>checked</analysis><confidence>0.8</confidence>"
+            )
+        )
+
+
+def test_evaluate_stream_keeps_dataset_order_under_concurrency(
+    evaluation_harness, example_datasets
+):
+    examples = [
+        example_datasets.make(f"e{index}", gold_answer="7")
+        for index in range(8)
+    ]
+    generator = DelayedGenerator(delay=0.02)
+    evaluator = evaluation_harness.make_evaluator(generator)
+
+    records = list(
+        evaluator.evaluate_stream(
+            ModelSpec(
+                name="RLCR-math",
+                model_id="org/model",
+                prompt_name="tabc",
+            ),
+            "MATH-500",
+            examples,
+            SETTINGS,
+            concurrency=4,
+        )
+    )
+
+    assert [record.example_id for record in records] == [
+        f"e{index}" for index in range(8)
+    ]
+    assert generator.max_active >= 2

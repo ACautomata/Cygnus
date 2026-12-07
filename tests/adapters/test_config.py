@@ -55,3 +55,11 @@ def test_math_paper_config_lists_both_math_datasets():
         and dataset.answer_field == "answer"
         for dataset in config.datasets
     )
+
+
+def test_math_paper_config_sets_the_parallel_endpoint_default():
+    config = EvaluationConfigLoader().load(
+        ROOT / "configs" / "eval" / "math-paper.json"
+    )
+
+    assert config.concurrency == 32

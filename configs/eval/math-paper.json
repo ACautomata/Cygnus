@@ -33,5 +33,6 @@
       "model_id": "mehuldamani/big-math-digits-v2-correctness",
       "prompt_name": "gen"
     }
-  ]
+  ],
+  "concurrency": 32
 }
