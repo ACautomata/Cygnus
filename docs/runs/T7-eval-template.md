@@ -73,9 +73,12 @@ RLVR 阶段重复同样流程：换 checkpoint
 
 ## 资源估计
 
-- 1 张卡（K100_AI 64 GB 或同档）。Qwen2.5-7B bf16 权重约 15 GB；`--gpu-memory-utilization 0.9` 下 vLLM 约占 55–58 GB，剩余给 KV cache。
-- 不用 torch/FSDP，不占训练显存；不要与 T3 的训练或权重同步同时运行。
-- MATH-500 500 题、Big-Math Digits 1000 题，每题最多 4096 token。实际耗时取决于 vLLM 吞吐；先跑 `--limit 20` 记录吞吐，再估算完整运行。
+- 8 张卡（K100_AI 64 GB），每卡一个 TP=1 副本。Qwen2.5-7B bf16 权重约
+  15 GB；`--gpu-memory-utilization 0.85` 下每个副本约占 54 GB，剩余给 KV cache。
+- 不用 torch/FSDP，不占训练显存；不要与其他训练任务同时运行（独占 8 卡）。
+- MATH-500 500 题、Big-Math Digits 1000 题，每题最多 4096 token。本次
+  RLCR 全量 859 s、RLVR 全量 837 s（各含 76 / 1500 次置信度重问）。
+  先跑 `--limit 20` 记录吞吐，再估算完整运行。
 
 ## 结果表
 
