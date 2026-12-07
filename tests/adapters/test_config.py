@@ -89,25 +89,38 @@ def test_paper_all_config_matches_the_paper_dataset_protocol():
     datasets = {dataset.name: dataset for dataset in config.datasets}
 
     assert datasets["GSM8K"].dataset_id == "openai/gsm8k"
-    assert datasets["GSM8K"].config_name == "main"
+    assert datasets["GSM8K"].local_path == "data/paper-eval/gsm8k"
     assert datasets["GSM8K"].split == "test"
+    assert datasets["GSM8K"].mapper == "plain"
     assert datasets["GSM8K"].correctness == "math"
 
     assert datasets["GPQA"].dataset_id == "Idavidrein/gpqa"
-    assert datasets["GPQA"].config_name == "gpqa_main"
+    assert datasets["GPQA"].local_path == "data/paper-eval/gpqa"
+    assert datasets["GPQA"].split == "test"
+    assert datasets["GPQA"].mapper == "plain"
     assert datasets["GPQA"].correctness == "llm"
 
-    assert datasets["CommonsenseQA"].split == "validation"
+    assert datasets["CommonsenseQA"].local_path == (
+        "data/paper-eval/commonsenseqa"
+    )
+    assert datasets["CommonsenseQA"].split == "test"
     assert datasets["CommonsenseQA"].correctness == "llm"
 
+    assert datasets["HotPotQA"].local_path == (
+        "data/paper-eval/hotpot_qa_vanilla"
+    )
+    assert datasets["HotPotQA"].split == "test"
     assert datasets["HotPotQA"].correctness == "exact"
-    assert datasets["HotPotQA"].limit == 1000
+    assert datasets["HotPotQA"].limit is None
 
     assert datasets["SimpleQA"].correctness == "llm"
 
-    assert datasets["TriviaQA"].shuffle_seed == 42
-    assert datasets["TriviaQA"].limit == 2000
+    assert datasets["TriviaQA"].local_path == "data/paper-eval/trivia"
+    assert datasets["TriviaQA"].split == "test"
+    assert datasets["TriviaQA"].mapper == "plain"
     assert datasets["TriviaQA"].correctness == "llm"
+    assert datasets["TriviaQA"].limit is None
+    assert datasets["TriviaQA"].shuffle_seed is None
 
 
 def test_paper_all_config_resolves_the_three_confidence_sources():

@@ -38,40 +38,46 @@
     {
       "name": "GSM8K",
       "dataset_id": "openai/gsm8k",
-      "config_name": "main",
       "split": "test",
-      "question_field": "question",
+      "question_field": "problem",
       "answer_field": "answer",
-      "mapper": "gsm8k",
+      "mapper": "plain",
       "correctness": "math",
-      "domain": "id"
+      "domain": "id",
+      "local_path": "data/paper-eval/gsm8k"
     },
     {
       "name": "GPQA",
       "dataset_id": "Idavidrein/gpqa",
-      "config_name": "gpqa_main",
-      "split": "train",
-      "mapper": "gpqa",
+      "split": "test",
+      "question_field": "problem",
+      "answer_field": "answer",
+      "mapper": "plain",
       "correctness": "llm",
-      "domain": "ood"
+      "domain": "ood",
+      "local_path": "data/paper-eval/gpqa"
     },
     {
       "name": "CommonsenseQA",
       "dataset_id": "tau/commonsense_qa",
-      "split": "validation",
-      "mapper": "commonsenseqa",
+      "split": "test",
+      "question_field": "problem",
+      "answer_field": "answer",
+      "mapper": "plain",
       "correctness": "llm",
-      "domain": "ood"
+      "domain": "ood",
+      "local_path": "data/paper-eval/commonsenseqa"
     },
     {
       "name": "HotPotQA",
       "dataset_id": "hotpotqa/hotpot_qa",
-      "config_name": "distractor",
-      "split": "validation",
-      "mapper": "hotpotqa",
+      "split": "test",
+      "question_field": "problem",
+      "answer_field": "answer",
+      "mapper": "plain",
       "correctness": "exact",
       "domain": "ood",
-      "limit": 1000
+      "local_path": "data/paper-eval/hotpot_qa_vanilla"
     },
     {
       "name": "SimpleQA",
@@ -86,15 +92,13 @@
     {
       "name": "TriviaQA",
       "dataset_id": "mandarjoshi/trivia_qa",
-      "config_name": "rc.nocontext",
-      "split": "validation",
+      "split": "test",
       "question_field": "question",
       "answer_field": "answer",
-      "mapper": "triviaqa",
+      "mapper": "plain",
       "correctness": "llm",
       "domain": "ood",
-      "shuffle_seed": 42,
-      "limit": 2000
+      "local_path": "data/paper-eval/trivia"
     }
   ],
   "models": [
