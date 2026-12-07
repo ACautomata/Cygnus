@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
+from typing import Iterable, Sequence
 
+from cygnus.adapters.datasets import DatasetSpec
+from cygnus.adapters.judge import JudgeStatus
 from cygnus.reward.model import ParseStatus
 
 
@@ -24,6 +26,8 @@ class ExampleEvaluation:
     confidence: float | None
     parse_status: ParseStatus
     reask_response: str | None
+    judge_status: JudgeStatus
+    candidate_answer: str | None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -37,6 +41,8 @@ class ExampleEvaluation:
             "confidence": self.confidence,
             "parse_status": self.parse_status.value,
             "reask_response": self.reask_response,
+            "judge_status": self.judge_status.value,
+            "candidate_answer": self.candidate_answer,
         }
 
 
@@ -54,6 +60,7 @@ class EvaluationRow:
     mean_confidence: float | None
     parse_failures: int
     reask_count: int
+    judge_parse_failures: int
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -67,6 +74,121 @@ class EvaluationRow:
             "mean_confidence": self.mean_confidence,
             "parse_failures": self.parse_failures,
             "reask_count": self.reask_count,
+            "judge_parse_failures": self.judge_parse_failures,
+        }
+
+
+@dataclass(frozen=True)
+class MetricAverage:
+    """Mean of one metric across a paper partition (ID or OOD)."""
+
+    datasets: int
+    accuracy: float | None
+    auroc: float | None
+    brier_score: float | None
+    ece: float | None
+
+    @classmethod
+    def from_rows(cls, rows: Sequence[EvaluationRow]) -> MetricAverage:
+        return cls(
+            datasets=len(rows),
+            accuracy=cls.mean(row.accuracy for row in rows),
+            auroc=cls.mean(row.auroc for row in rows),
+            brier_score=cls.mean(row.brier_score for row in rows),
+            ece=cls.mean(row.ece for row in rows),
+        )
+
+    @staticmethod
+    def mean(values: Iterable[float | None]) -> float | None:
+        present = [value for value in values if value is not None]
+        return sum(present) / len(present) if present else None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "datasets": self.datasets,
+            "accuracy": self.accuracy,
+            "auroc": self.auroc,
+            "brier_score": self.brier_score,
+            "ece": self.ece,
+        }
+
+
+@dataclass(frozen=True)
+class ModelSummary:
+    """One model's ID and OOD averages over the evaluated datasets."""
+
+    model: str
+    id_average: MetricAverage | None
+    ood_average: MetricAverage | None
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "model": self.model,
+            "id_average": (
+                self.id_average.as_dict()
+                if self.id_average is not None
+                else None
+            ),
+            "ood_average": (
+                self.ood_average.as_dict()
+                if self.ood_average is not None
+                else None
+            ),
+        }
+
+
+@dataclass(frozen=True)
+class PaperSummary:
+    """Per-model ID and OOD averages over the evaluated datasets."""
+
+    models: tuple[ModelSummary, ...]
+
+    @classmethod
+    def from_rows(
+        cls,
+        rows: Sequence[EvaluationRow],
+        datasets: Sequence[DatasetSpec],
+    ) -> PaperSummary:
+        domains = {spec.name: spec.domain for spec in datasets}
+        model_names: list[str] = []
+        for row in rows:
+            if row.model not in model_names:
+                model_names.append(row.model)
+        summaries = []
+        for model_name in model_names:
+            model_rows = [
+                row for row in rows if row.model == model_name
+            ]
+            id_rows = [
+                row
+                for row in model_rows
+                if domains.get(row.dataset) == "id"
+            ]
+            ood_rows = [
+                row
+                for row in model_rows
+                if domains.get(row.dataset) == "ood"
+            ]
+            summaries.append(
+                ModelSummary(
+                    model=model_name,
+                    id_average=(
+                        MetricAverage.from_rows(id_rows)
+                        if id_rows
+                        else None
+                    ),
+                    ood_average=(
+                        MetricAverage.from_rows(ood_rows)
+                        if ood_rows
+                        else None
+                    ),
+                )
+            )
+        return cls(models=tuple(summaries))
+
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "models": [summary.as_dict() for summary in self.models]
         }
 
 
@@ -95,12 +217,15 @@ class JsonResultWriter:
         self,
         rows: Sequence[EvaluationRow],
         metadata: dict[str, object],
+        summary: PaperSummary | None = None,
     ) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
+        payload: dict[str, object] = {
             "metadata": metadata,
             "results": [row.as_dict() for row in rows],
         }
+        if summary is not None:
+            payload["summary"] = summary.as_dict()
         with self.path.open("w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2)
             handle.write("\n")
