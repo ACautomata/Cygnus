@@ -189,3 +189,11 @@ def test_math_paper_config_sets_the_parallel_endpoint_default():
     )
 
     assert config.concurrency == 32
+
+
+def test_paper_all_config_generates_examples_in_parallel():
+    config = EvaluationConfigLoader().load(
+        ROOT / "configs" / "eval" / "paper-all.json"
+    )
+
+    assert config.concurrency == 32

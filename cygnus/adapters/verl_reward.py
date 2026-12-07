@@ -660,22 +660,20 @@ class RewardDiagnosticsSummary:
                 "reask_recovery_rate": None,
             }
         before = sum(
-            row["parse_status"] in {"reasked_success", "imputed"}
+            row["parse_status"] in {"reasked_success", "imputed", "failed"}
             for row in scoring
         )
-        after = sum(row["parse_status"] == "imputed" for row in scoring)
+        after = sum(
+            row["parse_status"] in {"imputed", "failed"} for row in scoring
+        )
         recovered = sum(
             row["parse_status"] == "reasked_success" for row in scoring
         )
-        failed = sum(row["parse_status"] == "imputed" for row in scoring)
-        recovered_or_failed = recovered + failed
         return {
             "reask_parse_failure_rate_before": before / len(scoring),
             "reask_parse_failure_rate_after": after / len(scoring),
             "reask_recovery_rate": (
-                recovered / recovered_or_failed
-                if recovered_or_failed
-                else None
+                recovered / before if before else None
             ),
         }
 

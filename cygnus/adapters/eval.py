@@ -724,6 +724,13 @@ class EvaluationRun:
         run_metadata: dict[str, object] | None = None,
         resume: bool = True,
     ) -> list[EvaluationRow]:
+        """Run every model x dataset pair and write the artifacts.
+
+        The example journal is appended per example, and ``summary.json`` is
+        rewritten after every completed pair, so a crash late in the run
+        leaves the journal and the summary covering everything finished so
+        far; a resumed run only regenerates the missing examples.
+        """
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         if resume:
@@ -731,6 +738,16 @@ class EvaluationRun:
         else:
             self.example_log.reset()
             stored = []
+
+        metadata: dict[str, object] = {
+            "models": [asdict(model) for model in models],
+            "datasets": [asdict(dataset) for dataset in datasets],
+            "generation": asdict(settings),
+            "concurrency": concurrency,
+            "resume": resume,
+        }
+        if run_metadata is not None:
+            metadata.update(run_metadata)
 
         rows: list[EvaluationRow] = []
         for model in models:
@@ -761,22 +778,11 @@ class EvaluationRun:
                         self._ordered(records, examples),
                     )
                 )
-
-        metadata: dict[str, object] = {
-            "models": [asdict(model) for model in models],
-            "datasets": [asdict(dataset) for dataset in datasets],
-            "generation": asdict(settings),
-            "concurrency": concurrency,
-            "resume": resume,
-        }
-        if run_metadata is not None:
-            metadata.update(run_metadata)
-
-        self.result_writer.write(
-            rows,
-            metadata,
-            PaperSummary.from_rows(rows, datasets),
-        )
+                self.result_writer.write(
+                    rows,
+                    metadata,
+                    PaperSummary.from_rows(rows, datasets),
+                )
         return rows
 
     def _records_for(

@@ -53,7 +53,12 @@ class OpenAICompatibleScorer:
         ).text
 
     def reask(self, request: ReaskRequest) -> str:
-        """Return the answer to the paper's after-the-fact question."""
+        """Return the answer to the paper's after-the-fact question.
+
+        The conversation ends with the question as a user turn, so the
+        request generates a fresh assistant turn — the same shape the
+        training path (``ScoringSegmentRunner._reask_messages``) builds.
+        """
         messages = self.conversation(request) + (
             ChatMessage(role="assistant", content=request.previous_response),
             ChatMessage(role="user", content=request.prompt),
@@ -63,7 +68,6 @@ class OpenAICompatibleScorer:
                 messages=messages,
                 temperature=self.temperature,
                 max_tokens=self.reask_max_tokens,
-                continue_final_message=True,
                 seed=self.seed,
             )
         ).text

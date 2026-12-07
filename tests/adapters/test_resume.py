@@ -1,5 +1,7 @@
 """Tests for the resumable evaluation journal."""
 
+import json
+
 import pytest
 
 from cygnus.adapters.datasets import DatasetSpec
@@ -169,6 +171,45 @@ def test_run_keeps_completed_records_when_a_later_example_fails(tmp_path):
         "m1",
         "m2",
     ]
+
+
+def test_run_keeps_the_summary_of_completed_pairs_when_a_pair_fails(
+    tmp_path,
+):
+    example_datasets = ExampleDatasets()
+    math_examples = [
+        example_datasets.make(f"m{index}", f"q{index}", "7")
+        for index in range(2)
+    ]
+    gsm_examples = [
+        example_datasets.make(f"g{index}", f"q{index}", "7")
+        for index in range(2)
+    ]
+    failing = FailOnCallGenerator([TABC_RESPONSE, TABC_RESPONSE], fail_at=3)
+    run = EvaluationRun(
+        evaluator=build_evaluator(failing),
+        dataset_loader=StaticDatasetLoader(
+            {
+                "MATH-500": math_examples,
+                "GSM8K": gsm_examples,
+            }
+        ),
+        example_log=JsonlEvaluationLog(tmp_path / "generations.jsonl"),
+        result_writer=JsonResultWriter(tmp_path / "summary.json"),
+    )
+
+    with pytest.raises(RuntimeError, match="endpoint failed"):
+        run.run(
+            [MODEL],
+            [MATH_500, DatasetSpec("GSM8K", "openai/gsm8k")],
+            GenerationSettings(),
+        )
+
+    summary = json.loads(
+        (tmp_path / "summary.json").read_text(encoding="utf-8")
+    )
+    assert [row["dataset"] for row in summary["results"]] == ["MATH-500"]
+    assert summary["results"][0]["n"] == 2
 
 
 def test_run_without_resume_rewrites_the_journal(tmp_path):

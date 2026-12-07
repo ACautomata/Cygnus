@@ -43,7 +43,12 @@ MINI_BATCH=${MINI_BATCH:-${TRAIN_BATCH}}
 MICRO_BATCH=${MICRO_BATCH:-1}
 MAX_PROMPT_LEN=${MAX_PROMPT_LEN:-1024}
 MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-768}
-MAX_MODEL_LEN=${MAX_MODEL_LEN:-$((MAX_PROMPT_LEN + MAX_RESPONSE_LEN + 1024))}
+# The scoring request carries the solve segment twice — the assistant turn
+# plus the verbatim quote in the rubric turn — followed by the rubric text
+# and a 512-token scoring completion, so the default budgets two response
+# copies even though the solve and scoring segments are separate requests
+# in the async flow.
+MAX_MODEL_LEN=${MAX_MODEL_LEN:-$((MAX_PROMPT_LEN + 2 * MAX_RESPONSE_LEN + 1024))}
 GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.35}
 TENSOR_PARALLEL=${TENSOR_PARALLEL:-1}
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
@@ -71,10 +76,11 @@ EVIDENCE_DIR="${RUN_DIR}/deferred_scoring"
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}" "${PLACEHOLDER_DIAG_DIR}" "${EVIDENCE_DIR}"
 trap 'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"' EXIT
 
-# Freeze the run name into the per-run copy once.
+# Freeze the run name and repo root into the per-run copy once.
 if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" ]]; then
     cp "${SCRIPT_PATH}" "${RUN_DIR}/launch.sh"
     sed -i "s|^RUN_NAME=.*|RUN_NAME=\"${RUN_NAME}\"|" "${RUN_DIR}/launch.sh"
+    sed -i "s|^REPO_ROOT=.*|REPO_ROOT=\"${REPO_ROOT}\"|" "${RUN_DIR}/launch.sh"
     chmod +x "${RUN_DIR}/launch.sh"
 fi
 

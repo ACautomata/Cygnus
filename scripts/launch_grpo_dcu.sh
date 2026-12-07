@@ -35,12 +35,15 @@ GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.30}
 RUN_DIR="${PROJECT_ROOT}/runs/${RUN_NAME}"
 CKPT_DIR="${PROJECT_ROOT}/checkpoints/${RUN_NAME}"
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}"
+trap 'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"' EXIT
 
-# Freeze the run name into the per-run copy once. The copy is the auditable
-# launch command for this run; re-running it uses the same name and paths.
+# Freeze the run name and repo root into the per-run copy once. The copy is
+# the auditable launch command for this run; re-running it from the run
+# directory uses the same name and paths.
 if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" ]]; then
     cp "${SCRIPT_PATH}" "${RUN_DIR}/launch.sh"
     sed -i "s|^RUN_NAME=.*|RUN_NAME=\"${RUN_NAME}\"|" "${RUN_DIR}/launch.sh"
+    sed -i "s|^REPO_ROOT=.*|REPO_ROOT=\"${REPO_ROOT}\"|" "${RUN_DIR}/launch.sh"
     chmod +x "${RUN_DIR}/launch.sh"
 fi
 
