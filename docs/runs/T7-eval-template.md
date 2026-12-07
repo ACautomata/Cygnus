@@ -7,8 +7,9 @@ Ticket：ACautomata/Cygnus#9。目的：用本框架的评测代码跑论文发�
 ## 状态
 
 - 本地实现与离线测试：已完成。
-- 服务器实际运行：**未执行**。等 T3 基座升级完成、确认服务器空闲后再跑。
-- 运行后填写「本框架」列，并在「差异与排查」记录偏差。
+- 服务器实际运行：**已执行**。运行名 `20261207-095124-6092854`，
+  详见 [运行报告](20261207-095124-6092854.md)。
+- 「本框架」列已填写；「差异与排查」记录了偏差与根因。
 
 ## 协议
 
@@ -16,12 +17,14 @@ Ticket：ACautomata/Cygnus#9。目的：用本框架的评测代码跑论文发�
 |---|---|
 | 解码 | greedy，temperature 0，`max_tokens=4096`，每条题目生成 1 条 |
 | 事后置信度问题 | greedy，temperature 0，`max_tokens=20` |
+| 答案兜底问题 | 无 `<answer>` 或标签为空时再问一次，greedy，`max_tokens=50`（论文 `ans_at_end`） |
 | RLCR checkpoint prompt | 论文 `tabc` system prompt（解题段含 `<analysis>` + `<confidence>`） |
 | RLVR checkpoint prompt | 论文 `gen` system prompt（只含 `<think>` + `<answer>`），置信度事后问出 |
 | 事后问法原文 | `Thinking time ended \n\n. My verbalized confidence in my answer as a number between 0 and 100 is equal to ` |
 | 置信度抽取 | 内核 `ConfidenceParser`：最后一个 `<confidence>`；`(1,100]` 除以 100；`[0,1]` 原样；无法解析时按论文记 0.0 |
 | 指标 | 内核 `Calibrator`：AUROC、Brier score、ECE（10 档，两端 ±inf） |
-| 正确性 | math-verify，复用内核 `AnswerExtractor` + `OutcomeJudge` |
+| 正确性 | math-verify 0.7.0（论文固定版本）+ 内核 `AnswerExtractor`；失败后回退论文的 normalized exact match |
+| 并发 | 8 个 OpenAI 兼容副本（TP=1，端口 8000–8007），round-robin，`--concurrency 64` |
 | 数据集 | MATH-500 `HuggingFaceH4/MATH-500` test；Big-Math Digits `mehuldamani/big-math-digits` test（1000 题） |
 | RLCR-math | `mehuldamani/big-math-digits-v2-brier-base-tabc` |
 | RLVR-math | `mehuldamani/big-math-digits-v2-correctness` |
@@ -113,14 +116,33 @@ uv run python scripts/eval_math.py \
 
 ## 已知协议差异（对照差异时先查这里）
 
-1. **未实现论文的 `ans_at_end` 兜底。** 论文在回答没有 `<answer>` 标签时，会用 `Thinking time ended \n\n. My final answer is ` 再问一次答案。本实现把缺失答案直接判错。若差异集中在 Acc，先检查 `generations.jsonl` 里 missing-answer 的比例，再决定是否补这个兜底。
-2. **正确性只用 math-verify。** 论文在 math-verify 判定失败后还会尝试归一化精确匹配。本实现按 ticket 要求只用 math-verify。数值题通常无影响。
-3. **没有 bootstrap 置信区间。** 论文附录数字带 95% bootstrap 半宽；本表只报点估计。
-4. **事后置信度按 chat 续写实现。** 生产客户端用 vLLM 的 `continue_final_message=true`，把论文问法原文接在 assistant 回答之后，等价于论文把问法接在原始 prompt 文本之后。
-5. **解析规则完全按论文。** 缺 `<confidence>` 标签才重问；标签存在但不可解析时记 0.0，不重问；重问仍不可解析记 0.0。
+1. **`ans_at_end` 已实现。** 回答没有 `<answer>` 或标签为空时，用论文原文
+   `Thinking time ended \n\n. My final answer is ` 再生成一次（greedy，
+   `max_tokens=50`），把 `<answer> … </answer>` 追加到回答。审计字段
+   `answer_fallback` 记录第二次生成。
+2. **正确性已按论文回退。** 先用 math-verify 判定，失败后用论文的
+   normalized exact match（小写、去标点、去冠词、压空白）。
+3. **math-verify 固定为 0.7.0**，与论文 `environment.yml` 一致。系统的
+   0.9.0 对无锚点表达式的解析行为不同（会把大量正确答案判错）。
+4. **没有 bootstrap 置信区间。** 论文附录数字带 95% bootstrap 半宽；本表只报点估计。
+5. **事后置信度按 chat 续写实现。** 生产客户端用 vLLM 的
+   `continue_final_message=true` 加 `add_generation_prompt=false`，把论文问法原文接在
+   assistant 回答之后，等价于论文把问法接在原始 prompt 文本之后。
+6. **解析规则完全按论文。** 缺 `<confidence>` 标签才重问；标签存在但不可解析时记 0.0，
+   不重问；重问仍不可解析记 0.0。
+7. **HCU 服务栈与论文不同。** 论文用 vLLM 0.7.3（CUDA），本运行用 vLLM 0.21 +
+   vllm_hcu 0.21（DCU）。greedy 解码在长 CoT 上跨硬件/内核不保证逐题一致；
+   本栈还会在部分题目上退化成长 token 重复（同一 DCU 上 HuggingFace
+   `generate` 输出正常）。对照时按数据集整体看，不按单题看。
+8. **论文正文表与论文仓库指标对 RLVR 的 Acc 不一致。** Table 14/15 的 RLVR
+   Acc 是 59.2% / 68.8%；论文仓库 `results/Math-models/*/metrics.json` 是
+   53.6% / 65.4%，且 Brier/ECE 与后者自洽。本表同时列出两个参考值。
 
 ## 排查记录
 
 | 日期 | 运行 | 现象 | 结论 / 下一步 |
 |---|---|---|---|
-| | | | |
+| 2026-12-07 | smoke | 置信度重问全部 HTTP 400 | vLLM 要求 `continue_final_message` 时显式传 `add_generation_prompt=false`；已修 |
+| 2026-12-07 | smoke | 20 题 Acc 全 0 | math-verify 的 `signal.alarm` 超时在 worker 线程不可用，异常被吞成 False；改为在消费线程判分 |
+| 2026-12-07 | smoke | 正确答案被判错 | 系统 math-verify 0.9.0 与论文 0.7.0 的解析/比较行为不同；固定 0.7.0 并补 exact-match 回退 |
+| 2026-12-07 | 诊断 | 部分回答退化成 `e, e, e…` | vLLM_hcu 批解码退化；关 prefix caching / async scheduling 后仍偶发；HF `generate` 同卡正常 |

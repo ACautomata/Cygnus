@@ -33,6 +33,7 @@ start_replicas() {
       HIP_VISIBLE_DEVICES="$index" \
       HF_HOME=/root/hf \
       HF_ENDPOINT=https://hf-mirror.com \
+      HF_HUB_OFFLINE=1 \
       HF_HUB_DISABLE_TELEMETRY=1 \
       nohup vllm serve "$model" \
         --served-model-name "$served_name" \
