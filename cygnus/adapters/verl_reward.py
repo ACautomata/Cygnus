@@ -794,6 +794,8 @@ class RewardExtraInfo:
 class VerlRewardManager:
     """The reward manager verl instantiates through its importlib source."""
 
+    DEFAULT_REWARD_NUM_WORKERS = 8
+
     def __init__(
         self,
         config: Any = None,
@@ -826,9 +828,11 @@ class VerlRewardManager:
         if reward_entry is not None:
             self.reward_entry = reward_entry
         elif source is ConfidenceSource.SCORING_SEGMENT:
+            coordinator_group_size = self._group_size(group_size)
+            self._require_single_reward_worker(coordinator_group_size)
             self.coordinator = GroupScoreCoordinator(
                 entry_factory=RewardEntryFactory(),
-                group_size=self._group_size(group_size),
+                group_size=coordinator_group_size,
                 timeout_s=self._group_timeout(group_timeout_s),
                 diagnostics=self.diagnostics,
                 overlong_penalty=self.overlong_penalty,
@@ -890,6 +894,34 @@ class VerlRewardManager:
         if explicit is not None:
             return float(explicit)
         return float(os.environ.get("CYGNUS_GROUP_TIMEOUT_S", "600"))
+
+    def _require_single_reward_worker(self, group_size: int) -> None:
+        """Reject configs that scatter one uid group across reward workers."""
+        if group_size <= 1:
+            return
+        configured = self._configured_reward_num_workers()
+        if configured == 1:
+            return
+        actual = (
+            configured
+            if configured is not None
+            else self.DEFAULT_REWARD_NUM_WORKERS
+        )
+        origin = "configured" if configured is not None else "verl default"
+        raise ValueError(
+            "group confidence imputation requires reward.num_workers=1, "
+            f"but reward.num_workers is {actual} ({origin}). "
+            "Set reward.num_workers=1 in the launch command or config."
+        )
+
+    def _configured_reward_num_workers(self) -> int | None:
+        if self.config is None or not hasattr(self.config, "get"):
+            return None
+        reward = self.config.get("reward")
+        if reward is None or not hasattr(reward, "get"):
+            return None
+        value = reward.get("num_workers")
+        return int(value) if value is not None else None
 
     @classmethod
     def assemble_rm_scores(cls, data: Any, scores: Sequence[float]) -> Any:

@@ -73,7 +73,10 @@ class GroupHarness:
 
     def manager(self, group_size=3, diagnostics_path=None):
         return VerlRewardManager(
-            config=None,
+            config={
+                "reward": {"num_workers": 1},
+                "actor_rollout_ref": {"rollout": {"n": group_size}},
+            },
             tokenizer=self.tokenizer,
             confidence_source=ConfidenceSource.SCORING_SEGMENT,
             group_size=group_size,
