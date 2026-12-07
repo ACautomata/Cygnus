@@ -1,0 +1,6 @@
+{"rollout_id": "r1", "group_id": "g1", "question": "What is 2 + 2?", "solve_segment": "<think>2 + 2 = 4</think>\n<answer>4</answer>", "gold_answer": "4"}
+{"rollout_id": "r2", "group_id": "g1", "question": "What is 2 + 2?", "solve_segment": "<think>2 + 2 = 5</think>\n<answer>5</answer>", "gold_answer": "4"}
+{"rollout_id": "r3", "group_id": "g1", "question": "What is 2 + 2?", "solve_segment": "<think>2 + 2 = 4</think>\n<answer>4</answer>", "gold_answer": "4"}
+{"rollout_id": "r4", "group_id": "g2", "question": "What is 3 * 3?", "solve_segment": "<think>3 * 3 = 9</think>\n<answer>9</answer>", "gold_answer": "9"}
+{"rollout_id": "r5", "group_id": "g2", "question": "What is 3 * 3?", "solve_segment": "<think>3 * 3 = 8</think>\n<answer>8</answer>", "gold_answer": "9"}
+{"rollout_id": "r6", "group_id": "g2", "question": "What is 3 * 3?", "solve_segment": "<think>3 * 3 = 8</think>\n<answer>8</answer>", "gold_answer": "9"}

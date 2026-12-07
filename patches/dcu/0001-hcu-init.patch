@@ -1,0 +1,25 @@
+--- a/verl/__init__.py	2026-12-07 00:24:59.345389367 +0800
++++ b/verl/__init__.py	2026-12-07 00:24:59.349389341 +0800
+@@ -1,4 +1,5 @@
+ # Copyright 2024 Bytedance Ltd. and/or its affiliates
++# Copyright (c) 2026 Hygon Information Technology Co., Ltd.
+ #
+ # Licensed under the Apache License, Version 2.0 (the "License");
+ # you may not use this file except in compliance with the License.
+@@ -16,6 +17,7 @@
+ import logging
+ import os
+ 
++import torch
+ from packaging.version import parse as parse_version
+ 
+ from .protocol import DataProto
+@@ -122,3 +124,7 @@
+             device_module.synchronize()
+ 
+         TensorDictBase._sync_all = _sync_all_patch
++
++# Here need a adaptor on Hygon HCU
++if torch.version.hip is not None:
++    from hcu_verl import verl_adaptor
+\ No newline at end of file

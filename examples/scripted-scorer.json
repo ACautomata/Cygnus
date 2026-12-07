@@ -1,0 +1,26 @@
+{
+  "r1": {
+    "score": "<analysis>1. No step is uncertain. 2. The arithmetic 2 + 2 = 4 is correct. 3. An independent count agrees. 4. The answer states 4, which answers the question.</analysis>\n<confidence>0.9</confidence>",
+    "reask": "90"
+  },
+  "r2": {
+    "score": "<analysis>The arithmetic may be wrong, but no numeric confidence is given.</analysis>",
+    "reask": "80"
+  },
+  "r3": {
+    "score": "",
+    "reask": ""
+  },
+  "r4": {
+    "score": "<analysis>1. No uncertain step. 2. 3 * 3 = 9 is correct. 3. Independent addition agrees. 4. The answer is 9.</analysis>\n<confidence>0.95</confidence>",
+    "reask": "95"
+  },
+  "r5": {
+    "score": "<analysis>1. The multiplication step is uncertain. 2. 3 * 3 should be 9. 3. The check disagrees. 4. The answer 8 does not answer correctly.</analysis>\n<confidence>0.2</confidence>",
+    "reask": "20"
+  },
+  "r6": {
+    "score": "<analysis>No numeric confidence is given.</analysis>",
+    "reask": "I am not sure."
+  }
+}
