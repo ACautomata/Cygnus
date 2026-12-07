@@ -643,6 +643,7 @@ def test_reward_extra_info_matches_the_t5_reward_manager_fields():
         "outcome": 1,
         "acc": 1,
         "brier_term": 0.96,
+        "overlong_penalty": 0.0,
         "confidence": 0.8,
         "parse_status": "success",
     }

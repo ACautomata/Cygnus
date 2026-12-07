@@ -20,7 +20,7 @@
 #   OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY, REWARD_NUM_WORKERS,
 #   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_INTERVAL,
 #   HEALTH_SLICE_SIZE, HEALTH_ROLLOUTS_PER_QUESTION, HEALTH_CONCURRENCY,
-#   HEALTH_SOLVE_MAX_TOKENS, HEALTH_OUTPUT_DIR
+#   HEALTH_SOLVE_MAX_TOKENS, HEALTH_OUTPUT_DIR, OVERLONG_BUFFER_LEN
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -63,6 +63,7 @@ HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS:-20}
 HEALTH_SEED=${HEALTH_SEED:-43}
 HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE:-0.7}
 CKPT_ROOT=${CKPT_ROOT:-${PROJECT_ROOT}/checkpoints}
+OVERLONG_BUFFER_LEN=${OVERLONG_BUFFER_LEN:-}
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
 if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
@@ -110,6 +111,7 @@ GPU_MEM_UTIL=${GPU_MEM_UTIL}
 TENSOR_PARALLEL=${TENSOR_PARALLEL}
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD}
 FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY}
+OVERLONG_BUFFER_LEN=${OVERLONG_BUFFER_LEN}
 HEALTH_ENABLED=${HEALTH_ENABLED}
 HEALTH_SLICE_PATH=${HEALTH_SLICE_PATH}
 HEALTH_OUTPUT_DIR=${HEALTH_OUTPUT_DIR}
@@ -180,6 +182,7 @@ export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
     echo "total_steps=${TOTAL_STEPS} save_freq=${SAVE_FREQ}"
     echo "tensor_parallel=${TENSOR_PARALLEL} gpu_mem_util=${GPU_MEM_UTIL} optimizer_offload=${OPTIMIZER_OFFLOAD} fsdp_offload_policy=${FSDP_OFFLOAD_POLICY}"
     echo "pytorch_alloc_conf=${PYTORCH_ALLOC_CONF}"
+echo "run_time_overlong_args=max_resp_len=${MAX_RESPONSE_LEN},buffer_len=${OVERLONG_BUFFER_LEN:-0}"
     /usr/bin/python3 - <<'PY'
 import importlib.metadata as md
 import torch
@@ -203,6 +206,18 @@ RECIPE_OVERRIDES="${RUN_DIR}/recipe_overrides.txt"
 /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" > "${RECIPE_OVERRIDES}"
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 
+# DAPO's overlong penalty is defined for the paper's 4096-token response
+# limit. Smoke runs lower data.max_response_length, so scale the buffer and
+# the limit the penalty reads to the run-time response length. Leave
+# OVERLONG_BUFFER_LEN empty for GRPO and GSPO.
+OVERLONG_ARGS=()
+if [[ -n "${OVERLONG_BUFFER_LEN}" ]]; then
+    OVERLONG_ARGS+=(
+        "reward.reward_kwargs.max_resp_len=${MAX_RESPONSE_LEN}"
+        "reward.reward_kwargs.overlong_buffer_cfg.len=${OVERLONG_BUFFER_LEN}"
+    )
+fi
+
 ray stop --force >/dev/null 2>&1 || true
 
 echo "RUN ${RUN_NAME}"
@@ -214,6 +229,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     --config-path=config \
     --config-name=ppo_trainer \
     "${RECIPE_ARGS[@]}" \
+    "${OVERLONG_ARGS[@]}" \
     data.train_files="${DATA_DIR}/train.parquet" \
     data.val_files="${DATA_DIR}/test.parquet" \
     data.train_batch_size="${TRAIN_BATCH}" \
