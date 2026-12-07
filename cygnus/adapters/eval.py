@@ -40,7 +40,7 @@ from cygnus.adapters.prompts import EvalPrompt, PaperPromptCatalog
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.model import Diagnostic, ParseStatus
 from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rules import RewardFormula
+from cygnus.reward.rules import AnswerExtractor, RewardFormula
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,42 @@ class ConfidenceObservation:
     confidence: float | None
     status: ParseStatus
     needs_reask: bool
+
+
+class PaperAnswerFallback:
+    """The paper's second attempt when a response has no usable answer tag."""
+
+    PROMPT = "Thinking time ended \n\n. My final answer is "
+
+    def __init__(self, answer_extractor: AnswerExtractor) -> None:
+        self.answer_extractor = answer_extractor
+
+    def needs_fallback(self, response: str) -> bool:
+        answer = self.answer_extractor.last_answer(response)
+        return answer is None or answer.strip() == ""
+
+    def augment(self, response: str, fallback_text: str) -> str:
+        return f"{response}<answer> {fallback_text} </answer>"
+
+
+@dataclass(frozen=True)
+class GeneratedSolution:
+    """One solve turn after the paper's answer and confidence handling."""
+
+    response: str
+    confidence: ConfidenceObservation
+    reask_response: str | None
+    answer_fallback: str | None
+
+
+@dataclass(frozen=True)
+class PendingEvaluation:
+    """A generated example waiting for judgement in the consuming thread."""
+
+    model: ModelSpec
+    dataset_name: str
+    example: EvalExample
+    solution: GeneratedSolution
 
 
 class PaperConfidenceReader:
@@ -117,6 +153,7 @@ class GenerationSettings:
     temperature: float = 0.0
     max_tokens: int = 4096
     confidence_max_tokens: int = 20
+    answer_max_tokens: int = 50
     seed: int | None = 42
 
 
@@ -175,6 +212,7 @@ class MathEvaluation:
         calibrator: Calibrator,
         reward_formula: RewardFormula,
         prompt_catalog: PaperPromptCatalog,
+        answer_fallback: PaperAnswerFallback | None = None,
     ) -> None:
         self.generator = generator
         self.judge = judge
@@ -182,6 +220,9 @@ class MathEvaluation:
         self.calibrator = calibrator
         self.reward_formula = reward_formula
         self.prompt_catalog = prompt_catalog
+        self.answer_fallback = answer_fallback or PaperAnswerFallback(
+            AnswerExtractor()
+        )
 
     def evaluate(
         self,
@@ -225,15 +266,17 @@ class MathEvaluation:
         prompt = self.prompt_catalog.eval_prompt(model.prompt_name)
         if concurrency == 1:
             for example in examples:
-                yield self._evaluate_example(
-                    model, dataset_name, example, prompt, settings
+                yield self._judge_example(
+                    self._generate_example(
+                        model, dataset_name, example, prompt, settings
+                    )
                 )
             return
 
         with ThreadPoolExecutor(max_workers=concurrency) as executor:
             futures = [
                 executor.submit(
-                    self._evaluate_example,
+                    self._generate_example,
                     model,
                     dataset_name,
                     example,
@@ -245,40 +288,56 @@ class MathEvaluation:
             completed = 0
             try:
                 for future in futures:
-                    yield future.result()
+                    # Judge in the consuming thread: math-verify's timeout
+                    # uses signal.alarm, which only works in the main thread.
+                    yield self._judge_example(future.result())
                     completed += 1
             finally:
                 self._cancel_pending(futures[completed:])
 
     def _cancel_pending(
-        self, futures: Sequence[Future[ExampleEvaluation]]
+        self, futures: Sequence[Future[PendingEvaluation]]
     ) -> None:
         for future in futures:
             future.cancel()
 
-    def _evaluate_example(
+    def _generate_example(
         self,
         model: ModelSpec,
         dataset_name: str,
         example: EvalExample,
         prompt: EvalPrompt,
         settings: GenerationSettings,
-    ) -> ExampleEvaluation:
-        response, observation, reask_response = self._generate_and_observe(
-            prompt, example.question, settings
+    ) -> PendingEvaluation:
+        return PendingEvaluation(
+            model=model,
+            dataset_name=dataset_name,
+            example=example,
+            solution=self._generate_and_observe(
+                prompt, example.question, settings
+            ),
         )
-        outcome = int(self.judge.is_correct(example.gold_answer, response))
+
+    def _judge_example(
+        self, pending: PendingEvaluation
+    ) -> ExampleEvaluation:
+        example = pending.example
+        solution = pending.solution
+        outcome = int(
+            self.judge.is_correct(example.gold_answer, solution.response)
+        )
         return ExampleEvaluation(
-            model=model.name,
-            dataset=dataset_name,
+            model=pending.model.name,
+            dataset=pending.dataset_name,
             example_id=example.example_id,
             question=example.question,
-            response=response,
+            response=solution.response,
             gold_answer=example.gold_answer,
             outcome=outcome,
-            confidence=observation.confidence,
-            parse_status=observation.status,
-            reask_response=reask_response,
+            confidence=solution.confidence.confidence,
+            parse_status=solution.confidence.status,
+            reask_response=solution.reask_response,
+            answer_fallback=solution.answer_fallback,
         )
 
     def _generate_and_observe(
@@ -286,7 +345,7 @@ class MathEvaluation:
         prompt: EvalPrompt,
         question: str,
         settings: GenerationSettings,
-    ) -> tuple[str, ConfidenceObservation, str | None]:
+    ) -> GeneratedSolution:
         first = self.generator.generate(
             GenerationRequest(
                 messages=prompt.messages(question),
@@ -295,15 +354,29 @@ class MathEvaluation:
                 seed=settings.seed,
             )
         )
-        observation = self.confidence_reader.read_initial(first.text)
+        response = first.text
+        answer_fallback = self._generate_answer_fallback(
+            prompt, question, response, settings
+        )
+        if answer_fallback is not None:
+            response = self.answer_fallback.augment(
+                response, answer_fallback
+            )
+
+        observation = self.confidence_reader.read_initial(response)
         if not observation.needs_reask:
-            return first.text, observation, None
+            return GeneratedSolution(
+                response=response,
+                confidence=observation,
+                reask_response=None,
+                answer_fallback=answer_fallback,
+            )
 
         reask_messages = prompt.messages(question) + (
             ChatMessage(
                 role="assistant",
                 content=(
-                    first.text
+                    response
                     + self.confidence_reader.confidence_parser.REASK_PROMPT
                 ),
             ),
@@ -317,7 +390,38 @@ class MathEvaluation:
                 seed=settings.seed,
             )
         )
-        return first.text, self.confidence_reader.read_reask(second.text), second.text
+        return GeneratedSolution(
+            response=response,
+            confidence=self.confidence_reader.read_reask(second.text),
+            reask_response=second.text,
+            answer_fallback=answer_fallback,
+        )
+
+    def _generate_answer_fallback(
+        self,
+        prompt: EvalPrompt,
+        question: str,
+        response: str,
+        settings: GenerationSettings,
+    ) -> str | None:
+        if not self.answer_fallback.needs_fallback(response):
+            return None
+        fallback = self.generator.generate(
+            GenerationRequest(
+                messages=prompt.messages(question)
+                + (
+                    ChatMessage(
+                        role="assistant",
+                        content=response + self.answer_fallback.PROMPT,
+                    ),
+                ),
+                temperature=settings.temperature,
+                max_tokens=settings.answer_max_tokens,
+                continue_final_message=True,
+                seed=settings.seed,
+            )
+        )
+        return fallback.text
 
     def aggregate(
         self,

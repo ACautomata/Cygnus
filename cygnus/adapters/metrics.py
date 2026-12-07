@@ -24,6 +24,7 @@ class ExampleEvaluation:
     confidence: float | None
     parse_status: ParseStatus
     reask_response: str | None
+    answer_fallback: str | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -37,6 +38,7 @@ class ExampleEvaluation:
             "confidence": self.confidence,
             "parse_status": self.parse_status.value,
             "reask_response": self.reask_response,
+            "answer_fallback": self.answer_fallback,
         }
 
 
@@ -136,6 +138,11 @@ class JsonlEvaluationLog:
                 None
                 if payload["reask_response"] is None
                 else str(payload["reask_response"])
+            ),
+            answer_fallback=(
+                None
+                if payload.get("answer_fallback") is None
+                else str(payload["answer_fallback"])
             ),
         )
 

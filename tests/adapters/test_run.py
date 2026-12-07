@@ -136,6 +136,7 @@ def test_jsonl_log_keeps_one_audit_record_per_model_and_dataset(
             "confidence",
             "parse_status",
             "reask_response",
+            "answer_fallback",
         }
 
 

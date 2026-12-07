@@ -7,6 +7,7 @@ from cygnus.adapters.eval import (
     GenerationSettings,
     MathEvaluation,
     ModelSpec,
+    PaperAnswerFallback,
     PaperConfidenceReader,
 )
 from cygnus.adapters.generator import GenerationResponse
@@ -256,3 +257,62 @@ def test_evaluate_stream_keeps_dataset_order_under_concurrency(
         f"e{index}" for index in range(8)
     ]
     assert generator.max_active >= 2
+    assert all(record.outcome == 1 for record in records)
+
+
+def test_missing_answer_triggers_the_paper_answer_fallback(
+    evaluation_harness, example_datasets
+):
+    solve_response = "<think>3 + 4 = 7</think>"
+    generator, outcome = evaluation_harness.evaluate(
+        [solve_response, "7", "80"],
+        "gen",
+        [example_datasets.make()],
+        model_name="RLVR-math",
+    )
+
+    assert len(generator.requests) == 3
+    fallback = generator.requests[1]
+    assert fallback.continue_final_message is True
+    assert fallback.temperature == 0.0
+    assert fallback.max_tokens == 50
+    assert fallback.messages[-1].role == "assistant"
+    assert fallback.messages[-1].content == (
+        solve_response + PaperAnswerFallback.PROMPT
+    )
+
+    record = outcome.records[0]
+    assert record.outcome == 1
+    assert record.answer_fallback == "7"
+    assert record.response == solve_response + "<answer> 7 </answer>"
+
+
+def test_empty_answer_tag_triggers_the_paper_answer_fallback(
+    evaluation_harness, example_datasets
+):
+    solve_response = "<think>3 + 4 = 7</think><answer> </answer>"
+    generator, outcome = evaluation_harness.evaluate(
+        [solve_response, "12", "50"],
+        "gen",
+        [example_datasets.make(gold_answer="12")],
+        model_name="RLVR-math",
+    )
+
+    assert len(generator.requests) == 3
+    assert outcome.records[0].outcome == 1
+    assert outcome.records[0].answer_fallback == "12"
+
+
+def test_present_answer_does_not_trigger_the_answer_fallback(
+    evaluation_harness, example_datasets
+):
+    solve_response = "<think>3 + 4 = 7</think><answer>7</answer>"
+    generator, outcome = evaluation_harness.evaluate(
+        [solve_response, "80"],
+        "gen",
+        [example_datasets.make()],
+        model_name="RLVR-math",
+    )
+
+    assert len(generator.requests) == 2
+    assert outcome.records[0].answer_fallback is None

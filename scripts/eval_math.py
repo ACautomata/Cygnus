@@ -28,6 +28,7 @@ from cygnus.adapters.eval import (
     EvaluationRun,
     MathEvaluation,
     ModelSpec,
+    PaperAnswerFallback,
     PaperConfidenceReader,
 )
 from cygnus.adapters.generator import (
@@ -81,6 +82,7 @@ class MathEvalCommand:
             calibrator=Calibrator(),
             reward_formula=RewardFormula(),
             prompt_catalog=PaperPromptCatalog(),
+            answer_fallback=PaperAnswerFallback(AnswerExtractor()),
         )
         run = EvaluationRun(
             evaluator=evaluator,
