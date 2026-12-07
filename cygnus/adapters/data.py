@@ -1,5 +1,9 @@
 """Evaluation datasets, the loader port, and verl training parquet export.
 
+The dataset types and the loader live in ``cygnus.adapters.datasets`` so the
+row adapters can be tested without the HuggingFace stack. They are re-exported
+here because the training exporter and older call sites import this module.
+
 ``datasets`` is imported lazily through ``importlib`` so the adapter package
 and its tests import on a machine without the HuggingFace datasets stack.
 """
@@ -11,70 +15,24 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping, Protocol, Sequence
 
+from cygnus.adapters.datasets import (
+    DatasetLoader,
+    DatasetSpec,
+    EvalExample,
+    HuggingFaceDatasetLoader,
+)
 from cygnus.adapters.prompts import PaperPromptCatalog
 
-
-@dataclass(frozen=True)
-class EvalExample:
-    """One evaluation problem with a stable, run-independent identifier."""
-
-    example_id: str
-    question: str
-    gold_answer: str
-
-
-@dataclass(frozen=True)
-class DatasetSpec:
-    """Where one benchmark comes from and which columns hold its fields."""
-
-    name: str
-    dataset_id: str
-    split: str = "test"
-    question_field: str = "problem"
-    answer_field: str = "answer"
-    local_path: str | None = None
-    limit: int | None = None
-
-
-class DatasetLoader(Protocol):
-    """Boundary implemented by the HuggingFace loader and by test doubles."""
-
-    def load(
-        self, spec: DatasetSpec, limit: int | None = None
-    ) -> list[EvalExample]:
-        """Return the examples for one benchmark, in dataset order."""
-
-
-class HuggingFaceDatasetLoader:
-    """Loads a benchmark from the Hub or from a local ``save_to_disk`` path."""
-
-    def load(
-        self, spec: DatasetSpec, limit: int | None = None
-    ) -> list[EvalExample]:
-        datasets = importlib.import_module("datasets")
-        if spec.local_path is not None:
-            stored = datasets.load_from_disk(spec.local_path)
-            dataset = stored[spec.split] if hasattr(stored, "keys") else stored
-        else:
-            dataset = datasets.load_dataset(spec.dataset_id, split=spec.split)
-
-        effective_limit = spec.limit if limit is None else limit
-        count = (
-            len(dataset)
-            if effective_limit is None
-            else min(effective_limit, len(dataset))
-        )
-        examples: list[EvalExample] = []
-        for index in range(count):
-            row = dataset[index]
-            examples.append(
-                EvalExample(
-                    example_id=f"{spec.name}:{index}",
-                    question=str(row[spec.question_field]),
-                    gold_answer=str(row[spec.answer_field]),
-                )
-            )
-        return examples
+__all__ = [
+    "DatasetLoader",
+    "DatasetSpec",
+    "EvalExample",
+    "HuggingFaceDatasetLoader",
+    "BigMathDigitsParquetExporter",
+    "HuggingFaceParquetWriter",
+    "ParquetTableWriter",
+    "VerlPromptExample",
+]
 
 
 @dataclass(frozen=True)

@@ -2,25 +2,35 @@
 
 import pytest
 
-from cygnus.adapters.data import DatasetSpec
+from cygnus.adapters.datasets import DatasetSpec
 from cygnus.adapters.eval import (
+    ConfidenceStrategyCatalog,
     EvaluationRun,
     GenerationSettings,
-    MathEvaluation,
     ModelSpec,
     PaperConfidenceReader,
+    PaperConfidenceStrategy,
+    PaperEvaluation,
+    RubricScoringStrategy,
 )
 from cygnus.adapters.generator import GenerationResponse
-from cygnus.adapters.judge import MathCorrectnessJudge
+from cygnus.adapters.judge import (
+    ExactMatchJudge,
+    JudgeCatalog,
+    JudgeStatus,
+    MathCorrectnessJudge,
+)
 from cygnus.adapters.metrics import (
     ExampleEvaluation,
     JsonlEvaluationLog,
     JsonResultWriter,
 )
 from cygnus.adapters.prompts import PaperPromptCatalog
+from cygnus.adapters.scripted_scorer import ScriptedScorer
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.model import ParseStatus
 from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import AnswerExtractor, OutcomeJudge, RewardFormula
 from tests.adapters.fakes import (
     ExampleDatasets,
@@ -51,6 +61,32 @@ class FailOnCallGenerator:
         return GenerationResponse(text=self.responses.pop(0))
 
 
+def build_evaluator(generator):
+    confidence_parser = ConfidenceParser()
+    return PaperEvaluation(
+        generator=generator,
+        judge_catalog=JudgeCatalog(
+            math_judge=MathCorrectnessJudge(
+                AnswerExtractor(), OutcomeJudge()
+            ),
+            exact_judge=ExactMatchJudge(AnswerExtractor()),
+        ),
+        confidence_strategies=ConfidenceStrategyCatalog(
+            paper_strategy=PaperConfidenceStrategy(
+                PaperConfidenceReader(confidence_parser)
+            ),
+            rubric_strategy=RubricScoringStrategy(
+                scorer=ScriptedScorer({}),
+                confidence_parser=confidence_parser,
+                rubric=Rubric(),
+            ),
+        ),
+        calibrator=Calibrator(),
+        reward_formula=RewardFormula(),
+        prompt_catalog=PaperPromptCatalog(),
+    )
+
+
 class ResumeHarness:
     """Runs one model x dataset pair over three examples with a journal."""
 
@@ -62,16 +98,8 @@ class ResumeHarness:
         ]
         self.generator = generator
         self.log = JsonlEvaluationLog(tmp_path / "generations.jsonl")
-        evaluator = MathEvaluation(
-            generator=generator,
-            judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
-            confidence_reader=PaperConfidenceReader(ConfidenceParser()),
-            calibrator=Calibrator(),
-            reward_formula=RewardFormula(),
-            prompt_catalog=PaperPromptCatalog(),
-        )
         self.run = EvaluationRun(
-            evaluator=evaluator,
+            evaluator=build_evaluator(generator),
             dataset_loader=StaticDatasetLoader({"MATH-500": self.examples}),
             example_log=self.log,
             result_writer=JsonResultWriter(tmp_path / "summary.json"),
@@ -98,6 +126,8 @@ def completed_record(example_id="m0", confidence=0.9):
         confidence=confidence,
         parse_status=ParseStatus.SUCCESS,
         reask_response=None,
+        judge_status=JudgeStatus.SUCCESS,
+        candidate_answer="7",
     )
 
 

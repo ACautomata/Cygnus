@@ -1,4 +1,4 @@
-"""Evaluation flow for the paper checkpoints.
+"""Evaluation flow for the paper's eight benchmarks.
 
 The confidence rules follow the paper's evaluation code:
 
@@ -7,8 +7,9 @@ The confidence rules follow the paper's evaluation code:
 - If the tag exists but is unparsable, use 0.0 and do not re-ask.
 - If the re-asked answer is unparsable, use 0.0.
 
-The generation is greedy (temperature 0) with ``max_tokens=4096`` for the
-answer and ``max_tokens=20`` for the after-the-fact confidence question.
+For a rubric-rlcr checkpoint the solve segment uses the ``gen`` prompt and the
+confidence comes from the policy's own rubric scoring segment, parsed by the
+same kernel rules (one greedy re-ask at most).
 """
 
 from __future__ import annotations
@@ -17,30 +18,40 @@ import json
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterator, Sequence
+from typing import Iterator, Protocol, Sequence
 
-from cygnus.adapters.data import (
+from cygnus.adapters.datasets import (
     DatasetLoader,
     DatasetSpec,
     EvalExample,
+    RowMapperCatalog,
 )
 from cygnus.adapters.generator import (
     ChatMessage,
     GenerationRequest,
     Generator,
 )
-from cygnus.adapters.judge import CorrectnessJudge
+from cygnus.adapters.judge import (
+    CorrectnessJudge,
+    JudgeCatalog,
+    JudgeSettings,
+    JudgeStatus,
+)
 from cygnus.adapters.metrics import (
     EvaluationRow,
     ExampleEvaluation,
     JsonlEvaluationLog,
     JsonResultWriter,
+    MetricAverage,
+    PaperSummary,
 )
 from cygnus.adapters.prompts import EvalPrompt, PaperPromptCatalog
 from cygnus.reward.calibration import Calibrator
-from cygnus.reward.model import Diagnostic, ParseStatus
+from cygnus.reward.model import Diagnostic, ParseStatus, RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import AnswerExtractor, RewardFormula
+from cygnus.reward.scorer import ReaskRequest, Scorer
 
 
 @dataclass(frozen=True)
@@ -50,42 +61,6 @@ class ConfidenceObservation:
     confidence: float | None
     status: ParseStatus
     needs_reask: bool
-
-
-class PaperAnswerFallback:
-    """The paper's second attempt when a response has no usable answer tag."""
-
-    PROMPT = "Thinking time ended \n\n. My final answer is "
-
-    def __init__(self, answer_extractor: AnswerExtractor) -> None:
-        self.answer_extractor = answer_extractor
-
-    def needs_fallback(self, response: str) -> bool:
-        answer = self.answer_extractor.last_answer(response)
-        return answer is None or answer.strip() == ""
-
-    def augment(self, response: str, fallback_text: str) -> str:
-        return f"{response}<answer> {fallback_text} </answer>"
-
-
-@dataclass(frozen=True)
-class GeneratedSolution:
-    """One solve turn after the paper's answer and confidence handling."""
-
-    response: str
-    confidence: ConfidenceObservation
-    reask_response: str | None
-    answer_fallback: str | None
-
-
-@dataclass(frozen=True)
-class PendingEvaluation:
-    """A generated example waiting for judgement in the consuming thread."""
-
-    model: ModelSpec
-    dataset_name: str
-    example: EvalExample
-    solution: GeneratedSolution
 
 
 class PaperConfidenceReader:
@@ -138,12 +113,190 @@ class PaperConfidenceReader:
 
 
 @dataclass(frozen=True)
+class ConfidenceReadout:
+    """One confidence plus the request/response audit trail."""
+
+    confidence: float | None
+    status: ParseStatus
+    reask_response: str | None
+
+
+class PaperAnswerFallback:
+    """The paper's second attempt when a response has no usable answer tag."""
+
+    PROMPT = "Thinking time ended \n\n. My final answer is "
+
+    def __init__(self, answer_extractor: AnswerExtractor) -> None:
+        self.answer_extractor = answer_extractor
+
+    def needs_fallback(self, response: str) -> bool:
+        answer = self.answer_extractor.last_answer(response)
+        return answer is None or answer.strip() == ""
+
+    def augment(self, response: str, fallback_text: str) -> str:
+        return f"{response}<answer> {fallback_text} </answer>"
+
+
+@dataclass(frozen=True)
+class GeneratedSolution:
+    """One solve turn after the paper's answer and confidence handling."""
+
+    response: str
+    confidence: ConfidenceReadout
+    answer_fallback: str | None
+
+
+@dataclass(frozen=True)
+class PendingEvaluation:
+    """A generated example waiting for judgement in the consuming thread."""
+
+    model: ModelSpec
+    dataset: DatasetSpec
+    example: EvalExample
+    solution: GeneratedSolution
+    judge: CorrectnessJudge
+
+
+class ConfidenceStrategy(Protocol):
+    """Boundary implemented by response, re-ask, and rubric strategies."""
+
+    def resolve(
+        self,
+        generator: Generator,
+        prompt: EvalPrompt,
+        record: RolloutRecord,
+        settings: GenerationSettings,
+    ) -> ConfidenceReadout:
+        """Return the confidence for one solve segment."""
+
+
+class PaperConfidenceStrategy:
+    """Reads a confidence tag or asks the paper's after-the-fact question."""
+
+    def __init__(self, reader: PaperConfidenceReader) -> None:
+        self.reader = reader
+
+    def resolve(
+        self,
+        generator: Generator,
+        prompt: EvalPrompt,
+        record: RolloutRecord,
+        settings: GenerationSettings,
+    ) -> ConfidenceReadout:
+        observation = self.reader.read_initial(record.solve_segment)
+        if not observation.needs_reask:
+            return ConfidenceReadout(
+                confidence=observation.confidence,
+                status=observation.status,
+                reask_response=None,
+            )
+
+        reask_messages = prompt.messages(record.question) + (
+            ChatMessage(
+                role="assistant",
+                content=(
+                    record.solve_segment
+                    + self.reader.confidence_parser.REASK_PROMPT
+                ),
+            ),
+        )
+        second = generator.generate(
+            GenerationRequest(
+                messages=reask_messages,
+                temperature=settings.temperature,
+                max_tokens=settings.confidence_max_tokens,
+                continue_final_message=True,
+                seed=settings.seed,
+            )
+        )
+        observation = self.reader.read_reask(second.text)
+        return ConfidenceReadout(
+            confidence=observation.confidence,
+            status=observation.status,
+            reask_response=second.text,
+        )
+
+
+class RubricScoringStrategy:
+    """Scores the solve segment with the policy's own rubric scoring flow.
+
+    The kernel's ``ScoringSegmentRunner`` rules are reused: one scoring
+    generation, then at most one greedy re-ask when the confidence cannot be
+    parsed. No third attempt is made.
+    """
+
+    def __init__(
+        self,
+        scorer: Scorer,
+        confidence_parser: ConfidenceParser,
+        rubric: Rubric,
+    ) -> None:
+        self.scorer = scorer
+        self.confidence_parser = confidence_parser
+        self.rubric = rubric
+
+    def resolve(
+        self,
+        generator: Generator,
+        prompt: EvalPrompt,
+        record: RolloutRecord,
+        settings: GenerationSettings,
+    ) -> ConfidenceReadout:
+        score_text = self.scorer.score(self.rubric.scoring_request(record))
+        confidence = self.confidence_parser.parse(score_text)
+        if confidence is not None:
+            return ConfidenceReadout(
+                confidence=confidence,
+                status=ParseStatus.SUCCESS,
+                reask_response=None,
+            )
+
+        reask_text = self.scorer.reask(
+            ReaskRequest(
+                record=record,
+                previous_response=score_text,
+                prompt=self.confidence_parser.REASK_PROMPT,
+            )
+        )
+        reask_confidence = self.confidence_parser.parse_reask(reask_text)
+        if reask_confidence is None:
+            return ConfidenceReadout(
+                confidence=None,
+                status=ParseStatus.FAILED,
+                reask_response=reask_text,
+            )
+        return ConfidenceReadout(
+            confidence=reask_confidence,
+            status=ParseStatus.REASKED_SUCCESS,
+            reask_response=reask_text,
+        )
+
+
+class ConfidenceStrategyCatalog:
+    """Selects the confidence strategy named by a ``ModelSpec``."""
+
+    def __init__(
+        self,
+        paper_strategy: ConfidenceStrategy,
+        rubric_strategy: ConfidenceStrategy,
+    ) -> None:
+        self.paper_strategy = paper_strategy
+        self.rubric_strategy = rubric_strategy
+
+    def for_model(self, model: ModelSpec) -> ConfidenceStrategy:
+        if model.confidence_source == "rubric":
+            return self.rubric_strategy
+        return self.paper_strategy
+
+
+@dataclass(frozen=True)
 class ModelSpec:
-    """One checkpoint and the paper prompt its evaluation uses."""
+    """One checkpoint, its paper prompt, and its confidence source."""
 
     name: str
     model_id: str
     prompt_name: str
+    confidence_source: str = "auto"
 
 
 @dataclass(frozen=True)
@@ -153,6 +306,8 @@ class GenerationSettings:
     temperature: float = 0.0
     max_tokens: int = 4096
     confidence_max_tokens: int = 20
+    rubric_max_tokens: int = 512
+    rubric_reask_max_tokens: int = 20
     answer_max_tokens: int = 50
     seed: int | None = 42
 
@@ -165,32 +320,87 @@ class EvaluationConfig:
     datasets: tuple[DatasetSpec, ...]
     generation: GenerationSettings
     output_dir: str
+    judge: JudgeSettings
     concurrency: int = 1
 
 
 class EvaluationConfigLoader:
-    """Reads a JSON evaluation config and validates its prompt names."""
+    """Reads a JSON evaluation config and validates its names."""
+
+    CONFIDENCE_SOURCES = frozenset({"response", "reask", "rubric"})
+    CORRECTNESS_MODES = frozenset({"math", "exact", "llm"})
+    DOMAINS = frozenset({"id", "ood"})
 
     def load(self, path: Path) -> EvaluationConfig:
         payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        catalog = PaperPromptCatalog()
         concurrency = int(payload.get("concurrency", 1))
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
-        config = EvaluationConfig(
-            models=tuple(
-                ModelSpec(**entry) for entry in payload["models"]
+        models = tuple(
+            self.model_spec(entry, catalog)
+            for entry in payload["models"]
+        )
+        datasets = tuple(
+            self.dataset_spec(entry) for entry in payload["datasets"]
+        )
+        return EvaluationConfig(
+            models=models,
+            datasets=datasets,
+            generation=GenerationSettings(
+                **payload.get("generation", {})
             ),
-            datasets=tuple(
-                DatasetSpec(**entry) for entry in payload["datasets"]
-            ),
-            generation=GenerationSettings(**payload.get("generation", {})),
-            output_dir=payload.get("output_dir", "runs/t7-eval"),
+            output_dir=payload.get("output_dir", "runs/t8-eval"),
+            judge=JudgeSettings(**payload.get("judge", {})),
             concurrency=concurrency,
         )
-        catalog = PaperPromptCatalog()
-        for model in config.models:
-            catalog.eval_prompt(model.prompt_name)
-        return config
+
+    def model_spec(
+        self, entry: dict[str, object], catalog: PaperPromptCatalog
+    ) -> ModelSpec:
+        prompt_name = str(entry["prompt_name"])
+        prompt = catalog.eval_prompt(prompt_name)
+        requested = str(entry.get("confidence_source", "auto"))
+        if requested == "auto":
+            requested = (
+                "response"
+                if prompt.confidence_in_response
+                else "reask"
+            )
+        if requested not in self.CONFIDENCE_SOURCES:
+            raise ValueError(
+                f"unknown confidence source {requested!r} for model "
+                f"{entry.get('name')!r}; expected one of "
+                f"{sorted(self.CONFIDENCE_SOURCES)}"
+            )
+        if requested == "rubric" and prompt.confidence_in_response:
+            raise ValueError(
+                f"model {entry.get('name')!r} uses rubric confidence with "
+                f"prompt {prompt_name!r}; rubric scoring needs a solve "
+                "prompt without a confidence tag"
+            )
+        return ModelSpec(
+            name=str(entry["name"]),
+            model_id=str(entry["model_id"]),
+            prompt_name=prompt_name,
+            confidence_source=requested,
+        )
+
+    def dataset_spec(self, entry: dict[str, object]) -> DatasetSpec:
+        spec = DatasetSpec(**entry)
+        if spec.correctness not in self.CORRECTNESS_MODES:
+            raise ValueError(
+                f"unknown correctness mode {spec.correctness!r} for dataset "
+                f"{spec.name!r}; expected one of "
+                f"{sorted(self.CORRECTNESS_MODES)}"
+            )
+        if spec.domain not in self.DOMAINS:
+            raise ValueError(
+                f"unknown domain {spec.domain!r} for dataset {spec.name!r}; "
+                f"expected one of {sorted(self.DOMAINS)}"
+            )
+        RowMapperCatalog().for_spec(spec)
+        return spec
 
 
 @dataclass(frozen=True)
@@ -201,22 +411,22 @@ class EvaluationOutcome:
     records: tuple[ExampleEvaluation, ...]
 
 
-class MathEvaluation:
-    """Runs the paper's math evaluation protocol for one model and dataset."""
+class PaperEvaluation:
+    """Runs the paper's evaluation protocol for one model and dataset."""
 
     def __init__(
         self,
         generator: Generator,
-        judge: CorrectnessJudge,
-        confidence_reader: PaperConfidenceReader,
+        judge_catalog: JudgeCatalog,
+        confidence_strategies: ConfidenceStrategyCatalog,
         calibrator: Calibrator,
         reward_formula: RewardFormula,
         prompt_catalog: PaperPromptCatalog,
         answer_fallback: PaperAnswerFallback | None = None,
     ) -> None:
         self.generator = generator
-        self.judge = judge
-        self.confidence_reader = confidence_reader
+        self.judge_catalog = judge_catalog
+        self.confidence_strategies = confidence_strategies
         self.calibrator = calibrator
         self.reward_formula = reward_formula
         self.prompt_catalog = prompt_catalog
@@ -227,7 +437,7 @@ class MathEvaluation:
     def evaluate(
         self,
         model: ModelSpec,
-        dataset_name: str,
+        dataset: DatasetSpec,
         examples: Sequence[EvalExample],
         settings: GenerationSettings,
         concurrency: int = 1,
@@ -235,40 +445,47 @@ class MathEvaluation:
         records = tuple(
             self.evaluate_stream(
                 model,
-                dataset_name,
+                dataset,
                 examples,
                 settings,
                 concurrency=concurrency,
             )
         )
         return EvaluationOutcome(
-            row=self.aggregate(model.name, dataset_name, records),
+            row=self.aggregate(model.name, dataset.name, records),
             records=records,
         )
 
     def evaluate_stream(
         self,
         model: ModelSpec,
-        dataset_name: str,
+        dataset: DatasetSpec,
         examples: Sequence[EvalExample],
         settings: GenerationSettings,
         concurrency: int = 1,
     ) -> Iterator[ExampleEvaluation]:
         """Yield one audit record per example, in dataset order.
 
-        With ``concurrency`` greater than one the requests run in a thread
-        pool, but the yielded records stay in dataset order. A failed request
-        stops the stream; records yielded before it are already persisted by
-        the caller.
+        Generation runs in a thread pool; judgement runs in the consuming
+        thread because math-verify's timeout uses ``signal.alarm``, which
+        only works in the main thread.
         """
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
         prompt = self.prompt_catalog.eval_prompt(model.prompt_name)
+        strategy = self.confidence_strategies.for_model(model)
+        judge = self.judge_catalog.judge_for(dataset.correctness)
         if concurrency == 1:
             for example in examples:
                 yield self._judge_example(
                     self._generate_example(
-                        model, dataset_name, example, prompt, settings
+                        model,
+                        dataset,
+                        example,
+                        prompt,
+                        strategy,
+                        judge,
+                        settings,
                     )
                 )
             return
@@ -278,9 +495,11 @@ class MathEvaluation:
                 executor.submit(
                     self._generate_example,
                     model,
-                    dataset_name,
+                    dataset,
                     example,
                     prompt,
+                    strategy,
+                    judge,
                     settings,
                 )
                 for example in examples
@@ -288,8 +507,6 @@ class MathEvaluation:
             completed = 0
             try:
                 for future in futures:
-                    # Judge in the consuming thread: math-verify's timeout
-                    # uses signal.alarm, which only works in the main thread.
                     yield self._judge_example(future.result())
                     completed += 1
             finally:
@@ -301,21 +518,73 @@ class MathEvaluation:
         for future in futures:
             future.cancel()
 
+    def evaluate_example(
+        self,
+        model: ModelSpec,
+        dataset: DatasetSpec,
+        example: EvalExample,
+        prompt: EvalPrompt,
+        strategy: ConfidenceStrategy,
+        judge: CorrectnessJudge,
+        settings: GenerationSettings,
+    ) -> ExampleEvaluation:
+        return self._judge_example(
+            self._generate_example(
+                model,
+                dataset,
+                example,
+                prompt,
+                strategy,
+                judge,
+                settings,
+            )
+        )
+
     def _generate_example(
         self,
         model: ModelSpec,
-        dataset_name: str,
+        dataset: DatasetSpec,
         example: EvalExample,
         prompt: EvalPrompt,
+        strategy: ConfidenceStrategy,
+        judge: CorrectnessJudge,
         settings: GenerationSettings,
     ) -> PendingEvaluation:
+        response = self.generator.generate(
+            GenerationRequest(
+                messages=prompt.messages(example.question),
+                temperature=settings.temperature,
+                max_tokens=settings.max_tokens,
+                seed=settings.seed,
+            )
+        ).text
+        answer_fallback = self._generate_answer_fallback(
+            prompt, example.question, response, settings
+        )
+        if answer_fallback is not None:
+            response = self.answer_fallback.augment(
+                response, answer_fallback
+            )
+        record = RolloutRecord(
+            rollout_id=example.example_id,
+            group_id=dataset.name,
+            question=example.question,
+            solve_segment=response,
+            gold_answer=example.gold_answer,
+        )
+        readout = strategy.resolve(
+            self.generator, prompt, record, settings
+        )
         return PendingEvaluation(
             model=model,
-            dataset_name=dataset_name,
+            dataset=dataset,
             example=example,
-            solution=self._generate_and_observe(
-                prompt, example.question, settings
+            solution=GeneratedSolution(
+                response=response,
+                confidence=readout,
+                answer_fallback=answer_fallback,
             ),
+            judge=judge,
         )
 
     def _judge_example(
@@ -323,78 +592,25 @@ class MathEvaluation:
     ) -> ExampleEvaluation:
         example = pending.example
         solution = pending.solution
-        outcome = int(
-            self.judge.is_correct(example.gold_answer, solution.response)
+        judgement = pending.judge.judge(
+            example.question,
+            example.gold_answer,
+            solution.response,
         )
         return ExampleEvaluation(
             model=pending.model.name,
-            dataset=pending.dataset_name,
+            dataset=pending.dataset.name,
             example_id=example.example_id,
             question=example.question,
             response=solution.response,
             gold_answer=example.gold_answer,
-            outcome=outcome,
+            outcome=int(judgement.correct),
             confidence=solution.confidence.confidence,
             parse_status=solution.confidence.status,
-            reask_response=solution.reask_response,
+            reask_response=solution.confidence.reask_response,
+            judge_status=judgement.status,
+            candidate_answer=judgement.candidate_answer,
             answer_fallback=solution.answer_fallback,
-        )
-
-    def _generate_and_observe(
-        self,
-        prompt: EvalPrompt,
-        question: str,
-        settings: GenerationSettings,
-    ) -> GeneratedSolution:
-        first = self.generator.generate(
-            GenerationRequest(
-                messages=prompt.messages(question),
-                temperature=settings.temperature,
-                max_tokens=settings.max_tokens,
-                seed=settings.seed,
-            )
-        )
-        response = first.text
-        answer_fallback = self._generate_answer_fallback(
-            prompt, question, response, settings
-        )
-        if answer_fallback is not None:
-            response = self.answer_fallback.augment(
-                response, answer_fallback
-            )
-
-        observation = self.confidence_reader.read_initial(response)
-        if not observation.needs_reask:
-            return GeneratedSolution(
-                response=response,
-                confidence=observation,
-                reask_response=None,
-                answer_fallback=answer_fallback,
-            )
-
-        reask_messages = prompt.messages(question) + (
-            ChatMessage(
-                role="assistant",
-                content=(
-                    response
-                    + self.confidence_reader.confidence_parser.REASK_PROMPT
-                ),
-            ),
-        )
-        second = self.generator.generate(
-            GenerationRequest(
-                messages=reask_messages,
-                temperature=settings.temperature,
-                max_tokens=settings.confidence_max_tokens,
-                continue_final_message=True,
-                seed=settings.seed,
-            )
-        )
-        return GeneratedSolution(
-            response=response,
-            confidence=self.confidence_reader.read_reask(second.text),
-            reask_response=second.text,
-            answer_fallback=answer_fallback,
         )
 
     def _generate_answer_fallback(
@@ -476,6 +692,11 @@ class MathEvaluation:
             reask_count=sum(
                 1 for record in records if record.reask_response is not None
             ),
+            judge_parse_failures=sum(
+                1
+                for record in records
+                if record.judge_status is JudgeStatus.FAILED
+            ),
         )
 
 
@@ -484,7 +705,7 @@ class EvaluationRun:
 
     def __init__(
         self,
-        evaluator: MathEvaluation,
+        evaluator: PaperEvaluation,
         dataset_loader: DatasetLoader,
         example_log: JsonlEvaluationLog,
         result_writer: JsonResultWriter,
@@ -526,7 +747,7 @@ class EvaluationRun:
                 ]
                 for record in self.evaluator.evaluate_stream(
                     model,
-                    dataset.name,
+                    dataset,
                     pending,
                     settings,
                     concurrency=concurrency,
@@ -551,7 +772,11 @@ class EvaluationRun:
         if run_metadata is not None:
             metadata.update(run_metadata)
 
-        self.result_writer.write(rows, metadata)
+        self.result_writer.write(
+            rows,
+            metadata,
+            PaperSummary.from_rows(rows, datasets),
+        )
         return rows
 
     def _records_for(
@@ -577,4 +802,3 @@ class EvaluationRun:
             for example in examples
             if example.example_id in by_id
         ]
-
