@@ -4,7 +4,8 @@
     "temperature": 0.0,
     "max_tokens": 4096,
     "confidence_max_tokens": 20,
-    "seed": 42
+    "seed": 42,
+    "answer_max_tokens": 50
   },
   "datasets": [
     {
@@ -33,5 +34,6 @@
       "model_id": "mehuldamani/big-math-digits-v2-correctness",
       "prompt_name": "gen"
     }
-  ]
+  ],
+  "concurrency": 32
 }

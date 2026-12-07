@@ -1,3 +1,6 @@
+import threading
+import time
+
 import pytest
 
 from cygnus.adapters.datasets import DatasetSpec
@@ -5,11 +8,13 @@ from cygnus.adapters.eval import (
     ConfidenceStrategyCatalog,
     GenerationSettings,
     ModelSpec,
+    PaperAnswerFallback,
     PaperConfidenceReader,
     PaperConfidenceStrategy,
     PaperEvaluation,
     RubricScoringStrategy,
 )
+from cygnus.adapters.generator import GenerationResponse
 from cygnus.adapters.judge import (
     ExactMatchJudge,
     JudgeCatalog,
@@ -40,17 +45,7 @@ MATH_DATASET = DatasetSpec(
 class EvaluationHarness:
     """Builds the evaluation use case with its real collaborators."""
 
-    def evaluate(
-        self,
-        responses,
-        prompt_name,
-        examples,
-        model_name="RLCR-math",
-        dataset=MATH_DATASET,
-        confidence_source="response",
-        scorer_script=None,
-    ):
-        generator = ScriptedGenerator(responses)
+    def make_evaluator(self, generator, scorer_script=None):
         llm_judge = LlmCorrectnessJudge(
             generator=generator,
             prompt=JudgePrompt(),
@@ -74,14 +69,28 @@ class EvaluationHarness:
                 rubric=Rubric(),
             ),
         )
-        evaluator = PaperEvaluation(
+        return PaperEvaluation(
             generator=generator,
             judge_catalog=judge_catalog,
             confidence_strategies=confidence_strategies,
             calibrator=Calibrator(),
             reward_formula=RewardFormula(),
             prompt_catalog=CATALOG,
+            answer_fallback=PaperAnswerFallback(AnswerExtractor()),
         )
+
+    def evaluate(
+        self,
+        responses,
+        prompt_name,
+        examples,
+        model_name="RLCR-math",
+        dataset=MATH_DATASET,
+        confidence_source="response",
+        scorer_script=None,
+    ):
+        generator = ScriptedGenerator(responses)
+        evaluator = self.make_evaluator(generator, scorer_script)
         outcome = evaluator.evaluate(
             ModelSpec(
                 name=model_name,
@@ -341,3 +350,119 @@ def test_exact_match_dataset_uses_the_normalized_answer(
 
     assert outcome.records[0].outcome == 1
     assert outcome.records[0].judge_status is JudgeStatus.SUCCESS
+
+
+class DelayedGenerator:
+    """Generator double that reports how many requests overlap in time."""
+
+    def __init__(self, delay=0.02):
+        self.delay = delay
+        self.active = 0
+        self.max_active = 0
+        self._lock = threading.Lock()
+
+    def generate(self, request):
+        with self._lock:
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        time.sleep(self.delay)
+        with self._lock:
+            self.active -= 1
+        return GenerationResponse(
+            text=(
+                "<think>3 + 4 = 7</think><answer>7</answer>"
+                "<analysis>checked</analysis><confidence>0.8</confidence>"
+            )
+        )
+
+
+def test_evaluate_stream_keeps_dataset_order_and_judges_under_concurrency(
+    evaluation_harness, example_datasets
+):
+    examples = [
+        example_datasets.make(f"e{index}", gold_answer="7")
+        for index in range(8)
+    ]
+    generator = DelayedGenerator(delay=0.02)
+    evaluator = evaluation_harness.make_evaluator(generator)
+
+    records = list(
+        evaluator.evaluate_stream(
+            ModelSpec(
+                name="RLCR-math",
+                model_id="org/model",
+                prompt_name="tabc",
+            ),
+            MATH_DATASET,
+            examples,
+            SETTINGS,
+            concurrency=4,
+        )
+    )
+
+    assert [record.example_id for record in records] == [
+        f"e{index}" for index in range(8)
+    ]
+    assert generator.max_active >= 2
+    assert all(record.outcome == 1 for record in records)
+
+
+def test_missing_answer_triggers_the_paper_answer_fallback(
+    evaluation_harness, example_datasets
+):
+    solve_response = "<think>3 + 4 = 7</think>"
+    generator, outcome = evaluation_harness.evaluate(
+        [solve_response, "7", "80"],
+        "gen",
+        [example_datasets.make()],
+        model_name="RLVR-math",
+        confidence_source="reask",
+    )
+
+    assert len(generator.requests) == 3
+    fallback = generator.requests[1]
+    assert fallback.continue_final_message is True
+    assert fallback.temperature == 0.0
+    assert fallback.max_tokens == 50
+    assert fallback.messages[-1].role == "assistant"
+    assert fallback.messages[-1].content == (
+        solve_response + PaperAnswerFallback.PROMPT
+    )
+
+    record = outcome.records[0]
+    assert record.outcome == 1
+    assert record.answer_fallback == "7"
+    assert record.response == solve_response + "<answer> 7 </answer>"
+
+
+def test_empty_answer_tag_triggers_the_paper_answer_fallback(
+    evaluation_harness, example_datasets
+):
+    solve_response = "<think>3 + 4 = 7</think><answer> </answer>"
+    generator, outcome = evaluation_harness.evaluate(
+        [solve_response, "12", "50"],
+        "gen",
+        [example_datasets.make(gold_answer="12")],
+        model_name="RLVR-math",
+        confidence_source="reask",
+    )
+
+    assert len(generator.requests) == 3
+    assert outcome.records[0].outcome == 1
+    assert outcome.records[0].answer_fallback == "12"
+
+
+def test_present_answer_does_not_trigger_the_answer_fallback(
+    evaluation_harness, example_datasets
+):
+    solve_response = "<think>3 + 4 = 7</think><answer>7</answer>"
+    generator, outcome = evaluation_harness.evaluate(
+        [solve_response, "80"],
+        "gen",
+        [example_datasets.make()],
+        model_name="RLVR-math",
+        confidence_source="reask",
+    )
+
+    assert len(generator.requests) == 2
+    assert outcome.records[0].answer_fallback is None

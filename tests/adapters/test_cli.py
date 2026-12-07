@@ -97,3 +97,12 @@ def test_build_command_exports_the_requested_prompt_variant(tmp_path):
     assert train_rows[0]["prompt"][0]["content"] == TABC_PROMPT
     assert train_rows[0]["reward_model"]["ground_truth"] == "7"
     assert train_rows[0]["extra_info"]["question"] == "What is 3 + 4?"
+
+
+def test_eval_command_splits_comma_separated_endpoints():
+    module = ScriptModuleLoader().load("eval_math")
+    command = module.PaperEvalCommand()
+
+    assert command.endpoint_urls(
+        "http://127.0.0.1:8000/v1, http://127.0.0.1:8001/v1"
+    ) == ("http://127.0.0.1:8000/v1", "http://127.0.0.1:8001/v1")

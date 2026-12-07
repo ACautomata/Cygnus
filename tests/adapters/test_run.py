@@ -200,6 +200,7 @@ def test_jsonl_log_keeps_one_audit_record_per_model_and_dataset(
             "reask_response",
             "judge_status",
             "candidate_answer",
+            "answer_fallback",
         }
 
 

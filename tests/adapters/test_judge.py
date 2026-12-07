@@ -197,3 +197,28 @@ def test_judge_catalog_requires_a_configured_endpoint_for_llm_mode():
     assert catalog.judge_for("math") is not None
     with pytest.raises(ValueError, match="judge endpoint"):
         catalog.judge_for("llm")
+
+
+def test_math_judge_falls_back_to_normalized_exact_match():
+    judgement = MATH_JUDGE.judge(
+        "", "p - q", "<answer>p - q</answer>"
+    )
+
+    assert judgement.correct is True
+    assert judgement.candidate_answer == "p - q"
+
+
+def test_math_judge_normalizes_case_punctuation_and_articles():
+    judgement = MATH_JUDGE.judge(
+        "", "The Answer, 7.", "<answer>answer 7</answer>"
+    )
+
+    assert judgement.correct is True
+
+
+def test_math_judge_still_rejects_a_different_normalized_answer():
+    judgement = MATH_JUDGE.judge(
+        "", "The Answer, 7.", "<answer>answer 8</answer>"
+    )
+
+    assert judgement.correct is False

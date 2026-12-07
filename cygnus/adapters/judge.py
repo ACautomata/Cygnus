@@ -48,16 +48,48 @@ class CorrectnessJudge(Protocol):
         """Return whether the response's final answer is correct."""
 
 
+class NormalizedExactMatch:
+    """The paper evaluation's normalized exact-match fallback.
+
+    The normalization order follows ``eval_utils.py``: lower case, remove
+    punctuation, remove articles, then collapse whitespace.
+    """
+
+    ARTICLES = re.compile(r"\b(a|an|the)\b")
+    PUNCTUATION = frozenset(string.punctuation)
+
+    def matches(self, prediction: str, ground_truth: str) -> bool:
+        return self.normalize(prediction) == self.normalize(ground_truth)
+
+    def normalize(self, text: str) -> str:
+        lowered = text.lower()
+        without_punctuation = "".join(
+            character
+            for character in lowered
+            if character not in self.PUNCTUATION
+        )
+        without_articles = self.ARTICLES.sub(" ", without_punctuation)
+        return " ".join(without_articles.split())
+
+
 class MathCorrectnessJudge:
-    """Grades the last ``<answer>`` tag with math-verify."""
+    """Grades the last ``<answer>`` tag as the paper's eval code does.
+
+    math-verify runs first; if it rejects the answer, the paper's normalized
+    exact match is the fallback.
+    """
 
     def __init__(
         self,
         answer_extractor: AnswerExtractor,
         outcome_judge: OutcomeJudge,
+        normalized_exact_match: NormalizedExactMatch | None = None,
     ) -> None:
         self.answer_extractor = answer_extractor
         self.outcome_judge = outcome_judge
+        self.normalized_exact_match = (
+            normalized_exact_match or NormalizedExactMatch()
+        )
 
     def judge(
         self, question: str, gold_answer: str, response: str
@@ -69,10 +101,13 @@ class MathCorrectnessJudge:
                 status=JudgeStatus.SUCCESS,
                 candidate_answer=None,
             )
+        correct = self.outcome_judge.is_correct(gold_answer, answer)
+        if not correct:
+            correct = self.normalized_exact_match.matches(
+                answer, gold_answer
+            )
         return Judgement(
-            correct=bool(
-                self.outcome_judge.is_correct(gold_answer, answer)
-            ),
+            correct=bool(correct),
             status=JudgeStatus.SUCCESS,
             candidate_answer=answer,
         )
@@ -105,14 +140,8 @@ class ExactMatchJudge:
         )
 
     def normalize(self, text: str) -> str:
-        """Lowercase, remove articles and punctuation, and fix whitespace."""
-        without_articles = self.ARTICLE_PATTERN.sub(" ", text.lower())
-        without_punctuation = "".join(
-            character
-            for character in without_articles
-            if character not in string.punctuation
-        )
-        return " ".join(without_punctuation.split())
+        """Lower case, remove punctuation, remove articles, fix whitespace."""
+        return NormalizedExactMatch().normalize(text)
 
 
 class JudgePrompt:
