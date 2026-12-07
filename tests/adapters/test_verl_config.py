@@ -230,3 +230,50 @@ def test_three_launchers_share_one_reward_manager_and_differ_only_in_source():
         )
         assert expected_defaults[name] in text
         assert 'CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"' in text
+
+
+def test_launchers_pin_the_repo_root_into_the_frozen_copy():
+    for name in (
+        "launch_grpo_dcu.sh",
+        "launch_grpo_cygnus.sh",
+        "launch_rlcr_cygnus.sh",
+        "launch_rubric_rlcr_cygnus.sh",
+        "launch_rubric_rlcr_async_cygnus.sh",
+    ):
+        text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        assert (
+            'sed -i "s|^REPO_ROOT=.*|REPO_ROOT=\\"${REPO_ROOT}\\"|" '
+            '"${RUN_DIR}/launch.sh"' in text
+        )
+
+
+def test_rubric_launchers_budget_two_solve_segments_for_the_scoring_turn():
+    for name in (
+        "launch_rubric_rlcr_cygnus.sh",
+        "launch_rubric_rlcr_async_cygnus.sh",
+    ):
+        text = (ROOT / "scripts" / name).read_text(encoding="utf-8")
+        assert (
+            "MAX_MODEL_LEN=${MAX_MODEL_LEN:-$((MAX_PROMPT_LEN + 2 * "
+            "MAX_RESPONSE_LEN + 1024))}" in text
+        )
+
+
+def test_dcu_launcher_writes_the_exit_code_artifact():
+    text = (
+        ROOT / "scripts" / "launch_grpo_dcu.sh"
+    ).read_text(encoding="utf-8")
+
+    assert (
+        'trap \'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"\' EXIT'
+        in text
+    )
+
+
+def test_eval_replica_launcher_parameterizes_the_context_length():
+    text = (
+        ROOT / "scripts" / "serve_eval_replicas.sh"
+    ).read_text(encoding="utf-8")
+
+    assert "MAX_MODEL_LEN=${MAX_MODEL_LEN:-12288}" in text
+    assert '--max-model-len "${MAX_MODEL_LEN}"' in text

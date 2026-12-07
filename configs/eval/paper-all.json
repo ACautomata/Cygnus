@@ -1,5 +1,6 @@
 {
   "output_dir": "runs/t8-eval",
+  "concurrency": 32,
   "generation": {
     "temperature": 0.0,
     "max_tokens": 4096,

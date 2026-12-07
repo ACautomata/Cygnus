@@ -356,3 +356,74 @@ def test_summary_reports_reask_rates_confidence_distribution_and_scoring_cost(
     )
     assert summary["by_step"]["1"]["n"] == 2
     assert summary["by_step"]["2"]["n"] == 1
+
+
+def test_summary_counts_terminal_failed_parse_statuses(tmp_path):
+    path = tmp_path / "reward-diagnostics-1.jsonl"
+    rows = [
+        {
+            "group_id": "g1",
+            "global_steps": 1,
+            "parse_status": "success",
+            "format": 1,
+            "outcome": 1,
+            "brier_term": 0.84,
+            "reward": 1.42,
+            "confidence": 0.6,
+            "scoring_elapsed_s": 1.0,
+            "solve_generate_s": 4.0,
+            "scoring_generate_s": 1.0,
+            "reask_generate_s": 0.0,
+        },
+        {
+            "group_id": "g1",
+            "global_steps": 1,
+            "parse_status": "reasked_success",
+            "format": 1,
+            "outcome": 1,
+            "brier_term": 0.64,
+            "reward": 1.32,
+            "confidence": 0.8,
+            "scoring_elapsed_s": 1.5,
+            "solve_generate_s": 4.0,
+            "scoring_generate_s": 1.5,
+            "reask_generate_s": 0.5,
+        },
+        {
+            "group_id": "g2",
+            "global_steps": 2,
+            "parse_status": "imputed",
+            "format": 1,
+            "outcome": 0,
+            "brier_term": 0.75,
+            "reward": 1.375,
+            "confidence": 0.5,
+            "scoring_elapsed_s": 2.0,
+            "solve_generate_s": 4.0,
+            "scoring_generate_s": 2.0,
+            "reask_generate_s": 1.0,
+        },
+        {
+            "group_id": "g3",
+            "global_steps": 3,
+            "parse_status": "failed",
+            "format": 1,
+            "outcome": 0,
+            "brier_term": 0.5,
+            "reward": 1.25,
+            "confidence": 0.0,
+            "scoring_elapsed_s": 3.0,
+            "solve_generate_s": 4.0,
+            "scoring_generate_s": 2.0,
+            "reask_generate_s": 1.0,
+        },
+    ]
+    path.write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8"
+    )
+
+    summary = RewardDiagnosticsSummary(tmp_path).compute()
+
+    assert summary["reask_parse_failure_rate_before"] == pytest.approx(3 / 4)
+    assert summary["reask_parse_failure_rate_after"] == pytest.approx(1 / 2)
+    assert summary["reask_recovery_rate"] == pytest.approx(1 / 3)

@@ -88,7 +88,7 @@ def test_scorer_appends_the_kernel_rubric_turn_to_the_solve_conversation(
     assert sent.continue_final_message is False
 
 
-def test_scorer_reask_continues_the_scoring_response_greedily(fixtures):
+def test_scorer_reask_starts_a_fresh_assistant_turn(fixtures):
     generator = ScriptedGenerator(["70"])
     scorer = OpenAICompatibleScorer(generator, PROMPT)
     record = fixtures.record()
@@ -106,7 +106,7 @@ def test_scorer_reask_continues_the_scoring_response_greedily(fixtures):
     assert sent.messages[-2].role == "assistant"
     assert sent.messages[-2].content == "<analysis>no tag</analysis>"
     assert sent.messages[-1].content == ConfidenceParser.REASK_PROMPT
-    assert sent.continue_final_message is True
+    assert sent.continue_final_message is False
     assert sent.temperature == 0.0
     assert sent.max_tokens == 20
 

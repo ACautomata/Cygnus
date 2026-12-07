@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -48,7 +49,17 @@ class OpenAICompatibleGenerator:
     ``base_url`` includes the API version, for example
     ``http://127.0.0.1:8000/v1``. ``model`` must match the name the server
     exposes (``--served-model-name`` when serving).
+
+    Transient endpoint failures are retried before raising: HTTP
+    408/409/425/429/5xx responses (server overload), and connection or
+    timeout errors (network blips). Each retry waits ``retry_backoff_seconds``
+    longer than the previous one; non-transient failures such as HTTP 400 or
+    401 raise immediately. ``max_attempts`` counts the initial try.
     """
+
+    TRANSIENT_HTTP_STATUSES = frozenset(
+        {408, 409, 425, 429, 500, 502, 503, 504}
+    )
 
     def __init__(
         self,
@@ -56,13 +67,32 @@ class OpenAICompatibleGenerator:
         model: str,
         timeout_seconds: float = 3600.0,
         api_key: str = "dummy",
+        max_attempts: int = 3,
+        retry_backoff_seconds: float = 5.0,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.timeout_seconds = timeout_seconds
         self.api_key = api_key
+        self.max_attempts = max(0, int(max_attempts))
+        self.retry_backoff_seconds = float(retry_backoff_seconds)
 
     def generate(self, request: GenerationRequest) -> GenerationResponse:
+        payload = self._payload(request)
+        attempt = 1
+        while True:
+            try:
+                return self._post(payload)
+            except Exception as error:
+                if not self._retryable(error) or attempt >= self.max_attempts:
+                    terminal = self._terminal(error)
+                    if terminal is error:
+                        raise
+                    raise terminal from error
+                time.sleep(self.retry_backoff_seconds * attempt)
+                attempt += 1
+
+    def _payload(self, request: GenerationRequest) -> dict[str, object]:
         payload: dict[str, object] = {
             "model": self.model,
             "messages": [
@@ -81,7 +111,26 @@ class OpenAICompatibleGenerator:
             payload["add_generation_prompt"] = False
         else:
             payload["add_generation_prompt"] = True
+        return payload
 
+    def _retryable(self, error: BaseException) -> bool:
+        """True for server overloads and network blips worth retrying."""
+        if isinstance(error, urllib.error.HTTPError):
+            return error.code in self.TRANSIENT_HTTP_STATUSES
+        if isinstance(error, urllib.error.URLError):
+            return isinstance(error.reason, (TimeoutError, ConnectionError))
+        return isinstance(error, (TimeoutError, ConnectionError))
+
+    def _terminal(self, error: BaseException) -> BaseException:
+        """Wrap a final HTTP failure with the status and response detail."""
+        if isinstance(error, urllib.error.HTTPError):
+            detail = error.read().decode("utf-8", errors="replace")
+            return RuntimeError(
+                f"generation request failed with HTTP {error.code}: {detail}"
+            )
+        return error
+
+    def _post(self, payload: dict[str, object]) -> GenerationResponse:
         http_request = urllib.request.Request(
             f"{self.base_url}/chat/completions",
             data=json.dumps(payload).encode("utf-8"),
@@ -91,16 +140,10 @@ class OpenAICompatibleGenerator:
             },
             method="POST",
         )
-        try:
-            with urllib.request.urlopen(
-                http_request, timeout=self.timeout_seconds
-            ) as response:
-                response_payload = json.loads(response.read().decode("utf-8"))
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode("utf-8", errors="replace")
-            raise RuntimeError(
-                f"generation request failed with HTTP {error.code}: {detail}"
-            ) from error
+        with urllib.request.urlopen(
+            http_request, timeout=self.timeout_seconds
+        ) as response:
+            response_payload = json.loads(response.read().decode("utf-8"))
 
         try:
             return GenerationResponse(
