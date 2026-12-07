@@ -31,64 +31,40 @@ Ticket：ACautomata/Cygnus#9。目的：用本框架的评测代码跑论文发�
 
 ## 服务器运行命令
 
-以下命令假设仓库部署在 `/openbayes/home/cygnus/src`，且 T3 已完成依赖升级、服务器空闲。一次服务一个 checkpoint；不要同时占两张卡。
+实际运行使用 8 张 K100_AI，每张一个 TP=1 副本，端口 8000–8007。
+`scripts/serve_eval_replicas.sh` 负责 start/stop/wait；参数固定为
+`--max-model-len 6144 --gpu-memory-utilization 0.85
+--no-enable-prefix-caching --no-async-scheduling`，环境设
+`HF_HOME=/root/hf`、`HF_ENDPOINT=https://hf-mirror.com`、`HF_HUB_OFFLINE=1`
+（模型与数据都在本地缓存，避免 Hub 限流）。
 
 ```bash
-cd /openbayes/home/cygnus/src
-uv sync
+cd /openbayes/home/cygnus/src-t7
+RUN=20261207-095124-6092854
+./scripts/serve_eval_replicas.sh start \
+  mehuldamani/big-math-digits-v2-brier-base-tabc rlcr-math \
+  /openbayes/home/cygnus/runs/t7-eval/$RUN/serve-rlcr
+./scripts/serve_eval_replicas.sh wait 8000 8 900
 
-# 1) RLCR-math
-vllm serve mehuldamani/big-math-digits-v2-brier-base-tabc \
-  --served-model-name rlcr-math \
-  --port 8000 \
-  --max-model-len 6144 \
-  --gpu-memory-utilization 0.9 \
-  --enable-prefix-caching
+URLS=$(printf "http://127.0.0.1:%d/v1," {8000..8007}); URLS=${URLS%,}
+env HF_HOME=/root/hf HF_ENDPOINT=https://hf-mirror.com HF_HUB_OFFLINE=1 \
+    HF_DATASETS_CACHE=/root/hf/datasets \
+    PYTHONPATH=/root/t7-pkgs:/openbayes/home/cygnus/src-t7 \
+  /usr/bin/python3 scripts/eval_math.py \
+    --model RLCR-math --served-model rlcr-math \
+    --base-url "$URLS" --concurrency 64 \
+    --output /openbayes/home/cygnus/runs/t7-eval/$RUN/RLCR-math
+
+./scripts/serve_eval_replicas.sh stop \
+  /openbayes/home/cygnus/runs/t7-eval/$RUN/serve-rlcr
 ```
 
-另一个终端等待服务就绪：
+RLVR 阶段重复同样流程：换 checkpoint
+`mehuldamani/big-math-digits-v2-correctness` 与 `--served-model rlvr-math`，
+日志目录换成 `serve-rlvr`。
 
-```bash
-curl -sf http://127.0.0.1:8000/v1/models
-```
-
-先做冒烟（20 题，只跑 MATH-500）：
-
-```bash
-uv run python scripts/eval_math.py \
-  --model RLCR-math \
-  --served-model rlcr-math \
-  --datasets MATH-500 \
-  --limit 20 \
-  --output runs/t7-eval/smoke-RLCR-math
-```
-
-冒烟通过后跑完整评测：
-
-```bash
-uv run python scripts/eval_math.py \
-  --model RLCR-math \
-  --served-model rlcr-math \
-  --base-url http://127.0.0.1:8000/v1 \
-  --output runs/t7-eval/RLCR-math
-```
-
-停止服务后换 RLVR checkpoint，重复同样流程：
-
-```bash
-vllm serve mehuldamani/big-math-digits-v2-correctness \
-  --served-model-name rlvr-math \
-  --port 8000 \
-  --max-model-len 6144 \
-  --gpu-memory-utilization 0.9 \
-  --enable-prefix-caching
-
-uv run python scripts/eval_math.py \
-  --model RLVR-math \
-  --served-model rlvr-math \
-  --base-url http://127.0.0.1:8000/v1 \
-  --output runs/t7-eval/RLVR-math
-```
+冒烟在同样命令上加 `--limit 20 --no-resume --output
+.../smoke-<model>`；每个数据集各 20 题。
 
 输出：
 
@@ -108,14 +84,16 @@ uv run python scripts/eval_math.py \
 | Model | Dataset | n | 本框架 Acc | 本框架 AUROC | 本框架 Brier | 本框架 ECE | 论文 Acc | 论文 AUROC | 论文 Brier | 论文 ECE | ΔAcc | ΔAUROC | ΔBrier | ΔECE |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | RLCR-math | MATH-500 | 500 | 0.400 | 0.6715 | 0.2876 | 0.2643 | 59.8% | 0.67 | 0.23 | 0.12 | −19.8 pp | +0.00 | +0.06 | +0.14 |
-| RLVR-math | MATH-500 | 500 | 待填 | 待填 | 待填 | 待填 | 59.2% | 0.45 | 0.44 | 0.43 | | | | |
+| RLVR-math | MATH-500 | 500 | 0.472 | 0.5266 | 0.4354 | 0.4283 | 59.2% | 0.45 | 0.44 | 0.43 | −12.0 pp | +0.08 | 0.00 | 0.00 |
 | RLCR-math | Big-Math-Digits | 1000 | 0.501 | 0.6502 | 0.2505 | 0.1297 | 68.7% | 0.73 | 0.18 | 0.05 | −18.6 pp | −0.08 | +0.07 | +0.08 |
-| RLVR-math | Big-Math-Digits | 1000 | 待填 | 待填 | 待填 | 待填 | 68.8% | 0.50 | 0.32 | 0.30 | | | | |
+| RLVR-math | Big-Math-Digits | 1000 | 0.566 | 0.5434 | 0.3667 | 0.3540 | 68.8% | 0.50 | 0.32 | 0.30 | −12.2 pp | +0.04 | +0.05 | +0.05 |
 
 运行名 `20261207-095124-6092854`；完整记录见
 [运行报告](20261207-095124-6092854.md)。RLCR 的 Acc 比论文低约 19–20 个百分点；
-MATH-500 的 AUROC 与论文几乎相同。根因是 DCU 上 vLLM_hcu 的生成退化，
-不是 judge 或指标（在论文自己的输出上重算， judge 1500/1500 一致，
+MATH-500 的 AUROC 与论文几乎相同。RLVR 的 Acc 比论文正文表低 12 个百分点，
+但比论文仓库的 RLVR Acc（53.6% / 65.4%）只低 6.4 / 8.8 个百分点；
+RLVR MATH-500 的 Brier/ECE 与论文仓库值几乎相同。根因是 DCU 上 vLLM_hcu
+的生成退化，不是 judge 或指标（在论文自己的输出上重算，judge 1500/1500 一致，
 AUROC/Brier/ECE 与论文完全相同）。RLVR 的论文 Acc 在正文表与论文仓库
 `metrics.json` 之间不一致（0.592 vs 0.536；0.688 vs 0.654），两个值都需对照。
 
