@@ -415,3 +415,113 @@ def test_environment_variable_selects_the_rlcr_confidence_source(monkeypatch):
         manager.reward_entry.config.confidence_source
         is ConfidenceSource.ROLLOUT_TAG
     )
+
+
+def scoring_manager(harness, config, group_size=2):
+    return VerlRewardManager(
+        config=config,
+        tokenizer=harness.tokenizer,
+        diagnostics=RewardDiagnosticsLog(None),
+        confidence_source=ConfidenceSource.SCORING_SEGMENT,
+        group_size=group_size,
+    )
+
+
+def test_scoring_segment_rejects_multiple_reward_workers():
+    harness = RewardHarness()
+
+    with pytest.raises(ValueError) as raised:
+        scoring_manager(
+            harness,
+            {
+                "reward": {"num_workers": 8},
+                "actor_rollout_ref": {"rollout": {"n": 2}},
+            },
+        )
+
+    message = str(raised.value)
+    assert "group confidence imputation requires reward.num_workers=1" in message
+    assert "reward.num_workers is 8" in message
+    assert "Set reward.num_workers=1" in message
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        {"actor_rollout_ref": {"rollout": {"n": 2}}},
+        {
+            "reward": {"num_workers": None},
+            "actor_rollout_ref": {"rollout": {"n": 2}},
+        },
+    ],
+)
+def test_missing_reward_num_workers_is_treated_as_the_verl_default(config):
+    harness = RewardHarness()
+
+    with pytest.raises(ValueError) as raised:
+        scoring_manager(harness, config)
+
+    message = str(raised.value)
+    assert "reward.num_workers is 8 (verl default)" in message
+    assert "Set reward.num_workers=1" in message
+
+
+def test_scoring_segment_accepts_one_reward_worker():
+    harness = RewardHarness()
+
+    manager = scoring_manager(
+        harness,
+        {
+            "reward": {"num_workers": 1},
+            "actor_rollout_ref": {"rollout": {"n": 2}},
+        },
+    )
+
+    assert manager.coordinator is not None
+    assert manager.coordinator.group_size == 2
+
+
+@pytest.mark.parametrize(
+    "source", [ConfidenceSource.NONE, ConfidenceSource.ROLLOUT_TAG]
+)
+def test_other_confidence_sources_ignore_reward_num_workers(source):
+    harness = RewardHarness()
+
+    manager = VerlRewardManager(
+        config={"reward": {"num_workers": 8}},
+        tokenizer=harness.tokenizer,
+        diagnostics=RewardDiagnosticsLog(None),
+        confidence_source=source,
+    )
+
+    assert manager.coordinator is None
+    assert manager.reward_entry is not None
+
+
+def test_a_group_size_of_one_needs_no_single_reward_worker():
+    harness = RewardHarness()
+
+    manager = scoring_manager(
+        harness,
+        {"reward": {"num_workers": 8}},
+        group_size=1,
+    )
+
+    assert manager.coordinator is not None
+    assert manager.coordinator.group_size == 1
+
+
+def test_config_none_does_not_false_positive_when_reward_entry_is_injected():
+    harness = RewardHarness()
+    entry = RewardEntryFactory().create(ConfidenceSource.SCORING_SEGMENT)
+
+    manager = VerlRewardManager(
+        config=None,
+        tokenizer=harness.tokenizer,
+        reward_entry=entry,
+        confidence_source=ConfidenceSource.SCORING_SEGMENT,
+        diagnostics=RewardDiagnosticsLog(None),
+    )
+
+    assert manager.reward_entry is entry
+    assert manager.coordinator is None
