@@ -75,7 +75,12 @@ class OpenAICompatibleGenerator:
         if request.seed is not None:
             payload["seed"] = request.seed
         if request.continue_final_message:
+            # vLLM rejects continue_final_message together with the default
+            # add_generation_prompt=true.
             payload["continue_final_message"] = True
+            payload["add_generation_prompt"] = False
+        else:
+            payload["add_generation_prompt"] = True
 
         http_request = urllib.request.Request(
             f"{self.base_url}/chat/completions",

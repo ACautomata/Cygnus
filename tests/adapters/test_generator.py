@@ -1,13 +1,17 @@
 """Tests for the multi-endpoint generation adapter."""
 
+import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
 from cygnus.adapters.generator import (
+    ChatMessage,
     GenerationRequest,
     GenerationResponse,
+    OpenAICompatibleGenerator,
     RoundRobinGenerator,
 )
 
@@ -80,3 +84,78 @@ def test_round_robin_spreads_concurrent_requests_evenly():
         list(executor.map(lambda _: generator.generate(REQUEST), range(6)))
 
     assert [len(endpoint.requests) for endpoint in endpoints] == [2, 2, 2]
+
+
+class ChatCompletionHandler(BaseHTTPRequestHandler):
+    """Serves one OpenAI-compatible completion and records the request."""
+
+    def do_POST(self):
+        length = int(self.headers["Content-Length"])
+        payload = json.loads(self.rfile.read(length))
+        self.server.payloads.append(payload)
+        body = json.dumps(
+            {"choices": [{"message": {"content": "ok"}}]}
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        return
+
+
+class FakeChatServer:
+    """A local OpenAI-compatible endpoint for adapter tests."""
+
+    def __init__(self):
+        self.server = ThreadingHTTPServer(
+            ("127.0.0.1", 0), ChatCompletionHandler
+        )
+        self.server.payloads = []
+        self.thread = threading.Thread(
+            target=self.server.serve_forever, daemon=True
+        )
+
+    @property
+    def base_url(self):
+        host, port = self.server.server_address
+        return f"http://{host}:{port}/v1"
+
+    @property
+    def payloads(self):
+        return self.server.payloads
+
+    def __enter__(self):
+        self.thread.start()
+        return self
+
+    def __exit__(self, *args):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+def test_openai_generator_marks_a_continuation_without_a_generation_prompt():
+    with FakeChatServer() as server:
+        generator = OpenAICompatibleGenerator(server.base_url, "model")
+        response = generator.generate(
+            GenerationRequest(
+                messages=(ChatMessage(role="assistant", content="partial"),),
+                max_tokens=20,
+                continue_final_message=True,
+            )
+        )
+
+    assert response.text == "ok"
+    payload = server.payloads[0]
+    assert payload["continue_final_message"] is True
+    assert payload["add_generation_prompt"] is False
+
+
+def test_openai_generator_asks_for_a_new_assistant_message_by_default():
+    with FakeChatServer() as server:
+        generator = OpenAICompatibleGenerator(server.base_url, "model")
+        generator.generate(REQUEST)
+
+    assert server.payloads[0]["add_generation_prompt"] is True
