@@ -8,6 +8,10 @@
 #
 # Each replica runs in its own session so stop can signal the whole process
 # group, including the vLLM engine children.
+#
+# Prefix caching and async scheduling are off: the paper's vLLM 0.7.3 had
+# neither, and the HCU stack produced degenerate token loops with prefix
+# caching in the T7 diagnostics.
 set -e
 
 CARDS=${REPLICAS:-8}
@@ -35,7 +39,8 @@ start_replicas() {
         --port "$port" \
         --max-model-len 6144 \
         --gpu-memory-utilization 0.85 \
-        --enable-prefix-caching \
+        --no-enable-prefix-caching \
+        --no-async-scheduling \
       > "$log_dir/replica-$index.log" 2>&1 &
     echo "$!" > "$log_dir/replica-$index.pid"
     echo "started replica $index on card $index port $port pid $!"
