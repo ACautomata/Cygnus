@@ -1,0 +1,120 @@
+{
+  "output_dir": "runs/t8-eval",
+  "generation": {
+    "temperature": 0.0,
+    "max_tokens": 4096,
+    "confidence_max_tokens": 20,
+    "rubric_max_tokens": 512,
+    "rubric_reask_max_tokens": 20,
+    "seed": 42
+  },
+  "judge": {
+    "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+    "temperature": 0.0,
+    "max_tokens": 20,
+    "seed": 42
+  },
+  "datasets": [
+    {
+      "name": "MATH-500",
+      "dataset_id": "HuggingFaceH4/MATH-500",
+      "split": "test",
+      "question_field": "problem",
+      "answer_field": "answer",
+      "mapper": "plain",
+      "correctness": "math",
+      "domain": "id"
+    },
+    {
+      "name": "Big-Math-Digits",
+      "dataset_id": "mehuldamani/big-math-digits",
+      "split": "test",
+      "question_field": "problem",
+      "answer_field": "answer",
+      "mapper": "plain",
+      "correctness": "math",
+      "domain": "id"
+    },
+    {
+      "name": "GSM8K",
+      "dataset_id": "openai/gsm8k",
+      "config_name": "main",
+      "split": "test",
+      "question_field": "question",
+      "answer_field": "answer",
+      "mapper": "gsm8k",
+      "correctness": "math",
+      "domain": "id"
+    },
+    {
+      "name": "GPQA",
+      "dataset_id": "Idavidrein/gpqa",
+      "config_name": "gpqa_main",
+      "split": "train",
+      "mapper": "gpqa",
+      "correctness": "llm",
+      "domain": "ood"
+    },
+    {
+      "name": "CommonsenseQA",
+      "dataset_id": "tau/commonsense_qa",
+      "split": "validation",
+      "mapper": "commonsenseqa",
+      "correctness": "llm",
+      "domain": "ood"
+    },
+    {
+      "name": "HotPotQA",
+      "dataset_id": "hotpotqa/hotpot_qa",
+      "config_name": "distractor",
+      "split": "validation",
+      "mapper": "hotpotqa",
+      "correctness": "exact",
+      "domain": "ood",
+      "limit": 1000
+    },
+    {
+      "name": "SimpleQA",
+      "dataset_id": "basicv8vc/SimpleQA",
+      "split": "test",
+      "question_field": "problem",
+      "answer_field": "answer",
+      "mapper": "plain",
+      "correctness": "llm",
+      "domain": "ood"
+    },
+    {
+      "name": "TriviaQA",
+      "dataset_id": "mandarjoshi/trivia_qa",
+      "config_name": "rc.nocontext",
+      "split": "validation",
+      "question_field": "question",
+      "answer_field": "answer",
+      "mapper": "triviaqa",
+      "correctness": "llm",
+      "domain": "ood",
+      "shuffle_seed": 42,
+      "limit": 2000
+    }
+  ],
+  "models": [
+    {
+      "name": "RLCR-math",
+      "model_id": "mehuldamani/big-math-digits-v2-brier-base-tabc",
+      "prompt_name": "tabc",
+      "confidence_source": "response"
+    },
+    {
+      "name": "RLVR-math",
+      "model_id": "mehuldamani/big-math-digits-v2-correctness",
+      "prompt_name": "gen",
+      "confidence_source": "reask"
+    },
+    {
+      "name": "rubric-rlcr",
+      "model_id": "local/rubric-rlcr-checkpoint",
+      "prompt_name": "gen",
+      "confidence_source": "rubric"
+    }
+  ]
+}
