@@ -67,14 +67,23 @@ GEN_RESPONSE = "<think>3 + 4 = 7</think><answer>7</answer>"
 class RunHarness:
     """Builds the evaluation run with real collaborators and fake seams."""
 
-    def run(self, tmp_path, run_metadata=None):
+    def run(
+        self,
+        tmp_path,
+        run_metadata=None,
+        models=MODELS,
+        datasets=DATASETS,
+        responses=None,
+        examples=None,
+    ):
         example_datasets = ExampleDatasets()
-        examples = {
-            "MATH-500": [example_datasets.make("m1")],
-            "Big-Math-Digits": [example_datasets.make("b1")],
-        }
-        generator = ScriptedGenerator(
-            [
+        if examples is None:
+            examples = {
+                "MATH-500": [example_datasets.make("m1")],
+                "Big-Math-Digits": [example_datasets.make("b1")],
+            }
+        if responses is None:
+            responses = [
                 TABC_RESPONSE,
                 TABC_RESPONSE,
                 GEN_RESPONSE,
@@ -82,7 +91,7 @@ class RunHarness:
                 GEN_RESPONSE,
                 "90",
             ]
-        )
+        generator = ScriptedGenerator(responses)
         judge_catalog = JudgeCatalog(
             math_judge=MathCorrectnessJudge(
                 AnswerExtractor(), OutcomeJudge()
@@ -121,8 +130,8 @@ class RunHarness:
             result_writer=JsonResultWriter(tmp_path / "summary.json"),
         )
         rows = run.run(
-            MODELS,
-            DATASETS,
+            models,
+            datasets,
             GenerationSettings(),
             run_metadata=run_metadata,
         )
@@ -310,3 +319,67 @@ def test_summary_averages_id_and_ood_partitions_per_model():
     assert ood_average.auroc is None
     assert ood_average.brier_score == pytest.approx(0.2)
     assert ood_average.ece == pytest.approx(0.3)
+
+
+def test_run_routes_all_eight_benchmarks_and_aggregates_both_partitions(
+    run_harness, tmp_path
+):
+    datasets = DATASETS + (
+        DatasetSpec(
+            "GSM8K", "openai/gsm8k", correctness="math", domain="id"
+        ),
+        DatasetSpec(
+            "GPQA", "Idavidrein/gpqa", correctness="llm", domain="ood"
+        ),
+        DatasetSpec(
+            "CommonsenseQA",
+            "tau/commonsense_qa",
+            correctness="llm",
+            domain="ood",
+        ),
+        DatasetSpec(
+            "HotPotQA",
+            "hotpotqa/hotpot_qa",
+            correctness="exact",
+            domain="ood",
+        ),
+        DatasetSpec(
+            "SimpleQA", "basicv8vc/SimpleQA", correctness="llm", domain="ood"
+        ),
+        DatasetSpec(
+            "TriviaQA",
+            "mandarjoshi/trivia_qa",
+            correctness="llm",
+            domain="ood",
+        ),
+    )
+    example_factory = ExampleDatasets()
+    examples = {
+        dataset.name: [example_factory.make(f"example-{index}")]
+        for index, dataset in enumerate(datasets)
+    }
+    responses = []
+    for dataset in datasets:
+        responses.append(TABC_RESPONSE)
+        if dataset.correctness == "llm":
+            responses.append("YES")
+
+    rows, generator, _, _ = run_harness.run(
+        tmp_path,
+        models=(MODELS[0],),
+        datasets=datasets,
+        responses=responses,
+        examples=examples,
+    )
+
+    assert [row.dataset for row in rows] == [
+        dataset.name for dataset in datasets
+    ]
+    assert len(generator.requests) == 12
+    assert all(row.accuracy == 1.0 for row in rows)
+    payload = json.loads(
+        (tmp_path / "summary.json").read_text(encoding="utf-8")
+    )
+    average = payload["summary"]["models"][0]
+    assert average["id_average"]["datasets"] == 3
+    assert average["ood_average"]["datasets"] == 5

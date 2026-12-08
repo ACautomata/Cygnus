@@ -10,7 +10,10 @@
 # group, including the vLLM engine children.
 #
 # Overridable environment variables:
-#   REPLICAS (default 8), MAX_MODEL_LEN (default 12288).
+#   REPLICAS (default 8), CARD_OFFSET (default 0),
+#   MAX_MODEL_LEN (default 12288).
+#   HF_HOME is optional and is forwarded unchanged when set. No root cache is
+#   selected by this script; local model paths remain the model source.
 #
 # Prefix caching and async scheduling are off: the paper's vLLM 0.7.3 had
 # neither, and the HCU stack produced degenerate token loops with prefix
@@ -18,12 +21,18 @@
 set -e
 
 CARDS=${REPLICAS:-8}
+CARD_OFFSET=${CARD_OFFSET:-0}
 # The eight-benchmark eval needs prompt + a 4096-token completion plus slack;
 # 6144 rejected long HotPotQA prompts with HTTP 400 (T8b).
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-12288}
 DTK_ENV=/opt/dtk/env.sh
 if [ -f "$DTK_ENV" ]; then
   source "$DTK_ENV"
+fi
+
+HF_ENV=()
+if [ -n "${HF_HOME:-}" ]; then
+  HF_ENV+=("HF_HOME=$HF_HOME")
 fi
 
 start_replicas() {
@@ -35,10 +44,10 @@ start_replicas() {
   index=0
   while [ "$index" -lt "$CARDS" ]; do
     port=$((first_port + index))
+    card=$((CARD_OFFSET + index))
     setsid env \
-      HIP_VISIBLE_DEVICES="$index" \
-      HF_HOME=/root/hf \
-      HF_ENDPOINT=https://hf-mirror.com \
+      HIP_VISIBLE_DEVICES="$card" \
+      "${HF_ENV[@]}" \
       HF_HUB_OFFLINE=1 \
       HF_HUB_DISABLE_TELEMETRY=1 \
       nohup vllm serve "$model" \
@@ -50,7 +59,7 @@ start_replicas() {
         --no-async-scheduling \
       > "$log_dir/replica-$index.log" 2>&1 &
     echo "$!" > "$log_dir/replica-$index.pid"
-    echo "started replica $index on card $index port $port pid $!"
+    echo "started replica $index on card $card port $port pid $!"
     index=$((index + 1))
   done
 }
