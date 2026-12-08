@@ -15,10 +15,12 @@ same kernel rules (one greedy re-ask at most).
 from __future__ import annotations
 
 import json
+import os
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Iterator, Protocol, Sequence
+from string import Template
+from typing import Iterator, Mapping, Protocol, Sequence
 
 from cygnus.adapters.datasets import (
     DatasetLoader,
@@ -325,14 +327,24 @@ class EvaluationConfig:
 
 
 class EvaluationConfigLoader:
-    """Reads a JSON evaluation config and validates its names."""
+    """Reads a JSON evaluation config and validates its names.
+
+    Model IDs, local dataset paths, the judge model ID, and the output directory
+    may contain required ``${ENVIRONMENT_VARIABLE}`` references. This lets a
+    server preset name external volume paths without changing local defaults.
+    """
 
     CONFIDENCE_SOURCES = frozenset({"response", "reask", "rubric"})
     CORRECTNESS_MODES = frozenset({"math", "exact", "llm"})
     DOMAINS = frozenset({"id", "ood"})
 
+    def __init__(self, environment: Mapping[str, str] | None = None) -> None:
+        self.environment = os.environ if environment is None else environment
+
     def load(self, path: Path) -> EvaluationConfig:
-        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+        payload = self.resolve_external_paths(
+            json.loads(Path(path).read_text(encoding="utf-8"))
+        )
         catalog = PaperPromptCatalog()
         concurrency = int(payload.get("concurrency", 1))
         if concurrency < 1:
@@ -354,6 +366,46 @@ class EvaluationConfigLoader:
             judge=JudgeSettings(**payload.get("judge", {})),
             concurrency=concurrency,
         )
+
+    def resolve_external_paths(
+        self, payload: dict[str, object]
+    ) -> dict[str, object]:
+        """Resolve only fields that can point at an external artifact."""
+        resolved = dict(payload)
+        if "output_dir" in resolved:
+            resolved["output_dir"] = self.expand_path(
+                str(resolved["output_dir"])
+            )
+        resolved["models"] = [
+            self.expand_entry_path(entry, "model_id")
+            for entry in payload["models"]
+        ]
+        resolved["datasets"] = [
+            self.expand_entry_path(entry, "local_path")
+            for entry in payload["datasets"]
+        ]
+        if "judge" in payload:
+            resolved["judge"] = self.expand_entry_path(
+                payload["judge"], "model_id"
+            )
+        return resolved
+
+    def expand_entry_path(
+        self, entry: dict[str, object], field: str
+    ) -> dict[str, object]:
+        resolved = dict(entry)
+        if field in resolved and resolved[field] is not None:
+            resolved[field] = self.expand_path(str(resolved[field]))
+        return resolved
+
+    def expand_path(self, value: str) -> str:
+        try:
+            return Template(value).substitute(self.environment)
+        except KeyError as error:
+            variable = error.args[0]
+            raise ValueError(
+                f"evaluation config requires environment variable {variable!r}"
+            ) from error
 
     def model_spec(
         self, entry: dict[str, object], catalog: PaperPromptCatalog

@@ -197,3 +197,85 @@ def test_paper_all_config_generates_examples_in_parallel():
     )
 
     assert config.concurrency == 32
+
+
+def test_loader_resolves_external_volume_paths_from_the_environment(tmp_path):
+    payload = {
+        "output_dir": "${CYGNUS_EVAL_OUTPUT_ROOT}/results",
+        "models": [
+            {
+                "name": "RLCR-math",
+                "model_id": "${CYGNUS_RLCR_CHECKPOINT}",
+                "prompt_name": "tabc",
+            }
+        ],
+        "datasets": [
+            {
+                "name": "MATH-500",
+                "dataset_id": "HuggingFaceH4/MATH-500",
+                "local_path": "${CYGNUS_EVAL_MATH_500}",
+            }
+        ],
+        "judge": {"model_id": "${CYGNUS_LLAMA_JUDGE_MODEL}"},
+    }
+    path = tmp_path / "external.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    environment = {
+        "CYGNUS_EVAL_OUTPUT_ROOT": "/openbayes/output",
+        "CYGNUS_RLCR_CHECKPOINT": "/openbayes/checkpoints/rlcr",
+        "CYGNUS_EVAL_MATH_500": "/openbayes/datasets/math-500",
+        "CYGNUS_LLAMA_JUDGE_MODEL": "/openbayes/models/llama-judge",
+    }
+
+    config = EvaluationConfigLoader(environment=environment).load(path)
+
+    assert config.output_dir == "/openbayes/output/results"
+    assert config.models[0].model_id == "/openbayes/checkpoints/rlcr"
+    assert config.datasets[0].local_path == "/openbayes/datasets/math-500"
+    assert config.judge.model_id == "/openbayes/models/llama-judge"
+
+
+def test_external_volume_preset_uses_local_paths_for_every_input():
+    dataset_variables = {
+        "MATH-500": "CYGNUS_EVAL_MATH_500",
+        "Big-Math-Digits": "CYGNUS_EVAL_BIG_MATH_DIGITS",
+        "GSM8K": "CYGNUS_EVAL_GSM8K",
+        "GPQA": "CYGNUS_EVAL_GPQA",
+        "CommonsenseQA": "CYGNUS_EVAL_COMMONSENSEQA",
+        "HotPotQA": "CYGNUS_EVAL_HOTPOTQA",
+        "SimpleQA": "CYGNUS_EVAL_SIMPLEQA",
+        "TriviaQA": "CYGNUS_EVAL_TRIVIAQA",
+    }
+    environment = {
+        variable: f"/openbayes/dataset-volume/{name}"
+        for name, variable in dataset_variables.items()
+    }
+    environment.update(
+        {
+            "CYGNUS_EVAL_OUTPUT_ROOT": "/openbayes/output-volume",
+            "CYGNUS_RLCR_CHECKPOINT": "/openbayes/checkpoint-volume/rlcr",
+            "CYGNUS_RLVR_CHECKPOINT": "/openbayes/checkpoint-volume/rlvr",
+            "CYGNUS_RUBRIC_RLCR_CHECKPOINT": (
+                "/openbayes/checkpoint-volume/rubric-rlcr"
+            ),
+            "CYGNUS_LLAMA_JUDGE_MODEL": "/openbayes/model-volume/llama",
+        }
+    )
+
+    config = EvaluationConfigLoader(environment=environment).load(
+        ROOT / "configs" / "eval" / "paper-all-external.json"
+    )
+
+    assert config.output_dir == "/openbayes/output-volume/t8-eval"
+    assert [model.model_id for model in config.models] == [
+        "/openbayes/checkpoint-volume/rlcr",
+        "/openbayes/checkpoint-volume/rlvr",
+        "/openbayes/checkpoint-volume/rubric-rlcr",
+    ]
+    assert config.judge.model_id == "/openbayes/model-volume/llama"
+    assert {
+        dataset.name: dataset.local_path for dataset in config.datasets
+    } == {
+        name: environment[variable]
+        for name, variable in dataset_variables.items()
+    }

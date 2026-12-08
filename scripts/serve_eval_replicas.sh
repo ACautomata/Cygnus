@@ -11,6 +11,8 @@
 #
 # Overridable environment variables:
 #   REPLICAS (default 8), MAX_MODEL_LEN (default 12288).
+#   HF_HOME is optional and is forwarded unchanged when set. No root cache is
+#   selected by this script; local model paths remain the model source.
 #
 # Prefix caching and async scheduling are off: the paper's vLLM 0.7.3 had
 # neither, and the HCU stack produced degenerate token loops with prefix
@@ -26,6 +28,11 @@ if [ -f "$DTK_ENV" ]; then
   source "$DTK_ENV"
 fi
 
+HF_ENV=()
+if [ -n "${HF_HOME:-}" ]; then
+  HF_ENV+=("HF_HOME=$HF_HOME")
+fi
+
 start_replicas() {
   model=$1
   served_name=$2
@@ -37,8 +44,7 @@ start_replicas() {
     port=$((first_port + index))
     setsid env \
       HIP_VISIBLE_DEVICES="$index" \
-      HF_HOME=/root/hf \
-      HF_ENDPOINT=https://hf-mirror.com \
+      "${HF_ENV[@]}" \
       HF_HUB_OFFLINE=1 \
       HF_HUB_DISABLE_TELEMETRY=1 \
       nohup vllm serve "$model" \
