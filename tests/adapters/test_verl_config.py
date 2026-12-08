@@ -181,6 +181,8 @@ def test_rubric_launcher_propagates_the_verified_dcu_package_directory():
     assert 'export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}' in text
     assert 'ray_init.runtime_env.env_vars.PYTHONPATH="${PYTHONPATH}"' in text
     assert "TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang" in text
+    assert 'export VLLM_PLUGINS=${VLLM_PLUGINS-}' in text
+    assert "ray_init.runtime_env.env_vars.VLLM_PLUGINS=" in text
 
 
 def test_rubric_launcher_rejects_reduced_steps_before_creating_a_run(tmp_path):

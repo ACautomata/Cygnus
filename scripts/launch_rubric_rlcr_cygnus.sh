@@ -306,6 +306,9 @@ export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VER
 export PYTHONDONTWRITEBYTECODE=1
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
+# The optional vllm-hcu plugin is built against a different 0.21 snapshot.
+# The base DAS vLLM supplies the verified HCU platform for this run.
+export VLLM_PLUGINS=${VLLM_PLUGINS-}
 export TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang
 export TRITON_HIP_LLD_PATH=/opt/dtk/aillvm/bin/ld.lld
 export RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO=0
@@ -456,6 +459,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang \
     +ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_LLD_PATH=/opt/dtk/aillvm/bin/ld.lld \
     +ray_kwargs.ray_init.runtime_env.env_vars.VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so \
+    +ray_kwargs.ray_init.runtime_env.env_vars.VLLM_PLUGINS=\"${VLLM_PLUGINS}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.PYTHONPATH="${PYTHONPATH}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}" \
