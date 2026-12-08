@@ -1,8 +1,11 @@
+import os
+import subprocess
 from pathlib import Path
 
+import pytest
 import yaml
 
-from cygnus.adapters.verl_config import GrpoRecipe
+from cygnus.adapters.verl_config import GrpoRecipe, PaperMathRecipe
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -161,6 +164,197 @@ def test_rubric_agent_loop_preset_configures_the_scoring_segment():
     )
     assert entry["scoring_max_tokens"] == 512
     assert entry["reask_max_tokens"] == 20
+
+
+def test_rubric_launcher_has_no_smoke_mode():
+    text = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(encoding="utf-8")
+
+    assert "EXPERIMENT_MODE=smoke" not in text
+    assert 'EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}' in text
+    assert 'PRECHECK_ONLY=${PRECHECK_ONLY:-0}' in text
+
+
+def test_rubric_launcher_rejects_reduced_steps_before_creating_a_run(tmp_path):
+    env = {
+        **os.environ,
+        "TOTAL_STEPS": "12",
+        "MODEL_PATH": str(tmp_path / "model"),
+        "DATA_DIR": str(tmp_path / "data"),
+        "HEALTH_SLICE_PATH": str(tmp_path / "health.jsonl"),
+        "CKPT_ROOT": str(tmp_path / "checkpoints"),
+        "PRECHECK_ONLY": "1",
+    }
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode != 0
+    assert "complete Math" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_rubric_launcher_defaults_to_the_complete_math_recipe():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert "EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}" in text
+    assert "TOTAL_STEPS=${TOTAL_STEPS:-234}" in text
+    assert "TRAIN_BATCH=${TRAIN_BATCH:-64}" in text
+    assert "ROLLOUT_N=${ROLLOUT_N:-32}" in text
+    assert "MAX_PROMPT_LEN=${MAX_PROMPT_LEN:-1024}" in text
+    assert "MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-4096}" in text
+    assert "HEALTH_INTERVAL=${HEALTH_INTERVAL:-10}" in text
+    assert "HEALTH_SLICE_SIZE=${HEALTH_SLICE_SIZE:-500}" in text
+    assert "HEALTH_SCORING_MAX_TOKENS=${HEALTH_SCORING_MAX_TOKENS:-512}" in text
+    assert "TOTAL_STEPS=${TOTAL_STEPS:-12}" not in text
+    assert "TRAIN_BATCH=${TRAIN_BATCH:-2}" not in text
+    assert "MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-768}" not in text
+
+
+def test_rubric_launcher_rejects_smoke_overrides_in_full_mode():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert 'if [[ "${EXPERIMENT_MODE}" == "full" ]]; then' in text
+    assert "TOTAL_STEPS != 234" in text
+    assert "TRAIN_BATCH != 64" in text
+    assert "ROLLOUT_N != 32" in text
+    assert "MINI_BATCH != 64" in text
+    assert "MAX_RESPONSE_LEN != 4096" in text
+    assert "HEALTH_INTERVAL != 10" in text
+    assert "HEALTH_SLICE_SIZE != 500" in text
+    assert "HEALTH_SCORING_MAX_TOKENS != 512" in text
+    assert "MAX_MODEL_LEN < 10240" in text
+    assert "HEALTH_SOLVE_MAX_TOKENS != 4096" in text
+    assert "HEALTH_ROLLOUTS_PER_QUESTION != 4" in text
+    assert 'CONFIDENCE_SOURCE}" != "scoring_segment"' in text
+    assert 'REWARD_NUM_WORKERS}" != "1"' in text
+    assert 'DEFAULT_AGENT_LOOP}" != "rubric_agent"' in text
+    assert 'AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml"' in text
+    assert 'HEALTH_REASK_MAX_TOKENS}" != "20"' in text
+    assert 'HEALTH_TEMPERATURE}" != "0.7"' in text
+    assert 'OVERLONG_BUFFER_LEN}" != ""' in text
+    assert "complete Math settings cannot be" in text
+
+
+def test_rubric_launcher_requires_external_volumes_for_every_artifact():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert 'MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}' in text
+    assert 'DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}' in text
+    assert 'CKPT_ROOT=${CKPT_ROOT:?"set CKPT_ROOT to the external rw checkpoint mount"}' in text
+    assert 'HEALTH_SLICE_PATH=${HEALTH_SLICE_PATH:?"set HEALTH_SLICE_PATH to the external dataset mount"}' in text
+    assert 'CYGNUS_CKPT_ROOT="${CKPT_ROOT}/cygnus"' in text
+    assert 'RUN_ROOT="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/runs"' in text
+    assert 'RUN_DIR="${RUN_ROOT}"' in text
+    assert 'CKPT_DIR="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/checkpoints"' in text
+    assert 'HEALTH_OUTPUT_DIR="${RUN_DIR}"' in text
+    assert 'HEALTH_OUTPUT_DIR=${HEALTH_OUTPUT_DIR:-${RUN_DIR}}' not in text
+
+
+def test_rubric_launcher_rejects_unsafe_or_nonpersistent_paths():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert "/root|/root/*|/tmp|/tmp/*" in text
+    assert 'findmnt -T "${MOUNT_PATH}"' in text
+    assert '"${MOUNT_TARGET}" == "/"' in text
+    assert '"${MOUNT_FSTYPE}" == "overlay"' in text
+    assert '[[ ! -d "${CKPT_ROOT}" || ! -w "${CKPT_ROOT}" ]]' in text
+    assert '[[ ! -r "${MODEL_PATH}" ]]' in text
+    assert '! -r "${DATA_DIR}/train.parquet"' in text
+    assert '[[ ! -r "${HEALTH_SLICE_PATH}" ]]' in text
+
+
+def test_rubric_launcher_retains_every_checkpoint_of_the_complete_run():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert "trainer.max_actor_ckpt_to_keep=1000" in text
+    assert "trainer.max_actor_ckpt_to_keep=2" not in text
+    assert "RESUME_MODE=${RESUME_MODE:-auto}" in text
+    assert 'trainer.resume_mode="${RESUME_MODE}"' in text
+    assert "trainer.del_local_ckpt_after_load=False" in text
+
+
+def test_rubric_launcher_freezes_the_run_mode_and_external_output_paths():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    for entry in (
+        "EXPERIMENT_MODE=${EXPERIMENT_MODE}",
+        "RUN_ROOT=${RUN_ROOT}",
+        "RUN_DIR=${RUN_DIR}",
+        "CKPT_ROOT=${CKPT_ROOT}",
+        "CKPT_DIR=${CKPT_DIR}",
+        "DIAG_DIR=${DIAG_DIR}",
+    ):
+        assert entry in text
+    assert "trainer.project_name=cygnus-rubric-rlcr" in text
+
+
+def test_rubric_launcher_applies_the_audited_lr_and_truncation_patches():
+    launcher = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+    patch_script = (
+        ROOT / "scripts" / "apply_dcu_patches.sh"
+    ).read_text(encoding="utf-8")
+
+    assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in launcher
+    assert "0004-linear-lr-scheduler.patch" in patch_script
+    assert "0005-truncated-rollout-mask.patch" in patch_script
+
+
+def test_full_math_contract_rejects_a_custom_recipe_with_changed_values():
+    values = dict(
+        GrpoRecipe.load(ROOT / "configs" / "verl" / "rubric-rlcr.yaml").values
+    )
+    values["actor_rollout_ref.actor.optim.lr"] = 1e-3
+    values["actor_rollout_ref.actor.strategy"] = "fsdp"
+
+    with pytest.raises(ValueError) as caught:
+        PaperMathRecipe(GrpoRecipe(values)).validate()
+
+    message = str(caught.value)
+    assert "actor_rollout_ref.actor.optim.lr" in message
+    assert "actor_rollout_ref.actor.strategy" in message
+
+
+def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert "REQUIRE_FULL_MATH=1" in text
+    assert "CHECK_ONLY=1" in text
+    assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in text
+    assert text.index("CHECK_ONLY=1") < text.index('if [[ "${PRECHECK_ONLY}" == "1" ]]')
+    assert text.index('if [[ "${PRECHECK_ONLY}" == "1" ]]') < text.index("mkdir -p")
+    assert "--require-full-math" in text
+
+
+def test_rubric_launcher_generates_the_acceptance_report_in_the_run_dir():
+    text = (
+        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+    ).read_text(encoding="utf-8")
+
+    assert 'scripts/report_rubric_rlcr_run.py" "${RUN_DIR}"' in text
+    assert "trap finish_run EXIT" in text
+    assert 'exit "${status}"' in text
+    assert 'PYTHONPATH="${REPO_ROOT}" /usr/bin/python3' in text
 
 
 def test_rubric_launcher_wires_the_agent_loop_and_buffered_reward():

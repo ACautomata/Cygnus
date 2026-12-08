@@ -6,7 +6,7 @@ import argparse
 from pathlib import Path
 from typing import Sequence
 
-from cygnus.adapters.verl_config import GrpoRecipe
+from cygnus.adapters.verl_config import GrpoRecipe, PaperMathRecipe
 
 
 class RecipePrinter:
@@ -15,7 +15,8 @@ class RecipePrinter:
     def run(self, argv: Sequence[str] | None = None) -> int:
         args = self.build_parser().parse_args(argv)
         recipe = GrpoRecipe.load(Path(args.recipe))
-        recipe.validate()
+        if args.require_full_math:
+            PaperMathRecipe(recipe).validate()
         for override in recipe.overrides():
             print(override)
         return 0
@@ -25,6 +26,11 @@ class RecipePrinter:
             description="Render the GRPO paper recipe as Hydra overrides."
         )
         parser.add_argument("recipe")
+        parser.add_argument(
+            "--require-full-math",
+            action="store_true",
+            help="reject every deviation from the complete synchronous Math recipe",
+        )
         return parser
 
 

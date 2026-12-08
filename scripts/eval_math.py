@@ -22,6 +22,8 @@ The T7 math-only flow is unchanged: the default config is
 from __future__ import annotations
 
 import argparse
+import json
+import os
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Sequence
@@ -62,6 +64,7 @@ from cygnus.adapters.metrics import (
 )
 from cygnus.adapters.prompts import PaperPromptCatalog
 from cygnus.adapters.scorer import OpenAICompatibleScorer
+from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
@@ -76,9 +79,27 @@ class PaperEvalCommand:
     """The command-line application for the paper evaluation flow."""
 
     def run(self, argv: Sequence[str] | None = None) -> int:
+        argv = list(argv) if argv is not None else None
         args = self.build_parser().parse_args(argv)
-        config = EvaluationConfigLoader().load(Path(args.config))
+        config = EvaluationConfigLoader(
+            environment=dict(os.environ)
+        ).load(Path(args.config))
         model = self.select_models(config, args.model)[0]
+        binding = (
+            TrainingEvaluationBinding.load(Path(args.training_run_dir))
+            if args.training_run_dir is not None
+            else None
+        )
+        if binding is not None:
+            if model.name != "rubric-rlcr" or model.confidence_source != "rubric":
+                raise SystemExit(
+                    "a T10 training run requires the rubric-rlcr model"
+                )
+            if args.limit is not None or args.datasets is not None:
+                raise SystemExit(
+                    "T10 evaluation requires all eight complete datasets"
+                )
+            model = replace(model, model_id=str(binding.checkpoint_dir))
         datasets = self.select_datasets(config, args.datasets, args.limit)
         served_model = args.served_model or model.model_id
         urls = self.endpoint_urls(args.base_url)
@@ -90,7 +111,9 @@ class PaperEvalCommand:
         if concurrency < 1:
             raise SystemExit("concurrency must be at least 1")
         output_dir = (
-            Path(args.output)
+            binding.output_dir
+            if binding is not None
+            else Path(args.output)
             if args.output is not None
             else Path(config.output_dir) / model.name
         )
@@ -121,6 +144,15 @@ class PaperEvalCommand:
             ),
             result_writer=JsonResultWriter(output_dir / "summary.json"),
         )
+        if binding is not None:
+            output_dir.mkdir(parents=True, exist_ok=True)
+            (output_dir / "launch.json").write_text(
+                json.dumps(
+                    {**binding.as_dict(), "argv": list(argv or [])}, indent=2
+                )
+                + "\n",
+                encoding="utf-8",
+            )
         rows = run.run(
             [model],
             datasets,
@@ -141,6 +173,7 @@ class PaperEvalCommand:
                     else None
                 ),
                 "judge": asdict(config.judge),
+                **(binding.as_dict() if binding is not None else {}),
             },
         )
         self.print_rows(rows)
@@ -190,6 +223,14 @@ class PaperEvalCommand:
             "--model",
             required=True,
             help="model entry name in the config (for example RLCR-math)",
+        )
+        parser.add_argument(
+            "--training-run-dir",
+            default=None,
+            help=(
+                "complete T10 run directory; binds the final checkpoint "
+                "and eight full datasets"
+            ),
         )
         parser.add_argument(
             "--datasets",

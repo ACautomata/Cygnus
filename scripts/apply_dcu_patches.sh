@@ -20,6 +20,7 @@ VERL_DAS_ROOT=${VERL_DAS_ROOT:-/openbayes/home/cygnus/src/third_party/verl-das}
 VERL_SUBMODULE="${VERL_DAS_ROOT}/third_party/verl"
 PATCH_DIR="${REPO_ROOT}/patches/dcu"
 PATCH_DIR_VERL="${REPO_ROOT}/patches/verl"
+CHECK_ONLY=${CHECK_ONLY:-0}
 export PYTHONDONTWRITEBYTECODE=1
 
 if [[ ! -d "${VERL_SUBMODULE}" ]]; then
@@ -32,6 +33,9 @@ apply_one() {
     local patch=$2
     if git -C "${repo}" apply --reverse --check "${patch}" >/dev/null 2>&1; then
         echo "already applied: ${patch}"
+    elif [[ "${CHECK_ONLY}" == "1" ]]; then
+        echo "ERROR: audited patch is not applied: ${patch}" >&2
+        exit 1
     elif git -C "${repo}" apply --check "${patch}" >/dev/null 2>&1; then
         git -C "${repo}" apply "${patch}"
         echo "applied: ${patch}"
