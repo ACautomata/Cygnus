@@ -188,7 +188,7 @@ def test_rubric_launcher_propagates_the_verified_dcu_package_directory():
 def test_rubric_launcher_uses_the_verified_colocated_memory_budget():
     text = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(encoding="utf-8")
 
-    assert "GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.35}" in text
+    assert "GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.30}" in text
     assert "OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}" in text
     assert "FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-true}" in text
     assert "CPUOffloadPolicy" in text

@@ -59,7 +59,7 @@ MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-4096}
 # the longest solutions, which then fell back to group imputation instead of
 # being scored.
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-$((MAX_PROMPT_LEN + 2 * MAX_RESPONSE_LEN + 1024))}
-GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.35}
+GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.30}
 TENSOR_PARALLEL=${TENSOR_PARALLEL:-1}
 # verl 0.9 FSDP2 disables optimizer_offload when CPUOffloadPolicy is active.
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
