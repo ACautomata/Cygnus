@@ -59,8 +59,9 @@ MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-4096}
 # the longest solutions, which then fell back to group imputation instead of
 # being scored.
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-$((MAX_PROMPT_LEN + 2 * MAX_RESPONSE_LEN + 1024))}
-GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.40}
+GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.35}
 TENSOR_PARALLEL=${TENSOR_PARALLEL:-1}
+# verl 0.9 FSDP2 disables optimizer_offload when CPUOffloadPolicy is active.
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
 FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-true}
 HEALTH_ENABLED=${HEALTH_ENABLED:-1}
@@ -98,6 +99,10 @@ if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
     fi
     if [[ "${HEALTH_ENABLED}" != "1" || "${RESUME_MODE}" != "auto" ]]; then
         echo "ERROR: the full Math experiment requires HEALTH_ENABLED=1 and RESUME_MODE=auto" >&2
+        exit 2
+    fi
+    if [[ "${OPTIMIZER_OFFLOAD}" != "false" || "${FSDP_OFFLOAD_POLICY}" != "true" ]]; then
+        echo "ERROR: FSDP2 CPUOffloadPolicy is required; verl disables optimizer_offload when it is active" >&2
         exit 2
     fi
 fi

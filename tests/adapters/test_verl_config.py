@@ -185,6 +185,17 @@ def test_rubric_launcher_propagates_the_verified_dcu_package_directory():
     assert "ray_init.runtime_env.env_vars.VLLM_PLUGINS=" in text
 
 
+def test_rubric_launcher_uses_the_verified_colocated_memory_budget():
+    text = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(encoding="utf-8")
+
+    assert "GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.35}" in text
+    assert "OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}" in text
+    assert "FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-true}" in text
+    assert "CPUOffloadPolicy" in text
+    assert 'if [[ "${OPTIMIZER_OFFLOAD}" != "false" || "${FSDP_OFFLOAD_POLICY}" != "true" ]]; then' in text
+    assert "FSDP2 CPUOffloadPolicy" in text
+
+
 def test_rubric_launcher_rejects_reduced_steps_before_creating_a_run(tmp_path):
     env = {
         **os.environ,
