@@ -9,42 +9,49 @@
 #   5. the scorer health record on a fixed slice at step 0 and every 10 steps
 #      (HEALTH_ENABLED=1 by default; it never changes the training batch)
 #
-# The defaults below are a smoke run (2 prompts x 32 rollouts). For the full
-# paper recipe pass TRAIN_BATCH=64 ROLLOUT_N=32 MINI_BATCH=64 TOTAL_STEPS=234.
+# This T10 entry point accepts only the complete 234-step Math experiment.
+# PRECHECK_ONLY=1 performs read-only checks and exits before any run directory,
+# framework patch, Ray process, vLLM server, or training process is started.
 #
 # Overridable environment variables:
-#   RUN_NAME, RUN_SHA, PROJECT_ROOT, VERL_DAS_ROOT, MODEL_PATH, DATA_DIR,
-#   RECIPE_PATH, AGENT_LOOP_CONFIG, DEFAULT_AGENT_LOOP, TOTAL_STEPS, SAVE_FREQ,
+#   EXPERIMENT_MODE (must be full), PRECHECK_ONLY, RUN_NAME, RUN_SHA,
+#   PROJECT_ROOT, VERL_DAS_ROOT, MODEL_PATH,
+#   DATA_DIR, CKPT_ROOT, RUN_ROOT, RECIPE_PATH, AGENT_LOOP_CONFIG,
+#   DEFAULT_AGENT_LOOP, TOTAL_STEPS, SAVE_FREQ, RESUME_MODE,
 #   TRAIN_BATCH, ROLLOUT_N, MINI_BATCH, MICRO_BATCH, MAX_PROMPT_LEN,
 #   MAX_RESPONSE_LEN, MAX_MODEL_LEN, GPU_MEM_UTIL, TENSOR_PARALLEL,
 #   OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY, REWARD_NUM_WORKERS,
 #   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_INTERVAL,
 #   HEALTH_SLICE_SIZE, HEALTH_ROLLOUTS_PER_QUESTION, HEALTH_CONCURRENCY,
-#   HEALTH_SOLVE_MAX_TOKENS, HEALTH_OUTPUT_DIR, OVERLONG_BUFFER_LEN
+#   HEALTH_SOLVE_MAX_TOKENS, OVERLONG_BUFFER_LEN
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROJECT_ROOT=${PROJECT_ROOT:-$(cd "${REPO_ROOT}/.." && pwd)}
 VERL_DAS_ROOT=${VERL_DAS_ROOT:-${PROJECT_ROOT}/src/third_party/verl-das}
-MODEL_PATH=${MODEL_PATH:-${PROJECT_ROOT}/data/models/Qwen2.5-7B}
-DATA_DIR=${DATA_DIR:-${PROJECT_ROOT}/data/big-math-digits}
+MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
+DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}
 RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}
 AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml}
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-1}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S:-600}
+EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}
+PRECHECK_ONLY=${PRECHECK_ONLY:-0}
+REQUIRE_FULL_MATH=1
 RUN_SHA=${RUN_SHA:-$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo nogit)}
-RUN_NAME=${RUN_NAME:-$(date +%Y%m%d-%H%M%S)-${RUN_SHA}}
-TOTAL_STEPS=${TOTAL_STEPS:-12}
+RUN_NAME=${RUN_NAME:-rubric-rlcr-$(date +%Y%m%d-%H%M%S)-${RUN_SHA}}
+TOTAL_STEPS=${TOTAL_STEPS:-234}
 SAVE_FREQ=${SAVE_FREQ:-10}
-TRAIN_BATCH=${TRAIN_BATCH:-2}
+RESUME_MODE=${RESUME_MODE:-auto}
+TRAIN_BATCH=${TRAIN_BATCH:-64}
 ROLLOUT_N=${ROLLOUT_N:-32}
 MINI_BATCH=${MINI_BATCH:-${TRAIN_BATCH}}
 MICRO_BATCH=${MICRO_BATCH:-1}
 MAX_PROMPT_LEN=${MAX_PROMPT_LEN:-1024}
-MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-768}
+MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-4096}
 # The rubric scoring request carries the solve segment twice — the assistant
 # turn plus the verbatim quote in the rubric turn — followed by the rubric
 # text and a 512-token scoring completion, so the default budgets two
@@ -57,8 +64,7 @@ TENSOR_PARALLEL=${TENSOR_PARALLEL:-1}
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
 FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-true}
 HEALTH_ENABLED=${HEALTH_ENABLED:-1}
-HEALTH_SLICE_PATH=${HEALTH_SLICE_PATH:-${PROJECT_ROOT}/data/health-slice/health-slice-500.jsonl}
-HEALTH_OUTPUT_DIR=${HEALTH_OUTPUT_DIR:-${PROJECT_ROOT}/runs/${RUN_NAME}}
+HEALTH_SLICE_PATH=${HEALTH_SLICE_PATH:?"set HEALTH_SLICE_PATH to the external dataset mount"}
 HEALTH_INTERVAL=${HEALTH_INTERVAL:-10}
 HEALTH_SLICE_SIZE=${HEALTH_SLICE_SIZE:-500}
 HEALTH_ROLLOUTS_PER_QUESTION=${HEALTH_ROLLOUTS_PER_QUESTION:-4}
@@ -68,8 +74,37 @@ HEALTH_SCORING_MAX_TOKENS=${HEALTH_SCORING_MAX_TOKENS:-512}
 HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS:-20}
 HEALTH_SEED=${HEALTH_SEED:-43}
 HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE:-0.7}
-CKPT_ROOT=${CKPT_ROOT:-${PROJECT_ROOT}/checkpoints}
+CKPT_ROOT=${CKPT_ROOT:?"set CKPT_ROOT to the external rw checkpoint mount"}
+CYGNUS_CKPT_ROOT="${CKPT_ROOT}/cygnus"
+RUN_ROOT="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/runs"
 OVERLONG_BUFFER_LEN=${OVERLONG_BUFFER_LEN:-}
+
+if [[ "${EXPERIMENT_MODE}" != "full" ]]; then
+    echo "ERROR: T10 accepts only EXPERIMENT_MODE=full; reduced runs are rejected" >&2
+    exit 2
+fi
+if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
+    if (( TOTAL_STEPS != 234 || TRAIN_BATCH != 64 || ROLLOUT_N != 32 || MINI_BATCH != 64 || MAX_PROMPT_LEN != 1024 || MAX_RESPONSE_LEN != 4096 || SAVE_FREQ != 10 || HEALTH_INTERVAL != 10 || HEALTH_SLICE_SIZE != 500 || HEALTH_SCORING_MAX_TOKENS != 512 )); then
+        echo "ERROR: the full Math recipe is fixed; the complete Math settings cannot be reduced" >&2
+        exit 2
+    fi
+    if (( MAX_MODEL_LEN < 10240 || HEALTH_SOLVE_MAX_TOKENS != 4096 || HEALTH_ROLLOUTS_PER_QUESTION != 4 )); then
+        echo "ERROR: the full Math context and health generation budgets are fixed; the complete Math settings cannot be reduced" >&2
+        exit 2
+    fi
+    if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "rubric_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+        echo "ERROR: the full rubric-rlcr method wiring is fixed; the complete Math settings cannot be changed" >&2
+        exit 2
+    fi
+    if [[ "${HEALTH_ENABLED}" != "1" || "${RESUME_MODE}" != "auto" ]]; then
+        echo "ERROR: the full Math experiment requires HEALTH_ENABLED=1 and RESUME_MODE=auto" >&2
+        exit 2
+    fi
+fi
+if [[ "${PRECHECK_ONLY}" != "0" && "${PRECHECK_ONLY}" != "1" ]]; then
+    echo "ERROR: PRECHECK_ONLY must be 0 or 1" >&2
+    exit 2
+fi
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
 if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
@@ -77,11 +112,123 @@ if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
     exit 1
 fi
 
-RUN_DIR="${PROJECT_ROOT}/runs/${RUN_NAME}"
-CKPT_DIR="${CKPT_ROOT}/${RUN_NAME}"
+RUN_DIR="${RUN_ROOT}"
+CKPT_DIR="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/checkpoints"
+HEALTH_OUTPUT_DIR="${RUN_DIR}"
 DIAG_DIR="${RUN_DIR}/reward_diagnostics"
+
+for SAFE_PATH in "${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${RUN_ROOT}" "${HEALTH_SLICE_PATH}" "${HEALTH_OUTPUT_DIR}"; do
+    case "${SAFE_PATH}" in
+        ""|/|/root|/root/*|/tmp|/tmp/*)
+            echo "ERROR: unsafe non-persistent path: ${SAFE_PATH}" >&2
+            exit 2
+            ;;
+        /*) ;;
+        *)
+            echo "ERROR: every model, data, and output path must be absolute: ${SAFE_PATH}" >&2
+            exit 2
+            ;;
+    esac
+done
+if [[ ! -r "${MODEL_PATH}" ]]; then
+    echo "ERROR: model path is not readable: ${MODEL_PATH}" >&2
+    exit 2
+fi
+if [[ ! -r "${DATA_DIR}/train.parquet" || ! -r "${DATA_DIR}/test.parquet" ]]; then
+    echo "ERROR: dataset parquet files are not readable under ${DATA_DIR}" >&2
+    exit 2
+fi
+if [[ ! -r "${HEALTH_SLICE_PATH}" ]]; then
+    echo "ERROR: health slice is not readable: ${HEALTH_SLICE_PATH}" >&2
+    exit 2
+fi
+if [[ ! -d "${CKPT_ROOT}" || ! -w "${CKPT_ROOT}" ]]; then
+    echo "ERROR: CKPT_ROOT must be an existing writable external mount: ${CKPT_ROOT}" >&2
+    exit 2
+fi
+case "${RUN_ROOT}/" in
+    "${CKPT_ROOT%/}/"*) ;;
+    *) echo "ERROR: RUN_ROOT must be inside CKPT_ROOT" >&2; exit 2 ;;
+esac
+case "${HEALTH_OUTPUT_DIR}/" in
+    "${CKPT_ROOT%/}/"*) ;;
+    *) echo "ERROR: HEALTH_OUTPUT_DIR must be inside CKPT_ROOT" >&2; exit 2 ;;
+esac
+for MOUNT_PATH in "${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${HEALTH_SLICE_PATH}"; do
+    if ! MOUNT_TARGET=$(findmnt -T "${MOUNT_PATH}" -n -o TARGET); then
+        echo "ERROR: cannot identify the filesystem mount for ${MOUNT_PATH}" >&2
+        exit 2
+    fi
+    MOUNT_FSTYPE=$(findmnt -T "${MOUNT_PATH}" -n -o FSTYPE)
+    if [[ -z "${MOUNT_TARGET}" || "${MOUNT_TARGET}" == "/" || "${MOUNT_FSTYPE}" == "overlay" ]]; then
+        echo "ERROR: path is not on a dedicated external mount: ${MOUNT_PATH} (${MOUNT_TARGET}, ${MOUNT_FSTYPE})" >&2
+        exit 2
+    fi
+done
+if [[ ! -r "${RECIPE_PATH}" || ! -r "${AGENT_LOOP_CONFIG}" ]]; then
+    echo "ERROR: recipe or agent-loop config is not readable" >&2
+    exit 2
+fi
+if [[ ! -d "${VERL_DAS_ROOT}/third_party/verl/verl" ]]; then
+    echo "ERROR: pinned verl-das base is missing: ${VERL_DAS_ROOT}" >&2
+    exit 2
+fi
+if ! git -C "${REPO_ROOT}" rev-parse HEAD >/dev/null 2>&1; then
+    echo "ERROR: source deployment has no Git revision: ${REPO_ROOT}" >&2
+    exit 2
+fi
+SOURCE_REVISION=$(git -C "${REPO_ROOT}" rev-parse --short HEAD)
+if [[ "${RUN_SHA}" != "${SOURCE_REVISION}" ]]; then
+    if [[ -z "${RUN_SHA+x}" ]]; then
+        RUN_SHA="${SOURCE_REVISION}"
+        RUN_NAME="rubric-rlcr-$(date +%Y%m%d-%H%M%S)-${RUN_SHA}"
+        RUN_ROOT="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/runs"
+    else
+        echo "ERROR: RUN_SHA must match the deployed source revision" >&2
+        exit 2
+    fi
+fi
+if ! git -C "${VERL_DAS_ROOT}" rev-parse HEAD >/dev/null 2>&1; then
+    echo "ERROR: verl-das deployment has no Git revision: ${VERL_DAS_ROOT}" >&2
+    exit 2
+fi
+if ! source /opt/dtk/env.sh 2>/dev/null; then
+    echo "ERROR: cannot source /opt/dtk/env.sh" >&2
+    exit 2
+fi
+if ! /usr/bin/python3 -c 'import torch, vllm, ray' >/dev/null 2>&1; then
+    echo "ERROR: isolated /usr/bin/python3 cannot import torch, vllm and ray" >&2
+    exit 2
+fi
+if ! /usr/bin/python3 -c 'import torch; raise SystemExit(torch.cuda.device_count() != 8)' >/dev/null 2>&1; then
+    echo "ERROR: T10 requires all 8 GPUs" >&2
+    exit 2
+fi
+if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3     "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}"     --require-full-math >/dev/null; then
+    echo "ERROR: recipe does not match the complete Math contract" >&2
+    exit 2
+fi
+if ! git -C "${VERL_DAS_ROOT}" diff --quiet --ignore-submodules=none ||    ! git -C "${VERL_DAS_ROOT}/third_party/verl" diff --quiet; then
+    echo "ERROR: verl-das base has unreviewed changes; deploy the audited patches first" >&2
+    exit 2
+fi
+if [[ "${PRECHECK_ONLY}" == "1" ]]; then
+    echo "PRECHECK OK: complete Math recipe, external paths, volumes, source revisions and 8 GPUs"
+    echo "PRECHECK NOTE: GPU exclusivity must be confirmed by the run coordinator"
+    exit 0
+fi
+
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}"
-trap 'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"' EXIT
+finish_run() {
+    status=$?
+    echo "${status}" > "${RUN_DIR}/exit_code"
+    if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
+        PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 \
+            "${REPO_ROOT}/scripts/report_rubric_rlcr_run.py" "${RUN_DIR}" || true
+    fi
+    exit "${status}"
+}
+trap finish_run EXIT
 
 # Freeze the run name and repo root into the per-run copy once.
 if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" ]]; then
@@ -93,12 +240,21 @@ fi
 
 # Record the effective environment so the run can be replayed exactly.
 cat > "${RUN_DIR}/launch_env.txt" <<EOF
+EXPERIMENT_MODE=${EXPERIMENT_MODE}
+PRECHECK_ONLY=0
+REQUIRE_FULL_MATH=${REQUIRE_FULL_MATH}
 RUN_NAME=${RUN_NAME}
 RUN_SHA=${RUN_SHA}
 PROJECT_ROOT=${PROJECT_ROOT}
 VERL_DAS_ROOT=${VERL_DAS_ROOT}
 MODEL_PATH=${MODEL_PATH}
 DATA_DIR=${DATA_DIR}
+CKPT_ROOT=${CKPT_ROOT}
+CYGNUS_CKPT_ROOT=${CYGNUS_CKPT_ROOT}
+RUN_ROOT=${RUN_ROOT}
+RUN_DIR=${RUN_DIR}
+CKPT_DIR=${CKPT_DIR}
+DIAG_DIR=${DIAG_DIR}
 RECIPE_PATH=${RECIPE_PATH}
 AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG}
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP}
@@ -107,6 +263,7 @@ REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S}
 TOTAL_STEPS=${TOTAL_STEPS}
 SAVE_FREQ=${SAVE_FREQ}
+RESUME_MODE=${RESUME_MODE}
 TRAIN_BATCH=${TRAIN_BATCH}
 ROLLOUT_N=${ROLLOUT_N}
 MINI_BATCH=${MINI_BATCH}
@@ -210,8 +367,14 @@ PY
 
 # Render the recipe before touching Ray, so a bad recipe aborts early.
 RECIPE_OVERRIDES="${RUN_DIR}/recipe_overrides.txt"
-/usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" > "${RECIPE_OVERRIDES}"
+RECIPE_MODE_ARGS=()
+if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
+    RECIPE_MODE_ARGS+=(--require-full-math)
+fi
+/usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" > "${RECIPE_OVERRIDES}"
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
+
+VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
 
 # DAPO's overlong penalty is defined for the paper's 4096-token response
 # limit. Smoke runs lower data.max_response_length, so scale the buffer and
@@ -270,7 +433,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     reward.reward_manager.module.path="${REPO_ROOT}/cygnus/adapters/verl_reward.py" \
     trainer.critic_warmup=0 \
     trainer.logger=[console,file] \
-    trainer.project_name=cygnus-t5-rubric-rlcr \
+    trainer.project_name=cygnus-rubric-rlcr \
     trainer.experiment_name="${RUN_NAME}" \
     trainer.nnodes=1 \
     trainer.n_gpus_per_node=8 \
@@ -279,8 +442,9 @@ echo "DIAG_DIR ${DIAG_DIR}"
     trainer.val_before_train=False \
     trainer.test_freq=-1 \
     trainer.save_freq="${SAVE_FREQ}" \
-    trainer.max_actor_ckpt_to_keep=2 \
-    trainer.resume_mode=disable \
+    trainer.max_actor_ckpt_to_keep=1000 \
+    trainer.resume_mode="${RESUME_MODE}" \
+    trainer.del_local_ckpt_after_load=False \
     trainer.default_local_dir="${CKPT_DIR}" \
     +ray_kwargs.ray_init.num_gpus=8 \
     +ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang \
