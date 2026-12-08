@@ -124,6 +124,7 @@ def test_replica_server_uses_external_model_and_hf_paths(tmp_path):
         "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
         "CYGNUS_TEST_CAPTURE": str(capture),
         "REPLICAS": "1",
+        "CARD_OFFSET": "7",
         "HF_HOME": "/openbayes/model-volume/hf",
     }
 
@@ -149,6 +150,7 @@ def test_replica_server_uses_external_model_and_hf_paths(tmp_path):
     assert result.returncode == 0, result.stderr
     arguments = capture.read_text(encoding="utf-8").splitlines()
     assert "/openbayes/checkpoint-volume/rlcr" in arguments
+    assert "HIP_VISIBLE_DEVICES=7" in arguments
     assert "HF_HOME=/openbayes/model-volume/hf" in arguments
     assert not any(argument.startswith("HF_HOME=/root") for argument in arguments)
     assert "HF_HUB_OFFLINE=1" in arguments

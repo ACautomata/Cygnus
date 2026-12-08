@@ -10,7 +10,8 @@
 # group, including the vLLM engine children.
 #
 # Overridable environment variables:
-#   REPLICAS (default 8), MAX_MODEL_LEN (default 12288).
+#   REPLICAS (default 8), CARD_OFFSET (default 0),
+#   MAX_MODEL_LEN (default 12288).
 #   HF_HOME is optional and is forwarded unchanged when set. No root cache is
 #   selected by this script; local model paths remain the model source.
 #
@@ -20,6 +21,7 @@
 set -e
 
 CARDS=${REPLICAS:-8}
+CARD_OFFSET=${CARD_OFFSET:-0}
 # The eight-benchmark eval needs prompt + a 4096-token completion plus slack;
 # 6144 rejected long HotPotQA prompts with HTTP 400 (T8b).
 MAX_MODEL_LEN=${MAX_MODEL_LEN:-12288}
@@ -42,8 +44,9 @@ start_replicas() {
   index=0
   while [ "$index" -lt "$CARDS" ]; do
     port=$((first_port + index))
+    card=$((CARD_OFFSET + index))
     setsid env \
-      HIP_VISIBLE_DEVICES="$index" \
+      HIP_VISIBLE_DEVICES="$card" \
       "${HF_ENV[@]}" \
       HF_HUB_OFFLINE=1 \
       HF_HUB_DISABLE_TELEMETRY=1 \
@@ -56,7 +59,7 @@ start_replicas() {
         --no-async-scheduling \
       > "$log_dir/replica-$index.log" 2>&1 &
     echo "$!" > "$log_dir/replica-$index.pid"
-    echo "started replica $index on card $index port $port pid $!"
+    echo "started replica $index on card $card port $port pid $!"
     index=$((index + 1))
   done
 }
