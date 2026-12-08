@@ -1,3 +1,5 @@
+from concurrent.futures import ThreadPoolExecutor
+
 import pytest
 
 from cygnus.reward.rules import (
@@ -61,6 +63,14 @@ def test_math_verify_grades_numeric_answers():
 def test_math_verify_parses_the_model_answer_not_the_gold():
     assert OUTCOME_JUDGE.is_correct("4", "The answer is 4") is True
     assert OUTCOME_JUDGE.is_correct("4", "no number here") is False
+
+
+def test_outcome_judge_works_from_an_async_worker_thread():
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        correct = executor.submit(OUTCOME_JUDGE.is_correct, "42", "42")
+        wrong = executor.submit(OUTCOME_JUDGE.is_correct, "42", "41")
+        assert correct.result(timeout=30) is True
+        assert wrong.result(timeout=30) is False
 
 
 def test_brier_term_matches_the_definition():

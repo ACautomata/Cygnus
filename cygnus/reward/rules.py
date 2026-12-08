@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import re
+import threading
+from concurrent.futures import ProcessPoolExecutor
 
 from math_verify import parse, verify
 
@@ -62,15 +65,39 @@ class AnswerExtractor:
         return matches[-1] if matches else None
 
 
+class MainThreadMathVerifier:
+    """Run signal-based math verification on a dedicated process main thread."""
+
+    _executor: ProcessPoolExecutor | None = None
+    _lock = threading.Lock()
+
+    def is_correct(self, gold_answer: str, answer: str) -> bool:
+        if threading.current_thread() is threading.main_thread():
+            return bool(verify(gold_answer, parse(answer)))
+        return self._pool().submit(
+            MainThreadMathVerifier.is_correct, self, gold_answer, answer
+        ).result()
+
+    @classmethod
+    def _pool(cls) -> ProcessPoolExecutor:
+        with cls._lock:
+            if cls._executor is None:
+                cls._executor = ProcessPoolExecutor(
+                    max_workers=1,
+                    mp_context=multiprocessing.get_context("spawn"),
+                )
+            return cls._executor
+
+
 class OutcomeJudge:
-    """Grades an extracted answer with math-verify."""
+    """Grades an extracted answer with math-verify in a signal-safe context."""
+
+    def __init__(self, verifier: MainThreadMathVerifier | None = None) -> None:
+        self.verifier = verifier or MainThreadMathVerifier()
 
     def is_correct(self, gold_answer: str, answer: str) -> bool:
         """Grade ``answer`` with math-verify, in the paper's argument order."""
-        try:
-            return bool(verify(gold_answer, parse(answer)))
-        except Exception:
-            return False
+        return self.verifier.is_correct(gold_answer, answer)
 
 
 class RewardFormula:
