@@ -297,7 +297,12 @@ if [[ "${RUBRIC_LOG_TEE:-1}" == "1" ]]; then
 fi
 
 source /opt/dtk/env.sh
-export PYTHONPATH="${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
+CYGNUS_PYTHON_PACKAGES=${CYGNUS_PYTHON_PACKAGES:-${PROJECT_ROOT}/python-packages}
+if [[ ! -d "${CYGNUS_PYTHON_PACKAGES}" ]]; then
+    echo "ERROR: verified project Python package directory is missing: ${CYGNUS_PYTHON_PACKAGES}" >&2
+    exit 1
+fi
+export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 export PYTHONDONTWRITEBYTECODE=1
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
@@ -335,6 +340,7 @@ export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
     echo "model_path=${MODEL_PATH}"
     echo "data_dir=${DATA_DIR}"
     echo "recipe=${RECIPE_PATH}"
+    echo "python_packages=${CYGNUS_PYTHON_PACKAGES}"
     echo "agent_loop_config=${AGENT_LOOP_CONFIG}"
     echo "default_agent_loop=${DEFAULT_AGENT_LOOP}"
     echo "confidence_source=${CONFIDENCE_SOURCE} reward_num_workers=${REWARD_NUM_WORKERS} group_timeout_s=${GROUP_TIMEOUT_S}"
