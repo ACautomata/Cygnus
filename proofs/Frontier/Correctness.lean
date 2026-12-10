@@ -12,7 +12,10 @@ import Frontier.Core
 * `vR, vU`：单次置信度的条件方差；
 * `K`：rubric-rlcr 的独立（或两两不相关）打分段个数。
 
-对 `K` 个打分取均值后，均值 `mU` 不变，方差为 `vU / K`。
+对 `K` 个条件不相关打分取均值后，均值 `mU` 不变，方差为 `vU / K`。
+这里的方差公式是概率模型的输入，Lean 只验证 `vU / K` 的实数不等式。
+当前生产实现只有一个 `temperature = 0` 的打分段，即 `K = 1`；
+`K > 1` 需要额外的采样打分实现，不能视为现有能力。
 
 本模块使用条件不相关假设：给定解答 `y` 时，置信度采样与正确性指示变量不相关。
 若 `Cov(q,c | y) ≠ 0`，Brier 风险还要减去 `2 Cov(q,c | y)`；
@@ -80,10 +83,6 @@ theorem low_accuracy_counterexample :
   unfold correctnessVariance noise
   norm_num
 
-/-- 引理 A1：平均不改变校准偏差。 -/
-theorem averaging_preserves_bias (p m : ℝ) :
-    calibrationBias p m = calibrationBias p m := rfl
-
 /-- 引理 A2：`K ≥ 1` 个等方差、不相关打分取均值，方差不超过单次打分。 -/
 theorem averaged_variance_le {v K : ℝ} (hv : 0 ≤ v) (hK : 1 ≤ K) :
     v / K ≤ v := by
@@ -107,12 +106,12 @@ theorem averaged_variance_antitone {v K L : ℝ}
 
 /-- 引理 A5：要让 rubric-rlcr 的置信度方差不超过 RLCR，
     有效打分数只需满足 `vU ≤ K * vR`，即 `K ≥ vU / vR`（`vR > 0` 时）。 -/
-theorem averaging_matches_baseline {vU vR K : ℝ}
+theorem averaging_matches_comparison {vU vR K : ℝ}
     (hK : 0 < K) (h : vU ≤ K * vR) : vU / K ≤ vR := by
   exact (div_le_iff₀ hK).2 (by nlinarith)
 
 /-- 严格版本。 -/
-theorem averaging_beats_baseline {vU vR K : ℝ}
+theorem averaging_beats_comparison {vU vR K : ℝ}
     (hK : 0 < K) (h : vU < K * vR) : vU / K < vR := by
   exact (div_lt_iff₀ hK).2 (by nlinarith)
 
@@ -184,9 +183,9 @@ theorem perfectly_calibrated_frontier {pR pU vR vU K : ℝ}
     (le_of_eq hbias) hvar
   exact ⟨hbias, h.2⟩
 
-/-- 主定理 P6：沿有效打分数 `K` 扫描，前沿朝左上移动。
-    横轴（校准偏差）不变，纵轴（总方差）严格下降，只要单次方差非零。 -/
-theorem frontier_moves_up_left {pU mU vU K L : ℝ}
+/-- 主定理 P6：沿有效打分数 `K` 扫描，校准偏差不变、总方差严格下降。
+    这是方差单调性，不断言校准偏差也严格改善。 -/
+theorem averaging_reduces_totalVariance {pU mU vU K L : ℝ}
     (hv : 0 < vU) (hK : 0 < K) (hKL : K < L) :
     calibrationBias pU mU = calibrationBias pU mU
       ∧ totalVariance pU (vU / L) < totalVariance pU (vU / K) := by
@@ -196,13 +195,12 @@ theorem frontier_moves_up_left {pU mU vU K L : ℝ}
   linarith
 
 /-- 主定理 P7：以固定 RLCR 工作点为参照，若 `vR > 0`，
-    rubric-rlcr 的 `K`-前沿在足够大 `K` 处进入其左上区域。
-    这里假设两个方法的单次置信度方差和校准偏差都不随 `K` 改变。
-    这不是「任意 `K` 都支配」，而是「存在支配阈值」。 -/
-theorem frontier_enters_up_left {pR pU mR mU vR vU : ℝ}
+    足够大的 `K` 给出弱支配。校准偏差只要求不劣化，不要求严格下降。
+    这里假设两个方法的单次置信度方差和校准偏差都不随 `K` 改变。 -/
+theorem exists_averaging_count_for_weak_dominance {pR pU mR mU vR vU : ℝ}
     (hpR : 1 / 2 ≤ pR) (hpU : pU ≤ 1) (hcorrect : pR < pU)
     (hbias : calibrationBias pU mU ≤ calibrationBias pR mR)
-    (hvU : 0 < vU) (hvR : 0 < vR) :
+    (hvR : 0 < vR) :
     ∃ K : ℝ, 0 < K ∧
       calibrationBias pU mU ≤ calibrationBias pR mR
         ∧ totalVariance pU (vU / K) < totalVariance pR vR := by
@@ -232,23 +230,23 @@ theorem totalVariance_improvement_iff {pR pU vR vU K : ℝ} :
   constructor <;> intro h <;> linarith
 
 /-- 主定理 P9：`vR = 0` 时，平均仍可能不能支配；反例中 `vU = 0.2`、`K = 2`。 -/
-theorem zero_baseline_variance_counterexample :
+theorem zero_rlcr_variance_counterexample :
     totalVariance (8 / 10) ((1 / 5) / 2) > totalVariance (7 / 10) 0 := by
   unfold totalVariance noise
   norm_num
 
-/-- 主定理 P10：同一个零方差基线下，若 `K` 足够大，仍然可以支配。
-    因此 P9 不是「零方差基线永远不可战胜」，只是支配阈值更高。 -/
-theorem zero_baseline_variance_positive_example :
+/-- 主定理 P10：同一个 RLCR 零方差工作点下，若 `K` 足够大，仍然可以支配。
+    因此 P9 不是「零方差工作点永远不可战胜」，只是支配阈值更高。 -/
+theorem zero_rlcr_variance_positive_example :
     totalVariance (8 / 10) ((1 / 5) / 100) < totalVariance (7 / 10) 0 := by
   unfold totalVariance noise
   norm_num
 
 /-- 主定理 P11：把 P10 写成一般阈值形式。
     当 `vR = 0` 且噪声底下降量为正时，取 `K > vU / Δ` 即可。 -/
-theorem zero_baseline_threshold {pR pU vU K : ℝ}
-    (hvU : 0 < vU) (hK : 0 < K)
-    (hΔ : 0 < correctnessVariance pR - correctnessVariance pU)
+theorem zero_rlcr_variance_threshold {pR pU vU K : ℝ}
+    (_hvU : 0 < vU) (hK : 0 < K)
+    (_hΔ : 0 < correctnessVariance pR - correctnessVariance pU)
     (h : vU < K * (correctnessVariance pR - correctnessVariance pU)) :
     totalVariance pU (vU / K) < totalVariance pR 0 := by
   have hdiv : vU / K < correctnessVariance pR - correctnessVariance pU := by

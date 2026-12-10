@@ -38,10 +38,6 @@ def WeaklyDominates (u r : OperatingPoint) : Prop :=
 def StrictlyUpLeft (u r : OperatingPoint) : Prop :=
   u.bias < r.bias ∧ u.variance < r.variance
 
-/-- 聚合分解：Brier 风险 = 校准偏差 + 总方差。 -/
-theorem aggregate_risk_decomposition (B V : ℝ) :
-    B + V = B + V := rfl
-
 /-- 论文命题（弱支配版）。
     若 rubric-rlcr 的聚合校准偏差不高于 RLCR，且
     `E[v_U/K] + E[p_U(1-p_U)] < E[v_R] + E[p_R(1-p_R)]`，
@@ -57,38 +53,57 @@ theorem paper_strict_up_left (B_R B_U V_R V_U : ℝ)
     StrictlyUpLeft ⟨B_U, V_U⟩ ⟨B_R, V_R⟩ := by
   exact ⟨hB, hV⟩
 
-/-- 聚合总方差改善的精确阈值。 -/
-theorem aggregate_variance_threshold (vR vU K Δ : ℝ) :
-    vU / K + (noise 0 - Δ) < vR + noise 0 ↔ vU / K - vR < Δ := by
+/-- 方差坐标的阈值改写：`vU / K + noiseU < vR + noiseR`
+    等价于 `vU / K - vR < noiseR - noiseU`。
+    `noiseR`、`noiseU` 是输入坐标；本定理不形式化期望。 -/
+theorem coordinate_variance_threshold (vR vU K noiseR noiseU : ℝ) :
+    vU / K + noiseU < vR + noiseR ↔ vU / K - vR < noiseR - noiseU := by
   constructor <;> intro h <;> linarith
 
-/-- 用正确率差表示阈值：
-    若 `pR ∈ [1/2,1]`、`pU > pR`，则 `Δ = (pU-pR)(pU+pR-1) > 0`。 -/
-theorem aggregate_correctness_gap {pR pU : ℝ}
+/-- 正确率差给出的正噪声底下降量。这是逐点代数，不包含期望算子。 -/
+theorem correctness_gap_positive {pR pU : ℝ}
     (hpR : 1 / 2 ≤ pR) (_hpU : pU ≤ 1) (h : pR < pU) :
     0 < (pU - pR) * (pU + pR - 1) := by
   exact mul_pos (by linarith) (by linarith)
 
-/-- 聚合阈值的可操作形式：
-    若平均后的置信度方差超出 RLCR 的量小于正确率方差收益，则总方差严格下降。 -/
-theorem aggregate_dominance_threshold {pR pU vR vU K : ℝ}
-    (_hpR : 1 / 2 ≤ pR) (_hpU : pU ≤ 1) (_hcorrect : pR < pU)
+/-- 逐点阈值的代数形式：平均方差超出 RLCR 的量小于正确性方差收益。 -/
+theorem coordinate_dominance_threshold {pR pU vR vU K : ℝ}
     (h : vU / K - vR < correctnessVariance pR - correctnessVariance pU) :
     vU / K + correctnessVariance pU < vR + correctnessVariance pR := by
   unfold correctnessVariance at *
   linarith
 
-/-- 最终定理：正确率优势 + 校准偏差不劣化 + 平均方差阈值，
-    推出 rubric-rlcr 的聚合工作点弱支配 RLCR。 -/
-theorem final_frontier_statement {pR pU mR mU vR vU K : ℝ}
-    (_hpR : 1 / 2 ≤ pR) (_hpU : pU ≤ 1) (_hcorrect : pR < pU)
+/-- 方差坐标阈值直接给出弱支配。 -/
+theorem dominance_of_coordinate_threshold {pR pU mR mU vR vU K : ℝ}
     (hbias : calibrationBias pU mU ≤ calibrationBias pR mR)
     (hthreshold : vU / K - vR < correctnessVariance pR - correctnessVariance pU) :
     WeaklyDominates
       ⟨calibrationBias pU mU, totalVariance pU (vU / K)⟩
       ⟨calibrationBias pR mR, totalVariance pR vR⟩ := by
-  have hV : totalVariance pU (vU / K) < totalVariance pR vR := by
-    exact (totalVariance_improvement_iff).2 hthreshold
+  have hV : totalVariance pU (vU / K) < totalVariance pR vR :=
+    (totalVariance_improvement_iff).2 hthreshold
   exact ⟨hbias, le_of_lt hV, Or.inr hV⟩
+
+/-- 高正确率区间中，更高正确率给出正的正确性方差收益。 -/
+theorem correctness_variance_gap_positive {pR pU : ℝ}
+    (hpR : 1 / 2 ≤ pR) (hpU : pU ≤ 1) (hcorrect : pR < pU) :
+    0 < correctnessVariance pR - correctnessVariance pU := by
+  have hlt := correctnessVariance_lt_of_high_accuracy hpR hpU hcorrect
+  linarith
+
+/-- 最终定理：正确率优势 + 校准偏差不劣化 + 平均方差阈值，
+    推出 rubric-rlcr 的逐点工作点弱支配 RLCR。
+    高正确率条件的作用由 `correctness_variance_gap_positive` 单独给出；
+    若把阈值作为独立前提，则不需要重复假设它。 -/
+theorem final_frontier_statement {pR pU mR mU vR vU K : ℝ}
+    (hpR : 1 / 2 ≤ pR) (hpU : pU ≤ 1) (hcorrect : pR < pU)
+    (hbias : calibrationBias pU mU ≤ calibrationBias pR mR)
+    (hthreshold : vU / K - vR < correctnessVariance pR - correctnessVariance pU) :
+    0 < correctnessVariance pR - correctnessVariance pU ∧
+      WeaklyDominates
+        ⟨calibrationBias pU mU, totalVariance pU (vU / K)⟩
+        ⟨calibrationBias pR mR, totalVariance pR vR⟩ := by
+  exact ⟨correctness_variance_gap_positive hpR hpU hcorrect,
+    dominance_of_coordinate_threshold hbias hthreshold⟩
 
 end Frontier

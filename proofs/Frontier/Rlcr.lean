@@ -2,17 +2,16 @@ import Mathlib
 import Frontier.Core
 
 /-!
-# 为什么 RLCR 的机制不占帕累托优势
+# 固定正确率时的 RLCR 理想下界
 
-rubric-rlcr（ADR-0001）的打分段是纯推理：置信度 `q` 是同一个 `policy` 在解题段之后
-再采样一次得到的，不进梯度，也不改变解答分布。
+本模块只比较同一个 `p` 下的代数风险坐标，不断言有限训练后的 RLCR 达到理想校准。
 
-RLCR（论文 Eq.8）的置信度来自同一 rollout 的 `<confidence>` 标签，和解答同时进梯度。
-它在同一批解答上能逐点把 `q` 推到 `p y`（Theorem 1, Lemma 1），把条件方差压到 0。
-所以 RLCR 在理论上达到该解答分布下的 Brier 下界 `E[p(1-p)]`。
+`rlcrIdealRisk p` 表示逐点 `m = p`、置信度条件方差为零的理想机制。
+RLCR 论文 Theorem 1 的优化性质给出这一理想激励；本文件验证的是：任何具有相同 `p`
+的风险坐标都不低于这个理想值，且等号要求 `m = p`、`v = 0`。
 
-因此「rubric-rlcr 的偏差-方差前沿在 RLCR 左上」这个命题，**在置信度估计层面是假的**：
-rubric-rlcr 最多与 RLCR 打平（自己的打分器也恰好逐点完美时），一般更差。
+因此，在固定解答分布和上述概率解释下，不能证明另一机制严格优于 RLCR 的理想极限。
+这不排除它优于有限训练后、校准不完美的实际 RLCR 工作点。
 -/
 
 noncomputable section

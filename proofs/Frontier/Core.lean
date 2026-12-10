@@ -1,54 +1,29 @@
 import Mathlib
 
 /-!
-# rubric-rlcr 相对 RLCR 的偏差-方差帕累托比较
+# 风险坐标的代数定义与帕累托比较
 
-## 模型
+本模块形式化的是实数代数，不形式化测度、随机变量或期望。
+`risk` 直接定义为平方校准偏差、置信度条件方差与正确性噪声底之和。
+因此 `risk_decomposition` 只是定义展开，不是对 Brier 分解的概率证明。
 
-一次 rollout 产生解答 `y`。正确性指示变量 `c ∈ {0,1}` 在 `y` 给定时的条件分布是
-`Bernoulli (p y)`，`p y = Pr[c = 1 | y]`（沿用 RLCR 论文 Theorem 1 的记号）。
+概率解释见 `../rlcr-frontier.tex`。给定解答 `y`，记
+`p = Pr[c = 1 | y]`、`m = E[q | y]`、`v = Var[q | y]`。
+若 `Cov(q,c | y) = 0`，则直接展开二次矩可得
 
-一个置信度机制 `A` 给出置信度 `q`。`q` 只依赖它所读到的信息，
-所以它在给定 `y` 时有自己的条件分布。记
+    E[(q-c)^2 | y] = (p-m)^2 + v + p(1-p)
 
-* `m y = E[q | y]`：平均置信度；
-* `v y = Var[q | y]`：置信度的条件方差。
-
-按上面的定义把 `(q - c) ^ 2` 对 `c` 求条件期望：
-
-    E[(q - c)^2 | q, y] = p y * (1 - q)^2 + (1 - p y) * q^2
-                        = (q - p y)^2 + p y * (1 - p y)
-
-再对 `q` 求条件期望，得到**总偏差-方差恒等式**：
-
-    Brier(A) = E[(p y - m y)^2] + E[v y] + E[p y * (1 - p y)]
-
-三项分别是：平均置信度的平方偏差、置信度的条件方差、求解噪声底。
+这个概率结论及其不相关假设由 TeX 文稿说明，不由本模块的 `risk` 定义自动推出。
+`condBrier` 是另一个固定 `q` 的 Bernoulli 矩代数表达式；把它解释为
+`E[(q-c)^2 | q,y]` 还需要条件独立，主证明不采用这条较强的路径。
 -/
 
 noncomputable section
 
 namespace Frontier
 
-/-- `p` 是 `y` 给定时正确性的条件概率，因此在 `[0,1]` 内。 -/
-structure Setup where
-  /-- 每个解答 `y` 的成功概率。 -/
-  p : ℝ
-  /-- 置信度机制 A 在 `y` 给定时的平均置信度。 -/
-  m : ℝ
-  /-- 置信度机制 A 在 `y` 给定时的置信度方差。 -/
-  v : ℝ
-  /-- 置信度机制 B 的平均置信度。 -/
-  m' : ℝ
-  /-- 置信度机制 B 的置信度方差。 -/
-  v' : ℝ
-  hp : p ∈ Set.Icc (0 : ℝ) 1
-  hm : m ∈ Set.Icc (0 : ℝ) 1
-  hm' : m' ∈ Set.Icc (0 : ℝ) 1
-  hv : 0 ≤ v
-  hv' : 0 ≤ v'
-
-/-- 置信度取值 `q` 给定时，对 `c ~ Bernoulli p` 的条件期望 Brier 损失。 -/
+/-- 置信度固定为 `q` 时的 Bernoulli 期望损失表达式。
+    这是一个代数定义，不主张任何条件独立性。 -/
 def condBrier (p q : ℝ) : ℝ := p * (1 - q) ^ 2 + (1 - p) * q ^ 2
 
 /-- 求解噪声底：`p(1-p)`。 -/
@@ -64,20 +39,19 @@ end Frontier
 
 namespace Frontier
 
-/-- 引理 1（逐点分解）：Brier 风险 = 平均置信度的平方偏差 + 置信度方差 + 求解噪声底。
-    这就是 Brier 分解，写成偏差-方差形式。 -/
+/-- `risk` 的定义展开。Brier 风险的概率推导不在 Lean 中。 -/
 theorem risk_decomposition (p m v : ℝ) :
     risk p m v = bias p m + v + noise p := by
   unfold risk bias noise
   ring
 
-/-- 引理 2（条件期望公式）：`E[(q-c)^2 | q,y] = (q - p)^2 + p(1-p)`。 -/
+/-- 固定 `q` 时的 Bernoulli 期望损失满足二次恒等式。 -/
 theorem condBrier_eq (p q : ℝ) :
     condBrier p q = (q - p) ^ 2 + noise p := by
   unfold condBrier noise
   ring
 
-/-- 引理 3：置信度越偏离真实概率，Brier 风险越高（严格 proper）。 -/
+/-- 固定 `q` 时，`q = p` 是该 Bernoulli 期望损失的唯一极小点。 -/
 theorem brier_strictly_proper {p q : ℝ} (_hp : p ∈ Set.Icc (0 : ℝ) 1)
     (_hq : q ∈ Set.Icc (0 : ℝ) 1) (hne : q ≠ p) :
     condBrier p p < condBrier p q := by

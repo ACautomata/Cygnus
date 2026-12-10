@@ -78,11 +78,14 @@ $\Cov(q,c\mid y)=0$。
 
 \section{Brier 风险的偏差--方差分解}
 
-\begin{lemma}[给定置信度时的条件期望]\label{lem:conditional}
-对任意实数 $p,q$，
+\begin{lemma}[固定置信度时的 Bernoulli 矩恒等式]\label{lem:conditional}
+对任意实数 $p,q$，定义 $L(p,q)=p(1-q)^2+(1-p)q^2$，则
 \[
-  p(1-q)^2+(1-p)q^2=(q-p)^2+p(1-p).
+  L(p,q)=(q-p)^2+p(1-p).
 \]
+若额外有 $c\mid(q,y)\sim\mathrm{Bernoulli}(p)$，则 $L(p,q)$ 也是
+$\E[(q-c)^2\mid q,y]$。这个额外条件比假设 \ref{ass:uncorrelated} 更强，
+定理 \ref{thm:decomposition} 的证明不使用它。
 \end{lemma}
 \begin{proof}
 展开左侧得
@@ -96,7 +99,7 @@ $\Cov(q,c\mid y)=0$。
 故等式成立。Lean 对应定理为 \texttt{condBrier\_eq}。
 \end{proof}
 
-\begin{lemma}[二次展开的期望形式]\label{lem:moments}
+\begin{lemma}[二次展开的期望形式；仅用于补充推导]\label{lem:moments}
 若 $\E[\delta]=0$ 且 $\E[\delta^2]=v$，则对任意 $a$，
 \[
   \E[(a-\delta)^2]=a^2+v.
@@ -116,17 +119,21 @@ $\Cov(q,c\mid y)=0$。
 \]
 \end{theorem}
 \begin{proof}
-先固定 $q$。由引理 \ref{lem:conditional}，
+直接展开二次损失并取条件期望：
 \[
-  \E[(q-c)^2\mid q,y]=(q-p)^2+p(1-p).
+  \E[(q-c)^2\mid y]
+  =\E[q^2\mid y]-2\E[qc\mid y]+\E[c^2\mid y].
 \]
-再对 $q$ 取条件期望。令 $q=m+\delta$，其中 $\E[\delta\mid y]=0$，
-$\E[\delta^2\mid y]=v$。由引理 \ref{lem:moments}，
+由均值和方差定义，$\E[q^2\mid y]=m^2+v$。
+由假设 \ref{ass:uncorrelated}，$\E[qc\mid y]=mp$；
+又因 $c$ 是 Bernoulli 变量，$\E[c^2\mid y]=p$。所以
 \[
-  \E[(q-p)^2\mid y]=(m-p)^2+v.
+  \E[(q-c)^2\mid y]=m^2+v-2mp+p=(m-p)^2+v+p-p^2.
 \]
-加上 $p(1-p)$ 即得结论。Lean 对应 \texttt{risk\_decomposition} 和
-\texttt{risk\_eq\_bias\_add\_totalVariance}。
+这里不需要先条件化到 $q$，也不需要假设 $q$ 与 $c$ 条件独立。
+风险坐标 $(p-m)^2+v+p(1-p)$ 的代数定义及展开由 Lean 的
+\texttt{risk\_decomposition} 验证；上述期望、方差和协方差推导仅在本文中给出，
+Lean 没有形式化测度或随机变量。
 \end{proof}
 
 \begin{corollary}[聚合分解]
@@ -260,6 +267,21 @@ $p=0.1$ 时 $p(1-p)=0.09$；$p'=0.2$ 时 $p'(1-p')=0.16$。
 当 $\rho>0$ 固定时，它趋向 $\rho v$，而不是零。因此实验必须测量有效独立打分数。
 \end{remark}
 
+\begin{remark}[当前实现不是多次采样]
+当前 \texttt{ScoringSegmentConfig.temperature = 0.0}，且每次 rollout 只生成一个打分段，
+所以现有实现对应 $K=1$。在理想确定性解码下 $v_{\Umethod}=0$；
+实际服务器可能有少量非确定性，但重复打分可能高度相关，不能套用独立平均的 $1/K$ 衰减。
+$K>1$ 是需要新增采样打分的假设性扩展，不是当前代码已有能力。
+此时若近似有 $v_{\Umethod}=0$ 且 $\Delta>0$，条件 (c) 自动成立；
+校准偏差条件 (b) 才是主要待验证前提。
+\end{remark}
+
+\begin{remark}[纵轴包含正确性方差]
+总方差包含 $p(1-p)$，所以更高正确率本身就会使纵轴下降，即使置信度机制不变。
+因此“总方差更低”不能单独解释为“置信度估计更稳定”。这是一种按 $y$ 条件化的
+Brier 可靠性/细化/不确定性坐标表示，而不是纯置信度方差比较。
+\end{remark}
+
 \section{帕累托支配定理}
 
 本文的横轴是校准偏差，纵轴是总方差。称一个点弱支配另一个点，若两轴均不差，
@@ -312,8 +334,12 @@ Lean 对应 \texttt{totalVariance\_improvement\_iff}。
 假设 (c) 与定理 \ref{thm:threshold} 给出总方差严格下降。
 最后，由定理 \ref{thm:decomposition}，风险等于两坐标之和；
 一个坐标不增、另一个严格下降，所以总和严格下降。
-Lean 对应 \texttt{pareto\_dominates\_of\_correctness} 和
-\texttt{risk\_dominates\_of\_correctness}。
+Lean 对应 \texttt{dominance\_of\_coordinate\_threshold} 与
+\texttt{totalVariance\_improvement\_iff}；
+\texttt{final\_frontier\_statement} 还返回由高正确率条件保证的 $\Delta>0$。
+\texttt{pareto\_dominates\_of\_correctness} 和
+\texttt{risk\_dominates\_of\_correctness} 只处理更强的充分条件
+$v_{\Umethod}/K\le v_{\Rmethod}$，不是本定理一般阈值的对应命题。
 \end{proof}
 
 \begin{corollary}[严格左上]
@@ -322,7 +348,9 @@ rubric-rlcr 的工作点严格位于 RLCR 左上。
 \end{corollary}
 \begin{proof}
 定理 \ref{thm:main} 已给出纵轴严格下降；新的假设给出横轴严格下降。
-Lean 对应 \texttt{pareto\_strictly\_up\_left}。
+Lean 对应 \texttt{paper\_strict\_up\_left}（直接以两个坐标为输入）。
+\texttt{pareto\_strictly\_up\_left} 还给出更强条件
+$v_{\Umethod}/K\le v_{\Rmethod}$ 下的一个充分版本。
 \end{proof}
 
 \begin{proposition}[沿 $K$ 的前沿方向]\label{prop:k-frontier}
@@ -354,7 +382,8 @@ $v_{\Umethod}/L<v_{\Umethod}/K$；加上相同的正确性噪声底即得第二�
 \[
   v_{\Umethod}/K-v_{\Rmethod}<0<\Delta.
 \]
-定理 \ref{thm:main} 给出结论。Lean 对应 \texttt{frontier\_enters\_up\_left}。
+定理 \ref{thm:main} 给出结论。Lean 对应
+\texttt{exists\_averaging\_count\_for\_weak\_dominance}。
 \end{proof}
 
 \begin{remark}[前沿不是无条件整体支配]
@@ -365,7 +394,7 @@ $v_{\Umethod}/L<v_{\Umethod}/K$；加上相同的正确性噪声底即得第二�
   \lim_{K\to\infty}\TotalVar(p_{\Umethod},v_{\Umethod}/K)
   =p_{\Umethod}(1-p_{\Umethod}).
 \]
-不能越过校准偏差下界或正确性噪声底下界。若基线 $v_{\Rmethod}=0$，
+不能越过校准偏差下界或正确性噪声底下界。若 RLCR 的 $v_{\Rmethod}=0$，
 进入左上的条件变成 $v_{\Umethod}/K<\Delta$，仍然可能需要较大的 $K$。
 \end{remark}
 
@@ -376,7 +405,7 @@ $v_{\Umethod}/L<v_{\Umethod}/K$；加上相同的正确性噪声底即得第二�
 $m_{\Umethod}=0.2$。则正确性方差下降，但校准偏差严格增大。
 \end{proposition}
 \begin{proof}
-正确性方差分别为 $0.21$ 和 $0.16$，所以第二者更小。
+正确性方差分别为 $0.21$ 和 $0.16$，所以后者更小。
 校准偏差分别为
 \[
   (0.7-0.7)^2=0,\qquad(0.8-0.2)^2=0.36.
@@ -385,12 +414,12 @@ $m_{\Umethod}=0.2$。则正确性方差下降，但校准偏差严格增大。
 \texttt{correctness\_alone\_is\_not\_enough}。
 \end{proof}
 
-\begin{example}[零方差基线下的两个工作点]
+\begin{example}[RLCR 零方差工作点下的两个例子]
 取 $p_{\Rmethod}=0.7$、$p_{\Umethod}=0.8$、$v_{\Rmethod}=0$、
 $v_{\Umethod}=0.2$。此时 $\Delta=0.05$。
 若 $K=2$，则 $v_{\Umethod}/K=0.1>\Delta$，总方差更大；
 若 $K=100$，则 $v_{\Umethod}/K=0.002<\Delta$，总方差更小。
-这说明零方差基线并非不可战胜，但必须满足定理 \ref{thm:threshold}。
+这说明当前方法仍可能支配 RLCR 的零方差工作点，但必须满足定理 \ref{thm:threshold}。
 \end{example}
 
 \section{奖励与 advantage 的补充结论}
