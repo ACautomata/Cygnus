@@ -1,0 +1,12 @@
+# Lean build products
+.lake/
+
+# LaTeX build products
+*.aux
+*.fdb_latexmk
+*.fls
+*.out
+*.synctex.gz
+*.toc
+*.xdv
+*.pdf
