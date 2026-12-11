@@ -1,8 +1,9 @@
 """Offline composition and CLI acceptance for ticket #29."""
 
+import hashlib
 import json
 
-from cygnus.adapters.health_audit import HealthAuditWriter
+from cygnus.adapters.health_audit import HealthAuditReader, HealthAuditWriter
 from scripts.report_health_evidence import HealthEvidenceReportCommand
 from tests.adapters.test_health_comparison import save_rollout
 
@@ -315,3 +316,231 @@ def test_saved_run_configuration_and_readable_diagnostic_details_are_included(tm
     assert "reask" in text
     assert "solve_length_bucket" in text
     assert "upstream" in text
+
+
+def test_after_only_train_overlap_is_excluded_from_every_deduplicated_view(
+    tmp_path,
+):
+    """Overlap position must not relabel or break the surviving paired rollout."""
+    for overlap_first in (True, False):
+        case = tmp_path / ("head" if overlap_first else "tail")
+        before_dir = case / "before"
+        after_dir = case / "after"
+        before = HealthAuditWriter(before_dir)
+        after = HealthAuditWriter(after_dir)
+        save_rollout(
+            before,
+            slice_index=0,
+            question="kept question",
+            outcome_train=0,
+            confidence=0.2,
+        )
+        if overlap_first:
+            save_rollout(
+                after,
+                slice_index=1,
+                question="train question",
+                outcome_train=0,
+                confidence=0.9,
+            )
+        save_rollout(
+            after,
+            slice_index=0,
+            question="kept question",
+            gold="4",
+            solve="<answer>4</answer>",
+            outcome_train=1,
+            confidence=0.8,
+        )
+        if not overlap_first:
+            save_rollout(
+                after,
+                slice_index=1,
+                question="train question",
+                outcome_train=0,
+                confidence=0.9,
+            )
+        train_path = case / "train.jsonl"
+        train_path.write_text(
+            json.dumps({"question": "train question"}) + "\n", encoding="utf-8"
+        )
+        output = case / "evidence.json"
+
+        assert (
+            HealthEvidenceReportCommand().run(
+                [
+                    "--before-audit",
+                    str(before_dir / "health_rollouts.jsonl"),
+                    "--after-audit",
+                    str(after_dir / "health_rollouts.jsonl"),
+                    "--before-step",
+                    "10",
+                    "--after-step",
+                    "10",
+                    "--train-questions",
+                    str(train_path),
+                    "--seed",
+                    "0",
+                    "--resamples",
+                    "2",
+                    "--output-json",
+                    str(output),
+                    "--output-report",
+                    str(case / "evidence.txt"),
+                ]
+            )
+            == 0
+        )
+        row = json.loads(output.read_text(encoding="utf-8"))
+        assert row["after"]["comparison"]["deduplicated"]["record_count"] == 1
+        assert row["views"]["full"]["paired_outcomes"]["counts"] == {
+            "gained": 1,
+            "lost": 0,
+            "unchanged": 0,
+            "missing": 1,
+        }
+        assert row["views"]["deduplicated"]["paired_outcomes"]["counts"] == {
+            "gained": 1,
+            "lost": 0,
+            "unchanged": 0,
+            "missing": 0,
+        }
+        expected_accuracy = {"train": 1.0, "upstream": 0.0}
+        for protocol in ("train", "upstream"):
+            result = row["bootstrap"]["deduplicated"][protocol]
+            assert result["effective_cluster_count"] == 1
+            assert result["effective_rollout_count"] == 1
+            assert result["missing_before_count"] == 0
+            assert result["missing_after_count"] == 0
+            assert (
+                result["metrics"]["accuracy"]["observed"] == expected_accuracy[protocol]
+            )
+
+
+def test_record_order_and_unmatched_rollouts_do_not_swap_bootstrap_labels(tmp_path):
+    before_dir = tmp_path / "before"
+    after_dir = tmp_path / "after"
+    before = HealthAuditWriter(before_dir)
+    after = HealthAuditWriter(after_dir)
+    for writer, outcomes in (
+        (before, (("q-a", 0), ("q-b", 1))),
+        (after, (("q-c", 0), ("q-b", 0))),
+    ):
+        for slice_index, (question, outcome) in enumerate(outcomes):
+            save_rollout(
+                writer,
+                slice_index=slice_index,
+                question=question,
+                gold="4",
+                solve="<answer>4</answer>",
+                outcome_train=outcome,
+                confidence=0.5,
+            )
+    output = tmp_path / "reordered.json"
+
+    assert (
+        HealthEvidenceReportCommand().run(
+            [
+                "--before-audit",
+                str(before_dir / "health_rollouts.jsonl"),
+                "--after-audit",
+                str(after_dir / "health_rollouts.jsonl"),
+                "--before-step",
+                "10",
+                "--after-step",
+                "10",
+                "--seed",
+                "0",
+                "--resamples",
+                "2",
+                "--output-json",
+                str(output),
+                "--output-report",
+                str(tmp_path / "reordered.txt"),
+            ]
+        )
+        == 0
+    )
+    row = json.loads(output.read_text(encoding="utf-8"))
+    assert row["views"]["full"]["paired_outcomes"]["counts"] == {
+        "gained": 0,
+        "lost": 1,
+        "unchanged": 0,
+        "missing": 2,
+    }
+    assert {
+        item["identity"]["question_hash"]
+        for item in row["views"]["full"]["paired_outcomes"]["missing"]
+    } == {
+        hashlib.sha256(question.encode("utf-8")).hexdigest()
+        for question in ("q-a", "q-c")
+    }
+    expected = {"train": -1.0, "upstream": 0.0}
+    for protocol, accuracy in expected.items():
+        result = row["bootstrap"]["full"][protocol]
+        assert result["metrics"]["accuracy"]["observed"] == accuracy
+        assert result["missing_before_count"] == 1
+        assert result["missing_after_count"] == 1
+
+
+def test_composer_rejects_comparison_records_missing_saved_audits(tmp_path):
+    """Saved/label mismatch must fail rather than silently dropping evidence."""
+    import pytest
+
+    from cygnus.adapters.health_comparison import (
+        AnswerReaskStatus,
+        ComparisonSubset,
+        HealthComparisonReport,
+        LabelFlipCounts,
+    )
+    from cygnus.adapters.health_evidence import HealthEvidenceComposer
+    from cygnus.health.bootstrap import BootstrapConfig
+    from cygnus.health.comparison import RolloutLabelComparison
+
+    before_dir = tmp_path / "before"
+    after_dir = tmp_path / "after"
+    save_rollout(HealthAuditWriter(before_dir), question="kept")
+    save_rollout(HealthAuditWriter(after_dir), question="kept")
+    before_audits = HealthAuditReader(before_dir / "health_rollouts.jsonl").read(step=10)
+    after_audits = HealthAuditReader(after_dir / "health_rollouts.jsonl").read(step=10)
+
+    class ExtraLabelComparison:
+        def compare(self, audit_path, step, train_questions):
+            label = RolloutLabelComparison(
+                rollout_id="health-extra:0",
+                question_hash="extra-question",
+                outcome_train=0,
+                math_verify_outcome=0,
+                outcome_upstream=0,
+                exact_match_fallback_accepted=False,
+            )
+            subset = ComparisonSubset(
+                record_count=1,
+                records=(label,),
+                label_flips=LabelFlipCounts(0, 0, 0, 0, 0, 0),
+                excluded_question_count=0,
+                excluded_questions=(),
+                selection="all_saved_rollouts",
+                metrics={},
+                parse_failure_zero_count=0,
+            )
+            return HealthComparisonReport(
+                upstream_reference_revision="fixture",
+                full=subset,
+                answer_reask=AnswerReaskStatus(False, "not_executed_in_health"),
+                deduplicated=subset,
+                protocol_differences={},
+            )
+
+    with pytest.raises(ValueError, match="comparison labels without saved audits"):
+        HealthEvidenceComposer(comparison=ExtraLabelComparison()).compose(
+            before_audits,
+            after_audits,
+            (),
+            before_dir / "health_rollouts.jsonl",
+            after_dir / "health_rollouts.jsonl",
+            10,
+            10,
+            BootstrapConfig(resample_count=1),
+            {},
+        )

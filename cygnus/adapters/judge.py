@@ -10,7 +10,6 @@ reasoning, and an unparsable verdict is counted instead of being hidden.
 from __future__ import annotations
 
 import re
-import string
 from dataclasses import dataclass
 from enum import Enum
 from typing import Protocol
@@ -20,6 +19,7 @@ from cygnus.adapters.generator import (
     GenerationRequest,
     Generator,
 )
+from cygnus.health.comparison import NormalizedExactMatch
 from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
 
 
@@ -42,34 +42,8 @@ class Judgement:
 class CorrectnessJudge(Protocol):
     """Boundary implemented by the math, exact-match, and LLM judges."""
 
-    def judge(
-        self, question: str, gold_answer: str, response: str
-    ) -> Judgement:
+    def judge(self, question: str, gold_answer: str, response: str) -> Judgement:
         """Return whether the response's final answer is correct."""
-
-
-class NormalizedExactMatch:
-    """The paper evaluation's normalized exact-match fallback.
-
-    The normalization order follows ``eval_utils.py``: lower case, remove
-    punctuation, remove articles, then collapse whitespace.
-    """
-
-    ARTICLES = re.compile(r"\b(a|an|the)\b")
-    PUNCTUATION = frozenset(string.punctuation)
-
-    def matches(self, prediction: str, ground_truth: str) -> bool:
-        return self.normalize(prediction) == self.normalize(ground_truth)
-
-    def normalize(self, text: str) -> str:
-        lowered = text.lower()
-        without_punctuation = "".join(
-            character
-            for character in lowered
-            if character not in self.PUNCTUATION
-        )
-        without_articles = self.ARTICLES.sub(" ", without_punctuation)
-        return " ".join(without_articles.split())
 
 
 class MathCorrectnessJudge:
@@ -87,13 +61,9 @@ class MathCorrectnessJudge:
     ) -> None:
         self.answer_extractor = answer_extractor
         self.outcome_judge = outcome_judge
-        self.normalized_exact_match = (
-            normalized_exact_match or NormalizedExactMatch()
-        )
+        self.normalized_exact_match = normalized_exact_match or NormalizedExactMatch()
 
-    def judge(
-        self, question: str, gold_answer: str, response: str
-    ) -> Judgement:
+    def judge(self, question: str, gold_answer: str, response: str) -> Judgement:
         answer = self.answer_extractor.last_answer(response)
         if answer is None:
             return Judgement(
@@ -103,9 +73,7 @@ class MathCorrectnessJudge:
             )
         correct = self.outcome_judge.is_correct(gold_answer, answer)
         if not correct:
-            correct = self.normalized_exact_match.matches(
-                answer, gold_answer
-            )
+            correct = self.normalized_exact_match.matches(answer, gold_answer)
         return Judgement(
             correct=bool(correct),
             status=JudgeStatus.SUCCESS,
@@ -121,9 +89,7 @@ class ExactMatchJudge:
     def __init__(self, answer_extractor: AnswerExtractor) -> None:
         self.answer_extractor = answer_extractor
 
-    def judge(
-        self, question: str, gold_answer: str, response: str
-    ) -> Judgement:
+    def judge(self, question: str, gold_answer: str, response: str) -> Judgement:
         answer = self.answer_extractor.last_answer(response)
         if answer is None:
             return Judgement(
@@ -132,9 +98,7 @@ class ExactMatchJudge:
                 candidate_answer=None,
             )
         return Judgement(
-            correct=(
-                self.normalize(answer) == self.normalize(gold_answer)
-            ),
+            correct=(self.normalize(answer) == self.normalize(gold_answer)),
             status=JudgeStatus.SUCCESS,
             candidate_answer=answer,
         )
@@ -202,18 +166,12 @@ class LlmCorrectnessJudge:
         self.answer_extractor = answer_extractor
         self.settings = settings
 
-    def judge(
-        self, question: str, gold_answer: str, response: str
-    ) -> Judgement:
+    def judge(self, question: str, gold_answer: str, response: str) -> Judgement:
         extracted = self.answer_extractor.last_answer(response)
-        candidate = (
-            extracted if extracted is not None else self.UNKNOWN_ANSWER
-        )
+        candidate = extracted if extracted is not None else self.UNKNOWN_ANSWER
         completion = self.generator.generate(
             GenerationRequest(
-                messages=self.prompt.messages(
-                    question, gold_answer, candidate
-                ),
+                messages=self.prompt.messages(question, gold_answer, candidate),
                 temperature=self.settings.temperature,
                 max_tokens=self.settings.max_tokens,
                 seed=self.settings.seed,

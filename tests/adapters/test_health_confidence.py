@@ -390,3 +390,16 @@ def test_question_binary_auroc_is_separate_from_mean_outcome_auroc(
     assert result.mean_outcome_auroc == 1.0
     assert result.binary_outcome_question_count == 2
     assert result.auroc == result.mean_outcome_auroc
+
+
+def test_moved_inner_confidence_api_preserves_known_result(health_audits):
+    from cygnus.health.confidence import HealthConfidenceAnalysis as InnerAnalysis
+
+    result = InnerAnalysis().analyze(health_audits).as_row()
+    compatibility_result = HealthConfidenceAnalysis().analyze(health_audits).as_row()
+
+    assert compatibility_result == result
+    assert result["record_count"] == 4
+    assert result["response_level"]["auroc"] == 0.875
+    assert result["response_level"]["cross_outcome_tied_pair_count"] == 1
+    assert result["question_supplement"]["question_count"] == 1
