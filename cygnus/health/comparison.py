@@ -18,6 +18,19 @@ from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch, OutcomeJu
 UPSTREAM_REFERENCE_REVISION = "be2624b1753d738b9552df4dd6d50ac33b3668ee"
 
 
+def confidence_for_view(readout, confidence_view: str) -> float | None:
+    """Apply one rule to a restored confidence readout in every view."""
+    if confidence_view == "group_imputed":
+        return readout.audit.confidence_final
+    if confidence_view == "parse_failure_zero":
+        return (
+            readout.confidence_scored
+            if readout.confidence_scored is not None
+            else 0.0
+        )
+    raise ValueError(f"unknown confidence protocol: {confidence_view}")
+
+
 @dataclass(frozen=True)
 class RolloutLabelComparison:
     """Independent training, math-only, and fallback-inclusive labels."""
@@ -204,15 +217,7 @@ class HealthCalibrationComparison:
         )
 
     def _confidence(self, readout, confidence_view: str) -> float | None:
-        if confidence_view == "group_imputed":
-            return readout.audit.confidence_final
-        if confidence_view == "parse_failure_zero":
-            return (
-                readout.confidence_scored
-                if readout.confidence_scored is not None
-                else 0.0
-            )
-        raise ValueError(f"unknown confidence protocol: {confidence_view}")
+        return confidence_for_view(readout, confidence_view)
 
 
 class UpstreamLabeler:

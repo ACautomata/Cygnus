@@ -343,6 +343,45 @@ def test_a_torn_health_line_keeps_the_report_readable_and_incomplete(tmp_path):
     assert len(report["health"]["checks"]) == 24
 
 
+def test_failed_retry_does_not_hide_a_complete_health_attempt(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for row in rows:
+        row["attempt_id"] = "complete"
+    rows.append({
+        "step": 10,
+        "attempt_id": "failed",
+        "data": {"health/n": 0, "health/error": "preempted"},
+    })
+    fixture._write_jsonl(path, rows)
+
+    assert RunReportCommand().run([str(tmp_path)]) == 0
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["overall_status"] == "PASS"
+
+
+def test_truncated_summary_keeps_an_incomplete_report(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    (tmp_path / "reward_summary.json").write_text('{"n":')
+    (tmp_path / "evaluation" / "summary.json").write_text('{"metadata":')
+
+    assert RunReportCommand().run([str(tmp_path)]) == 0
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["overall_status"] == "INCOMPLETE"
+    assert report["evaluation"]["complete"] is False
+
+
 def test_smoke_artifacts_cannot_be_reported_as_a_complete_experiment(tmp_path):
     fixture = RunFixture(tmp_path, mode="smoke", steps=12)
     fixture.write_launch_env()

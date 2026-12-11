@@ -1,6 +1,6 @@
 """Versioned per-rollout evidence for the existing health check flow.
 
-Schema v1 uses ``health_rollouts.jsonl`` for one flat record per rollout and
+Schema v2 uses ``health_rollouts.jsonl`` for one flat record per rollout and
 ``health_payloads.jsonl`` for UTF-8 texts. Every text reference is
 ``sha256:<hex digest of UTF-8 bytes>``. Payloads contain question, solve,
 scoring, confidence reask, and gold answer, so correctness can be recomputed
@@ -9,14 +9,14 @@ experiment log belongs in Git.
 
 Public reader API:
 
-- ``HealthAuditReader(path).read(step=None)`` returns immutable v1 DTOs in
+- ``HealthAuditReader(path).read(step=None)`` returns immutable v2 DTOs in
   stable step/slice/rollout order.
 - ``read_text(ref)`` resolves and verifies one persisted text payload.
 - ``rollout_record(audit)`` restores the original reward input.
 - ``HealthAuditReconciler.reconcile(...)`` validates and recomputes original
   aggregate health metrics without generation.
 
-The v1 identity is ``(run_name, health_step, slice_index, rollout_index)``.
+The v2 identity is ``(run_name, health_step, slice_index, rollout_index)``.
 ``rollout_id`` remains ``health-{slice_index}:{rollout_index}``. ``source_index``
 is the original dataset row; ``question_hash`` and ``gold_answer_hash`` are
 unprefixed SHA-256 hex strings. ``confidence_initial`` is the first scoring
@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import threading
 from dataclasses import dataclass, fields
 from pathlib import Path
@@ -47,35 +48,82 @@ from cygnus.reward.rules import AnswerExtractor
 
 HEALTH_AUDIT_SCHEMA_VERSION = 2
 LEGACY_ATTEMPT_ID = "legacy-unidentified"
+LOGGER = logging.getLogger("cygnus.health.audit")
 
 
 class JsonlSnapshot:
-    """Decode complete JSONL rows and locate only a torn final line."""
+    """Decode JSONL one line at a time and locate only a torn final line."""
+
+    def iter_rows(self, path: Path, *, mark_unterminated: bool = False):
+        """Yield ``(line number, JSON value)`` without loading the file."""
+        if not path.is_file():
+            return
+        last_offset = max(path.stat().st_size - 1, 0)
+        with path.open("rb") as handle:
+            for line_number, line in enumerate(handle, start=1):
+                if not line.strip():
+                    continue
+                complete = line.endswith(b"\n")
+                try:
+                    text = line.decode("utf-8")
+                except UnicodeDecodeError as error:
+                    if complete or handle.tell() <= last_offset:
+                        raise ValueError(
+                            f"{path}:{line_number}: invalid UTF-8: {error}"
+                        ) from error
+                    yield line_number, _TornLine("truncated UTF-8")
+                    continue
+                try:
+                    row = json.loads(text)
+                except json.JSONDecodeError as error:
+                    if not complete and handle.tell() > last_offset:
+                        yield line_number, _TornLine(error.msg)
+                        continue
+                    raise ValueError(f"{path}:{line_number}: {error}") from error
+                if mark_unterminated and not complete and handle.tell() > last_offset:
+                    yield line_number, _TornLine("complete JSON without final newline")
+                    continue
+                yield line_number, row
 
     def read(self, path: Path) -> tuple[list[tuple[int, object]], list[str]]:
-        if not path.is_file():
-            return [], []
         rows = []
         torn = []
-        with path.open(encoding="utf-8") as handle:
-            lines = list(handle)
-        last_content = max(
-            (index for index, line in enumerate(lines) if line.strip()),
-            default=-1,
-        )
-        for index, line in enumerate(lines):
-            if not line.strip():
-                continue
-            line_number = index + 1
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError as error:
-                if index == last_content and not line.endswith("\n"):
-                    torn.append(f"{path}:{line_number}: {error.msg}")
-                    continue
-                raise ValueError(f"{path}:{line_number}: {error}") from error
-            rows.append((line_number, row))
+        for line_number, row in self.iter_rows(path):
+            if isinstance(row, _TornLine):
+                torn.append(f"{path}:{line_number}: {row}")
+            else:
+                rows.append((line_number, row))
         return rows, torn
+
+    def repair_for_append(self, path: Path) -> list[str]:
+        """Remove an incomplete tail, or add its missing record boundary."""
+        damaged = []
+        for line_number, row in self.iter_rows(path, mark_unterminated=True):
+            if isinstance(row, _TornLine):
+                damaged.append((line_number, row))
+        if not damaged:
+            return []
+        torn = [f"{path}:{line}: {row}" for line, row in damaged]
+        if str(damaged[-1][1]) == "complete JSON without final newline":
+            with path.open("ab") as handle:
+                handle.write(b"\n")
+            return torn
+        complete_end = 0
+        with path.open("rb") as handle:
+            for line in handle:
+                if line.endswith(b"\n"):
+                    complete_end = handle.tell()
+        with path.open("r+b") as handle:
+            handle.truncate(complete_end)
+        return torn
+
+
+@dataclass(frozen=True)
+class _TornLine:
+    message: str
+
+    def __str__(self) -> str:
+        return self.message
 
 
 @dataclass(frozen=True)
@@ -154,7 +202,7 @@ class HealthRolloutAudit:
 
     @classmethod
     def from_row(cls, row: Any) -> HealthRolloutAudit:
-        """Validate the exact v1 field contract before constructing a record."""
+        """Validate the exact v2 field contract before constructing a record."""
         if not isinstance(row, dict):
             raise ValueError("health audit row must be a JSON object")
         expected = {
@@ -308,6 +356,8 @@ class HealthAuditRecorder:
         }
         self.rewards: dict[str, Any] = {}
         self.audits: dict[str, HealthRolloutAudit] = {}
+        self.audit_errors: list[dict[str, str]] = []
+        self.write_errors: dict[str, dict[str, str]] = {}
 
     def append(self, entry: Any, rollout_index: int, result: Any) -> None:
         """Score and append a group once all its original rollouts exist."""
@@ -353,8 +403,58 @@ class HealthAuditRecorder:
                 self.source_revision,
                 self.attempt_id,
             )
-            self.sink.append(self.step, audit)
-            self.audits[item.record.rollout_id] = audit
+            try:
+                self.sink.append(self.step, audit)
+            except Exception as error:
+                # One failed row must not discard the rest of its group.
+                self.write_errors[item.record.rollout_id] = {
+                    "rollout_id": item.record.rollout_id,
+                    "error": f"{type(error).__name__}: {error}",
+                }
+                LOGGER.exception(
+                    "health audit append failed for %s", item.record.rollout_id
+                )
+            else:
+                self.audits[item.record.rollout_id] = audit
+
+    def flush(self) -> None:
+        """Retry every missing row and report only rows still absent."""
+        if self.sink is None:
+            return
+        self.write_errors = {}
+        self.audit_errors = []
+        for entry in self.entries.values():
+            for index in range(self.rollouts_per_question):
+                result = self.pending.get(entry.slice_index, {}).get(index)
+                if result is None:
+                    continue
+                rollout_id = result.record.rollout_id
+                if rollout_id in self.audits:
+                    continue
+                reward = self.rewards.get(rollout_id)
+                if reward is None:
+                    continue
+                audit = self.factory.build(
+                    self.step,
+                    entry,
+                    index,
+                    result,
+                    reward,
+                    self.run_name,
+                    self.source_revision,
+                    self.attempt_id,
+                )
+                try:
+                    self.sink.append(self.step, audit)
+                except Exception as error:
+                    self.write_errors[rollout_id] = {
+                        "rollout_id": rollout_id,
+                        "error": f"{type(error).__name__}: {error}",
+                    }
+                    LOGGER.exception("health audit retry failed for %s", rollout_id)
+                else:
+                    self.audits[rollout_id] = audit
+        self.audit_errors = list(self.write_errors.values())
 
     def _independent_confidence(self, result: Any) -> float | None:
         if result.error is not None:
@@ -380,24 +480,17 @@ class HealthAuditWriter:
         self.jsonl = JsonlSnapshot()
         self.torn_final_lines: list[str] = []
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        rows, self.torn_final_lines = self.jsonl.read(self.payload_path)
-        for line_number, row in rows:
+        for line_number, row in self.jsonl.iter_rows(self.payload_path):
+            if isinstance(row, _TornLine):
+                continue
             try:
                 self.known_payloads.add(str(row["ref"]))
             except (KeyError, TypeError) as error:
                 raise ValueError(
                     f"{self.payload_path}:{line_number}: missing payload ref"
                 ) from error
-        if self.torn_final_lines:
-            self._truncate_torn_payload_line()
-
-    def _truncate_torn_payload_line(self) -> None:
-        """Keep subsequent appends on a JSONL boundary after an interrupted write."""
-        with self.payload_path.open("rb") as handle:
-            content = handle.read()
-        last_newline = content.rfind(b"\n")
-        with self.payload_path.open("r+b") as handle:
-            handle.truncate(last_newline + 1)
+        for path in (self.payload_path, self.records_path):
+            self.torn_final_lines.extend(self.jsonl.repair_for_append(path))
 
     def append(self, step: int, audit: HealthRolloutAudit) -> None:
         """Write payloads before their record; never swallow an I/O error."""
@@ -419,7 +512,7 @@ class HealthAuditWriter:
 
 
 class HealthAuditReader:
-    """Read a v1 record snapshot and verify referenced UTF-8 payloads."""
+    """Read a v2 record snapshot and verify referenced UTF-8 payloads."""
 
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
@@ -432,23 +525,41 @@ class HealthAuditReader:
     def select_attempt(
         self, step: int, attempt_id: str | None = None
     ) -> list[HealthRolloutAudit]:
-        """Select one explicit or latest saved attempt, never merge identities."""
+        """Select one explicit or latest complete attempt, never merge identities."""
+        from cygnus.adapters.health_attempts import HealthAttemptSelection
+
         candidates = self.read(step=step)
         if attempt_id is not None:
-            selected = self.read(step=step, attempt_id=attempt_id)
+            selected = [record for record in candidates if record.attempt_id == attempt_id]
             if not selected:
                 raise ValueError(
                     f"missing health audit attempt {attempt_id!r} for step {step}"
                 )
             return selected
-        attempts = list(dict.fromkeys(record.attempt_id for record in candidates))
-        if not attempts:
-            return []
-        selected_attempt = attempts[-1]
-        if selected_attempt == LEGACY_ATTEMPT_ID and len(attempts) > 1:
+        counts: dict[str, int] = {}
+        for record in candidates:
+            counts[record.attempt_id] = counts.get(record.attempt_id, 0) + 1
+        metrics = self.path.with_name("health_metrics.jsonl")
+        rows, _ = self.jsonl.read(metrics) if metrics.is_file() else ([], [])
+        aggregates = [
+            row for _, row in rows
+            if isinstance(row, dict) and row.get("step") == int(step)
+        ]
+        if not aggregates:
+            if not counts:
+                return []
+            if len(counts) == 1:
+                return candidates
             raise ValueError(
-                "cannot select unidentified legacy attempt beside identified attempts"
+                f"no complete aggregate health attempt for step {step}; "
+                "an explicit --attempt-id selects saved audit rows for diagnosis"
             )
+        selected, _ = HealthAttemptSelection().select(
+            aggregates, counts, attempt_id
+        )
+        selected_attempt = str(
+            selected.get("attempt_id", LEGACY_ATTEMPT_ID)
+        )
         return [
             record for record in candidates if record.attempt_id == selected_attempt
         ]

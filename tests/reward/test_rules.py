@@ -111,6 +111,21 @@ def test_broken_process_pool_is_recreated_before_retry(monkeypatch):
         assert executor.submit(verifier.is_correct, "42", "42").result() is True
 
 
+def test_broken_process_pool_and_failed_retry_are_logged(monkeypatch, caplog):
+    class BrokenPool:
+        def submit(self, *args):
+            raise BrokenProcessPool("worker exited")
+
+    verifier = MainThreadMathVerifier()
+    monkeypatch.setattr(verifier, "_pool", lambda: BrokenPool())
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(verifier.is_correct, "42", "42").result() is False
+    messages = [record.getMessage() for record in caplog.records]
+    assert sum("BrokenProcessPool: worker exited" in message for message in messages) == 2
+    assert any("process pool retry" in message for message in messages)
+    assert "cumulative failures=" in messages[-1]
+
+
 def test_outcome_judge_works_from_an_async_worker_thread():
     with ThreadPoolExecutor(max_workers=1) as executor:
         correct = executor.submit(OUTCOME_JUDGE.is_correct, "42", "42")

@@ -863,6 +863,9 @@ class HealthCheckRunner:
             result.record.rollout_id: result.recording for result in rollout_results
         }
         recorder = self.audit_context.get()
+        if recorder is not None:
+            recorder.flush()
+            self.audit_errors = list(recorder.audit_errors)
         if recorder is None:
             batch = (
                 RewardEntryFactory()

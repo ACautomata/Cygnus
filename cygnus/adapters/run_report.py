@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from cygnus.adapters.health_attempts import HealthAttemptSelection
+
 
 @dataclass(frozen=True)
 class CriterionResult:
@@ -111,7 +113,11 @@ class RunArtifactReader:
     def _json(self, path: Path) -> dict[str, Any]:
         if not path.is_file():
             return {}
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
 
 class AcceptanceEvaluator:
@@ -158,17 +164,28 @@ class AcceptanceEvaluator:
                 if record.get("step") is not None
             }
         )
-        health = {
-            int(record["step"]): dict(record.get("data") or {})
-            for record in health_metrics
-            if record.get("step") is not None
-        }
+        health = self._health_by_step(health_metrics)
         health_complete = self._health_complete(health)
         return (
             self._training(steps, health, health_complete, exit_code),
             self._auroc(health, health_complete),
             self._parse(health, health_complete, reward_summary),
         )
+
+    def _health_by_step(self, records) -> dict[int, dict[str, Any]]:
+        by_step: dict[int, list[Mapping[str, Any]]] = {}
+        for record in records:
+            if record.get("step") is not None:
+                by_step.setdefault(int(record["step"]), []).append(record)
+        selected = {}
+        for step, attempts in by_step.items():
+            try:
+                row, _ = HealthAttemptSelection().select(attempts)
+            except ValueError:
+                # Malformed or interrupted evidence cannot become a pass.
+                row = attempts[-1]
+            selected[step] = dict(row.get("data") or {})
+        return selected
 
     def _protocol_errors(
         self, environment: Mapping[str, str]

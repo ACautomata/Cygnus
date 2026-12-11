@@ -23,6 +23,7 @@ from cygnus.health.bootstrap import (
     HealthBootstrapRollout,
     QuestionClusterPairedBootstrap,
 )
+from cygnus.health.comparison import SavedConfidenceReadout, confidence_for_view
 from cygnus.health.evidence import CheckpointEvidenceView
 
 
@@ -281,26 +282,19 @@ class HealthEvidenceComposer:
                     audit.question_hash,
                     audit.rollout_index,
                     getattr(label, f"outcome_{protocol}"),
-                    (
-                        audit.confidence_final
-                        if confidence_view == "group_imputed"
-                        else (
-                            audit.confidence_scored
-                            if audit.confidence_scored is not None
-                            else 0.0
-                        )
+                    confidence_for_view(
+                        SavedConfidenceReadout(audit, audit.confidence_scored),
+                        confidence_view,
                     ),
                 )
                 for audit, label in view.labeled(deduplicated=deduplicated)
             ]
 
-        return replace(
-            self.bootstrap.compare(
-                convert(before_comparison),
-                convert(after_comparison),
-                config,
-            ),
-            confidence_view=confidence_view,
+        return self.bootstrap.compare(
+            convert(before_comparison),
+            convert(after_comparison),
+            config,
+            confidence_view,
         )
 
 

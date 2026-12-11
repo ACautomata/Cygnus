@@ -47,6 +47,41 @@ def test_training_binding_rejects_a_smoke_run(tmp_path):
         TrainingEvaluationBinding.load(run_dir)
 
 
+def test_eval_command_rejects_a_served_model_from_another_checkpoint(
+    tmp_path, monkeypatch
+):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    monkeypatch.setattr(
+        "scripts.eval_math.OpenAIModelCatalog.list_models",
+        lambda self, base_url, timeout: [
+            {"id": "wrong-checkpoint", "root": "/another/checkpoint"}
+        ],
+    )
+    monkeypatch.setattr(EvaluationRun, "run", lambda *args, **kwargs: pytest.fail("must not run"))
+
+    with pytest.raises(SystemExit, match="not the training checkpoint"):
+        PaperEvalCommand().run([
+            "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
+            "--model", "rubric-rlcr",
+            "--training-run-dir", str(run_dir),
+            "--served-model", "wrong-checkpoint",
+            "--judge-base-url", "http://127.0.0.1:8007/v1",
+            "--judge-served-model", "llama-judge",
+        ])
+
+
+def test_model_catalog_rejects_a_different_root():
+    from cygnus.adapters.generator import OpenAIModelCatalog
+
+    catalog = OpenAIModelCatalog()
+    catalog.list_models = lambda base_url, timeout: [
+        {"id": "policy", "root": "/checkpoint/other"}
+    ]
+    with pytest.raises(ValueError, match="not the training checkpoint"):
+        catalog.verify_checkpoint(["http://localhost/v1"], "policy", "/checkpoint/final")
+
+
 def test_eval_command_uses_real_argv_when_called_without_an_argument_list(
     tmp_path, monkeypatch
 ):
@@ -54,6 +89,9 @@ def test_eval_command_uses_real_argv_when_called_without_an_argument_list(
 
     run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
     TrainingRunFixture().write(run_dir)
+    monkeypatch.setattr(
+        eval_math.OpenAIModelCatalog, "verify_checkpoint", lambda *args: None
+    )
     argv = [
         "eval_math.py",
         "--config",
@@ -99,6 +137,14 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(
 ):
     run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
     checkpoint = TrainingRunFixture().write(run_dir)
+    monkeypatch.setattr(
+        "scripts.eval_math.OpenAIModelCatalog.verify_checkpoint",
+        lambda self, urls, served, expected: (
+            served == str(checkpoint) or (_ for _ in ()).throw(
+                ValueError(f"served model {served!r} does not match {expected}")
+            )
+        ),
+    )
     captured = {}
 
     def record_run(

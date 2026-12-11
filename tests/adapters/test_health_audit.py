@@ -68,8 +68,19 @@ def test_torn_final_jsonl_lines_are_recoverable_but_middle_damage_is_not(
     writer = HealthAuditWriter(tmp_path)
     records = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)
     assert len(records) == 4
-    assert len(writer.torn_final_lines) == 1
+    assert len(writer.torn_final_lines) == 2
     assert "health_payloads.jsonl:14" in writer.torn_final_lines[0]
+    assert "health_rollouts.jsonl:5" in writer.torn_final_lines[1]
+
+    # The next real run must append after a JSONL boundary in both files.
+    resumed = HealthRunnerHarness()
+    resumed_writer = HealthAuditWriter(tmp_path)
+    asyncio.run(resumed.runner(audit_writer=resumed_writer).run(step=20))
+    assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=20)) == 4
+    for name in ("health_rollouts.jsonl", "health_payloads.jsonl"):
+        with (tmp_path / name).open("rb") as handle:
+            handle.seek(-1, 2)
+            assert handle.read(1) == b"\n"
 
     # Use a separate snapshot so the writer's safe truncation does not erase
     # the condition that the offline reader must report.
@@ -124,9 +135,131 @@ def test_resumed_attempts_select_the_latest_complete_aggregate(tmp_path, fixture
     assert result.record_count == 4
     assert result.attempt_id == "attempt-second"
     assert result.discarded_attempts == (
-        {"attempt_id": "attempt-first", "record_count": 4},
+        {
+            "attempt_id": "attempt-first",
+            "record_count": 4,
+            "reason": "superseded by a later complete attempt",
+        },
     )
     assert result.recomputed.as_metrics() == first.report.as_metrics()
+
+
+def test_interrupted_attempt_without_an_aggregate_is_discarded(tmp_path, fixture):
+    fixture.save(tmp_path)
+    rows = fixture.rows(tmp_path)
+    for row in rows:
+        row["attempt_id"] = "complete"
+    aggregate_path = tmp_path / "health_metrics.jsonl"
+    aggregate = json.loads(aggregate_path.read_text())
+    aggregate["attempt_id"] = "complete"
+    fixture.write_rows(tmp_path, rows + [dict(rows[0], attempt_id="killed")])
+    aggregate_path.write_text(json.dumps(aggregate) + "\n")
+
+    result = HealthAuditReconciler().reconcile(
+        tmp_path / "health_rollouts.jsonl", aggregate_path, 10
+    )
+    assert result.attempt_id == "complete"
+    assert result.record_count == 4
+    assert result.discarded_attempts == (
+        {
+            "attempt_id": "killed",
+            "record_count": 1,
+            "reason": "no aggregate row; interrupted",
+        },
+    )
+    selected = HealthAuditReader(tmp_path / "health_rollouts.jsonl").select_attempt(10)
+    assert len(selected) == 4
+    assert {row.attempt_id for row in selected} == {"complete"}
+    # Explicit analysis of a partial attempt is available for diagnosis.
+    # Automatic selection never returns that incomplete attempt.
+    assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").select_attempt(
+        10, "killed"
+    )) == 1
+
+
+def test_failed_later_aggregate_does_not_hide_a_complete_attempt(tmp_path, fixture):
+    fixture.save(tmp_path)
+    rows = fixture.rows(tmp_path)
+    for row in rows:
+        row["attempt_id"] = "complete"
+    fixture.write_rows(tmp_path, rows)
+    path = tmp_path / "health_metrics.jsonl"
+    aggregate = json.loads(path.read_text())
+    aggregate["attempt_id"] = "complete"
+    failed = {
+        "step": 10,
+        "attempt_id": "failed",
+        "data": {"health/n": 0, "health/error": "preempted"},
+    }
+    path.write_text(json.dumps(aggregate) + "\n" + json.dumps(failed) + "\n")
+
+    result = HealthAuditReconciler().reconcile(
+        tmp_path / "health_rollouts.jsonl", path, 10
+    )
+    assert result.attempt_id == "complete"
+    assert result.discarded_attempts[0]["attempt_id"] == "failed"
+    assert result.discarded_attempts[0]["reason"] == "preempted"
+
+
+def test_audit_cli_accepts_an_explicit_attempt_id(tmp_path, fixture, capsys):
+    from scripts.audit_health import HealthAuditCommand
+
+    fixture.save(tmp_path)
+    rows = fixture.rows(tmp_path)
+    for row in rows:
+        row["attempt_id"] = "chosen"
+    fixture.write_rows(tmp_path, rows)
+    path = tmp_path / "health_metrics.jsonl"
+    aggregate = dict(json.loads(path.read_text()), attempt_id="chosen")
+    path.write_text(json.dumps(aggregate) + "\n")
+
+    assert HealthAuditCommand().run([
+        "--run-dir", str(tmp_path), "--step", "10", "--attempt-id", "chosen"
+    ]) == 0
+    assert json.loads(capsys.readouterr().out)["attempt_id"] == "chosen"
+
+
+def test_payload_startup_streaming_never_builds_full_payload_rows(tmp_path, fixture):
+    fixture.save(tmp_path)
+
+    class StreamingJsonl:
+        def iter_rows(self, path, *, mark_unterminated=False):
+            assert mark_unterminated is False
+            with Path(path).open() as handle:
+                for line_number, line in enumerate(handle, start=1):
+                    yield line_number, {"ref": json.loads(line)["ref"]}
+
+        def repair_for_append(self, path):
+            return []
+
+    from cygnus.adapters import health_audit
+    original = health_audit.JsonlSnapshot
+    health_audit.JsonlSnapshot = StreamingJsonl
+    try:
+        writer = HealthAuditWriter(tmp_path)
+    finally:
+        health_audit.JsonlSnapshot = original
+    assert len(writer.known_payloads) == 13
+
+
+def test_unterminated_complete_rows_get_a_newline_and_cut_utf8_is_truncated(
+    tmp_path, fixture
+):
+    fixture.save(tmp_path)
+    for name in ("health_rollouts.jsonl", "health_payloads.jsonl"):
+        path = tmp_path / name
+        path.write_bytes(path.read_bytes().rstrip(b"\n"))
+    HealthAuditWriter(tmp_path)
+    for name in ("health_rollouts.jsonl", "health_payloads.jsonl"):
+        assert (tmp_path / name).read_bytes().endswith(b"\n")
+    assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)) == 4
+
+    (tmp_path / "health_rollouts.jsonl").write_bytes(
+        (tmp_path / "health_rollouts.jsonl").read_bytes() + "中文".encode()[:-1]
+    )
+    writer = HealthAuditWriter(tmp_path)
+    assert any("truncated UTF-8" in line for line in writer.torn_final_lines)
+    assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)) == 4
 
 
 def test_saved_records_reconcile_every_original_aggregate_metric(tmp_path, fixture):

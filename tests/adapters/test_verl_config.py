@@ -377,6 +377,10 @@ def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
     assert code.index('if [[ "${PRECHECK_ONLY}" == "1" ]]') < code.index("mkdir -p")
     assert "--require-full-math" in code
     assert "export CYGNUS_HEALTH_ATTEMPT_ID=" in code
+    assert "env_vars.CYGNUS_HEALTH_ATTEMPT_ID=" in code
+    assert 'rm -f "${RUN_DIR}/exit_code"' in code
+    assert "CYGNUS_SOURCE_REVISION=" in code
+    assert "SOURCE_DIRTY=1" in code
     assert 'if [[ ! -f "${RUN_DIR}/launch_env.txt" ]]' in code
     assert 'if [[ ! -f "${RECIPE_OVERRIDES}" ]]' in code
 

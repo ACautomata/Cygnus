@@ -13,17 +13,14 @@
 # PRECHECK_ONLY=1 performs read-only checks and exits before any run directory,
 # framework patch, Ray process, vLLM server, or training process is started.
 #
-# Overridable environment variables:
-#   EXPERIMENT_MODE (must be full), PRECHECK_ONLY, RUN_NAME, RUN_SHA,
+# Deployment overrides (the complete training protocol is pinned):
+#   PRECHECK_ONLY, RUN_NAME, RUN_SHA,
 #   PROJECT_ROOT, VERL_DAS_ROOT, MODEL_PATH,
 #   DATA_DIR, CKPT_ROOT, RUN_ROOT, RECIPE_PATH, AGENT_LOOP_CONFIG,
-#   DEFAULT_AGENT_LOOP, TOTAL_STEPS, SAVE_FREQ, RESUME_MODE,
-#   TRAIN_BATCH, ROLLOUT_N, MINI_BATCH, MICRO_BATCH, MAX_PROMPT_LEN,
-#   MAX_RESPONSE_LEN, MAX_MODEL_LEN, GPU_MEM_UTIL, TENSOR_PARALLEL,
-#   OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY, REWARD_NUM_WORKERS,
-#   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_INTERVAL,
-#   HEALTH_SLICE_SIZE, HEALTH_ROLLOUTS_PER_QUESTION, HEALTH_CONCURRENCY,
-#   HEALTH_SOLVE_MAX_TOKENS, OVERLONG_BUFFER_LEN
+#   GPU_MEM_UTIL, TENSOR_PARALLEL,
+#   OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY,
+#   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_CONCURRENCY
+# Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -183,6 +180,14 @@ if ! git -C "${REPO_ROOT}" rev-parse HEAD >/dev/null 2>&1; then
     exit 2
 fi
 SOURCE_REVISION=$(git -C "${REPO_ROOT}" rev-parse --short HEAD)
+SOURCE_DIRTY=0
+if ! git -C "${REPO_ROOT}" diff --quiet --ignore-submodules=none -- ||    ! git -C "${REPO_ROOT}" diff --cached --quiet --ignore-submodules=none --; then
+    SOURCE_DIRTY=1
+fi
+if [[ -n "$(git -C "${REPO_ROOT}" ls-files --others --exclude-standard)" ]]; then
+    SOURCE_DIRTY=1
+fi
+export CYGNUS_SOURCE_REVISION="${SOURCE_REVISION}$([[ "${SOURCE_DIRTY}" == "1" ]] && printf '%s' '-dirty' || printf '%s' '')"
 if [[ "${RUN_SHA}" != "${SOURCE_REVISION}" ]]; then
     if [[ -z "${RUN_SHA+x}" ]]; then
         RUN_SHA="${SOURCE_REVISION}"
@@ -231,6 +236,8 @@ if [[ "${PRECHECK_ONLY}" == "1" ]]; then
 fi
 
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}"
+# An old exit status belongs to the previous attempt, not this running launch.
+rm -f "${RUN_DIR}/exit_code"
 finish_run() {
     status=$?
     echo "${status}" > "${RUN_DIR}/exit_code"
@@ -488,7 +495,8 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_GROUP_TIMEOUT_S=\"${GROUP_TIMEOUT_S}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_RUN_NAME=\"${RUN_NAME}\" \
-    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SOURCE_REVISION=\"${RUN_SHA}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SOURCE_REVISION="${CYGNUS_SOURCE_REVISION}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ATTEMPT_ID="${CYGNUS_HEALTH_ATTEMPT_ID}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ENABLED=\"${HEALTH_ENABLED}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}" \

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import multiprocessing
+import logging
 import re
 import string
 import threading
@@ -12,6 +13,8 @@ from concurrent.futures.process import BrokenProcessPool
 from math_verify import parse, verify
 
 from cygnus.reward.parse import ConfidenceParser
+
+LOGGER = logging.getLogger("cygnus.reward.verifier")
 
 
 class FormatRule:
@@ -90,6 +93,7 @@ class MainThreadMathVerifier:
 
     _executor: ProcessPoolExecutor | None = None
     _lock = threading.Lock()
+    _failure_count = 0
 
     def is_correct(self, gold_answer: str, answer: str) -> bool:
         try:
@@ -100,7 +104,8 @@ class MainThreadMathVerifier:
                 .submit(MainThreadMathVerifier.is_correct, self, gold_answer, answer)
                 .result()
             )
-        except BrokenProcessPool:
+        except BrokenProcessPool as error:
+            self._warn_failure("broken process pool", error)
             self._discard_pool()
             try:
                 return (
@@ -110,12 +115,33 @@ class MainThreadMathVerifier:
                     )
                     .result()
                 )
-            except Exception:  # noqa: BLE001 - paper grades verifier failure false
+            except Exception as error:  # noqa: BLE001 - paper grades failure false
+                self._warn_failure("process pool retry", error)
                 return False
-        except Exception:  # noqa: BLE001 - preserve the paper's grading contract
-            # The paper grades math-verify failures as incorrect; one unusual
-            # answer must not abort a reward group or an offline health report.
+        except Exception as error:  # noqa: BLE001 - paper grading contract
+            # One unusual answer must not abort a reward group. A pool failure
+            # is also visible to the operator instead of looking like a wrong answer.
+            scope = (
+                "answer verification"
+                if threading.current_thread() is threading.main_thread()
+                else "process pool"
+            )
+            self._warn_failure(scope, error)
             return False
+
+    @classmethod
+    def _warn_failure(cls, scope: str, error: BaseException) -> None:
+        with cls._lock:
+            cls._failure_count += 1
+            count = cls._failure_count
+        LOGGER.warning(
+            "math verifier %s failed; grading incorrect: %s: %s "
+            "(cumulative failures=%d)",
+            scope,
+            type(error).__name__,
+            error,
+            count,
+        )
 
     @classmethod
     def _discard_pool(cls) -> None:

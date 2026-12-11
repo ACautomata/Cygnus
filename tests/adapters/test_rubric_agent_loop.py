@@ -293,3 +293,12 @@ def test_rollout_server_generator_reports_no_weight_step_without_the_field():
     generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
 
     assert generation.weight_step is None
+
+
+def test_rollout_server_generator_preserves_finish_reason_from_extra_fields():
+    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
+
+    manager = FakeServerManager(FakeTokenOutput([1], {"finish_reason": "length"}))
+    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+    generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+    assert generation.stop_reason == "length"

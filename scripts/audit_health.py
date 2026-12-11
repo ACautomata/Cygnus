@@ -45,6 +45,7 @@ class HealthAuditCommand:
                 step=args.step,
                 allow_aggregate_only=not args.strict_evidence,
                 tolerance=args.tolerance,
+                attempt_id=args.attempt_id,
             )
         except (OSError, ValueError) as error:
             print(json.dumps({
@@ -67,6 +68,10 @@ class HealthAuditCommand:
         parser.add_argument("--step", required=True, type=int)
         parser.add_argument("--audit", help="override health_rollouts.jsonl")
         parser.add_argument("--metrics", help="override health_metrics.jsonl")
+        parser.add_argument(
+            "--attempt-id",
+            help="select one complete aggregate and its matching audit rows",
+        )
         parser.add_argument(
             "--tolerance",
             type=float,

@@ -47,6 +47,7 @@ from cygnus.adapters.eval import (
 )
 from cygnus.adapters.generator import (
     OpenAICompatibleGenerator,
+    OpenAIModelCatalog,
     RoundRobinGenerator,
 )
 from cygnus.adapters.judge import (
@@ -117,6 +118,13 @@ class PaperEvalCommand:
             else Path(config.output_dir) / model.name
         )
 
+        if binding is not None:
+            try:
+                OpenAIModelCatalog().verify_checkpoint(
+                    urls, served_model, binding.checkpoint_dir
+                )
+            except (OSError, ValueError, RuntimeError) as error:
+                raise SystemExit(str(error)) from error
         generator = self.build_generator(urls, served_model, args.timeout)
         needs_llm_judge = any(dataset.correctness == "llm" for dataset in datasets)
         judge_catalog = self.build_judge_catalog(config, args, needs_llm_judge)

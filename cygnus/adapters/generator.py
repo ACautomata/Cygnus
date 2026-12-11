@@ -13,6 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol, Sequence
 
 
@@ -153,6 +154,53 @@ class OpenAICompatibleGenerator:
             raise RuntimeError(
                 f"unexpected generation response: {response_payload!r}"
             ) from error
+
+
+class OpenAIModelCatalog:
+    """Read the served model identity and checkpoint root before evaluation."""
+
+    def verify_checkpoint(
+        self, base_urls: Sequence[str], served_model: str, checkpoint: str | Path,
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        expected = str(checkpoint).rstrip("/")
+        errors = []
+        for base_url in base_urls:
+            try:
+                models = self.list_models(base_url, timeout_seconds)
+            except (OSError, ValueError, RuntimeError) as error:
+                raise RuntimeError(
+                    "training evaluation cannot verify the served checkpoint "
+                    f"at {base_url}/models: {error}"
+                ) from error
+            matching = [model for model in models if model.get("id") == served_model]
+            if not matching:
+                raise ValueError(
+                    f"served model {served_model!r} is not exposed by {base_url}"
+                )
+            for model in matching:
+                root = model.get("root")
+                if root is not None and str(root).rstrip("/") != expected:
+                    errors.append(
+                        f"served model {served_model!r} at {base_url} uses {root!r}, "
+                        f"not the training checkpoint {expected!r}"
+                    )
+                elif root is None:
+                    errors.append(
+                        f"served model {served_model!r} at {base_url} has no root; "
+                        "checkpoint provenance cannot be verified"
+                    )
+        if errors:
+            raise ValueError("; ".join(errors))
+
+    def list_models(self, base_url: str, timeout_seconds: float) -> list[dict]:
+        request = urllib.request.Request(f"{base_url.rstrip('/')}/models", method="GET")
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+            raise RuntimeError("model list response has no object rows in data")
+        return rows
 
 
 class RoundRobinGenerator:

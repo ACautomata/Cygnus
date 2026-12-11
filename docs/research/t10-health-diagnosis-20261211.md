@@ -52,7 +52,9 @@ uv run python scripts/report_health_evidence.py \
   --output-report /persistent/run/health/evidence.txt
 ```
 
-resume 后可用 `--attempt-id` / `--before-attempt-id` / `--after-attempt-id` 明确选择运行尝试；默认选择最后保存的 attempt，不合并重复身份。复算报告记录被排除的部分 attempt 和 torn final lines。
+resume 后可用 `--attempt-id` / `--before-attempt-id` / `--after-attempt-id` 明确选择运行尝试。默认分析只选择具有完整 `health_metrics.jsonl` 聚合行的 attempt，不合并重复身份；缺少聚合的中断 attempt 会被排除。分析工具的显式 attempt 可用于诊断已有审计行。`audit_health.py --attempt-id` 同时校验聚合和审计行，不能用它绕过完整性检查。复算报告记录被排除的部分 attempt、原因和 torn final lines。
+
+`HealthAuditWriter` 启动时流式读取 payload refs，不将全文历史载入内存。它修复两个 JSONL 文件的损坏尾行或缺失换行，然后才允许新记录追加。
 
 原固定运行的聚合审计输出包括：
 

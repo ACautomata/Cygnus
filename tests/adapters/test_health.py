@@ -276,6 +276,11 @@ def test_health_config_reader_defaults_to_the_enabled_500_question_check():
     assert config.reask_max_tokens == 20
 
 
+def test_health_config_reader_preserves_launch_attempt_id():
+    config = HealthConfigReader().read({"CYGNUS_HEALTH_ATTEMPT_ID": "launch-42"})
+    assert config.attempt_id == "launch-42"
+
+
 def test_health_config_reader_can_disable_the_check():
     config = HealthConfigReader().read({"CYGNUS_HEALTH_ENABLED": "0"})
 
@@ -770,6 +775,52 @@ def test_audit_write_failure_preserves_aggregates_and_is_explicit(tmp_path):
     assert all("audit disk full" in item["error"] for item in check.audit_errors)
 
 
+def test_group_flush_failure_reports_every_lost_rollout(tmp_path):
+    import asyncio
+
+    class OneShotFailure:
+        def __init__(self):
+            self.calls = 0
+
+        def append(self, step, audit):
+            self.calls += 1
+            raise OSError("one group flush failed")
+
+    sink = OneShotFailure()
+    check = asyncio.run(
+        HealthRunnerHarness().runner(audit_writer=sink).run(step=0)
+    )
+    assert check.report.as_metrics()["health/n"] == 4
+    assert len(check.audit_errors) == 4
+    assert {item["rollout_id"] for item in check.audit_errors} == {
+        f"health-{slice_index}:{rollout_index}"
+        for slice_index in (0, 1)
+        for rollout_index in (0, 1)
+    }
+    assert sink.calls == 10
+
+
+def test_transient_group_flush_failure_is_retried_and_reconcilable(tmp_path):
+    import asyncio
+
+    class TransientFailure:
+        def __init__(self):
+            self.writer = HealthAuditWriter(tmp_path)
+            self.calls = 0
+
+        def append(self, step, audit):
+            self.calls += 1
+            if self.calls == 1:
+                raise OSError("temporary full disk")
+            self.writer.append(step, audit)
+
+    sink = TransientFailure()
+    check = asyncio.run(HealthRunnerHarness().runner(audit_writer=sink).run(step=10))
+    assert check.report.as_metrics()["health/n"] == 4
+    assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)) == 4
+    assert sink.calls == 5
+
+
 def test_audit_recording_preserves_original_sampling_and_aggregate_metrics(
     tmp_path,
 ):
@@ -914,6 +965,23 @@ def test_manager_without_health_still_delegates():
     manager.generate_sequences(batch)
 
     assert inner.batches == [batch]
+
+
+def test_production_health_hook_constructs_the_real_factory(monkeypatch):
+    from cygnus.adapters import health
+
+    hook = object()
+    calls = []
+    monkeypatch.setattr(
+        health.HealthCheckFactory,
+        "create",
+        lambda self, config, verl_config, client: calls.append(
+            (config, verl_config, client)
+        ) or hook,
+    )
+    config = HealthConfig(True, "/data/slice.jsonl", "/runs/r1")
+    assert health.HealthAgentLoopManager._hook(config, "verl", "client") is hook
+    assert calls == [(config, "verl", "client")]
 
 
 def test_hook_records_audit_write_failure_without_changing_training_batch(
