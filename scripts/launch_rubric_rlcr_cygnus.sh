@@ -325,6 +325,8 @@ export CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"
 export CYGNUS_ROLLOUT_N="${ROLLOUT_N}"
 export CYGNUS_GROUP_TIMEOUT_S="${GROUP_TIMEOUT_S}"
 export CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}"
+export CYGNUS_RUN_NAME="${RUN_NAME}"
+export CYGNUS_SOURCE_REVISION="${RUN_SHA}"
 export CYGNUS_HEALTH_ENABLED="${HEALTH_ENABLED}"
 export CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}"
 export CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}"
@@ -471,6 +473,8 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_ROLLOUT_N=\"${ROLLOUT_N}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_GROUP_TIMEOUT_S=\"${GROUP_TIMEOUT_S}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_RUN_NAME=\"${RUN_NAME}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SOURCE_REVISION=\"${RUN_SHA}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ENABLED=\"${HEALTH_ENABLED}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}" \

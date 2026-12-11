@@ -53,6 +53,11 @@ class ScoringSegmentResult:
     scoring_completion_tokens: int
     weight_step: int | None = None
     reask_weight_step: int | None = None
+    confidence_initial: float | None = None
+    scoring_response_tokens: int = 0
+    reask_response_tokens: int = 0
+    scoring_finish_reason: str | None = None
+    reask_finish_reason: str | None = None
 
 
 class ChatTokenizer(Protocol):
@@ -121,6 +126,9 @@ class ScoringSegmentRunner:
                 scoring_prompt_tokens=len(prompt_ids),
                 scoring_completion_tokens=len(first.token_ids),
                 weight_step=first.weight_step,
+                confidence_initial=confidence,
+                scoring_response_tokens=len(first.token_ids),
+                scoring_finish_reason=first.stop_reason,
             )
 
         reask_messages = self._reask_messages(scoring_messages, first.text)
@@ -152,6 +160,11 @@ class ScoringSegmentRunner:
             + len(second.token_ids),
             weight_step=first.weight_step,
             reask_weight_step=second.weight_step,
+            confidence_initial=None,
+            scoring_response_tokens=len(first.token_ids),
+            reask_response_tokens=len(second.token_ids),
+            scoring_finish_reason=first.stop_reason,
+            reask_finish_reason=second.stop_reason,
         )
 
     def _scoring_messages(
