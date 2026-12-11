@@ -61,7 +61,9 @@ class HealthMetricsReader:
             raise ValueError(f"duplicate aggregate health row for step {step}")
         data = matches[0].get("data")
         if not isinstance(data, dict):
-            raise ValueError("aggregate health row has no data object")
+            raise ValueError(  # noqa: TRY004 - preserve public validation error
+                "aggregate health row has no data object"
+            )
         return data
 
 
@@ -87,9 +89,7 @@ class HealthReconciliation:
             "schema_version": self.schema_version,
             "record_count": self.record_count,
             "recomputed": (
-                self.recomputed.as_metrics()
-                if self.recomputed is not None
-                else None
+                self.recomputed.as_metrics() if self.recomputed is not None else None
             ),
             "differences": self.differences,
             "unavailable_analyses": list(self.unavailable_analyses),
@@ -109,6 +109,40 @@ class HealthObservationSource(Protocol):
         """Return original diagnostics and slice identities."""
 
 
+class SavedValueComparator:
+    """Validate saved/restored scalars with the historical exact semantics."""
+
+    def __init__(self, *, abs_tol: float = 1e-12) -> None:
+        self.abs_tol = abs_tol
+
+    def validate(
+        self, saved: dict[str, object], restored: dict[str, object], rollout_id: str
+    ) -> None:
+        for field, saved_value in saved.items():
+            restored_value = restored[field]
+            if isinstance(saved_value, float) or isinstance(restored_value, float):
+                if (
+                    saved_value is None
+                    or restored_value is None
+                    or not math.isclose(
+                        float(saved_value),
+                        float(restored_value),
+                        rel_tol=0.0,
+                        abs_tol=self.abs_tol,
+                    )
+                ):
+                    self._reject(field, saved_value, restored_value, rollout_id)
+            elif saved_value != restored_value:
+                self._reject(field, saved_value, restored_value, rollout_id)
+
+    @staticmethod
+    def _reject(field, saved, restored, rollout_id: str) -> None:
+        raise ValueError(
+            f"mismatch of {field} for {rollout_id}: "
+            f"saved={saved!r}, recomputed={restored!r}"
+        )
+
+
 class HealthObservationReader:
     """Replay saved texts through the original reward and calibration seam."""
 
@@ -117,6 +151,7 @@ class HealthObservationReader:
         confidence_parser: ConfidenceParser | None = None,
     ) -> None:
         self.confidence_parser = confidence_parser or ConfidenceParser()
+        self.comparator = SavedValueComparator()
 
     def observations(
         self,
@@ -134,10 +169,14 @@ class HealthObservationReader:
             )
             for audit in audits
         }
-        batch = RewardEntryFactory().create(
-            ConfidenceSource.SCORING_SEGMENT,
-            RecordedScorer(recordings),
-        ).score_batch(records)
+        batch = (
+            RewardEntryFactory()
+            .create(
+                ConfidenceSource.SCORING_SEGMENT,
+                RecordedScorer(recordings),
+            )
+            .score_batch(records)
+        )
         observations = []
         source_indices = set()
         for audit, reward in zip(audits, batch.entries):
@@ -197,21 +236,7 @@ class HealthObservationReader:
             "scoring_parse_status": audit.scoring_parse_status,
             "reask_used": audit.reask_used,
         }
-        for field, saved in actual.items():
-            restored = expected[field]
-            if isinstance(saved, float) or isinstance(restored, float):
-                if saved is None or restored is None or not math.isclose(
-                    float(saved), float(restored), rel_tol=0.0, abs_tol=1e-12
-                ):
-                    raise ValueError(
-                        f"mismatch of {field} for {audit.rollout_id}: "
-                        f"saved={saved!r}, recomputed={restored!r}"
-                    )
-            elif saved != restored:
-                raise ValueError(
-                    f"mismatch of {field} for {audit.rollout_id}: "
-                    f"saved={saved!r}, recomputed={restored!r}"
-                )
+        self.comparator.validate(actual, expected, audit.rollout_id)
 
     def _validate_reward(
         self,
@@ -235,22 +260,7 @@ class HealthObservationReader:
             "brier_term": diagnostic.brier_term,
             "reward": reward,
         }
-        for field, saved in expected.items():
-            restored = actual[field]
-            if isinstance(saved, float) or isinstance(restored, float):
-                if saved is None or restored is None or not math.isclose(
-                    float(saved), float(restored), rel_tol=0.0, abs_tol=1e-12
-                ):
-                    raise ValueError(
-                        f"mismatch of {field} for {audit.rollout_id}: "
-                        f"saved={saved!r}, recomputed={restored!r}"
-                    )
-            elif saved != restored:
-                raise ValueError(
-                    f"mismatch of {field} for {audit.rollout_id}: "
-                    f"saved={saved!r}, recomputed={restored!r}"
-                )
-
+        self.comparator.validate(expected, actual, audit.rollout_id)
 
 
 class HealthAggregateComparison:
@@ -289,16 +299,18 @@ class HealthAggregateComparison:
     ) -> bool:
         if expected is None or actual is None:
             return expected is actual
-        if isinstance(expected, (int, float)) and isinstance(
-            actual, (int, float)
+        if (
+            isinstance(expected, (int, float))
+            and isinstance(actual, (int, float))
+            and not isinstance(expected, bool)
+            and not isinstance(actual, bool)
         ):
-            if not isinstance(expected, bool) and not isinstance(actual, bool):
-                return math.isclose(
-                    float(expected),
-                    float(actual),
-                    rel_tol=0.0,
-                    abs_tol=tolerance,
-                )
+            return math.isclose(
+                float(expected),
+                float(actual),
+                rel_tol=0.0,
+                abs_tol=tolerance,
+            )
         return expected == actual
 
 
@@ -317,9 +329,7 @@ class HealthAuditReconciler:
     ) -> None:
         self.reader = reader
         self.metrics_reader = metrics_reader or HealthMetricsReader()
-        self.observation_reader = (
-            observation_reader or HealthObservationReader()
-        )
+        self.observation_reader = observation_reader or HealthObservationReader()
         self.comparison = comparison or HealthAggregateComparison()
 
     def reconcile(
@@ -368,8 +378,7 @@ class HealthAuditReconciler:
         if differences:
             mismatches = ", ".join(sorted(differences))
             raise ValueError(
-                f"mismatch between audit records and aggregate health: "
-                f"{mismatches}"
+                f"mismatch between audit records and aggregate health: {mismatches}"
             )
         return HealthReconciliation(
             status="matched",
@@ -383,14 +392,10 @@ class HealthAuditReconciler:
             tolerance=float(tolerance),
         )
 
-    def _validate_identities(
-        self, audits: list[HealthRolloutAudit], step: int
-    ) -> None:
+    def _validate_identities(self, audits: list[HealthRolloutAudit], step: int) -> None:
         identities = set()
         questions: dict[int, tuple[str, int]] = {}
-        provenance = {
-            (audit.run_name, audit.source_revision) for audit in audits
-        }
+        provenance = {(audit.run_name, audit.source_revision) for audit in audits}
         if len(provenance) != 1:
             raise ValueError("mismatch of run identity in audit records")
         for audit in audits:
@@ -405,20 +410,16 @@ class HealthAuditReconciler:
             identities.add(identity)
             if audit.health_step != int(step):
                 raise ValueError("mismatch of health step in audit records")
-            expected_rollout_id = (
-                f"health-{audit.slice_index}:{audit.rollout_index}"
-            )
+            expected_rollout_id = f"health-{audit.slice_index}:{audit.rollout_index}"
             if audit.rollout_id != expected_rollout_id:
                 raise ValueError(
-                    f"mismatch of rollout_id for {identity}: "
-                    f"{audit.rollout_id!r}"
+                    f"mismatch of rollout_id for {identity}: {audit.rollout_id!r}"
                 )
             question = (audit.question_hash, audit.source_index)
             previous = questions.setdefault(audit.slice_index, question)
             if previous != question:
                 raise ValueError(
-                    f"mismatch of question identity at slice "
-                    f"{audit.slice_index}"
+                    f"mismatch of question identity at slice {audit.slice_index}"
                 )
             if audit.schema_version != HEALTH_AUDIT_SCHEMA_VERSION:
                 raise ValueError("mismatch of health audit schema version")
@@ -430,11 +431,12 @@ class HealthAuditReconciler:
     ) -> None:
         expected = saved.get("health/n")
         if not isinstance(expected, int) or isinstance(expected, bool):
-            raise ValueError("aggregate health/n must be an integer")
+            raise ValueError(  # noqa: TRY004 - preserve public validation error
+                "aggregate health/n must be an integer"
+            )
         if len(audits) < expected:
             raise ValueError(
-                f"missing health rollout rows: expected {expected}, "
-                f"found {len(audits)}"
+                f"missing health rollout rows: expected {expected}, found {len(audits)}"
             )
         if len(audits) > expected:
             raise ValueError(

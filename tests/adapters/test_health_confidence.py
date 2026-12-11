@@ -1,9 +1,9 @@
 """公共 health confidence 分析 seam 的手算验收。"""
 
+import json
 from dataclasses import replace
 
 import pytest
-import json
 
 from cygnus.adapters.health_audit import HealthRolloutAudit
 from cygnus.adapters.health_confidence import HealthConfidenceAnalysis
@@ -25,48 +25,50 @@ class ConfidenceAuditFixture:
 
 @pytest.fixture
 def health_audits():
-    base = HealthRolloutAudit.from_row({
-        "schema_version": 1,
-        "run_name": "fixture",
-        "source_revision": "fixture",
-        "health_step": 10,
-        "slice_index": 0,
-        "source_index": 0,
-        "question_hash": "q0",
-        "question_ref": "sha256:q0",
-        "rollout_index": 0,
-        "rollout_id": "health-0:0",
-        "generation_status": "completed",
-        "solve_text_ref": "sha256:solve",
-        "solve_token_count": 100,
-        "solve_finish_reason": "stop",
-        "solve_weight_step": 10,
-        "scoring_text_ref": "sha256:scoring",
-        "scoring_token_count": 20,
-        "scoring_finish_reason": "stop",
-        "scoring_weight_step": 10,
-        "reask_text_ref": "sha256:reask",
-        "reask_token_count": 0,
-        "reask_finish_reason": None,
-        "reask_weight_step": None,
-        "reask_used": False,
-        "answer_reask_used": False,
-        "candidate_answer": "2",
-        "gold_answer_ref": "sha256:gold",
-        "gold_answer_hash": "gold",
-        "format_valid": True,
-        "outcome_train": 0,
-        "confidence_initial": 0.1,
-        "confidence_scored": 0.1,
-        "confidence_final": 0.1,
-        "parse_status": "success",
-        "scoring_parse_status": "success",
-        "brier_term": 0.99,
-        "reward": 1.495,
-        "error_type": None,
-        "error_stage": None,
-        "error_message": None,
-    })
+    base = HealthRolloutAudit.from_row(
+        {
+            "schema_version": 1,
+            "run_name": "fixture",
+            "source_revision": "fixture",
+            "health_step": 10,
+            "slice_index": 0,
+            "source_index": 0,
+            "question_hash": "q0",
+            "question_ref": "sha256:q0",
+            "rollout_index": 0,
+            "rollout_id": "health-0:0",
+            "generation_status": "completed",
+            "solve_text_ref": "sha256:solve",
+            "solve_token_count": 100,
+            "solve_finish_reason": "stop",
+            "solve_weight_step": 10,
+            "scoring_text_ref": "sha256:scoring",
+            "scoring_token_count": 20,
+            "scoring_finish_reason": "stop",
+            "scoring_weight_step": 10,
+            "reask_text_ref": "sha256:reask",
+            "reask_token_count": 0,
+            "reask_finish_reason": None,
+            "reask_weight_step": None,
+            "reask_used": False,
+            "answer_reask_used": False,
+            "candidate_answer": "2",
+            "gold_answer_ref": "sha256:gold",
+            "gold_answer_hash": "gold",
+            "format_valid": True,
+            "outcome_train": 0,
+            "confidence_initial": 0.1,
+            "confidence_scored": 0.1,
+            "confidence_final": 0.1,
+            "parse_status": "success",
+            "scoring_parse_status": "success",
+            "brier_term": 0.99,
+            "reward": 1.495,
+            "error_type": None,
+            "error_stage": None,
+            "error_message": None,
+        }
+    )
     fixture = ConfidenceAuditFixture()
     return [
         replace(
@@ -80,9 +82,7 @@ def health_audits():
     ]
 
 
-def test_cross_outcome_ties_use_half_credit_and_no_extra_factor_two(
-    health_audits
-):
+def test_cross_outcome_ties_use_half_credit_and_no_extra_factor_two(health_audits):
     analysis = HealthConfidenceAnalysis().analyze(health_audits)
 
     assert analysis.record_count == 4
@@ -107,9 +107,7 @@ def test_cross_outcome_ties_use_half_credit_and_no_extra_factor_two(
 
 
 def test_histogram_and_ecdf_are_grouped_by_outcome(health_audits):
-    distributions = HealthConfidenceAnalysis().analyze(
-        health_audits
-    ).distributions
+    distributions = HealthConfidenceAnalysis().analyze(health_audits).distributions
 
     assert distributions.correct.rollout_count == 2
     assert distributions.correct.confidence_count == 2
@@ -119,13 +117,17 @@ def test_histogram_and_ecdf_are_grouped_by_outcome(health_audits):
     assert distributions.incorrect.rollout_count == 2
     assert distributions.incorrect.histogram["0.1-0.2"] == 1
     assert distributions.incorrect.histogram["0.5-0.6"] == 1
-    assert [(point.confidence, point.count, point.proportion)
-            for point in distributions.correct.ecdf] == [
+    assert [
+        (point.confidence, point.count, point.proportion)
+        for point in distributions.correct.ecdf
+    ] == [
         (0.5, 1, 0.5),
         (0.9, 2, 1.0),
     ]
-    assert [(point.confidence, point.count, point.proportion)
-            for point in distributions.incorrect.ecdf] == [
+    assert [
+        (point.confidence, point.count, point.proportion)
+        for point in distributions.incorrect.ecdf
+    ] == [
         (0.1, 1, 0.5),
         (0.5, 2, 1.0),
     ]
@@ -151,9 +153,7 @@ def test_empty_and_single_class_ranking_are_explicitly_undefined(
     )
 
 
-def test_all_tied_cross_outcome_pairs_have_no_conditional_ranking(
-    health_audits
-):
+def test_all_tied_cross_outcome_pairs_have_no_conditional_ranking(health_audits):
     records = [replace(record, confidence_final=0.5) for record in health_audits]
 
     ranking = HealthConfidenceAnalysis().analyze(records).response_level
@@ -163,9 +163,7 @@ def test_all_tied_cross_outcome_pairs_have_no_conditional_ranking(
     assert ranking.conditional_ranking_sensitivity is None
 
 
-def test_question_level_statistics_are_explicitly_supplementary(
-    health_audits
-):
+def test_question_level_statistics_are_explicitly_supplementary(health_audits):
     records = health_audits + [
         replace(
             health_audits[0],
@@ -195,19 +193,23 @@ def test_question_level_statistics_are_explicitly_supplementary(
     assert analysis.response_level.auroc == 0.75
 
 
-def test_paired_checkpoints_report_all_transition_and_missing_identities(
-    health_audits
-):
+def test_paired_checkpoints_report_all_transition_and_missing_identities(health_audits):
     before = [
         replace(health_audits[0], outcome_train=0),
         replace(health_audits[1], outcome_train=1),
         replace(
-            health_audits[0], question_hash="q1", rollout_index=0,
-            rollout_id="health-1:0", outcome_train=0,
+            health_audits[0],
+            question_hash="q1",
+            rollout_index=0,
+            rollout_id="health-1:0",
+            outcome_train=0,
         ),
         replace(
-            health_audits[1], question_hash="q1", rollout_index=1,
-            rollout_id="health-1:1", outcome_train=0,
+            health_audits[1],
+            question_hash="q1",
+            rollout_index=1,
+            rollout_id="health-1:1",
+            outcome_train=0,
         ),
     ]
     after = [
@@ -215,8 +217,12 @@ def test_paired_checkpoints_report_all_transition_and_missing_identities(
         replace(before[1], health_step=20, outcome_train=0),
         replace(before[2], health_step=20, outcome_train=0),
         replace(
-            health_audits[0], health_step=20, question_hash="q2",
-            rollout_index=0, rollout_id="health-2:0", outcome_train=1,
+            health_audits[0],
+            health_step=20,
+            question_hash="q2",
+            rollout_index=0,
+            rollout_id="health-2:0",
+            outcome_train=1,
         ),
     ]
 
@@ -228,13 +234,17 @@ def test_paired_checkpoints_report_all_transition_and_missing_identities(
     assert [item.identity.as_tuple() for item in result.gained] == [("q0", 0)]
     assert [item.identity.as_tuple() for item in result.lost] == [("q0", 1)]
     assert [item.identity.as_tuple() for item in result.unchanged] == [("q1", 0)]
-    assert [(*item.identity.as_tuple(), item.missing_from)
-            for item in result.missing] == [
+    assert [
+        (*item.identity.as_tuple(), item.missing_from) for item in result.missing
+    ] == [
         ("q1", 1, "after"),
         ("q2", 0, "before"),
     ]
     assert result.counts == {
-        "gained": 1, "lost": 1, "unchanged": 1, "missing": 2,
+        "gained": 1,
+        "lost": 1,
+        "unchanged": 1,
+        "missing": 2,
     }
     assert result.missing[0].present_outcome == 0
     assert result.missing[1].present_outcome == 1
@@ -243,72 +253,110 @@ def test_paired_checkpoints_report_all_transition_and_missing_identities(
 def test_gained_and_lost_are_decomposed_with_bucket_counts(health_audits):
     before = [
         replace(
-            health_audits[0], outcome_train=0, solve_token_count=255,
-            format_valid=False, parse_status="imputed", reask_used=True,
-            solve_finish_reason="length", scoring_finish_reason="stop",
+            health_audits[0],
+            outcome_train=0,
+            solve_token_count=255,
+            format_valid=False,
+            parse_status="imputed",
+            reask_used=True,
+            solve_finish_reason="length",
+            scoring_finish_reason="stop",
         ),
         replace(
-            health_audits[1], outcome_train=1, solve_token_count=512,
-            format_valid=True, parse_status="success", reask_used=False,
-            solve_finish_reason="stop", scoring_finish_reason="length",
+            health_audits[1],
+            outcome_train=1,
+            solve_token_count=512,
+            format_valid=True,
+            parse_status="success",
+            reask_used=False,
+            solve_finish_reason="stop",
+            scoring_finish_reason="length",
         ),
     ]
     after = [
         replace(
-            before[0], health_step=20, outcome_train=1,
-            solve_token_count=256, format_valid=True,
-            parse_status="reasked_success", reask_used=True,
-            solve_finish_reason="stop", scoring_finish_reason="length",
+            before[0],
+            health_step=20,
+            outcome_train=1,
+            solve_token_count=256,
+            format_valid=True,
+            parse_status="reasked_success",
+            reask_used=True,
+            solve_finish_reason="stop",
+            scoring_finish_reason="length",
         ),
         replace(
-            before[1], health_step=20, outcome_train=0,
-            solve_token_count=4096, format_valid=False,
-            parse_status="failed", reask_used=True,
-            solve_finish_reason="length", scoring_finish_reason="stop",
+            before[1],
+            health_step=20,
+            outcome_train=0,
+            solve_token_count=4096,
+            format_valid=False,
+            parse_status="failed",
+            reask_used=True,
+            solve_finish_reason="length",
+            scoring_finish_reason="stop",
         ),
     ]
 
     result = HealthConfidenceAnalysis().compare(before, after).as_row()
 
     assert result["gained"][0]["decomposition"]["before"]["format"] == {
-        "identity": ("q0", 0), "value": False, "count": 1,
+        "identity": ("q0", 0),
+        "value": False,
+        "count": 1,
     }
     assert result["gained"][0]["decomposition"]["after"]["parse"] == {
-        "identity": ("q0", 0), "value": "reasked_success", "count": 1,
+        "identity": ("q0", 0),
+        "value": "reasked_success",
+        "count": 1,
     }
     assert result["lost"][0]["decomposition"]["after"]["reask"] == {
-        "identity": ("q0", 1), "value": True, "count": 1,
+        "identity": ("q0", 1),
+        "value": True,
+        "count": 1,
     }
     assert result["lost"][0]["decomposition"]["after"]["solve_finish_reason"] == {
-        "identity": ("q0", 1), "value": "length", "count": 1,
+        "identity": ("q0", 1),
+        "value": "length",
+        "count": 1,
     }
     assert result["lost"][0]["decomposition"]["before"]["scoring_finish_reason"] == {
-        "identity": ("q0", 1), "value": "length", "count": 1,
+        "identity": ("q0", 1),
+        "value": "length",
+        "count": 1,
     }
     assert result["gained"][0]["decomposition"]["before"]["solve_length_bucket"] == {
-        "identity": ("q0", 0), "value": "0-255", "count": 1,
+        "identity": ("q0", 0),
+        "value": "0-255",
+        "count": 1,
     }
     assert result["gained"][0]["decomposition"]["after"]["solve_length_bucket"] == {
-        "identity": ("q0", 0), "value": "256-511", "count": 1,
+        "identity": ("q0", 0),
+        "value": "256-511",
+        "count": 1,
     }
     assert result["gained"][0]["decomposition"]["before"]["solve_token_count"] == 255
     assert result["gained"][0]["decomposition"]["after"]["solve_token_count"] == 256
     assert result["lost"][0]["decomposition"]["after"]["solve_token_count"] == 4096
 
 
-def test_reask_comparison_preserves_final_health_confidence_semantics(
-    health_audits
-):
+def test_reask_comparison_preserves_final_health_confidence_semantics(health_audits):
     records = [
         replace(
-            health_audits[0], outcome_train=0,
-            confidence_initial=0.9, confidence_scored=0.1,
-            confidence_final=0.1, reask_used=True,
+            health_audits[0],
+            outcome_train=0,
+            confidence_initial=0.9,
+            confidence_scored=0.1,
+            confidence_final=0.1,
+            reask_used=True,
         ),
         replace(
-            health_audits[1], outcome_train=1,
-            confidence_initial=0.1, confidence_scored=0.9,
-            confidence_final=0.9, reask_used=True,
+            health_audits[1],
+            outcome_train=1,
+            confidence_initial=0.1,
+            confidence_scored=0.9,
+            confidence_final=0.9,
+            reask_used=True,
         ),
     ]
 
@@ -328,24 +376,27 @@ def test_reask_comparison_preserves_final_health_confidence_semantics(
     assert result.replaces_final_health_confidence is False
 
 
-def test_public_reports_serialize_without_losing_nulls_or_identities(
-    health_audits
-):
+def test_public_reports_serialize_without_losing_nulls_or_identities(health_audits):
     single = HealthConfidenceAnalysis().analyze(health_audits).as_row()
-    paired = HealthConfidenceAnalysis().compare(
-        [health_audits[0]], [replace(health_audits[0], outcome_train=1)]
-    ).as_row()
+    paired = (
+        HealthConfidenceAnalysis()
+        .compare([health_audits[0]], [replace(health_audits[0], outcome_train=1)])
+        .as_row()
+    )
 
     assert single["response_level"]["auroc"] == 0.875
     assert single["distributions"]["correct"]["ecdf"][0] == {
-        "confidence": 0.5, "count": 1, "proportion": 0.5,
+        "confidence": 0.5,
+        "count": 1,
+        "proportion": 0.5,
     }
     assert paired["gained"][0]["identity"] == {
-        "question_hash": "q0", "rollout_index": 0,
+        "question_hash": "q0",
+        "rollout_index": 0,
     }
-    assert paired["decompositions"]["gained"]["after"][
-        "solve_length_bucket"
-    ]["0-255"] == 1
+    assert (
+        paired["decompositions"]["gained"]["after"]["solve_length_bucket"]["0-255"] == 1
+    )
     json.dumps(single)
     json.dumps(paired)
 
@@ -359,27 +410,30 @@ def test_empty_confidence_distributions_and_comparison_remain_serializable():
     assert analysis["response_level"]["auroc"] is None
     assert analysis["reask_comparison"]["final"]["status"] == "empty"
     assert paired["counts"] == {
-        "gained": 0, "lost": 0, "unchanged": 0, "missing": 0,
+        "gained": 0,
+        "lost": 0,
+        "unchanged": 0,
+        "missing": 0,
     }
 
 
 def test_duplicate_pair_keys_are_rejected(health_audits):
     with pytest.raises(ValueError, match="duplicate checkpoint rollout identity"):
-        HealthConfidenceAnalysis().compare(
-            [health_audits[0], health_audits[0]], []
-        )
+        HealthConfidenceAnalysis().compare([health_audits[0], health_audits[0]], [])
 
 
-def test_question_binary_auroc_is_separate_from_mean_outcome_auroc(
-    health_audits
-):
+def test_question_binary_auroc_is_separate_from_mean_outcome_auroc(health_audits):
     records = [
         replace(
-            health_audits[0], question_hash="q_correct", outcome_train=1,
+            health_audits[0],
+            question_hash="q_correct",
+            outcome_train=1,
             confidence_final=0.9,
         ),
         replace(
-            health_audits[1], question_hash="q_incorrect", outcome_train=0,
+            health_audits[1],
+            question_hash="q_incorrect",
+            outcome_train=0,
             confidence_final=0.1,
         ),
     ]
@@ -390,3 +444,16 @@ def test_question_binary_auroc_is_separate_from_mean_outcome_auroc(
     assert result.mean_outcome_auroc == 1.0
     assert result.binary_outcome_question_count == 2
     assert result.auroc == result.mean_outcome_auroc
+
+
+def test_moved_inner_confidence_api_preserves_known_result(health_audits):
+    from cygnus.health.confidence import HealthConfidenceAnalysis as InnerAnalysis
+
+    result = InnerAnalysis().analyze(health_audits).as_row()
+    compatibility_result = HealthConfidenceAnalysis().analyze(health_audits).as_row()
+
+    assert compatibility_result == result
+    assert result["record_count"] == 4
+    assert result["response_level"]["auroc"] == 0.875
+    assert result["response_level"]["cross_outcome_tied_pair_count"] == 1
+    assert result["question_supplement"]["question_count"] == 1

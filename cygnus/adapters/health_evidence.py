@@ -9,7 +9,6 @@ full and train-overlap-deduplicated views.
 from __future__ import annotations
 
 import json
-from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -24,6 +23,7 @@ from cygnus.health.bootstrap import (
     HealthBootstrapRollout,
     QuestionClusterPairedBootstrap,
 )
+from cygnus.health.evidence import CheckpointEvidenceView
 
 
 @dataclass(frozen=True)
@@ -176,21 +176,24 @@ class HealthEvidenceComposer:
         before_confidence = self.confidence.analyze(before_audits).as_row()
         after_confidence = self.confidence.analyze(after_audits).as_row()
         saved = SavedRunConfiguration()
-        excluded = set(before_comparison.deduplicated.excluded_questions)
+        before_view = CheckpointEvidenceView.create(before_audits, before_comparison)
+        after_view = CheckpointEvidenceView.create(after_audits, after_comparison)
         subsets = {
-            "full": (before_audits, after_audits),
-            "deduplicated": (
-                [
+            view: (
+                tuple(
                     record
-                    for record in before_audits
-                    if record.question_hash not in excluded
-                ],
-                [
+                    for record, _ in before_view.labeled(
+                        deduplicated=view == "deduplicated"
+                    )
+                ),
+                tuple(
                     record
-                    for record in after_audits
-                    if record.question_hash not in excluded
-                ],
-            ),
+                    for record, _ in after_view.labeled(
+                        deduplicated=view == "deduplicated"
+                    )
+                ),
+            )
+            for view in ("full", "deduplicated")
         }
         bootstrap = {}
         views = {}
@@ -201,10 +204,8 @@ class HealthEvidenceComposer:
             for protocol in ("train", "upstream"):
                 try:
                     result = self._bootstrap_view(
-                        before,
-                        after,
-                        before_comparison,
-                        after_comparison,
+                        before_view,
+                        after_view,
                         view == "deduplicated",
                         protocol,
                         config,
@@ -258,35 +259,26 @@ class HealthEvidenceComposer:
 
     def _bootstrap_view(
         self,
-        before,
-        after,
         before_comparison,
         after_comparison,
         deduplicated,
         protocol,
         config,
     ) -> ClusterPairedBootstrapReport:
-        def convert(records, comparison):
-            subset = comparison.deduplicated if deduplicated else comparison.full
-            by_identity = defaultdict(dict)
-            for audit, label in zip(records, subset.records):
-                by_identity[audit.question_hash][audit.rollout_index] = label
+        def convert(view):
             return [
                 HealthBootstrapRollout(
                     audit.question_hash,
                     audit.rollout_index,
-                    getattr(
-                        by_identity[audit.question_hash][audit.rollout_index],
-                        f"outcome_{protocol}",
-                    ),
+                    getattr(label, f"outcome_{protocol}"),
                     audit.confidence_final,
                 )
-                for audit in records
+                for audit, label in view.labeled(deduplicated=deduplicated)
             ]
 
         return self.bootstrap.compare(
-            convert(before, before_comparison),
-            convert(after, after_comparison),
+            convert(before_comparison),
+            convert(after_comparison),
             config,
         )
 
