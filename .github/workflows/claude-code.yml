@@ -70,6 +70,7 @@ jobs:
           # mention. Without a prompt, tag mode fires only when the PR title or body
           # mentions @claude, so this prompt is what makes every PR trigger.
           track_progress: true
+          claude_args: --permission-mode auto
           prompt: |
             Review this pull request. Compare the branch against the base branch and read the surrounding code before judging the diff. Report bugs, security issues, and regressions first, then missing tests and documentation. Do not commit or push changes unless the pull request explicitly asks for them.
         env:
@@ -96,6 +97,7 @@ jobs:
           anthropic_api_key: ${{ secrets.KIMI_CODING_PLAN_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           track_progress: true
+          claude_args: --permission-mode auto
           prompt: |
             Review this pull request. Compare the branch against the base branch and read the surrounding code before judging the diff. Report bugs, security issues, and regressions first, then missing tests and documentation. Do not commit or push changes unless the pull request explicitly asks for them.
         env:
@@ -135,6 +137,7 @@ jobs:
           anthropic_api_key: ${{ secrets.GLM_CODING_PLAN_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           track_progress: true
+          claude_args: --permission-mode auto
         env:
           ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic"
           ANTHROPIC_MODEL: "glm-5.4[1m]"
@@ -154,6 +157,7 @@ jobs:
           anthropic_api_key: ${{ secrets.KIMI_CODING_PLAN_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           track_progress: true
+          claude_args: --permission-mode auto
         env:
           ANTHROPIC_BASE_URL: "https://api.kimi.com/coding/"
           ANTHROPIC_MODEL: "k3.1-pro"
