@@ -26,10 +26,18 @@ import os
 import time
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from cygnus.adapters.health_audit import (
+    HealthAuditFactory,
+    HealthAuditRecorder,
+    HealthAuditSink,
+    HealthAuditWriter,
+    HealthRolloutAudit,
+)
 from cygnus.adapters.rubric_agent_loop import (
     RolloutServerGenerator,
     TokenizerChatTemplate,
@@ -74,6 +82,8 @@ class HealthConfig:
     reask_max_tokens: int = 20
     temperature: float = 0.7
     seed: int = 43
+    run_name: str = "unknown"
+    source_revision: str = "unknown"
 
 
 class HealthConfigReader:
@@ -104,6 +114,18 @@ class HealthConfigReader:
             ),
             temperature=self._temperature(environ),
             seed=int(environ.get("CYGNUS_HEALTH_SEED", "43")),
+            run_name=str(
+                environ.get("CYGNUS_RUN_NAME")
+                or environ.get("RUN_NAME")
+                or Path(str(environ.get("CYGNUS_HEALTH_OUTPUT_DIR", ""))).name
+                or "unknown"
+            ),
+            source_revision=str(
+                environ.get("CYGNUS_SOURCE_REVISION")
+                or environ.get("SOURCE_REVISION")
+                or environ.get("GIT_COMMIT")
+                or "unknown"
+            ),
         )
 
     def _enabled(self, raw: str) -> bool:
@@ -631,15 +653,21 @@ class HealthRolloutResult:
     solve_generate_s: float
     scoring_generate_s: float
     error: str | None
+    solve_finish_reason: str | None = None
+    solve_weight_step: int | None = None
+    scoring: Any = None
+    error_type: str | None = None
+    error_stage: str | None = None
 
 
 @dataclass(frozen=True)
 class HealthCheckRecord:
-    """The report and timing of one health check."""
+    """The report, timing, and per-rollout evidence of one health check."""
 
     step: int
     report: HealthReport
     timing: dict[str, float]
+    rollouts: tuple[HealthRolloutAudit, ...] = ()
 
 
 class HealthCheckRunner:
@@ -653,6 +681,8 @@ class HealthCheckRunner:
         generator: TextGenerator,
         scoring_runner: ScoringSegmentRunner,
         report_builder: HealthReportBuilder | None = None,
+        audit_factory: HealthAuditFactory | None = None,
+        audit_writer: HealthAuditSink | None = None,
         clock: Any = time.perf_counter,
     ) -> None:
         self.config = config
@@ -661,10 +691,28 @@ class HealthCheckRunner:
         self.generator = generator
         self.scoring_runner = scoring_runner
         self.report_builder = report_builder or HealthReportBuilder()
+        self.audit_factory = audit_factory or HealthAuditFactory()
+        self.audit_writer = audit_writer
         self.clock = clock
+        self.audit_context: ContextVar[HealthAuditRecorder | None] = (
+            ContextVar(f"health_audit_{id(self)}", default=None)
+        )
 
     async def run(self, step: int) -> HealthCheckRecord:
         """Run every rollout of the slice, one check per group of rollouts."""
+        self.audit_context.set(
+            HealthAuditRecorder(
+                step=step,
+                entries=self.entries,
+                rollouts_per_question=self.config.rollouts_per_question,
+                run_name=self.config.run_name,
+                source_revision=self.config.source_revision,
+                sink=self.audit_writer,
+                factory=self.audit_factory,
+            )
+            if self.audit_writer is not None
+            else None
+        )
         start = self.clock()
         semaphore = asyncio.Semaphore(self.config.concurrency)
         jobs = [
@@ -673,7 +721,15 @@ class HealthCheckRunner:
             for rollout_index in range(self.config.rollouts_per_question)
         ]
         results = await asyncio.gather(*jobs)
-        return self._record(step, results, start)
+        offset = 0
+        indexed_results = []
+        for entry in self.entries:
+            for rollout_index in range(self.config.rollouts_per_question):
+                indexed_results.append(
+                    (entry, rollout_index, results[offset])
+                )
+                offset += 1
+        return self._record(step, indexed_results, start)
 
     async def _rollout(
         self,
@@ -689,20 +745,28 @@ class HealthCheckRunner:
                     prompt_ids, self._sampling_params(entry, rollout_index)
                 )
             except Exception as error:
-                return self._failed(
-                    entry, rollout_index, generation_start, 0, error
+                failed = self._failed(
+                    entry, rollout_index, generation_start, 0, error,
+                    error_stage="solve_generation",
                 )
+                self._append_rollout(entry, rollout_index, failed)
+                return failed
             solve_generate_s = self.clock() - generation_start
             try:
                 solve_text = self.template.decode(generation.token_ids)
             except Exception as error:
-                return self._failed(
+                failed = self._failed(
                     entry,
                     rollout_index,
                     generation_start,
                     len(generation.token_ids),
                     error,
+                    error_stage="solve_decode",
+                    finish_reason=generation.stop_reason,
+                    weight_step=generation.weight_step,
                 )
+                self._append_rollout(entry, rollout_index, failed)
+                return failed
             record = RolloutRecord(
                 rollout_id=f"health-{entry.slice_index}:{rollout_index}",
                 group_id=f"health:{entry.slice_index}",
@@ -715,15 +779,21 @@ class HealthCheckRunner:
                     entry.messages(), record
                 )
             except Exception as error:
-                return HealthRolloutResult(
+                failed = HealthRolloutResult(
                     record=record,
                     recording=RolloutScoreRecording(),
                     answer_length_tokens=len(generation.token_ids),
                     solve_generate_s=solve_generate_s,
                     scoring_generate_s=0.0,
                     error=f"{type(error).__name__}: {error}",
+                    solve_finish_reason=generation.stop_reason,
+                    solve_weight_step=generation.weight_step,
+                    error_type=type(error).__name__,
+                    error_stage="scoring",
                 )
-            return HealthRolloutResult(
+                self._append_rollout(entry, rollout_index, failed)
+                return failed
+            completed = HealthRolloutResult(
                 record=record,
                 recording=RolloutScoreRecording(
                     score_text=scored.score_text,
@@ -742,7 +812,22 @@ class HealthCheckRunner:
                 solve_generate_s=solve_generate_s,
                 scoring_generate_s=scored.scoring_generate_s,
                 error=None,
+                solve_finish_reason=generation.stop_reason,
+                solve_weight_step=generation.weight_step,
+                scoring=scored,
             )
+            self._append_rollout(entry, rollout_index, completed)
+            return completed
+
+    def _append_rollout(
+        self,
+        entry: HealthSliceEntry,
+        rollout_index: int,
+        result: HealthRolloutResult,
+    ) -> None:
+        recorder = self.audit_context.get()
+        if recorder is not None:
+            recorder.append(entry, rollout_index, result)
 
     def _failed(
         self,
@@ -751,6 +836,9 @@ class HealthCheckRunner:
         started: float,
         answer_length: int,
         error: Exception,
+        error_stage: str,
+        finish_reason: str | None = None,
+        weight_step: int | None = None,
     ) -> HealthRolloutResult:
         return HealthRolloutResult(
             record=RolloutRecord(
@@ -765,6 +853,10 @@ class HealthCheckRunner:
             solve_generate_s=self.clock() - started,
             scoring_generate_s=0.0,
             error=f"{type(error).__name__}: {error}",
+            solve_finish_reason=finish_reason,
+            solve_weight_step=weight_step,
+            error_type=type(error).__name__,
+            error_stage=error_stage,
         )
 
     def _sampling_params(
@@ -786,19 +878,27 @@ class HealthCheckRunner:
     def _record(
         self,
         step: int,
-        results: Sequence[HealthRolloutResult],
+        results: Sequence[tuple[HealthSliceEntry, int, HealthRolloutResult]],
         started: float,
     ) -> HealthCheckRecord:
-        records = [result.record for result in results]
+        rollout_results = [result for _, _, result in results]
+        records = [result.record for result in rollout_results]
         recordings = {
             result.record.rollout_id: result.recording
-            for result in results
+            for result in rollout_results
         }
-        entry = RewardEntryFactory().create(
-            ConfidenceSource.SCORING_SEGMENT,
-            RecordedScorer(recordings),
-        )
-        batch = entry.score_batch(records)
+        recorder = self.audit_context.get()
+        if recorder is None:
+            batch = RewardEntryFactory().create(
+                ConfidenceSource.SCORING_SEGMENT,
+                RecordedScorer(recordings),
+            ).score_batch(records)
+            rewards = list(batch.entries)
+        else:
+            rewards = [
+                recorder.reward_for(result)
+                for result in rollout_results
+            ]
         observations = [
             HealthObservation(
                 group_id=record.group_id,
@@ -812,9 +912,24 @@ class HealthCheckRunner:
                 answer_length_tokens=result.answer_length_tokens,
             )
             for result, record, reward in zip(
-                results, records, batch.entries
+                rollout_results, records, rewards
             )
         ]
+        audits = tuple(
+            self.audit_factory.build(
+                step,
+                entry,
+                rollout_index,
+                result,
+                reward,
+                self.config.run_name,
+                self.config.source_revision,
+            )
+            for (entry, rollout_index, result), reward in zip(
+                results, rewards
+            )
+        )
+
         return HealthCheckRecord(
             step=int(step),
             report=self.report_builder.build(
@@ -823,15 +938,16 @@ class HealthCheckRunner:
             timing={
                 "duration_s": self.clock() - started,
                 "solve_generate_s": sum(
-                    result.solve_generate_s for result in results
+                    result.solve_generate_s for result in rollout_results
                 ),
                 "scoring_generate_s": sum(
-                    result.scoring_generate_s for result in results
+                    result.scoring_generate_s for result in rollout_results
                 ),
                 "error_count": float(
-                    sum(result.error is not None for result in results)
+                    sum(result.error is not None for result in rollout_results)
                 ),
             },
+            rollouts=audits,
         )
 
 
@@ -931,6 +1047,7 @@ class HealthCheckFactory:
             template=template,
             generator=generator,
             scoring_runner=scoring_runner,
+            audit_writer=HealthAuditWriter(health_config.output_dir),
         )
         writer = HealthMetricsWriter(
             output_dir=Path(health_config.output_dir),
