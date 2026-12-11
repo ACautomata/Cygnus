@@ -78,6 +78,32 @@ _Avoid_: format reward, 格式奖励
 解题段的答案是否正确。正确为 1，错误为 0。
 _Avoid_: 标签, label, ground truth, accuracy
 
+### Health 证据
+
+**health check**:
+训练过程中在固定健康切片上运行解题段和打分段，并保存原 health 聚合的检查。它不是严格 held-out test。
+
+**逐样本审计 (Health Audit)**:
+与每次 health rollout 关联的身份、原文引用、目标值、置信度、解析、截断和错误记录。审计是附加证据，不改变训练奖励或生成路径。
+
+**复算 (Reconciliation)**:
+从保存的逐样本审计重放原奖励和 Calibrator，并验证原 health 聚合来自同一批 rollout 的过程。
+
+**证据不足 (Insufficient Evidence)**:
+只有历史聚合、缺行或配对不完整到无法定义所请求统计时的显式状态。不能用均值重建分布，也不能回退到独立 rollout 区间冒充聚类区间。
+
+**train-overlap 去重视图 (Deduplicated View)**:
+按 question 内容哈希排除与训练题重合的 health rollout 后得到的补充视图。它保留全量结果，不表示执行了 held-out test。
+
+**question-cluster paired bootstrap**:
+以 question 为整簇有放回重采样，跨 checkpoint 按 question 与 rollout index 配对的区间估计。缺失配对单独计数，不记为错误。
+
+**ties**:
+不同目标值的 rollout 具有相同置信度时形成的排序同分对；每对对 AUROC 贡献半分。
+
+**gained / lost / missing**:
+同一 question/rollout 在两个 checkpoint 的目标值由错变对、由对变错，或一侧不存在。missing 不纳入 correctness 差值，单独报告。
+
 **Brier score**:
 评测用的指标。它是置信度与目标值之差的平方，在全部样本上取平均。越小越好。
 

@@ -28,14 +28,33 @@
 
 ## 反馈回路与证据限制
 
-本地复算命令：
+本地聚合复算命令（历史 aggregate-only 记录会明确报告证据不足）：
 
 ```bash
-python3 /tmp/cygnus-t10-health-analysis-20261211/audit_health.py \
-  /tmp/cygnus-t10-health-analysis-20261211
+uv run python scripts/audit_health.py \
+  --run-dir /tmp/cygnus-t10-health-analysis-20261211 --step 10
 ```
 
-该命令直接读取固定运行复制的 `health_metrics.jsonl`，断言每条记录的样本数、Accuracy 算术和 reward 组成，并检查早期 AUROC 判据。输出包括：
+新的逐样本记录可用下列离线入口分析；它们只读取保存产物，不生成 response：
+
+```bash
+uv run python scripts/compare_health_protocols.py \
+  --run-dir /persistent/run/health --step 10 \
+  --train-questions /persistent/train-questions.jsonl
+
+uv run python scripts/report_health_evidence.py \
+  --before-audit /persistent/run/health/health_rollouts.jsonl \
+  --after-audit /persistent/run/health/health_rollouts.jsonl \
+  --before-step 0 --after-step 10 \
+  --train-questions /persistent/train-questions.jsonl \
+  --seed 0 --resamples 1000 --confidence-level 0.95 \
+  --output-json /persistent/run/health/evidence.json \
+  --output-report /persistent/run/health/evidence.txt
+```
+
+resume 后可用 `--attempt-id` / `--before-attempt-id` / `--after-attempt-id` 明确选择运行尝试；默认选择最后保存的 attempt，不合并重复身份。复算报告记录被排除的部分 attempt 和 torn final lines。
+
+原固定运行的聚合审计输出包括：
 
 ```text
 PASS health_record_completeness: steps=[0,10,...,70], n=2000, groups=500

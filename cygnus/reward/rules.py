@@ -2,7 +2,12 @@
 
 from __future__ import annotations
 
+import multiprocessing
 import re
+import string
+import threading
+from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 from math_verify import parse, verify
 
@@ -51,6 +56,24 @@ class FormatRule:
         return True
 
 
+class NormalizedExactMatch:
+    """The paper evaluation's normalized exact-match fallback policy."""
+
+    ARTICLES = re.compile(r"\b(a|an|the)\b")
+    PUNCTUATION = frozenset(string.punctuation)
+
+    def matches(self, prediction: str, ground_truth: str) -> bool:
+        return self.normalize(prediction) == self.normalize(ground_truth)
+
+    def normalize(self, text: str) -> str:
+        lowered = text.lower()
+        without_punctuation = "".join(
+            character for character in lowered if character not in self.PUNCTUATION
+        )
+        without_articles = self.ARTICLES.sub(" ", without_punctuation)
+        return " ".join(without_articles.split())
+
+
 class AnswerExtractor:
     """Reads the final answer tag from a solve segment."""
 
@@ -62,15 +85,65 @@ class AnswerExtractor:
         return matches[-1] if matches else None
 
 
+class MainThreadMathVerifier:
+    """Run signal-based math verification on a dedicated process main thread."""
+
+    _executor: ProcessPoolExecutor | None = None
+    _lock = threading.Lock()
+
+    def is_correct(self, gold_answer: str, answer: str) -> bool:
+        try:
+            if threading.current_thread() is threading.main_thread():
+                return bool(verify(gold_answer, parse(answer)))
+            return (
+                self._pool()
+                .submit(MainThreadMathVerifier.is_correct, self, gold_answer, answer)
+                .result()
+            )
+        except BrokenProcessPool:
+            self._discard_pool()
+            try:
+                return (
+                    self._pool()
+                    .submit(
+                        MainThreadMathVerifier.is_correct, self, gold_answer, answer
+                    )
+                    .result()
+                )
+            except Exception:  # noqa: BLE001 - paper grades verifier failure false
+                return False
+        except Exception:  # noqa: BLE001 - preserve the paper's grading contract
+            # The paper grades math-verify failures as incorrect; one unusual
+            # answer must not abort a reward group or an offline health report.
+            return False
+
+    @classmethod
+    def _discard_pool(cls) -> None:
+        with cls._lock:
+            if cls._executor is not None:
+                cls._executor.shutdown(wait=False, cancel_futures=True)
+                cls._executor = None
+
+    @classmethod
+    def _pool(cls) -> ProcessPoolExecutor:
+        with cls._lock:
+            if cls._executor is None:
+                cls._executor = ProcessPoolExecutor(
+                    max_workers=1,
+                    mp_context=multiprocessing.get_context("spawn"),
+                )
+            return cls._executor
+
+
 class OutcomeJudge:
-    """Grades an extracted answer with math-verify."""
+    """Grades an extracted answer with math-verify in a signal-safe context."""
+
+    def __init__(self, verifier: MainThreadMathVerifier | None = None) -> None:
+        self.verifier = verifier or MainThreadMathVerifier()
 
     def is_correct(self, gold_answer: str, answer: str) -> bool:
         """Grade ``answer`` with math-verify, in the paper's argument order."""
-        try:
-            return bool(verify(gold_answer, parse(answer)))
-        except Exception:
-            return False
+        return self.verifier.is_correct(gold_answer, answer)
 
 
 class RewardFormula:

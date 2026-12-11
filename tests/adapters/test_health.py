@@ -1,9 +1,11 @@
+import asyncio
 import json
 
 import pytest
 
 from cygnus.adapters.health import (
     HealthAgentLoopManager,
+    HealthCheckHook,
     HealthCheckRunner,
     HealthConfig,
     HealthConfigReader,
@@ -16,6 +18,10 @@ from cygnus.adapters.health import (
     HealthSliceLoader,
     HealthSliceWriter,
     TensorDictStepReader,
+)
+from cygnus.adapters.health_audit import (
+    HealthAuditReader,
+    HealthAuditWriter,
 )
 from cygnus.adapters.scoring_segment import (
     ScoringSegmentConfig,
@@ -146,9 +152,7 @@ def test_report_handles_all_wrong_and_all_right_groups():
 def test_report_counts_zero_variance_groups_and_parse_failure_rates():
     table = ObservationTable()
     observations = [
-        table.make(
-            "g1", "r1", 1, 0.5, parse_status=ParseStatus.SUCCESS, reward=1.0
-        ),
+        table.make("g1", "r1", 1, 0.5, parse_status=ParseStatus.SUCCESS, reward=1.0),
         table.make(
             "g1",
             "r2",
@@ -157,12 +161,8 @@ def test_report_counts_zero_variance_groups_and_parse_failure_rates():
             parse_status=ParseStatus.REASKED_SUCCESS,
             reward=1.0,
         ),
-        table.make(
-            "g2", "r3", 0, 0.25, parse_status=ParseStatus.IMPUTED, reward=0.9
-        ),
-        table.make(
-            "g2", "r4", 0, 0.75, parse_status=ParseStatus.SUCCESS, reward=1.1
-        ),
+        table.make("g2", "r3", 0, 0.25, parse_status=ParseStatus.IMPUTED, reward=0.9),
+        table.make("g2", "r4", 0, 0.75, parse_status=ParseStatus.SUCCESS, reward=1.1),
     ]
 
     report = HealthReportBuilder().build(observations, group_count=3)
@@ -296,9 +296,7 @@ def test_metrics_writer_writes_step_keyed_lines_and_a_json_summary(tmp_path):
         slice_signature="abc123",
     )
     table = ObservationTable()
-    report = HealthReportBuilder().build(
-        [table.make("g1", "r1")], group_count=1
-    )
+    report = HealthReportBuilder().build([table.make("g1", "r1")], group_count=1)
 
     writer.write(step=0, report=report, timing={"duration_s": 12.0})
     writer.write(step=10, report=report, timing={"duration_s": 13.0})
@@ -313,9 +311,7 @@ def test_metrics_writer_writes_step_keyed_lines_and_a_json_summary(tmp_path):
     assert lines[0]["data"]["health/n"] == 1
     assert lines[0]["data"]["health/duration_s"] == 12.0
 
-    summary = json.loads(
-        (tmp_path / "health_summary.json").read_text(encoding="utf-8")
-    )
+    summary = json.loads((tmp_path / "health_summary.json").read_text(encoding="utf-8"))
     assert summary["slice"]["signature"] == "abc123"
     assert summary["schedule"]["interval"] == 10
     assert [check["step"] for check in summary["checks"]] == [0, 10]
@@ -347,19 +343,36 @@ class FakeHealthTemplate:
         for message in messages:
             content = message.get("content", "")
             if message.get("role") == "assistant" and "seed " in content:
-                return int(content.split("seed ", 1)[1].split("<", 1)[0])
+                suffix = content.split("seed ", 1)[1]
+                digits = ""
+                for character in suffix:
+                    if not character.isdigit():
+                        break
+                    digits += character
+                if digits:
+                    return int(digits)
         return -1
 
 
 class FakeHealthGenerator:
     """Deterministic solve and scoring texts keyed by the per-rollout seed."""
 
+    def __init__(self):
+        self.requests = []
+
     async def generate(self, prompt_ids, sampling_params):
+        self.requests.append((list(prompt_ids), dict(sampling_params)))
+        await asyncio.sleep(0)
         prompt = [int(token) for token in prompt_ids]
         if prompt[0] == 1:
             seed = int(sampling_params.get("seed", 0))
             token = 10 if seed in {43, 44} else 11
-            return TextGeneration(text="", token_ids=(token, seed))
+            return TextGeneration(
+                text="",
+                token_ids=(token, seed),
+                stop_reason="length" if seed == 45 else "stop",
+                weight_step=10,
+            )
         if prompt[0] == 2:
             seed = prompt[1]
             texts = {
@@ -367,12 +380,23 @@ class FakeHealthGenerator:
                 44: "bad",
                 45: "<confidence>0.4</confidence>",
                 46: "bad",
+                47: "<confidence>not-a-number</confidence>",
             }
-            return TextGeneration(text=texts[seed], token_ids=(20,))
+            return TextGeneration(
+                text=texts[seed],
+                token_ids=(20,),
+                stop_reason="length" if seed == 45 else "stop",
+                weight_step=11,
+            )
         if prompt[0] == 3:
             seed = prompt[1]
-            text = "60" if seed == 44 else "bad"
-            return TextGeneration(text=text, token_ids=(21,))
+            text = {44: "60", 47: "80"}.get(seed, "bad")
+            return TextGeneration(
+                text=text,
+                token_ids=(21,),
+                stop_reason="stop",
+                weight_step=12,
+            )
         raise AssertionError(f"unexpected prompt ids {prompt}")
 
 
@@ -414,11 +438,13 @@ class HealthRunnerHarness:
             concurrency=4,
             solve_max_tokens=32,
             seed=43,
+            run_name="fixture-run",
+            source_revision="fixture-revision",
         )
 
-    def runner(self):
+    def runner(self, audit_writer=None, generator=None):
         template = FakeHealthTemplate()
-        generator = FakeHealthGenerator()
+        generator = generator or FakeHealthGenerator()
         scoring_runner = ScoringSegmentRunner(
             template=template,
             generator=generator,
@@ -432,13 +458,36 @@ class HealthRunnerHarness:
             template=template,
             generator=generator,
             scoring_runner=scoring_runner,
+            audit_writer=audit_writer,
+        )
+
+    def error_runner(self, stage, audit_writer=None):
+        template = FakeHealthTemplate()
+        generator = FailingHealthGenerator(stage)
+        scoring_runner = ScoringSegmentRunner(
+            template=template,
+            generator=generator,
+            parser=ConfidenceParser(),
+            rubric=Rubric(),
+            config=ScoringSegmentConfig(max_tokens=16, reask_max_tokens=8),
+        )
+        return HealthCheckRunner(
+            config=self.config(),
+            entries=self.entries()[:1],
+            template=template,
+            generator=generator,
+            scoring_runner=scoring_runner,
+            audit_writer=audit_writer,
         )
 
 
 def test_runner_reuses_the_reward_entry_and_imputes_within_a_group():
     import asyncio
 
-    record = asyncio.run(HealthRunnerHarness().runner().run(step=0))
+    check = HealthRunnerHarness().runner().run(step=0)
+    record = asyncio.run(check)
+
+    assert record.rollouts[0].question_hash
     report = record.report
 
     assert record.step == 0
@@ -461,6 +510,291 @@ def test_runner_reuses_the_reward_entry_and_imputes_within_a_group():
     assert report.mixed_group_count == 0
     assert record.timing["error_count"] == 0.0
     assert record.timing["duration_s"] >= 0.0
+
+
+def test_runner_appends_payloads_needed_to_recompute_each_rollout(tmp_path):
+    import asyncio
+
+    writer = HealthAuditWriter(tmp_path)
+    record = asyncio.run(HealthRunnerHarness().runner(audit_writer=writer).run(step=10))
+    loaded = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)
+    reader = HealthAuditReader(tmp_path / "health_rollouts.jsonl")
+
+    assert [row.rollout_id for row in loaded] == [
+        row.rollout_id for row in record.rollouts
+    ]
+    assert reader.read_text(loaded[0].solve_text_ref) == (
+        "<think>seed 43</think><answer>2</answer>"
+    )
+    assert reader.read_text(loaded[0].gold_answer_ref) == "2"
+    assert reader.read_text(loaded[1].scoring_text_ref) == "bad"
+    assert reader.read_text(loaded[1].reask_text_ref) == "60"
+    assert loaded[0].candidate_answer == "2"
+    assert loaded[0].format_valid is True
+    assert loaded[0].outcome_train == 1
+    assert loaded[1].confidence_initial is None
+    assert loaded[1].confidence_scored == pytest.approx(0.6)
+    assert loaded[1].confidence_final == pytest.approx(0.6)
+    assert loaded[1].parse_status == "reasked_success"
+    assert loaded[3].confidence_scored is None
+    assert loaded[3].confidence_final == pytest.approx(0.4)
+    assert loaded[3].parse_status == "imputed"
+    assert loaded[0].run_name == "fixture-run"
+    assert loaded[0].source_revision == "fixture-revision"
+    assert loaded[0].health_step == 10
+    assert loaded[0].source_index == 0
+    assert len(loaded[0].gold_answer_hash) == 64
+    assert loaded[0].answer_reask_used is False
+    assert loaded[0].rollout_index == 0
+    assert loaded[0].solve_token_count == 2
+    assert loaded[0].solve_finish_reason == "stop"
+    assert loaded[0].solve_weight_step == 10
+    assert loaded[0].scoring_token_count == 1
+    assert loaded[0].scoring_weight_step == 11
+    assert loaded[1].reask_used is True
+    assert loaded[1].reask_token_count == 1
+    assert loaded[1].reask_weight_step == 12
+    assert loaded[2].solve_finish_reason == "length"
+    assert loaded[2].scoring_finish_reason == "length"
+    assert loaded[3].reask_used is True
+    assert loaded[3].reask_finish_reason == "stop"
+    restored = reader.rollout_record(loaded[0])
+    assert restored.question == "q0"
+    assert restored.gold_answer == "2"
+    assert restored.solve_segment.endswith("<answer>2</answer>")
+
+
+class FailingHealthGenerator(FakeHealthGenerator):
+    def __init__(self, stage):
+        super().__init__()
+        self.stage = stage
+
+    async def generate(self, prompt_ids, sampling_params):
+        if self.stage == "solve" and prompt_ids[0] == 1:
+            raise TimeoutError("fixture solve failed")
+        if self.stage == "scoring" and prompt_ids[0] == 2:
+            raise ConnectionError("fixture scoring failed")
+        return await super().generate(prompt_ids, sampling_params)
+
+
+@pytest.mark.parametrize(
+    ("stage", "error_type", "error_stage"),
+    [
+        ("solve", "TimeoutError", "solve_generation"),
+        ("scoring", "ConnectionError", "scoring"),
+    ],
+)
+def test_failed_rollouts_keep_identity_payloads_and_explicit_errors(
+    tmp_path, stage, error_type, error_stage
+):
+    import asyncio
+
+    writer = HealthAuditWriter(tmp_path)
+    check = asyncio.run(HealthRunnerHarness().error_runner(stage, writer).run(step=0))
+    rows = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=0)
+    reader = HealthAuditReader(tmp_path / "health_rollouts.jsonl")
+
+    assert check.timing["error_count"] == 2.0
+    assert len(rows) == 2
+    assert [row.generation_status for row in rows] == ["failed"] * 2
+    assert [row.error_type for row in rows] == [error_type] * 2
+    assert [row.error_stage for row in rows] == [error_stage] * 2
+    assert rows[0].question_hash
+    assert rows[0].source_index == 0
+    assert reader.read_text(rows[0].gold_answer_ref) == "2"
+    assert reader.rollout_record(rows[0]).solve_segment == (
+        "" if stage == "solve" else "<think>seed 43</think><answer>2</answer>"
+    )
+    assert rows[0].scoring_parse_status == "missing"
+    assert rows[0].confidence_initial is None
+    assert rows[0].confidence_final is not None
+    assert rows[0].error_message
+
+
+def test_format_invalid_rollout_keeps_judgeable_answer_separate_from_train_outcome(
+    tmp_path,
+):
+    import asyncio
+
+    writer = HealthAuditWriter(tmp_path)
+    harness = HealthRunnerHarness()
+    entries = harness.entries()[:1]
+    entries[0] = HealthSliceEntry(
+        slice_index=entries[0].slice_index,
+        source_index=entries[0].source_index,
+        question=entries[0].question,
+        gold_answer=entries[0].gold_answer,
+        prompt=entries[0].prompt,
+    )
+    template = FakeHealthTemplate()
+    generator = FakeHealthGenerator()
+    original_decode = template.decode
+
+    def decode(token_ids):
+        if int(token_ids[0]) in {10, 11}:
+            return (
+                "seed 43<answer>2</answer>"
+                if int(token_ids[1]) == 43
+                else "<think>seed 44</think><answer>3</answer>"
+            )
+        return original_decode(token_ids)
+
+    template.decode = decode
+    runner = HealthCheckRunner(
+        config=harness.config(),
+        entries=entries,
+        template=template,
+        generator=generator,
+        scoring_runner=ScoringSegmentRunner(
+            template=template,
+            generator=generator,
+            parser=ConfidenceParser(),
+            rubric=Rubric(),
+            config=ScoringSegmentConfig(max_tokens=16, reask_max_tokens=8),
+        ),
+        audit_writer=writer,
+    )
+
+    asyncio.run(runner.run(step=0))
+    rows = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=0)
+
+    assert rows[0].candidate_answer == "2"
+    assert rows[0].format_valid is False
+    assert rows[0].outcome_train == 0
+    assert rows[0].reward == 0.0
+    assert rows[0].generation_status == "completed"
+
+
+def test_one_failed_rollout_does_not_hide_other_records_or_change_sampling(
+    tmp_path,
+):
+    import asyncio
+
+    class OneSolveFailure(FakeHealthGenerator):
+        async def generate(self, prompt_ids, sampling_params):
+            if prompt_ids[0] == 1 and sampling_params.get("seed") == 46:
+                raise TimeoutError("fixture one solve failure")
+            return await super().generate(prompt_ids, sampling_params)
+
+    harness = HealthRunnerHarness()
+    template = FakeHealthTemplate()
+    generator = OneSolveFailure()
+    runner = HealthCheckRunner(
+        config=harness.config(),
+        entries=harness.entries(),
+        template=template,
+        generator=generator,
+        scoring_runner=ScoringSegmentRunner(
+            template=template,
+            generator=generator,
+            parser=ConfidenceParser(),
+            rubric=Rubric(),
+            config=ScoringSegmentConfig(max_tokens=16, reask_max_tokens=8),
+        ),
+        audit_writer=HealthAuditWriter(tmp_path),
+    )
+
+    check = asyncio.run(runner.run(step=10))
+    rows = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)
+
+    assert check.report.n == 4
+    assert check.timing["error_count"] == 1.0
+    assert [row.rollout_index for row in rows] == [0, 1, 0, 1]
+    assert [row.generation_status for row in rows] == [
+        "completed",
+        "completed",
+        "completed",
+        "failed",
+    ]
+    assert rows[3].error_type == "TimeoutError"
+    assert rows[3].error_stage == "solve_generation"
+    assert rows[3].candidate_answer is None
+    assert rows[3].scoring_parse_status == "missing"
+    assert rows[3].confidence_final == pytest.approx(0.4)
+    assert rows[3].parse_status == "imputed"
+    assert rows[1].reask_used is True
+    assert rows[2].solve_finish_reason == "length"
+    assert rows[2].scoring_finish_reason == "length"
+
+
+def test_completed_rollout_is_appended_before_a_later_rollout_fails(tmp_path):
+    import asyncio
+
+    class InterruptedGenerator(FakeHealthGenerator):
+        async def generate(self, prompt_ids, sampling_params):
+            if prompt_ids[0] == 1 and sampling_params.get("seed") == 44:
+                await asyncio.sleep(0.05)
+                raise KeyboardInterrupt("stop after first completed rollout")
+            return await super().generate(prompt_ids, sampling_params)
+
+    harness = HealthRunnerHarness()
+    template = FakeHealthTemplate()
+    generator = InterruptedGenerator()
+    runner = HealthCheckRunner(
+        config=harness.config(),
+        entries=harness.entries()[:1],
+        template=template,
+        generator=generator,
+        scoring_runner=ScoringSegmentRunner(
+            template=template,
+            generator=generator,
+            parser=ConfidenceParser(),
+            rubric=Rubric(),
+            config=ScoringSegmentConfig(max_tokens=16, reask_max_tokens=8),
+        ),
+        audit_writer=HealthAuditWriter(tmp_path),
+    )
+
+    with pytest.raises(KeyboardInterrupt):
+        asyncio.run(runner.run(step=0))
+    rows = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=0)
+
+    assert [row.rollout_index for row in rows] == [0]
+    assert rows[0].generation_status == "completed"
+    assert rows[0].scoring_parse_status == "success"
+
+
+def test_audit_write_failure_preserves_aggregates_and_is_explicit(tmp_path):
+    import asyncio
+
+    class FailingAuditSink:
+        def append(self, step, audit):
+            raise OSError("audit disk full")
+
+    check = asyncio.run(
+        HealthRunnerHarness().runner(audit_writer=FailingAuditSink()).run(step=0)
+    )
+
+    assert check.report.as_metrics()["health/n"] == 4
+    assert len(check.audit_errors) == 4
+    assert all("audit disk full" in item["error"] for item in check.audit_errors)
+
+
+def test_audit_recording_preserves_original_sampling_and_aggregate_metrics(
+    tmp_path,
+):
+    import asyncio
+
+    baseline_generator = FakeHealthGenerator()
+    recorded_generator = FakeHealthGenerator()
+    baseline = asyncio.run(
+        HealthRunnerHarness().runner(generator=baseline_generator).run(step=10)
+    )
+    recorded = asyncio.run(
+        HealthRunnerHarness()
+        .runner(
+            audit_writer=HealthAuditWriter(tmp_path),
+            generator=recorded_generator,
+        )
+        .run(step=10)
+    )
+
+    assert recorded.report.as_metrics() == baseline.report.as_metrics()
+    assert recorded.timing["error_count"] == baseline.timing["error_count"]
+    assert [row.rollout_id for row in recorded.rollouts] == [
+        row.rollout_id for row in baseline.rollouts
+    ]
+    assert recorded_generator.requests == baseline_generator.requests
 
 
 class FakeBatch:
@@ -518,9 +852,7 @@ class FakeLogger:
 
 
 def test_step_reader_unwraps_non_tensor_step_and_validate():
-    batch = FakeBatch(
-        {"global_steps": NonTensor(11), "validate": NonTensor(False)}
-    )
+    batch = FakeBatch({"global_steps": NonTensor(11), "validate": NonTensor(False)})
 
     assert TensorDictStepReader().read(batch) == (11, False)
 
@@ -545,9 +877,7 @@ def test_manager_runs_health_at_step_zero_and_every_interval():
         manager.generate_sequences(batch)
 
     assert hook.steps == [0, 10]
-    assert [id(batch) for batch in inner.batches] == [
-        id(batch) for batch in batches
-    ]
+    assert [id(batch) for batch in inner.batches] == [id(batch) for batch in batches]
     assert all(batch.values.keys() == {"global_steps"} for batch in batches)
 
 
@@ -562,9 +892,7 @@ def test_manager_skips_validation_and_survives_a_failed_check():
         logger=FakeLogger(),
     )
 
-    manager.generate_sequences(
-        FakeBatch({"global_steps": 11, "validate": True})
-    )
+    manager.generate_sequences(FakeBatch({"global_steps": 11, "validate": True}))
     manager.generate_sequences(FakeBatch({"global_steps": 11}))
 
     assert hook.steps == []
@@ -586,6 +914,49 @@ def test_manager_without_health_still_delegates():
     manager.generate_sequences(batch)
 
     assert inner.batches == [batch]
+
+
+def test_hook_records_audit_write_failure_without_changing_training_batch(
+    tmp_path,
+):
+    harness = HealthRunnerHarness()
+    config = harness.config()
+    writer = HealthMetricsWriter(
+        output_dir=tmp_path,
+        config=config,
+        slice_signature="fixture-slice",
+    )
+    payload_directory = tmp_path / "health_payloads.jsonl"
+    payload_directory.mkdir()
+    hook = HealthCheckHook(
+        runner=harness.runner(audit_writer=HealthAuditWriter(tmp_path)),
+        writer=writer,
+    )
+    inner = FakeInnerManager()
+    manager = HealthAgentLoopManager(
+        inner=inner,
+        hook=hook,
+        schedule=HealthSchedule(interval=10),
+        step_reader=TensorDictStepReader(),
+        logger=FakeLogger(),
+    )
+    batch = FakeBatch({"global_steps": 1})
+
+    manager.generate_sequences(batch)
+
+    assert inner.batches == [batch]
+    assert batch.values == {"global_steps": 1}
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "health_metrics.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert len(rows) == 1
+    assert rows[0]["data"]["health/n"] == 4
+    assert rows[0]["data"]["health/audit_error_count"] == 4
+    assert "IsADirectoryError" in rows[0]["data"]["health/audit_error"]
+    assert "health/error" not in rows[0]["data"]
 
 
 class FakeSliceReader:
@@ -616,9 +987,7 @@ class FakeSliceWriter:
 
 def test_build_command_freezes_the_first_n_rows_and_records_the_source(tmp_path):
     rows = SliceRows()
-    reader = FakeSliceReader(
-        [rows.make(0, "zero", "0"), rows.make(1, "one", "1")]
-    )
+    reader = FakeSliceReader([rows.make(0, "zero", "0"), rows.make(1, "one", "1")])
     writer = FakeSliceWriter()
     command = HealthSliceBuildCommand(reader=reader, writer=writer)
     output = tmp_path / "slice.jsonl"
@@ -643,5 +1012,3 @@ def test_build_command_freezes_the_first_n_rows_and_records_the_source(tmp_path)
     assert writer.metadata["prompt_name"] == "gen"
     assert len(writer.metadata["signature"]) == 64
     assert writer.metadata_path == output.with_suffix(".jsonl.meta.json")
-
-

@@ -106,3 +106,51 @@ def test_eval_command_splits_comma_separated_endpoints():
     assert command.endpoint_urls(
         "http://127.0.0.1:8000/v1, http://127.0.0.1:8001/v1"
     ) == ("http://127.0.0.1:8000/v1", "http://127.0.0.1:8001/v1")
+
+
+def test_replica_server_uses_external_model_and_hf_paths(tmp_path):
+    capture = tmp_path / "setsid-args.txt"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    setsid = fake_bin / "setsid"
+    setsid.write_text(
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CYGNUS_TEST_CAPTURE\"\n",
+        encoding="utf-8",
+    )
+    setsid.chmod(0o755)
+    log_dir = tmp_path / "serve-logs"
+    environment = {
+        **os.environ,
+        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+        "CYGNUS_TEST_CAPTURE": str(capture),
+        "REPLICAS": "1",
+        "CARD_OFFSET": "7",
+        "HF_HOME": "/openbayes/model-volume/hf",
+    }
+
+    result = subprocess.run(
+        [
+            "bash",
+            "-c",
+            'source "$1" start "$2" "$3" "$4" "$5"; wait',
+            "bash",
+            str(ROOT / "scripts" / "serve_eval_replicas.sh"),
+            "/openbayes/checkpoint-volume/rlcr",
+            "rlcr-math",
+            str(log_dir),
+            "18000",
+        ],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    arguments = capture.read_text(encoding="utf-8").splitlines()
+    assert "/openbayes/checkpoint-volume/rlcr" in arguments
+    assert "HIP_VISIBLE_DEVICES=7" in arguments
+    assert "HF_HOME=/openbayes/model-volume/hf" in arguments
+    assert not any(argument.startswith("HF_HOME=/root") for argument in arguments)
+    assert "HF_HUB_OFFLINE=1" in arguments
