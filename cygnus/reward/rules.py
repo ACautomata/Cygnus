@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import multiprocessing
 import logging
+import multiprocessing
 import re
 import string
 import threading
@@ -134,14 +134,17 @@ class MainThreadMathVerifier:
         with cls._lock:
             cls._failure_count += 1
             count = cls._failure_count
-        LOGGER.warning(
-            "math verifier %s failed; grading incorrect: %s: %s "
-            "(cumulative failures=%d)",
-            scope,
-            type(error).__name__,
-            error,
-            count,
-        )
+        # A broken verifier can fail on every rollout. Keep the first ten
+        # failures and one heartbeat per thousand so train.log stays usable.
+        if count <= 10 or count % 1000 == 0:
+            LOGGER.warning(
+                "math verifier %s failed; grading incorrect: %s: %s "
+                "(cumulative failures=%d)",
+                scope,
+                type(error).__name__,
+                error,
+                count,
+            )
 
     @classmethod
     def _discard_pool(cls) -> None:

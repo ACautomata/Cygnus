@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from cygnus.adapters.health_attempts import HealthAttemptSelection
+from cygnus.health.attempts import HealthAttemptSelection
 
 
 @dataclass(frozen=True)
@@ -173,6 +173,14 @@ class AcceptanceEvaluator:
         )
 
     def _health_by_step(self, records) -> dict[int, dict[str, Any]]:
+        return {
+            step: dict(row.get("data") or {})
+            for step, row in self._health_attempts(records).items()
+        }
+
+    @staticmethod
+    def _health_attempts(records) -> dict[int, Mapping[str, Any]]:
+        """Keep only complete attempts; partial evidence is never a fallback."""
         by_step: dict[int, list[Mapping[str, Any]]] = {}
         for record in records:
             if record.get("step") is not None:
@@ -182,9 +190,8 @@ class AcceptanceEvaluator:
             try:
                 row, _ = HealthAttemptSelection().select(attempts)
             except ValueError:
-                # Malformed or interrupted evidence cannot become a pass.
-                row = attempts[-1]
-            selected[step] = dict(row.get("data") or {})
+                continue
+            selected[step] = row
         return selected
 
     def _protocol_errors(
@@ -430,7 +437,9 @@ class RunReportBuilder:
     def build(self, run_dir: Path) -> RunReport:
         environment = self.reader.environment(run_dir)
         health_metrics = sorted(
-            self.reader.health_metrics(run_dir),
+            self.evaluator._health_attempts(
+                self.reader.health_metrics(run_dir)
+            ).values(),
             key=lambda record: int(record.get("step") or 0),
         )
         criteria = self.evaluator.evaluate(

@@ -863,9 +863,6 @@ class HealthCheckRunner:
             result.record.rollout_id: result.recording for result in rollout_results
         }
         recorder = self.audit_context.get()
-        if recorder is not None:
-            recorder.flush()
-            self.audit_errors = list(recorder.audit_errors)
         if recorder is None:
             batch = (
                 RewardEntryFactory()
@@ -877,6 +874,30 @@ class HealthCheckRunner:
             )
             rewards = list(batch.entries)
         else:
+            # Audit scoring runs in group order. If it failed, recompute the
+            # original reward batch so supplementary evidence cannot abort the
+            # health report or alter training.
+            if any(
+                result.record.rollout_id not in recorder.rewards
+                for result in rollout_results
+            ):
+                batch = (
+                    RewardEntryFactory()
+                    .create(
+                        ConfidenceSource.SCORING_SEGMENT,
+                        RecordedScorer(recordings),
+                    )
+                    .score_batch(records)
+                )
+                for record, reward in zip(records, batch.entries):
+                    recorder.rewards.setdefault(record.rollout_id, reward)
+            recorder.flush()
+            errors = {
+                item["rollout_id"]: item
+                for item in [*self.audit_errors, *recorder.audit_errors]
+                if item["rollout_id"] not in recorder.audits
+            }
+            self.audit_errors = list(errors.values())
             rewards = [recorder.reward_for(result) for result in rollout_results]
         observations = [
             HealthObservation(
@@ -892,19 +913,26 @@ class HealthCheckRunner:
             )
             for result, record, reward in zip(rollout_results, records, rewards)
         ]
-        audits = tuple(
-            self.audit_factory.build(
-                step,
-                entry,
-                rollout_index,
-                result,
-                reward,
-                self.config.run_name,
-                self.config.source_revision,
-                self.config.attempt_id,
+        if recorder is None:
+            audits = tuple(
+                self.audit_factory.build(
+                    step,
+                    entry,
+                    rollout_index,
+                    result,
+                    reward,
+                    self.config.run_name,
+                    self.config.source_revision,
+                    self.config.attempt_id,
+                )
+                for (entry, rollout_index, result), reward in zip(results, rewards)
             )
-            for (entry, rollout_index, result), reward in zip(results, rewards)
-        )
+        else:
+            audits = tuple(
+                recorder.audits[result.record.rollout_id]
+                for result in rollout_results
+                if result.record.rollout_id in recorder.audits
+            )
 
         return HealthCheckRecord(
             step=int(step),

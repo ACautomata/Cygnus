@@ -126,6 +126,30 @@ def test_broken_process_pool_and_failed_retry_are_logged(monkeypatch, caplog):
     assert "cumulative failures=" in messages[-1]
 
 
+def test_repeated_verifier_failures_are_rate_limited(monkeypatch, caplog):
+    from cygnus.reward import rules
+
+    def fail(*args):
+        raise TimeoutError("math verification timed out")
+
+    monkeypatch.setattr(rules, "parse", fail)
+    verifier = MainThreadMathVerifier()
+    previous = MainThreadMathVerifier._failure_count
+    MainThreadMathVerifier._failure_count = 0
+    caplog.set_level("WARNING", logger="cygnus.reward.verifier")
+    try:
+        for _ in range(1005):
+            assert verifier.is_correct("42", "42") is False
+    finally:
+        MainThreadMathVerifier._failure_count = previous
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 11
+    assert any("cumulative failures=10)" in message for message in messages)
+    assert any("cumulative failures=1000)" in message for message in messages)
+    assert not any("cumulative failures=11)" in message for message in messages)
+
+
 def test_outcome_judge_works_from_an_async_worker_thread():
     with ThreadPoolExecutor(max_workers=1) as executor:
         correct = executor.submit(OUTCOME_JUDGE.is_correct, "42", "42")

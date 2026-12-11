@@ -1,8 +1,9 @@
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from scripts.report_rubric_rlcr_run import RunReportCommand
-
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -382,6 +383,31 @@ def test_truncated_summary_keeps_an_incomplete_report(tmp_path):
     assert report["evaluation"]["complete"] is False
 
 
+def test_report_entry_point_does_not_import_math_verify(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    script = (
+        "import sys; "
+        f"sys.path.insert(0, {str(ROOT)!r}); "
+        "sys.modules['math_verify'] = None; "
+        "from scripts.report_rubric_rlcr_run import main; "
+        f"raise SystemExit(main([{str(tmp_path)!r}]))"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", script],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    assert json.loads((tmp_path / "report.json").read_text())["overall_status"] == "PASS"
+
+
 def test_smoke_artifacts_cannot_be_reported_as_a_complete_experiment(tmp_path):
     fixture = RunFixture(tmp_path, mode="smoke", steps=12)
     fixture.write_launch_env()
@@ -398,3 +424,72 @@ def test_smoke_artifacts_cannot_be_reported_as_a_complete_experiment(tmp_path):
     markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert "不是完整 234 步" in markdown
     assert "不能作为完整训练结论" in markdown
+
+
+def test_report_table_and_curves_exclude_discarded_and_partial_attempts(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "health_metrics.jsonl").read_text().splitlines()
+    ]
+    discarded = [
+        dict(
+            row,
+            attempt_id="discarded",
+            data=dict(
+                row["data"],
+                **{
+                    "health/n": 999,
+                    "health/error": "interrupted before aggregate completion",
+                },
+            ),
+        )
+        for row in rows
+    ]
+    partial = dict(
+        rows[0],
+        step=10,
+        attempt_id="partial",
+        data=dict(rows[0]["data"], **{"health/error": "interrupted"}),
+    )
+    rows = [dict(row, attempt_id="complete") for row in rows]
+    fixture._write_jsonl(
+        tmp_path / "health_metrics.jsonl", rows + discarded + [partial]
+    )
+
+    assert RunReportCommand().run([str(tmp_path)]) == 0
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["overall_status"] == "PASS"
+    assert all(row["data"]["health/n"] == 2000 for row in report["health"]["checks"])
+    assert all(row["attempt_id"] == "complete" for row in report["health"]["checks"])
+    assert "999" not in (tmp_path / "report.md").read_text()
+    assert "999" not in (tmp_path / "health_curves.svg").read_text()
+
+
+def test_incomplete_health_attempts_do_not_supply_acceptance_values(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    rows = [
+        dict(
+            json.loads(line),
+            attempt_id="partial",
+            data=dict(json.loads(line)["data"], **{"health/audit_error": "lost rows"}),
+        )
+        for line in (tmp_path / "health_metrics.jsonl").read_text().splitlines()
+    ]
+    fixture._write_jsonl(tmp_path / "health_metrics.jsonl", rows)
+
+    assert RunReportCommand().run([str(tmp_path)]) == 0
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["overall_status"] == "INCOMPLETE"
+    assert report["health"]["checks"] == []
+    assert all(item["status"] == "INCOMPLETE" for item in report["criteria"])

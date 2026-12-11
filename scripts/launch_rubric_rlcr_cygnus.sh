@@ -19,7 +19,8 @@
 #   DATA_DIR, CKPT_ROOT, RUN_ROOT, RECIPE_PATH, AGENT_LOOP_CONFIG,
 #   GPU_MEM_UTIL, TENSOR_PARALLEL,
 #   OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY,
-#   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_CONCURRENCY
+#   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_CONCURRENCY,
+#   MICRO_BATCH
 # Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
@@ -179,15 +180,10 @@ if ! git -C "${REPO_ROOT}" rev-parse HEAD >/dev/null 2>&1; then
     echo "ERROR: source deployment has no Git revision: ${REPO_ROOT}" >&2
     exit 2
 fi
+source "${REPO_ROOT}/scripts/source_revision.sh"
 SOURCE_REVISION=$(git -C "${REPO_ROOT}" rev-parse --short HEAD)
-SOURCE_DIRTY=0
-if ! git -C "${REPO_ROOT}" diff --quiet --ignore-submodules=none -- ||    ! git -C "${REPO_ROOT}" diff --cached --quiet --ignore-submodules=none --; then
-    SOURCE_DIRTY=1
-fi
-if [[ -n "$(git -C "${REPO_ROOT}" ls-files --others --exclude-standard)" ]]; then
-    SOURCE_DIRTY=1
-fi
-export CYGNUS_SOURCE_REVISION="${SOURCE_REVISION}$([[ "${SOURCE_DIRTY}" == "1" ]] && printf '%s' '-dirty' || printf '%s' '')"
+CYGNUS_SOURCE_REVISION=$(source_revision "${REPO_ROOT}")
+export CYGNUS_SOURCE_REVISION
 if [[ "${RUN_SHA}" != "${SOURCE_REVISION}" ]]; then
     if [[ -z "${RUN_SHA+x}" ]]; then
         RUN_SHA="${SOURCE_REVISION}"
@@ -343,7 +339,8 @@ export CYGNUS_ROLLOUT_N="${ROLLOUT_N}"
 export CYGNUS_GROUP_TIMEOUT_S="${GROUP_TIMEOUT_S}"
 export CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}"
 export CYGNUS_RUN_NAME="${RUN_NAME}"
-export CYGNUS_SOURCE_REVISION="${RUN_SHA}"
+# Keep the dirty suffix computed during precheck; do not replace it with RUN_SHA.
+export CYGNUS_SOURCE_REVISION
 export CYGNUS_HEALTH_ENABLED="${HEALTH_ENABLED}"
 export CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}"
 export CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}"

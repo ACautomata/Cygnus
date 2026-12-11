@@ -11,6 +11,7 @@ import pytest
 from cygnus.adapters.health import HealthMetricsWriter
 from cygnus.adapters.health_audit import (
     HEALTH_AUDIT_SCHEMA_VERSION,
+    HealthAuditPayload,
     HealthAuditReader,
     HealthAuditWriter,
 )
@@ -217,6 +218,162 @@ def test_audit_cli_accepts_an_explicit_attempt_id(tmp_path, fixture, capsys):
         "--run-dir", str(tmp_path), "--step", "10", "--attempt-id", "chosen"
     ]) == 0
     assert json.loads(capsys.readouterr().out)["attempt_id"] == "chosen"
+
+
+def test_payload_flush_failure_rolls_back_before_a_real_retry(tmp_path, fixture):
+    fixture.save(tmp_path)
+    writer = HealthAuditWriter(tmp_path)
+    offsets = {
+        path: path.stat().st_size
+        for path in (writer.payload_path, writer.records_path)
+    }
+    payload_open = Path.open
+    failed = False
+
+    def fail_first_payload_flush(path, *args, **kwargs):
+        handle = payload_open(path, *args, **kwargs)
+        nonlocal failed
+        if Path(path) == writer.payload_path and "a" in args and not failed:
+            failed = True
+            original_flush = handle.flush
+
+            def flush():
+                original_flush()
+                raise OSError("transient payload flush failure")
+
+            handle.flush = flush
+        return handle
+
+    Path.open = fail_first_payload_flush
+    try:
+        resumed = HealthRunnerHarness()
+        asyncio.run(resumed.runner(audit_writer=writer).run(step=20))
+    finally:
+        Path.open = payload_open
+
+    assert failed is True
+    assert writer.records_path.stat().st_size > offsets[writer.records_path]
+    records = HealthAuditReader(writer.records_path).read(step=20)
+    reader = HealthAuditReader(writer.records_path)
+    assert len(records) == 4
+    for record in records:
+        for ref in (
+            record.question_ref,
+            record.solve_text_ref,
+            record.scoring_text_ref,
+            record.reask_text_ref,
+            record.gold_answer_ref,
+        ):
+            reader.read_text(ref)
+    for path in offsets:
+        assert path.read_bytes().endswith(b"\n")
+
+
+def test_writer_does_not_duplicate_the_same_payload_ref(tmp_path, fixture):
+    fixture.save(tmp_path)
+    writer = HealthAuditWriter(tmp_path)
+    record = HealthAuditReader(writer.records_path).read(step=10)[0]
+    payload = HealthAuditPayload.create("one new payload")
+    audit = replace(
+        record,
+        health_step=20,
+        attempt_id="retry",
+        payloads=(*record.payloads, payload, payload),
+    )
+
+    writer.append(20, audit)
+
+    rows = [
+        json.loads(line)
+        for line in writer.payload_path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert sum(row["ref"] == payload.ref for row in rows) == 1
+    assert HealthAuditReader(writer.records_path).read_text(payload.ref) == (
+        "one new payload"
+    )
+
+
+def test_metrics_file_without_an_aggregate_requires_explicit_partial_id(
+    tmp_path, fixture
+):
+    fixture.save(tmp_path)
+    rows = fixture.rows(tmp_path)
+    for row in rows:
+        row["attempt_id"] = "partial"
+    fixture.write_rows(tmp_path, rows)
+    aggregate_path = tmp_path / "health_metrics.jsonl"
+    aggregate = json.loads(aggregate_path.read_text())
+    aggregate["step"] = 20
+    aggregate_path.write_text(json.dumps(aggregate) + "\n")
+
+    reader = HealthAuditReader(tmp_path / "health_rollouts.jsonl")
+    with pytest.raises(ValueError, match="explicit --attempt-id"):
+        reader.select_attempt(10)
+    assert len(reader.select_attempt(10, "partial")) == 4
+
+
+def test_legacy_and_identified_attempts_cannot_be_merged(tmp_path, fixture):
+    fixture.save(tmp_path)
+    rows = fixture.rows(tmp_path)
+    original = [dict(row) for row in rows]
+    for row in rows:
+        row["attempt_id"] = "identified"
+    fixture.write_rows(tmp_path, rows + original)
+    path = tmp_path / "health_metrics.jsonl"
+    aggregate = dict(json.loads(path.read_text()), attempt_id="identified")
+    path.write_text(json.dumps(aggregate) + "\n")
+
+    with pytest.raises(ValueError, match="unidentified legacy attempt"):
+        HealthAuditReconciler().reconcile(
+            tmp_path / "health_rollouts.jsonl", path, 10
+        )
+
+
+def test_aggregate_only_preserves_attempt_id_and_rejects_audit_errors(
+    tmp_path, fixture
+):
+    fixture.save(tmp_path)
+    (tmp_path / "health_rollouts.jsonl").unlink()
+    path = tmp_path / "health_metrics.jsonl"
+    aggregate = dict(json.loads(path.read_text()), attempt_id="attempt-real")
+    path.write_text(json.dumps(aggregate) + "\n")
+
+    result = HealthAuditReconciler().reconcile(
+        tmp_path / "health_rollouts.jsonl",
+        path,
+        10,
+        allow_aggregate_only=True,
+    )
+    assert result.attempt_id == "attempt-real"
+
+    aggregate["data"]["health/audit_error"] = "one rollout was not saved"
+    path.write_text(json.dumps(aggregate) + "\n")
+    with pytest.raises(ValueError, match="one rollout was not saved"):
+        HealthAuditReconciler().reconcile(
+            tmp_path / "health_rollouts.jsonl",
+            path,
+            10,
+            allow_aggregate_only=True,
+        )
+
+
+def test_aggregate_only_failed_attempt_is_not_accepted(tmp_path, fixture):
+    fixture.save(tmp_path)
+    (tmp_path / "health_rollouts.jsonl").unlink()
+    path = tmp_path / "health_metrics.jsonl"
+    path.write_text(json.dumps({
+        "step": 10,
+        "attempt_id": "failed",
+        "data": {"health/n": 0, "health/error": "preempted"},
+    }) + "\n")
+
+    with pytest.raises(ValueError, match="health attempt is incomplete: preempted"):
+        HealthAuditReconciler().reconcile(
+            tmp_path / "health_rollouts.jsonl",
+            path,
+            10,
+            allow_aggregate_only=True,
+        )
 
 
 def test_payload_startup_streaming_never_builds_full_payload_rows(tmp_path, fixture):

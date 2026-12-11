@@ -447,7 +447,7 @@ class HealthRunnerHarness:
             source_revision="fixture-revision",
         )
 
-    def runner(self, audit_writer=None, generator=None):
+    def runner(self, audit_writer=None, generator=None, audit_factory=None):
         template = FakeHealthTemplate()
         generator = generator or FakeHealthGenerator()
         scoring_runner = ScoringSegmentRunner(
@@ -464,6 +464,7 @@ class HealthRunnerHarness:
             generator=generator,
             scoring_runner=scoring_runner,
             audit_writer=audit_writer,
+            audit_factory=audit_factory,
         )
 
     def error_runner(self, stage, audit_writer=None):
@@ -819,6 +820,58 @@ def test_transient_group_flush_failure_is_retried_and_reconcilable(tmp_path):
     assert check.report.as_metrics()["health/n"] == 4
     assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)) == 4
     assert sink.calls == 5
+
+
+def test_non_sink_build_error_survives_flush_error_merging(tmp_path):
+    import asyncio
+
+    class BrokenFactory:
+        def build(self, step, entry, index, result, *args):
+            if entry.slice_index == 0 and index == 0:
+                raise RuntimeError("cannot build audit")
+            from cygnus.adapters.health_audit import HealthAuditFactory
+            return HealthAuditFactory().build(
+                step, entry, index, result, *args
+            )
+
+    check = asyncio.run(
+        HealthRunnerHarness()
+        .runner(audit_writer=HealthAuditWriter(tmp_path), audit_factory=BrokenFactory())
+        .run(step=10)
+    )
+
+    assert check.report.as_metrics()["health/n"] == 4
+    assert len(check.audit_errors) == 1
+    assert check.audit_errors[0]["rollout_id"] == "health-0:0"
+    assert "cannot build audit" in check.audit_errors[0]["error"]
+    assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)) == 3
+
+
+def test_scoring_error_does_not_abort_audit_flush(tmp_path):
+    import asyncio
+
+    class BrokenScorer:
+        def score_batch(self, records):
+            raise RuntimeError("reward scoring unavailable")
+
+    class BrokenEntry:
+        def create(self, *args):
+            return BrokenScorer()
+
+    from cygnus.adapters import health_audit
+    original = health_audit.RewardEntryFactory
+    health_audit.RewardEntryFactory = BrokenEntry
+    try:
+        check = asyncio.run(
+            HealthRunnerHarness().runner(audit_writer=HealthAuditWriter(tmp_path)).run(step=10)
+        )
+    finally:
+        health_audit.RewardEntryFactory = original
+
+    assert check.report.as_metrics()["health/n"] == 4
+    assert check.audit_errors == ()
+    assert len(check.rollouts) == 4
+    assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)) == 4
 
 
 def test_audit_recording_preserves_original_sampling_and_aggregate_metrics(

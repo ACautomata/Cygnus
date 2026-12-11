@@ -10,11 +10,14 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from cygnus.adapters.health_audit import LEGACY_ATTEMPT_ID
+LEGACY_ATTEMPT_ID = "legacy-unidentified"
 
 
 class HealthAttemptSelection:
     """File-ordered, complete-aggregate selection without merged identities."""
+
+    def identify(self, aggregate: Mapping[str, Any]) -> str:
+        return str(aggregate.get("attempt_id", LEGACY_ATTEMPT_ID))
 
     def select(
         self,
@@ -26,8 +29,13 @@ class HealthAttemptSelection:
         counts = dict(rollout_counts or {})
         legacy = [row for row in aggregates if "attempt_id" not in row]
         if legacy:
+            if len(legacy) != 1:
+                raise ValueError("duplicate legacy aggregate health row for step")
             if len(aggregates) != 1:
-                raise ValueError("duplicate aggregate health row for step")
+                raise ValueError(
+                    "cannot select unidentified legacy attempt beside "
+                    "identified attempts"
+                )
             if attempt_id not in (None, LEGACY_ATTEMPT_ID):
                 raise ValueError(f"missing health attempt {attempt_id!r}")
             return self._complete(legacy[0], counts), ()
@@ -43,7 +51,7 @@ class HealthAttemptSelection:
                 raise ValueError(f"duplicate aggregate health attempt: {attempt}")
             seen.add(attempt)
             expected = self._expected_count(row)
-            reason = self._incomplete_reason(row)
+            reason = self._incomplete_reason(row, require_audit_clean=not counts)
             count = counts.get(attempt, 0)
             if reason is None and counts and expected != count:
                 reason = (
@@ -109,7 +117,7 @@ class HealthAttemptSelection:
     def _complete(
         self, row: Mapping[str, Any], counts: Mapping[str, int]
     ) -> Mapping[str, Any]:
-        reason = self._incomplete_reason(row)
+        reason = self._incomplete_reason(row, require_audit_clean=not counts)
         if reason is not None:
             raise ValueError(f"health attempt is incomplete: {reason}")
         expected = self._expected_count(row)
@@ -121,12 +129,17 @@ class HealthAttemptSelection:
             )
         return row
 
-    def _incomplete_reason(self, row: Mapping[str, Any]) -> str | None:
+    def _incomplete_reason(
+        self, row: Mapping[str, Any], require_audit_clean: bool = False
+    ) -> str | None:
         data = row.get("data")
         if not isinstance(data, Mapping):
             return "aggregate health row has no data object"
-        if data.get("health/error"):
-            return str(data["health/error"])
+        error = data.get("health/error") or (
+            data.get("health/audit_error") if require_audit_clean else None
+        )
+        if error:
+            return str(error)
         self._expected_count(row)
         return None
 

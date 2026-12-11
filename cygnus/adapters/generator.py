@@ -8,6 +8,7 @@ torch, or a GPU runtime.
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -160,10 +161,13 @@ class OpenAIModelCatalog:
     """Read the served model identity and checkpoint root before evaluation."""
 
     def verify_checkpoint(
-        self, base_urls: Sequence[str], served_model: str, checkpoint: str | Path,
+        self,
+        base_urls: Sequence[str],
+        served_model: str,
+        checkpoint: str | Path,
         timeout_seconds: float = 30.0,
     ) -> None:
-        expected = str(checkpoint).rstrip("/")
+        expected = self._checkpoint_path(checkpoint)
         errors = []
         for base_url in base_urls:
             try:
@@ -180,7 +184,7 @@ class OpenAIModelCatalog:
                 )
             for model in matching:
                 root = model.get("root")
-                if root is not None and str(root).rstrip("/") != expected:
+                if root is not None and self._checkpoint_path(root) != expected:
                     errors.append(
                         f"served model {served_model!r} at {base_url} uses {root!r}, "
                         f"not the training checkpoint {expected!r}"
@@ -192,6 +196,14 @@ class OpenAIModelCatalog:
                     )
         if errors:
             raise ValueError("; ".join(errors))
+
+    @staticmethod
+    def _checkpoint_path(value: str | Path) -> str:
+        """Resolve local aliases; retain a normalized path for remote mounts."""
+        path = Path(value).expanduser()
+        if path.exists():
+            return str(path.resolve())
+        return os.path.normpath(os.path.abspath(path))
 
     def list_models(self, base_url: str, timeout_seconds: float) -> list[dict]:
         request = urllib.request.Request(f"{base_url.rstrip('/')}/models", method="GET")

@@ -13,7 +13,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from cygnus.adapters.health import HealthObservation, HealthReportBuilder
-from cygnus.adapters.health_attempts import HealthAttemptSelection
 from cygnus.adapters.health_audit import (
     HEALTH_AUDIT_SCHEMA_VERSION,
     LEGACY_ATTEMPT_ID,
@@ -26,6 +25,7 @@ from cygnus.adapters.verl_reward import (
     RewardEntryFactory,
     RolloutScoreRecording,
 )
+from cygnus.health.attempts import HealthAttemptSelection
 from cygnus.reward.model import (
     ConfidenceSource,
     Diagnostic,
@@ -43,6 +43,7 @@ class HealthMetricsReader:
 
     def __init__(self) -> None:
         self.jsonl = JsonlSnapshot()
+        self.selected_attempt_id: str | None = None
         self.torn_final_lines: list[str] = []
 
     def read(self, path: str | Path, step: int) -> dict[str, object]:
@@ -70,8 +71,9 @@ class HealthMetricsReader:
             matches,
             rollout_counts,
             attempt_id,
-            allow_aggregate_only=allow_aggregate_only or not rollout_counts,
+            allow_aggregate_only=allow_aggregate_only,
         )
+        self.selected_attempt_id = HealthAttemptSelection().identify(selected)
         return dict(selected["data"]), list(discarded)
 
 
@@ -369,7 +371,11 @@ class HealthAuditReconciler:
                 attempt_id,
                 allow_aggregate_only=True,
             )
-            selected_attempt = attempt_id or LEGACY_ATTEMPT_ID
+            selected_attempt = (
+                attempt_id
+                or self.metrics_reader.selected_attempt_id
+                or LEGACY_ATTEMPT_ID
+            )
         else:
             saved, discarded = self.metrics_reader.read_attempt(
                 metrics_path, int(step), counts, attempt_id

@@ -43,11 +43,14 @@ from cygnus.adapters.verl_reward import (
     RecordedScorer,
     RewardEntryFactory,
 )
+from cygnus.health.attempts import (
+    LEGACY_ATTEMPT_ID,
+    HealthAttemptSelection,
+)
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
 from cygnus.reward.rules import AnswerExtractor
 
 HEALTH_AUDIT_SCHEMA_VERSION = 2
-LEGACY_ATTEMPT_ID = "legacy-unidentified"
 LOGGER = logging.getLogger("cygnus.health.audit")
 
 
@@ -434,17 +437,17 @@ class HealthAuditRecorder:
                 reward = self.rewards.get(rollout_id)
                 if reward is None:
                     continue
-                audit = self.factory.build(
-                    self.step,
-                    entry,
-                    index,
-                    result,
-                    reward,
-                    self.run_name,
-                    self.source_revision,
-                    self.attempt_id,
-                )
                 try:
+                    audit = self.factory.build(
+                        self.step,
+                        entry,
+                        index,
+                        result,
+                        reward,
+                        self.run_name,
+                        self.source_revision,
+                        self.attempt_id,
+                    )
                     self.sink.append(self.step, audit)
                 except Exception as error:
                     self.write_errors[rollout_id] = {
@@ -497,18 +500,36 @@ class HealthAuditWriter:
         if int(step) != audit.health_step:
             raise ValueError("health audit append step does not match record")
         with self.append_lock:
-            with self.payload_path.open("a", encoding="utf-8") as handle:
-                for payload in audit.payloads:
-                    if payload.ref in self.known_payloads:
-                        continue
-                    handle.write(
-                        json.dumps(payload.as_row(), ensure_ascii=False) + "\n"
-                    )
-                    self.known_payloads.add(payload.ref)
-                handle.flush()
-            with self.records_path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(audit.as_row(), ensure_ascii=False) + "\n")
-                handle.flush()
+            offsets = {
+                path: path.stat().st_size if path.is_file() else 0
+                for path in (self.payload_path, self.records_path)
+            }
+            pending = {
+                payload.ref
+                for payload in audit.payloads
+                if payload.ref not in self.known_payloads
+            }
+            written: set[str] = set()
+            try:
+                with self.payload_path.open("a", encoding="utf-8") as handle:
+                    for payload in audit.payloads:
+                        if payload.ref not in pending or payload.ref in written:
+                            continue
+                        handle.write(
+                            json.dumps(payload.as_row(), ensure_ascii=False) + "\n"
+                        )
+                        written.add(payload.ref)
+                    handle.flush()
+                with self.records_path.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(audit.as_row(), ensure_ascii=False) + "\n")
+                    handle.flush()
+            except Exception:
+                for path, offset in offsets.items():
+                    if path.is_file():
+                        with path.open("r+b") as handle:
+                            handle.truncate(offset)
+                raise
+            self.known_payloads.update(pending)
 
 
 class HealthAuditReader:
@@ -526,8 +547,6 @@ class HealthAuditReader:
         self, step: int, attempt_id: str | None = None
     ) -> list[HealthRolloutAudit]:
         """Select one explicit or latest complete attempt, never merge identities."""
-        from cygnus.adapters.health_attempts import HealthAttemptSelection
-
         candidates = self.read(step=step)
         if attempt_id is not None:
             selected = [record for record in candidates if record.attempt_id == attempt_id]
@@ -548,7 +567,8 @@ class HealthAuditReader:
         if not aggregates:
             if not counts:
                 return []
-            if len(counts) == 1:
+            if not metrics.is_file() and len(counts) == 1:
+                # A standalone audit export has no aggregate selection metadata.
                 return candidates
             raise ValueError(
                 f"no complete aggregate health attempt for step {step}; "
