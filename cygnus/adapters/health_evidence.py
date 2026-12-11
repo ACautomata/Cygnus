@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass, replace
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -172,6 +172,7 @@ class HealthEvidenceComposer:
         provenance: dict[str, object],
         before_attempt_id: str | None = None,
         after_attempt_id: str | None = None,
+        selection: Mapping[str, Mapping[str, object]] | None = None,
     ) -> HealthEvidenceReport:
         before_comparison = self.comparison.compare(
             before_path, before_step, train_questions, before_attempt_id
@@ -235,9 +236,14 @@ class HealthEvidenceComposer:
                             "reason": str(error),
                         }
                     bootstrap[view][protocol][confidence_view] = result
+        selection = dict(selection or {})
+        complete_attempts = all(
+            not item.get("mode") == "explicit" or item.get("complete_aggregate")
+            for item in selection.values()
+        )
         return HealthEvidenceReport(
             schema_version=1,
-            status="complete",
+            status="complete" if complete_attempts else "incomplete_attempt_evidence",
             analysis="question_cluster_paired_bootstrap",
             before=CheckpointEvidence(
                 before_step,
@@ -259,6 +265,7 @@ class HealthEvidenceComposer:
                 "after_step": after_step,
                 "before_saved": saved.read(before_path, before_audits),
                 "after_saved": saved.read(after_path, after_audits),
+                "selection": selection,
                 "bootstrap": asdict(config),
                 "deduplication": "question_hash_excludes_train_overlap",
                 "undefined_policy": "excluded_from_percentiles_counted_separately",
@@ -381,14 +388,25 @@ class HealthEvidenceReportService:
             )
         if before_audit is None or after_audit is None:
             raise ValueError("both before and after saved audit paths are required")
-        before_audits = HealthAuditReader(before_audit).select_attempt(
+        before_reader = HealthAuditReader(before_audit)
+        after_reader = HealthAuditReader(after_audit)
+        before_audits = before_reader.select_attempt(
             before_step, before_attempt_id
         )
-        after_audits = HealthAuditReader(after_audit).select_attempt(
+        after_audits = after_reader.select_attempt(
             after_step, after_attempt_id
         )
         if not before_audits or not after_audits:
             raise ValueError("insufficient per-sample evidence at both checkpoints")
+        selection = {}
+        if before_attempt_id is not None:
+            selection["before"] = before_reader.attempt_selection_status(
+                before_step, before_attempt_id, len(before_audits)
+            )
+        if after_attempt_id is not None:
+            selection["after"] = after_reader.attempt_selection_status(
+                after_step, after_attempt_id, len(after_audits)
+            )
         return self.composer.compose(
             before_audits,
             after_audits,
@@ -401,6 +419,7 @@ class HealthEvidenceReportService:
             provenance,
             before_attempt_id,
             after_attempt_id,
+            selection,
         )
 
 
@@ -428,6 +447,11 @@ class HealthEvidenceTextRenderer:
             )
             lines.append("No independent-rollout interval fallback was used.")
             return "\n".join(lines) + "\n"
+        if report.status != "complete":
+            lines.append(
+                "warning: an explicitly selected attempt has no complete "
+                "aggregate; results cover saved rows only."
+            )
         lines.extend(
             [
                 f"before: step {row['configuration']['before_step']}",

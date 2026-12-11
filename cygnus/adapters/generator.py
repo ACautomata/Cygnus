@@ -184,7 +184,12 @@ class OpenAIModelCatalog:
                 )
             for model in matching:
                 root = model.get("root")
-                if root is not None and self._checkpoint_path(root) != expected:
+                if root is not None and not isinstance(root, str):
+                    errors.append(
+                        f"served model {served_model!r} at {base_url} has an "
+                        "invalid root; checkpoint provenance cannot be verified"
+                    )
+                elif root is not None and self._checkpoint_path(root) != expected:
                     errors.append(
                         f"served model {served_model!r} at {base_url} uses {root!r}, "
                         f"not the training checkpoint {expected!r}"

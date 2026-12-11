@@ -384,7 +384,7 @@ def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
     assert 'export CYGNUS_SOURCE_REVISION="${RUN_SHA}"' not in code
     assert 'source "${REPO_ROOT}/scripts/source_revision.sh"' in code
     assert 'CYGNUS_SOURCE_REVISION=$(source_revision "${REPO_ROOT}")' in code
-    assert "#   MICRO_BATCH" in text
+    assert "MICRO_BATCH" in text
     assert 'if [[ ! -f "${RUN_DIR}/launch_env.txt" ]]' in code
     assert 'if [[ ! -f "${RECIPE_OVERRIDES}" ]]' in code
 

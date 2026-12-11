@@ -52,9 +52,11 @@ uv run python scripts/report_health_evidence.py \
   --output-report /persistent/run/health/evidence.txt
 ```
 
-resume 后可用 `--attempt-id` / `--before-attempt-id` / `--after-attempt-id` 明确选择运行尝试。默认分析只选择具有完整聚合行和逐行审计的 attempt，不合并重复身份。若同目录存在 `health_metrics.jsonl` 但该 step 没有聚合行，默认分析拒绝该 step 并提示 `--attempt-id`；只有完全独立的审计导出（没有 metrics 文件）才按单 attempt 读取。分析工具的显式 attempt 可用于诊断已有审计行。`audit_health.py --attempt-id` 同时校验聚合和审计行，不能用它绕过完整性检查。复算报告记录被排除的部分 attempt、原因和 torn final lines。
+resume 后可用 `--attempt-id` / `--before-attempt-id` / `--after-attempt-id` 明确选择运行尝试。默认分析只选择具有完整聚合行和逐行审计的 attempt，不合并重复身份。若同目录存在 `health_metrics.jsonl` 但该 step 没有聚合行，默认分析拒绝该 step 并提示 `--attempt-id`；只有完全独立的审计导出（没有 metrics 文件）才按单 attempt 读取。分析工具的显式 attempt 可用于诊断已有审计行。`audit_health.py --attempt-id` 同时校验聚合和审计行，不能用它绕过完整性检查。复算报告记录被排除的部分 attempt、原因和 torn final lines。证据工具显式选择没有完整聚合行的 attempt 时，报告状态为 `incomplete_attempt_evidence`，`--strict-evidence` 返回非零。
 
-`HealthAuditWriter` 启动时流式读取 payload refs，不将全文历史载入内存。它修复两个 JSONL 文件的损坏尾行或缺失换行，然后才允许新记录追加。一次 append 在 payload 或 record 写入失败时回滚到 append 前偏移，因此重试不会留下悬空 ref 或埋入文件中间的断行。
+`HealthAuditWriter` 启动时流式读取 payload refs，不将全文历史载入内存。它修复两个 JSONL 文件的损坏尾行或缺失换行，然后才允许新记录追加。一次 append 在 payload 或 record 写入失败时回滚到 append 前偏移，因此重试不会留下悬空 ref 或埋入文件中间的断行。如果回滚本身失败，writer 拒绝后续 append，让残缺字节保持为最后一行，由下次启动修复。
+
+验收报告以完整聚合行为准；`health/audit_error` 表示逐样本证据有缺口，不会丢弃该健康点，但会作为 `health.issues` 写入 `report.json`，并显示在 `report.md` 的“健康记录问题”表。`health/error`、缺失或重复聚合仍使该点无法用于判据。
 
 训练绑定评测在启动前读取每个评测 replica 的 `/v1/models`。`--served-model` 必须存在于响应中，且每个同 id 条目的 `root` 必须与 `CKPT_DIR/global_step_234/huggingface` 指向同一路径。评测和 vLLM replica 都能访问本地路径时按解析后的真实路径比较；否则按规范化绝对路径字符串比较。缺失 `root`、未知 served name 或不一致 root 都会拒绝评测，避免把其他 checkpoint 的结果标成当前训练运行。
 

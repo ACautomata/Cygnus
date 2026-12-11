@@ -269,6 +269,64 @@ def test_payload_flush_failure_rolls_back_before_a_real_retry(tmp_path, fixture)
         assert path.read_bytes().endswith(b"\n")
 
 
+def test_failed_rollback_disables_further_appends(tmp_path, fixture):
+    fixture.save(tmp_path)
+    writer = HealthAuditWriter(tmp_path)
+    record = HealthAuditReader(writer.records_path).read(step=10)[0]
+    payload = HealthAuditPayload.create("a partial payload write")
+    audit = replace(
+        record,
+        health_step=20,
+        attempt_id="retry",
+        payloads=(*record.payloads, payload),
+    )
+    original_open = Path.open
+    failed_write = False
+    failed_rollback = False
+
+    def flaky_open(path, *args, **kwargs):
+        nonlocal failed_write, failed_rollback
+        path = Path(path)
+        mode = args[0] if args else kwargs.get("mode", "r")
+        if path == writer.payload_path and mode == "r+b" and not failed_rollback:
+            failed_rollback = True
+            raise OSError("rollback volume unavailable")
+        handle = original_open(path, *args, **kwargs)
+        if path == writer.payload_path and mode == "a" and not failed_write:
+            original_write = handle.write
+
+            def write(data):
+                nonlocal failed_write
+                if not failed_write:
+                    failed_write = True
+                    original_write(data[:-5])
+                    raise OSError("payload disk failed")
+                return original_write(data)
+
+            handle.write = write
+        return handle
+
+    Path.open = flaky_open
+    try:
+        with pytest.raises(OSError, match="payload disk failed"):
+            writer.append(20, audit)
+        assert writer.broken_reason is not None
+        torn = writer.payload_path.read_bytes()
+        assert not torn.endswith(b"\n")
+        with pytest.raises(OSError, match="rollback failed"):
+            writer.append(20, audit)
+        assert writer.payload_path.read_bytes() == torn
+    finally:
+        Path.open = original_open
+
+    # A new process repairs the final torn line before appending again.
+    repaired = HealthAuditWriter(tmp_path)
+    assert any(
+        str(writer.payload_path) in line for line in repaired.torn_final_lines
+    )
+    assert repaired.payload_path.read_bytes().endswith(b"\n")
+
+
 def test_writer_does_not_duplicate_the_same_payload_ref(tmp_path, fixture):
     fixture.save(tmp_path)
     writer = HealthAuditWriter(tmp_path)
@@ -291,6 +349,17 @@ def test_writer_does_not_duplicate_the_same_payload_ref(tmp_path, fixture):
     assert HealthAuditReader(writer.records_path).read_text(payload.ref) == (
         "one new payload"
     )
+
+
+def test_truncated_aggregate_tail_rejects_complete_audit_rows(tmp_path, fixture):
+    fixture.save(tmp_path)
+    path = tmp_path / "health_metrics.jsonl"
+    path.write_bytes(path.read_bytes()[:-12])
+
+    with pytest.raises(ValueError, match="missing aggregate health row"):
+        HealthAuditReconciler().reconcile(
+            tmp_path / "health_rollouts.jsonl", path, 10
+        )
 
 
 def test_metrics_file_without_an_aggregate_requires_explicit_partial_id(
@@ -327,6 +396,21 @@ def test_legacy_and_identified_attempts_cannot_be_merged(tmp_path, fixture):
         HealthAuditReconciler().reconcile(
             tmp_path / "health_rollouts.jsonl", path, 10
         )
+
+    explicit = HealthAuditReconciler().reconcile(
+        tmp_path / "health_rollouts.jsonl",
+        path,
+        10,
+        attempt_id="identified",
+    )
+    assert explicit.attempt_id == "identified"
+    assert explicit.record_count == 4
+    assert {
+        item["attempt_id"]: item["reason"]
+        for item in explicit.discarded_attempts
+    }["legacy-unidentified"] == (
+        "unidentified legacy audit rows cannot join the explicit attempt"
+    )
 
 
 def test_aggregate_only_preserves_attempt_id_and_rejects_audit_errors(

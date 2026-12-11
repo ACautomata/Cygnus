@@ -640,9 +640,70 @@ def test_single_audit_file_selects_each_checkpoint_attempt_and_strict_mode(tmp_p
     )
     assert report["configuration"]["before_saved"]["attempt_ids"] == ["before-retry"]
     assert report["configuration"]["after_saved"]["attempt_ids"] == ["after"]
+    assert report["status"] == "incomplete_attempt_evidence"
+    assert report["configuration"]["selection"]["before"]["complete_aggregate"] is False
+    assert "health_metrics.jsonl is absent" in (
+        report["configuration"]["selection"]["before"]["reason"]
+    )
     assert report["paired_outcomes"]["counts"]["gained"] == 1
     assert HealthEvidenceReportCommand().run([]) == 0
     assert HealthEvidenceReportCommand().run(["--strict-evidence"]) == 3
+
+
+def test_explicit_partial_attempt_is_not_reported_as_complete(tmp_path):
+    audit_path = tmp_path / "health_rollouts.jsonl"
+    save_rollout(
+        HealthAuditWriter(tmp_path),
+        question="same",
+        outcome_train=1,
+        confidence=0.8,
+    )
+    rows = [
+        dict(json.loads(line), attempt_id="partial")
+        for line in audit_path.read_text().splitlines()
+    ]
+    audit_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (tmp_path / "health_metrics.jsonl").write_text(
+        json.dumps({
+            "step": 10,
+            "attempt_id": "partial",
+            "data": {"health/n": 4},
+        }) + "\n"
+    )
+
+    report = (
+        HealthEvidenceReportService()
+        .build(
+            before_audit=audit_path,
+            after_audit=audit_path,
+            before_step=10,
+            after_step=10,
+            before_attempt_id="partial",
+            after_attempt_id="partial",
+            config=BootstrapConfig(resample_count=1),
+        )
+        .as_row()
+    )
+
+    assert report["status"] == "incomplete_attempt_evidence"
+    for side in ("before", "after"):
+        selection = report["configuration"]["selection"][side]
+        assert selection["complete_aggregate"] is False
+        assert "expected 4" in selection["reason"]
+        assert "found 1" in selection["reason"]
+    output = tmp_path / "partial.json"
+    assert HealthEvidenceReportCommand().run([
+        "--before-audit", str(audit_path),
+        "--after-audit", str(audit_path),
+        "--before-step", "10",
+        "--after-step", "10",
+        "--before-attempt-id", "partial",
+        "--after-attempt-id", "partial",
+        "--resamples", "1",
+        "--output-json", str(output),
+        "--strict-evidence",
+    ]) == 3
+    assert json.loads(output.read_text())["status"] == "incomplete_attempt_evidence"
 
 
 def test_bootstrap_reports_both_confidence_protocol_views(tmp_path):

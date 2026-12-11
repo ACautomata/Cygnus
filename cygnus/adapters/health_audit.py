@@ -361,6 +361,7 @@ class HealthAuditRecorder:
         self.audits: dict[str, HealthRolloutAudit] = {}
         self.audit_errors: list[dict[str, str]] = []
         self.write_errors: dict[str, dict[str, str]] = {}
+        self.logged_failures = 0
 
     def append(self, entry: Any, rollout_index: int, result: Any) -> None:
         """Score and append a group once all its original rollouts exist."""
@@ -414,9 +415,7 @@ class HealthAuditRecorder:
                     "rollout_id": item.record.rollout_id,
                     "error": f"{type(error).__name__}: {error}",
                 }
-                LOGGER.exception(
-                    "health audit append failed for %s", item.record.rollout_id
-                )
+                self._log_write_failure("append", item.record.rollout_id)
             else:
                 self.audits[item.record.rollout_id] = audit
 
@@ -454,10 +453,21 @@ class HealthAuditRecorder:
                         "rollout_id": rollout_id,
                         "error": f"{type(error).__name__}: {error}",
                     }
-                    LOGGER.exception("health audit retry failed for %s", rollout_id)
+                    self._log_write_failure("retry", rollout_id)
                 else:
                     self.audits[rollout_id] = audit
         self.audit_errors = list(self.write_errors.values())
+
+    def _log_write_failure(self, operation: str, rollout_id: str) -> None:
+        """Bound traceback volume when the audit volume stays unavailable."""
+        self.logged_failures += 1
+        if self.logged_failures <= 10 or self.logged_failures % 1000 == 0:
+            LOGGER.exception(
+                "health audit %s failed for %s (cumulative failures=%d)",
+                operation,
+                rollout_id,
+                self.logged_failures,
+            )
 
     def _independent_confidence(self, result: Any) -> float | None:
         if result.error is not None:
@@ -479,6 +489,7 @@ class HealthAuditWriter:
         self.records_path = self.output_dir / "health_rollouts.jsonl"
         self.payload_path = self.output_dir / "health_payloads.jsonl"
         self.known_payloads: set[str] = set()
+        self.broken_reason: str | None = None
         self.append_lock = threading.Lock()
         self.jsonl = JsonlSnapshot()
         self.torn_final_lines: list[str] = []
@@ -500,6 +511,8 @@ class HealthAuditWriter:
         if int(step) != audit.health_step:
             raise ValueError("health audit append step does not match record")
         with self.append_lock:
+            if self.broken_reason is not None:
+                raise OSError(self.broken_reason)
             offsets = {
                 path: path.stat().st_size if path.is_file() else 0
                 for path in (self.payload_path, self.records_path)
@@ -524,10 +537,20 @@ class HealthAuditWriter:
                     handle.write(json.dumps(audit.as_row(), ensure_ascii=False) + "\n")
                     handle.flush()
             except Exception:
+                rollback_errors = []
                 for path, offset in offsets.items():
-                    if path.is_file():
-                        with path.open("r+b") as handle:
-                            handle.truncate(offset)
+                    try:
+                        if path.is_file():
+                            with path.open("r+b") as handle:
+                                handle.truncate(offset)
+                    except Exception as error:  # noqa: BLE001 - preserve cause
+                        rollback_errors.append(f"{path.name}: {error}")
+                if rollback_errors:
+                    self.broken_reason = (
+                        "health audit writer cannot continue because rollback "
+                        "failed: " + "; ".join(rollback_errors)
+                    )
+                    LOGGER.error(self.broken_reason)
                 raise
             self.known_payloads.update(pending)
 
@@ -612,6 +635,45 @@ class HealthAuditReader:
                 record.rollout_index,
             ),
         )
+
+    def attempt_selection_status(
+        self, step: int, attempt_id: str, record_count: int
+    ) -> dict[str, object]:
+        """Describe whether an explicit attempt also has a complete aggregate."""
+        status: dict[str, object] = {
+            "mode": "explicit",
+            "attempt_id": attempt_id,
+            "record_count": int(record_count),
+            "complete_aggregate": False,
+            "reason": None,
+        }
+        metrics = self.path.with_name("health_metrics.jsonl")
+        if not metrics.is_file():
+            status["reason"] = "health_metrics.jsonl is absent"
+            return status
+        rows, _ = self.jsonl.read(metrics)
+        aggregates = [
+            row
+            for _, row in rows
+            if isinstance(row, dict) and row.get("step") == int(step)
+        ]
+        if not aggregates:
+            status["reason"] = f"no aggregate health row for step {step}"
+            return status
+        try:
+            selected, _ = HealthAttemptSelection().select(
+                aggregates,
+                {attempt_id: int(record_count)},
+                attempt_id,
+            )
+        except ValueError as error:
+            status["reason"] = str(error)
+            return status
+        status["complete_aggregate"] = True
+        status["aggregate_attempt_id"] = (
+            HealthAttemptSelection().identify(selected)
+        )
+        return status
 
     def read_text(self, ref: str) -> str:
         """Resolve a stable reference and reject missing or altered text."""

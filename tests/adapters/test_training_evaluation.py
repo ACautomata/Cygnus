@@ -105,6 +105,16 @@ def test_model_catalog_checks_every_replica_and_the_exact_served_name():
         catalog.verify_checkpoint(["http://first/v1"], "policy", "/checkpoint/final")
 
 
+def test_model_catalog_rejects_a_non_string_root():
+    from cygnus.adapters.generator import OpenAIModelCatalog
+
+    catalog = OpenAIModelCatalog()
+    catalog.list_models = lambda base_url, timeout: [{"id": "policy", "root": 7}]
+
+    with pytest.raises(ValueError, match="invalid root"):
+        catalog.verify_checkpoint(["http://first/v1"], "policy", "/checkpoint/final")
+
+
 def test_model_catalog_rejects_a_missing_root():
     from cygnus.adapters.generator import OpenAIModelCatalog
 

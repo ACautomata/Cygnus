@@ -398,7 +398,7 @@ def test_report_entry_point_does_not_import_math_verify(tmp_path):
         f"raise SystemExit(main([{str(tmp_path)!r}]))"
     )
     result = subprocess.run(
-        [sys.executable, "-I", "-c", script],
+        [sys.executable, "-S", "-I", "-c", script],
         cwd=tmp_path,
         capture_output=True,
         text=True,
@@ -471,7 +471,7 @@ def test_report_table_and_curves_exclude_discarded_and_partial_attempts(tmp_path
     assert "999" not in (tmp_path / "health_curves.svg").read_text()
 
 
-def test_incomplete_health_attempts_do_not_supply_acceptance_values(tmp_path):
+def test_malformed_health_attempts_do_not_supply_acceptance_values(tmp_path):
     fixture = RunFixture(tmp_path)
     fixture.write_launch_env()
     fixture.write_training()
@@ -482,7 +482,7 @@ def test_incomplete_health_attempts_do_not_supply_acceptance_values(tmp_path):
         dict(
             json.loads(line),
             attempt_id="partial",
-            data=dict(json.loads(line)["data"], **{"health/audit_error": "lost rows"}),
+            data=dict(json.loads(line)["data"], **{"health/n": "invalid"}),
         )
         for line in (tmp_path / "health_metrics.jsonl").read_text().splitlines()
     ]
@@ -492,4 +492,43 @@ def test_incomplete_health_attempts_do_not_supply_acceptance_values(tmp_path):
     report = json.loads((tmp_path / "report.json").read_text())
     assert report["overall_status"] == "INCOMPLETE"
     assert report["health"]["checks"] == []
+    assert {item["kind"] for item in report["health"]["issues"]} == {
+        "selection_error"
+    }
     assert all(item["status"] == "INCOMPLETE" for item in report["criteria"])
+
+
+def test_audit_gap_is_reported_without_discarding_a_complete_aggregate(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[1] = dict(
+        rows[1],
+        data=dict(
+            rows[1]["data"],
+            **{
+                "health/audit_error": "one audit write still missing",
+                "health/audit_error_count": 1,
+            },
+        ),
+    )
+    fixture._write_jsonl(path, rows)
+
+    assert RunReportCommand().run([str(tmp_path)]) == 0
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["overall_status"] == "PASS"
+    assert len(report["health"]["checks"]) == 24
+    assert report["health"]["issues"] == [
+        {
+            "step": rows[1]["step"],
+            "attempt_id": "legacy-unidentified",
+            "kind": "audit_error",
+            "detail": "one audit write still missing",
+        }
+    ]
+    assert "健康记录问题" in (tmp_path / "report.md").read_text()

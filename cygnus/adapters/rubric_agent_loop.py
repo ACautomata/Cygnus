@@ -18,8 +18,8 @@ from typing import Any, Mapping, Sequence
 
 from cygnus.adapters.scoring_segment import (
     ScoringSegmentConfig,
-    ScoringSegmentRunner,
     ScoringSegmentResult,
+    ScoringSegmentRunner,
     TextGeneration,
 )
 from cygnus.reward.model import RolloutRecord
@@ -139,6 +139,7 @@ class RolloutServerGenerator:
                 int(weight_step) if weight_step is not None else None
             ),
         )
+
     @staticmethod
     def _stop_reason(output: Any, extra_fields: Mapping[str, Any]) -> Any:
         """Keep the verl finish reason through the versioned output seam."""

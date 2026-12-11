@@ -25,6 +25,7 @@ class HealthAttemptSelection:
         rollout_counts: Mapping[str, int] | None = None,
         attempt_id: str | None = None,
         allow_aggregate_only: bool = False,
+        allow_audit_errors: bool = False,
     ) -> tuple[Mapping[str, Any], tuple[dict[str, object], ...]]:
         counts = dict(rollout_counts or {})
         legacy = [row for row in aggregates if "attempt_id" not in row]
@@ -38,7 +39,7 @@ class HealthAttemptSelection:
                 )
             if attempt_id not in (None, LEGACY_ATTEMPT_ID):
                 raise ValueError(f"missing health attempt {attempt_id!r}")
-            return self._complete(legacy[0], counts), ()
+            return self._complete(legacy[0], counts, allow_audit_errors), ()
 
         discarded: list[dict[str, object]] = []
         selected: Mapping[str, Any] | None = None
@@ -51,7 +52,9 @@ class HealthAttemptSelection:
                 raise ValueError(f"duplicate aggregate health attempt: {attempt}")
             seen.add(attempt)
             expected = self._expected_count(row)
-            reason = self._incomplete_reason(row, require_audit_clean=not counts)
+            reason = self._incomplete_reason(
+                row, require_audit_clean=not counts and not allow_audit_errors
+            )
             count = counts.get(attempt, 0)
             if reason is None and counts and expected != count:
                 reason = (
@@ -81,9 +84,18 @@ class HealthAttemptSelection:
         for attempt, count in counts.items():
             if attempt == LEGACY_ATTEMPT_ID:
                 if LEGACY_ATTEMPT_ID not in present and len(counts) > 1:
-                    raise ValueError(
-                        "cannot select unidentified legacy attempt beside "
-                        "identified attempts"
+                    if attempt_id is None:
+                        raise ValueError(
+                            "cannot select unidentified legacy attempt beside "
+                            "identified attempts"
+                        )
+                    discarded.append(
+                        self._discarded(
+                            attempt,
+                            count,
+                            "unidentified legacy audit rows cannot join the "
+                            "explicit attempt",
+                        )
                     )
                 continue
             if attempt not in present:
@@ -97,7 +109,9 @@ class HealthAttemptSelection:
             ]
             if not matching:
                 raise ValueError(f"missing health attempt {attempt_id!r}")
-            selected = self._complete(matching[-1], counts)
+            selected = self._complete(
+                matching[-1], counts, allow_audit_errors
+            )
             if counts and attempt_id not in counts:
                 raise ValueError(
                     f"missing health audit attempt {attempt_id!r}; "
@@ -105,7 +119,9 @@ class HealthAttemptSelection:
                 )
         elif selected is None:
             if allow_aggregate_only and not counts:
-                return self._complete(aggregates[-1], counts), tuple(discarded)
+                return self._complete(
+                    aggregates[-1], counts, allow_audit_errors
+                ), tuple(discarded)
             reasons = "; ".join(
                 f"{item['attempt_id']}: {item['reason']}" for item in discarded
             )
@@ -115,9 +131,14 @@ class HealthAttemptSelection:
         return selected, tuple(discarded)
 
     def _complete(
-        self, row: Mapping[str, Any], counts: Mapping[str, int]
+        self,
+        row: Mapping[str, Any],
+        counts: Mapping[str, int],
+        allow_audit_errors: bool = False,
     ) -> Mapping[str, Any]:
-        reason = self._incomplete_reason(row, require_audit_clean=not counts)
+        reason = self._incomplete_reason(
+            row, require_audit_clean=not counts and not allow_audit_errors
+        )
         if reason is not None:
             raise ValueError(f"health attempt is incomplete: {reason}")
         expected = self._expected_count(row)
