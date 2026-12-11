@@ -503,16 +503,27 @@ class PairedCheckpointAnalysisService:
         )
 
     def _decomposition_totals(self, pairs):
-        totals = {
+        return {
             side: {
                 field: dict(
-                    Counter(pair.decomposition[side].values[field] for pair in pairs)
+                    Counter(
+                        self._bucket_key(pair.decomposition[side].values[field])
+                        for pair in pairs
+                    )
                 )
                 for field in PairedDecompositionPolicy.BUCKET_FIELDS
             }
             for side in ("before", "after")
         }
-        return totals
+
+    @staticmethod
+    def _bucket_key(value) -> str:
+        """Keep mixed missing/completed buckets safe for sorted JSON."""
+        if value is None:
+            return "none"
+        if isinstance(value, bool):
+            return str(value).lower()
+        return str(value)
 
     def _identities(
         self, records: Sequence[HealthAuditRecord]

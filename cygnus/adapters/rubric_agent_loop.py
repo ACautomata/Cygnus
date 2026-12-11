@@ -18,8 +18,8 @@ from typing import Any, Mapping, Sequence
 
 from cygnus.adapters.scoring_segment import (
     ScoringSegmentConfig,
-    ScoringSegmentRunner,
     ScoringSegmentResult,
+    ScoringSegmentRunner,
     TextGeneration,
 )
 from cygnus.reward.model import RolloutRecord
@@ -134,11 +134,22 @@ class RolloutServerGenerator:
         return TextGeneration(
             text=self.tokenizer.decode(token_ids, skip_special_tokens=True),
             token_ids=tuple(token_ids),
-            stop_reason=getattr(output, "stop_reason", None),
+            stop_reason=self._stop_reason(output, extra_fields),
             weight_step=(
                 int(weight_step) if weight_step is not None else None
             ),
         )
+
+    @staticmethod
+    def _stop_reason(output: Any, extra_fields: Mapping[str, Any]) -> Any:
+        """Keep the verl finish reason through the versioned output seam."""
+        reason = getattr(output, "stop_reason", None)
+        if reason is not None:
+            return reason
+        reason = extra_fields.get("stop_reason")
+        if reason is None:
+            reason = extra_fields.get("finish_reason")
+        return reason
 
 
 class RubricAgentLoop:

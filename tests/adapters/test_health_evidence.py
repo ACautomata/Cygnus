@@ -554,25 +554,33 @@ def test_composer_rejects_comparison_records_missing_saved_audits(tmp_path):
 
 
 def test_cli_serializes_mixed_missing_and_completed_finish_reason_buckets(tmp_path):
-    from scripts.report_health_evidence import HealthEvidenceReportCommand
-
     for step, directory in ((0, tmp_path / "before"), (10, tmp_path / "after")):
         writer = HealthAuditWriter(directory)
         save_rollout(writer, question="shared", outcome_train=int(step == 0))
         save_rollout(writer, slice_index=1, question="other", solve="")
+        save_rollout(
+            writer,
+            slice_index=2,
+            question="ordinary-gain",
+            outcome_train=int(step != 0),
+            format_valid=bool(step),
+        )
         rows = [
             json.loads(line)
             for line in (directory / "health_rollouts.jsonl").read_text().splitlines()
         ]
         for row in rows:
             row["health_step"] = step
-            if row["slice_index"] == 1:
+            if row["slice_index"] == 1 and step == 0:
                 row["generation_status"] = "failed"
                 row["error_type"] = "GenerationError"
                 row["error_stage"] = "solve_generation"
                 row["error_message"] = "generation stopped"
                 row["solve_finish_reason"] = None
                 row["scoring_finish_reason"] = None
+            elif row["slice_index"] == 1:
+                row["outcome_train"] = 1
+                row["format_valid"] = True
         with (directory / "health_rollouts.jsonl").open("w") as handle:
             for row in rows:
                 handle.write(json.dumps(row) + "\n")
@@ -599,6 +607,9 @@ def test_cli_serializes_mixed_missing_and_completed_finish_reason_buckets(tmp_pa
     report = json.loads(output.read_text())
     finish = report["paired_outcomes"]["decompositions"]["lost"]["after"]
     assert finish["solve_finish_reason"] == {"stop": 1}
+    finish = report["paired_outcomes"]["decompositions"]["gained"]["before"]
+    assert finish["solve_finish_reason"] == {"stop": 1, "none": 1}
+    assert finish["scoring_finish_reason"] == {"stop": 1, "none": 1}
 
 
 def test_single_audit_file_selects_each_checkpoint_attempt_and_strict_mode(tmp_path):
@@ -629,18 +640,83 @@ def test_single_audit_file_selects_each_checkpoint_attempt_and_strict_mode(tmp_p
     )
     assert report["configuration"]["before_saved"]["attempt_ids"] == ["before-retry"]
     assert report["configuration"]["after_saved"]["attempt_ids"] == ["after"]
+    assert report["status"] == "incomplete_attempt_evidence"
+    assert report["configuration"]["selection"]["before"]["complete_aggregate"] is False
+    assert "health_metrics.jsonl is absent" in (
+        report["configuration"]["selection"]["before"]["reason"]
+    )
     assert report["paired_outcomes"]["counts"]["gained"] == 1
     assert HealthEvidenceReportCommand().run([]) == 0
     assert HealthEvidenceReportCommand().run(["--strict-evidence"]) == 3
 
 
+def test_explicit_partial_attempt_is_not_reported_as_complete(tmp_path):
+    audit_path = tmp_path / "health_rollouts.jsonl"
+    save_rollout(
+        HealthAuditWriter(tmp_path),
+        question="same",
+        outcome_train=1,
+        confidence=0.8,
+    )
+    rows = [
+        dict(json.loads(line), attempt_id="partial")
+        for line in audit_path.read_text().splitlines()
+    ]
+    audit_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+    (tmp_path / "health_metrics.jsonl").write_text(
+        json.dumps({
+            "step": 10,
+            "attempt_id": "partial",
+            "data": {"health/n": 4},
+        }) + "\n"
+    )
+
+    report = (
+        HealthEvidenceReportService()
+        .build(
+            before_audit=audit_path,
+            after_audit=audit_path,
+            before_step=10,
+            after_step=10,
+            before_attempt_id="partial",
+            after_attempt_id="partial",
+            config=BootstrapConfig(resample_count=1),
+        )
+        .as_row()
+    )
+
+    assert report["status"] == "incomplete_attempt_evidence"
+    for side in ("before", "after"):
+        selection = report["configuration"]["selection"][side]
+        assert selection["complete_aggregate"] is False
+        assert "expected 4" in selection["reason"]
+        assert "found 1" in selection["reason"]
+    output = tmp_path / "partial.json"
+    assert HealthEvidenceReportCommand().run([
+        "--before-audit", str(audit_path),
+        "--after-audit", str(audit_path),
+        "--before-step", "10",
+        "--after-step", "10",
+        "--before-attempt-id", "partial",
+        "--after-attempt-id", "partial",
+        "--resamples", "1",
+        "--output-json", str(output),
+        "--strict-evidence",
+    ]) == 3
+    assert json.loads(output.read_text())["status"] == "incomplete_attempt_evidence"
+
+
 def test_bootstrap_reports_both_confidence_protocol_views(tmp_path):
     before_dir = tmp_path / "before"
     after_dir = tmp_path / "after"
-    for directory, confidence in ((before_dir, 0.75), (after_dir, 0.25)):
+    for directory, confidence, second_correct in (
+        (before_dir, 0.75, 1),
+        (after_dir, 0.25, 0),
+    ):
         writer = HealthAuditWriter(directory)
         save_rollout(
-            writer, question="one", confidence=confidence, confidence_scored=None
+            writer, question="one", confidence=confidence, confidence_scored=None,
+            gold="3", solve="<answer>3</answer>", outcome_train=0,
         )
         save_rollout(
             writer,
@@ -648,7 +724,9 @@ def test_bootstrap_reports_both_confidence_protocol_views(tmp_path):
             question="two",
             confidence=confidence,
             confidence_scored=0.5,
-            outcome_train=1,
+            outcome_train=second_correct,
+            gold=str(2 + second_correct),
+            solve=f"<answer>{2 + second_correct}</answer>",
             format_valid=True,
         )
     report = (
@@ -668,6 +746,7 @@ def test_bootstrap_reports_both_confidence_protocol_views(tmp_path):
         "group_imputed",
         "parse_failure_zero",
     }
-    for protocol in report["bootstrap"]["full"].values():
-        for confidence_view, result in protocol.items():
-            assert result["confidence_view"] == confidence_view
+    imputed = report["bootstrap"]["full"]["train"]["group_imputed"]
+    zero = report["bootstrap"]["full"]["train"]["parse_failure_zero"]
+    assert imputed["metrics"]["brier"]["observed"] != zero["metrics"]["brier"]["observed"]
+    assert zero["metrics"]["brier"]["observed"] == 0.0

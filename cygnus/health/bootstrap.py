@@ -118,12 +118,6 @@ class PercentileInterval:
             rank = (numerator * len(ordered) + denominator - 1) // denominator - 1
         return ordered[min(len(ordered) - 1, max(0, rank))]
 
-    def _at_fraction(
-        self, ordered: Sequence[float], numerator: int, denominator: int
-    ) -> float:
-        rank = (numerator * len(ordered) + denominator - 1) // denominator - 1
-        return ordered[min(len(ordered) - 1, max(0, rank))]
-
 
 class QuestionClusterPairedBootstrap:
     """Resample complete question clusters and pair rollouts within them."""
@@ -141,6 +135,7 @@ class QuestionClusterPairedBootstrap:
         before: Sequence[HealthBootstrapRollout],
         after: Sequence[HealthBootstrapRollout],
         config: BootstrapConfig | None = None,
+        confidence_view: str = "group_imputed",
     ) -> ClusterPairedBootstrapReport:
         """Return ``after - before`` differences from saved observations.
 
@@ -196,7 +191,7 @@ class QuestionClusterPairedBootstrap:
                 undefined_count=interval.undefined_count,
             )
         return ClusterPairedBootstrapReport(
-            confidence_view="group_imputed",
+            confidence_view=confidence_view,
             cluster_key="question_hash",
             pair_key="(question_hash, rollout_index)",
             seed=config.seed,

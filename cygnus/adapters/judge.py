@@ -83,10 +83,9 @@ class MathCorrectnessJudge:
 class ExactMatchJudge:
     """The paper's normalized exact match, used for HotPotQA-vanilla."""
 
-    ARTICLE_PATTERN = re.compile(r"\b(a|an|the)\b")
-
     def __init__(self, answer_extractor: AnswerExtractor) -> None:
         self.answer_extractor = answer_extractor
+        self.normalized = NormalizedExactMatch()
 
     def judge(self, question: str, gold_answer: str, response: str) -> Judgement:
         answer = self.answer_extractor.last_answer(response)
@@ -104,7 +103,7 @@ class ExactMatchJudge:
 
     def normalize(self, text: str) -> str:
         """Lower case, remove punctuation, remove articles, fix whitespace."""
-        return NormalizedExactMatch().normalize(text)
+        return self.normalized.normalize(text)
 
 
 class JudgePrompt:

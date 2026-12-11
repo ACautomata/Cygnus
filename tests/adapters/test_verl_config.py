@@ -1,4 +1,5 @@
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -377,6 +378,13 @@ def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
     assert code.index('if [[ "${PRECHECK_ONLY}" == "1" ]]') < code.index("mkdir -p")
     assert "--require-full-math" in code
     assert "export CYGNUS_HEALTH_ATTEMPT_ID=" in code
+    assert "env_vars.CYGNUS_HEALTH_ATTEMPT_ID=" in code
+    assert 'rm -f "${RUN_DIR}/exit_code"' in code
+    assert "export CYGNUS_SOURCE_REVISION\n" in code
+    assert 'export CYGNUS_SOURCE_REVISION="${RUN_SHA}"' not in code
+    assert 'source "${REPO_ROOT}/scripts/source_revision.sh"' in code
+    assert 'CYGNUS_SOURCE_REVISION=$(source_revision "${REPO_ROOT}")' in code
+    assert "MICRO_BATCH" in text
     assert 'if [[ ! -f "${RUN_DIR}/launch_env.txt" ]]' in code
     assert 'if [[ ! -f "${RECIPE_OVERRIDES}" ]]' in code
 
@@ -476,6 +484,61 @@ def test_rubric_launchers_budget_two_solve_segments_for_the_scoring_turn():
             "MAX_MODEL_LEN=${MAX_MODEL_LEN:-$((MAX_PROMPT_LEN + 2 * "
             "MAX_RESPONSE_LEN + 1024))}" in text
         )
+
+
+def test_source_revision_helper_marks_dirty_and_untracked_worktrees(tmp_path):
+    repository = tmp_path / "source"
+    repository.mkdir()
+    identity = {
+        "GIT_AUTHOR_NAME": "Test",
+        "GIT_AUTHOR_EMAIL": "test@example.invalid",
+        "GIT_COMMITTER_NAME": "Test",
+        "GIT_COMMITTER_EMAIL": "test@example.invalid",
+    }
+    env = dict(os.environ, **identity)
+
+    def git(*args):
+        return subprocess.run(
+            ["git", "-C", str(repository), *args],
+            env=env,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+
+    git("init", "-q")
+    (repository / "tracked.txt").write_text("one\n", encoding="utf-8")
+    git("add", "tracked.txt")
+    git("commit", "-qm", "initial")
+    revision = git("rev-parse", "--short", "HEAD").stdout.strip()
+    helper = ROOT / "scripts" / "source_revision.sh"
+    command = (
+        f"source {shlex.quote(str(helper))}; "
+        f"source_revision {shlex.quote(str(repository))}"
+    )
+
+    def value():
+        return subprocess.run(
+            ["bash", "-c", command],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+
+    assert value() == revision
+
+    (repository / "tracked.txt").write_text("two\n", encoding="utf-8")
+    assert value() == f"{revision}-dirty"
+    git("checkout", "--", "tracked.txt")
+    assert value() == revision
+
+    git("add", "tracked.txt")
+    assert value() == revision
+
+    (repository / "untracked.txt").write_text("new\n", encoding="utf-8")
+    assert value() == f"{revision}-dirty"
+    git("add", "untracked.txt")
+    assert value() == f"{revision}-dirty"
 
 
 def test_dcu_launcher_writes_the_exit_code_artifact():

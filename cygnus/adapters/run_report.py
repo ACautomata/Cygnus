@@ -7,6 +7,8 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from cygnus.health.attempts import HealthAttemptSelection
+
 
 @dataclass(frozen=True)
 class CriterionResult:
@@ -48,6 +50,7 @@ class RunReport:
     criteria: tuple[CriterionResult, ...]
     evaluation: EvaluationResult
     health: tuple[dict[str, Any], ...]
+    health_issues: tuple[dict[str, Any], ...] = ()
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -57,7 +60,10 @@ class RunReport:
             "overall_status": self.overall_status,
             "criteria": [item.as_dict() for item in self.criteria],
             "evaluation": self.evaluation.as_dict(),
-            "health": {"checks": list(self.health)},
+            "health": {
+                "checks": list(self.health),
+                "issues": list(self.health_issues),
+            },
         }
 
 
@@ -111,7 +117,11 @@ class RunArtifactReader:
     def _json(self, path: Path) -> dict[str, Any]:
         if not path.is_file():
             return {}
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
 
 class AcceptanceEvaluator:
@@ -158,17 +168,78 @@ class AcceptanceEvaluator:
                 if record.get("step") is not None
             }
         )
-        health = {
-            int(record["step"]): dict(record.get("data") or {})
-            for record in health_metrics
-            if record.get("step") is not None
-        }
+        health = self._health_by_step(health_metrics)
         health_complete = self._health_complete(health)
         return (
             self._training(steps, health, health_complete, exit_code),
             self._auroc(health, health_complete),
             self._parse(health, health_complete, reward_summary),
         )
+
+    def _health_by_step(self, records) -> dict[int, dict[str, Any]]:
+        return {
+            step: dict(row.get("data") or {})
+            for step, row in self.health_attempts(
+                records, allow_audit_errors=True
+            ).items()
+        }
+
+    @staticmethod
+    def _health_by_step_raw(records) -> dict[int, list[Mapping[str, Any]]]:
+        by_step: dict[int, list[Mapping[str, Any]]] = {}
+        for record in records:
+            if record.get("step") is not None:
+                by_step.setdefault(int(record["step"]), []).append(record)
+        return by_step
+
+    @staticmethod
+    def health_attempts(
+        records, *, allow_audit_errors: bool = False
+    ) -> dict[int, Mapping[str, Any]]:
+        """Keep only complete attempts; partial evidence is never a fallback."""
+        selected = {}
+        for step, attempts in AcceptanceEvaluator._health_by_step_raw(records).items():
+            try:
+                row, _ = HealthAttemptSelection().select(
+                    attempts, allow_audit_errors=allow_audit_errors
+                )
+            except ValueError:
+                continue
+            selected[step] = row
+        return selected
+
+    @staticmethod
+    def health_issues(records) -> tuple[dict[str, Any], ...]:
+        """Report audit gaps and discarded attempts beside the selected rows."""
+        issues: list[dict[str, Any]] = []
+        for step, attempts in AcceptanceEvaluator._health_by_step_raw(records).items():
+            try:
+                row, discarded = HealthAttemptSelection().select(
+                    attempts, allow_audit_errors=True
+                )
+            except ValueError as error:
+                issues.append({
+                    "step": step,
+                    "attempt_id": None,
+                    "kind": "selection_error",
+                    "detail": str(error),
+                })
+                continue
+            data = row.get("data") or {}
+            if data.get("health/audit_error"):
+                issues.append({
+                    "step": step,
+                    "attempt_id": HealthAttemptSelection().identify(row),
+                    "kind": "audit_error",
+                    "detail": str(data["health/audit_error"]),
+                })
+            issues.extend({
+                "step": step,
+                "attempt_id": item["attempt_id"],
+                "kind": "discarded_attempt",
+                "detail": str(item["reason"]),
+            } for item in discarded)
+        return tuple(issues)
 
     def _protocol_errors(
         self, environment: Mapping[str, str]
@@ -412,10 +483,14 @@ class RunReportBuilder:
 
     def build(self, run_dir: Path) -> RunReport:
         environment = self.reader.environment(run_dir)
+        raw_health = self.reader.health_metrics(run_dir)
         health_metrics = sorted(
-            self.reader.health_metrics(run_dir),
+            self.evaluator.health_attempts(
+                raw_health, allow_audit_errors=True
+            ).values(),
             key=lambda record: int(record.get("step") or 0),
         )
+        health_issues = self.evaluator.health_issues(raw_health)
         criteria = self.evaluator.evaluate(
             environment=environment,
             training_metrics=self.reader.training_metrics(run_dir),
@@ -442,6 +517,7 @@ class RunReportBuilder:
             criteria=criteria,
             evaluation=evaluation,
             health=tuple(health_metrics),
+            health_issues=health_issues,
         )
 
 
@@ -606,6 +682,21 @@ class RunReportWriter:
                 f"{self._number(data.get('health/accuracy'))} | "
                 f"{self._number(data.get('health/reward_mean'))} | "
                 f"{self._number(data.get('health/parse_failure_rate_after'))} |"
+            )
+        if report.health_issues:
+            lines.extend(
+                [
+                    "",
+                    "## 健康记录问题",
+                    "",
+                    "| Step | Attempt | Kind | Detail |",
+                    "|---:|---|---|---|",
+                ]
+            )
+            lines.extend(
+                f"| {item['step']} | {item['attempt_id'] or 'n/a'} | "
+                f"{item['kind']} | {item['detail']} |"
+                for item in report.health_issues
             )
         lines.extend(
             [
