@@ -45,6 +45,8 @@ class HealthEvidenceReportCommand:
                 train_questions=TrainQuestionReader().read(args.train_questions),
                 train_questions_path=args.train_questions,
                 history_aggregate=args.history_aggregate,
+                before_attempt_id=args.before_attempt_id,
+                after_attempt_id=args.after_attempt_id,
                 config=BootstrapConfig(
                     seed=args.seed,
                     resample_count=args.resamples,
@@ -71,6 +73,8 @@ class HealthEvidenceReportCommand:
                 file=sys.stderr,
             )
             return 2
+        if args.strict_evidence and report.status != "complete":
+            return 3
         return 0
 
     def build_parser(self) -> argparse.ArgumentParser:
@@ -83,6 +87,9 @@ class HealthEvidenceReportCommand:
         parser.add_argument("--after-step", type=int, default=10)
         parser.add_argument("--train-questions")
         parser.add_argument("--history-aggregate")
+        parser.add_argument("--before-attempt-id")
+        parser.add_argument("--after-attempt-id")
+        parser.add_argument("--strict-evidence", action="store_true")
         parser.add_argument("--seed", type=int, default=0)
         parser.add_argument("--resamples", type=int, default=1000)
         parser.add_argument("--confidence-level", type=float, default=0.95)

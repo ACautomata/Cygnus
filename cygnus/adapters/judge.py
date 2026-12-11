@@ -19,8 +19,7 @@ from cygnus.adapters.generator import (
     GenerationRequest,
     Generator,
 )
-from cygnus.health.comparison import NormalizedExactMatch
-from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
+from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch, OutcomeJudge
 
 
 class JudgeStatus(str, Enum):

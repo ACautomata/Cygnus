@@ -24,6 +24,7 @@ import json
 import logging
 import os
 import time
+import uuid
 from collections.abc import Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
@@ -84,6 +85,7 @@ class HealthConfig:
     seed: int = 43
     run_name: str = "unknown"
     source_revision: str = "unknown"
+    attempt_id: str = "legacy-unidentified"
 
 
 class HealthConfigReader:
@@ -100,9 +102,7 @@ class HealthConfigReader:
             rollouts_per_question=self._positive(
                 environ, "CYGNUS_HEALTH_ROLLOUTS_PER_QUESTION", 4
             ),
-            concurrency=self._positive(
-                environ, "CYGNUS_HEALTH_CONCURRENCY", 64
-            ),
+            concurrency=self._positive(environ, "CYGNUS_HEALTH_CONCURRENCY", 64),
             solve_max_tokens=self._positive(
                 environ, "CYGNUS_HEALTH_SOLVE_MAX_TOKENS", 1024
             ),
@@ -126,6 +126,11 @@ class HealthConfigReader:
                 or environ.get("GIT_COMMIT")
                 or "unknown"
             ),
+            attempt_id=str(
+                environ.get("CYGNUS_HEALTH_ATTEMPT_ID")
+                or environ.get("CYGNUS_ATTEMPT_ID")
+                or uuid.uuid4().hex
+            ),
         )
 
     def _enabled(self, raw: str) -> bool:
@@ -136,9 +141,7 @@ class HealthConfigReader:
             "off",
         }
 
-    def _positive(
-        self, environ: Mapping[str, str], name: str, default: int
-    ) -> int:
+    def _positive(self, environ: Mapping[str, str], name: str, default: int) -> int:
         value = int(environ.get(name, str(default)))
         if value <= 0:
             raise ValueError(f"{name} must be positive, got {value}")
@@ -189,16 +192,10 @@ class HealthSliceBuilder:
             raise ValueError("slice size must be positive")
         selected = list(rows)[:size]
         if len(selected) < size:
-            raise ValueError(
-                f"source has {len(selected)} rows, slice needs {size}"
-            )
-        return [
-            self._entry(index, row) for index, row in enumerate(selected)
-        ]
+            raise ValueError(f"source has {len(selected)} rows, slice needs {size}")
+        return [self._entry(index, row) for index, row in enumerate(selected)]
 
-    def _entry(
-        self, slice_index: int, row: Mapping[str, Any]
-    ) -> HealthSliceEntry:
+    def _entry(self, slice_index: int, row: Mapping[str, Any]) -> HealthSliceEntry:
         extra_info = row.get("extra_info") or {}
         reward_model = row.get("reward_model") or {}
         if not isinstance(extra_info, Mapping):
@@ -208,9 +205,7 @@ class HealthSliceBuilder:
         question = str(extra_info.get("question") or "").strip()
         gold_answer = str(reward_model.get("ground_truth") or "").strip()
         if not question or not gold_answer:
-            raise ValueError(
-                f"row {slice_index} is missing question or ground truth"
-            )
+            raise ValueError(f"row {slice_index} is missing question or ground truth")
         prompt = tuple(
             {
                 "role": str(message.get("role", "")),
@@ -232,20 +227,14 @@ class HealthSliceBuilder:
 class HealthSliceWriter:
     """Writes a slice as JSONL and optional build metadata as JSON."""
 
-    def write(
-        self, entries: Sequence[HealthSliceEntry], path: Path
-    ) -> None:
+    def write(self, entries: Sequence[HealthSliceEntry], path: Path) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as handle:
             for entry in entries:
-                handle.write(
-                    json.dumps(entry.as_row(), ensure_ascii=False) + "\n"
-                )
+                handle.write(json.dumps(entry.as_row(), ensure_ascii=False) + "\n")
 
-    def write_metadata(
-        self, path: Path, metadata: Mapping[str, object]
-    ) -> None:
+    def write_metadata(self, path: Path, metadata: Mapping[str, object]) -> None:
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("w", encoding="utf-8") as handle:
@@ -267,9 +256,7 @@ class HealthSliceLoader:
             if line.strip()
         ]
         if len(rows) < size:
-            raise ValueError(
-                f"health slice {path} has {len(rows)} rows, needs {size}"
-            )
+            raise ValueError(f"health slice {path} has {len(rows)} rows, needs {size}")
         return [self._entry(row) for row in rows[:size]]
 
     def signature(self, entries: Sequence[HealthSliceEntry]) -> str:
@@ -367,19 +354,13 @@ class HealthReport:
                 self.zero_reward_variance_group_fraction
             ),
             "health/empty_group_count": self.empty_group_count,
-            "health/answer_length_tokens_mean": (
-                self.answer_length_tokens_mean
-            ),
+            "health/answer_length_tokens_mean": self.answer_length_tokens_mean,
             "health/format_mean": self.format_mean,
             "health/outcome_mean": self.outcome_mean,
             "health/brier_term_mean": self.brier_term_mean,
             "health/reward_mean": self.reward_mean,
-            "health/parse_failure_rate_before": (
-                self.parse_failure_rate_before
-            ),
-            "health/parse_failure_rate_after": (
-                self.parse_failure_rate_after
-            ),
+            "health/parse_failure_rate_before": self.parse_failure_rate_before,
+            "health/parse_failure_rate_after": self.parse_failure_rate_after,
         }
 
 
@@ -400,11 +381,12 @@ class HealthReportBuilder:
         calibration = self._calibration(rows)
         correct = [row for row in rows if row.outcome == 1]
         incorrect = [row for row in rows if row.outcome == 0]
-        gaps = [gap for gap in (self._gap(group) for group in groups.values())
-                if gap is not None]
-        zero_variance = sum(
-            self._zero_variance(group) for group in groups.values()
-        )
+        gaps = [
+            gap
+            for gap in (self._gap(group) for group in groups.values())
+            if gap is not None
+        ]
+        zero_variance = sum(self._zero_variance(group) for group in groups.values())
         before, after = self._parse_failure_rates(rows)
         return HealthReport(
             n=len(rows),
@@ -429,9 +411,7 @@ class HealthReportBuilder:
             ),
             format_mean=self._mean([float(row.format) for row in rows]),
             outcome_mean=self._mean([float(row.outcome) for row in rows]),
-            brier_term_mean=self._mean(
-                [float(row.brier_term) for row in rows]
-            ),
+            brier_term_mean=self._mean([float(row.brier_term) for row in rows]),
             reward_mean=self._mean([float(row.reward) for row in rows]),
             parse_failure_rate_before=before,
             parse_failure_rate_after=after,
@@ -445,13 +425,9 @@ class HealthReportBuilder:
             groups.setdefault(row.group_id, []).append(row)
         return groups
 
-    def _calibration(
-        self, rows: Sequence[HealthObservation]
-    ) -> CalibrationReport:
+    def _calibration(self, rows: Sequence[HealthObservation]) -> CalibrationReport:
         paired = [row for row in rows if row.confidence is not None]
-        return self.calibrator.report(
-            self._diagnostic_view(row) for row in paired
-        )
+        return self.calibrator.report(self._diagnostic_view(row) for row in paired)
 
     def _diagnostic_view(self, row: HealthObservation) -> Diagnostic:
         return Diagnostic(
@@ -463,29 +439,19 @@ class HealthReportBuilder:
             brier_term=row.brier_term,
         )
 
-    def _confidence_mean(
-        self, rows: Sequence[HealthObservation]
-    ) -> float | None:
+    def _confidence_mean(self, rows: Sequence[HealthObservation]) -> float | None:
         return self._mean(
-            [
-                float(row.confidence)
-                for row in rows
-                if row.confidence is not None
-            ]
+            [float(row.confidence) for row in rows if row.confidence is not None]
         )
 
-    def _gap(
-        self, group: Sequence[HealthObservation]
-    ) -> float | None:
+    def _gap(self, group: Sequence[HealthObservation]) -> float | None:
         correct = [row.reward for row in group if row.outcome == 1]
         incorrect = [row.reward for row in group if row.outcome == 0]
         if not correct or not incorrect:
             return None
         return self._mean(correct) - self._mean(incorrect)
 
-    def _zero_variance(
-        self, group: Sequence[HealthObservation]
-    ) -> int:
+    def _zero_variance(self, group: Sequence[HealthObservation]) -> int:
         rewards = [row.reward for row in group]
         return int(bool(rewards) and max(rewards) == min(rewards))
 
@@ -493,15 +459,12 @@ class HealthReportBuilder:
         self, rows: Sequence[HealthObservation]
     ) -> tuple[float | None, float | None]:
         scoring = [
-            row
-            for row in rows
-            if row.parse_status is not ParseStatus.NOT_APPLICABLE
+            row for row in rows if row.parse_status is not ParseStatus.NOT_APPLICABLE
         ]
         if not scoring:
             return None, None
         before = sum(
-            row.parse_status
-            in {ParseStatus.REASKED_SUCCESS, ParseStatus.IMPUTED}
+            row.parse_status in {ParseStatus.REASKED_SUCCESS, ParseStatus.IMPUTED}
             for row in scoring
         )
         after = sum(
@@ -557,14 +520,18 @@ class HealthMetricsWriter:
         step: int,
         report: HealthReport,
         timing: Mapping[str, float],
+        audit_errors: Sequence[Mapping[str, str]] = (),
     ) -> None:
         """Write one step-keyed metrics line and refresh the JSON summary."""
         data = report.as_metrics()
-        for key, value in timing.items():
-            data[key if key.startswith("health/") else f"health/{key}"] = (
-                float(value)
+        if audit_errors:
+            data["health/audit_error"] = json.dumps(
+                list(audit_errors), ensure_ascii=False, sort_keys=True
             )
-        record = {"step": int(step), "data": data}
+            data["health/audit_error_count"] = len(audit_errors)
+        for key, value in timing.items():
+            data[key if key.startswith("health/") else f"health/{key}"] = float(value)
+        record = {"step": int(step), "attempt_id": self.config.attempt_id, "data": data}
         self.output_dir.mkdir(parents=True, exist_ok=True)
         with (self.output_dir / self.METRICS_FILE).open(
             "a", encoding="utf-8"
@@ -574,9 +541,7 @@ class HealthMetricsWriter:
         with (self.output_dir / self.SUMMARY_FILE).open(
             "w", encoding="utf-8"
         ) as handle:
-            json.dump(
-                self._summary(), handle, ensure_ascii=False, indent=2
-            )
+            json.dump(self._summary(), handle, ensure_ascii=False, indent=2)
             handle.write("\n")
 
     def write_error(self, step: int, error: BaseException) -> None:
@@ -585,7 +550,7 @@ class HealthMetricsWriter:
             "health/error": f"{type(error).__name__}: {error}",
             "health/n": 0,
         }
-        record = {"step": int(step), "data": data}
+        record = {"step": int(step), "attempt_id": self.config.attempt_id, "data": data}
         self.output_dir.mkdir(parents=True, exist_ok=True)
         with (self.output_dir / self.METRICS_FILE).open(
             "a", encoding="utf-8"
@@ -595,9 +560,7 @@ class HealthMetricsWriter:
         with (self.output_dir / self.SUMMARY_FILE).open(
             "w", encoding="utf-8"
         ) as handle:
-            json.dump(
-                self._summary(), handle, ensure_ascii=False, indent=2
-            )
+            json.dump(self._summary(), handle, ensure_ascii=False, indent=2)
             handle.write("\n")
 
     def _summary(self) -> dict[str, object]:
@@ -606,9 +569,7 @@ class HealthMetricsWriter:
                 "path": self.config.slice_path,
                 "signature": self.slice_signature,
                 "size": self.config.slice_size,
-                "rollouts_per_question": (
-                    self.config.rollouts_per_question
-                ),
+                "rollouts_per_question": self.config.rollouts_per_question,
                 "prompt_name": "gen",
             },
             "schedule": {
@@ -668,6 +629,7 @@ class HealthCheckRecord:
     report: HealthReport
     timing: dict[str, float]
     rollouts: tuple[HealthRolloutAudit, ...] = ()
+    audit_errors: tuple[dict[str, str], ...] = ()
 
 
 class HealthCheckRunner:
@@ -694,12 +656,14 @@ class HealthCheckRunner:
         self.audit_factory = audit_factory or HealthAuditFactory()
         self.audit_writer = audit_writer
         self.clock = clock
-        self.audit_context: ContextVar[HealthAuditRecorder | None] = (
-            ContextVar(f"health_audit_{id(self)}", default=None)
+        self.audit_errors: list[dict[str, str]] = []
+        self.audit_context: ContextVar[HealthAuditRecorder | None] = ContextVar(
+            f"health_audit_{id(self)}", default=None
         )
 
     async def run(self, step: int) -> HealthCheckRecord:
         """Run every rollout of the slice, one check per group of rollouts."""
+        self.audit_errors = []
         self.audit_context.set(
             HealthAuditRecorder(
                 step=step,
@@ -707,6 +671,7 @@ class HealthCheckRunner:
                 rollouts_per_question=self.config.rollouts_per_question,
                 run_name=self.config.run_name,
                 source_revision=self.config.source_revision,
+                attempt_id=self.config.attempt_id,
                 sink=self.audit_writer,
                 factory=self.audit_factory,
             )
@@ -725,9 +690,7 @@ class HealthCheckRunner:
         indexed_results = []
         for entry in self.entries:
             for rollout_index in range(self.config.rollouts_per_question):
-                indexed_results.append(
-                    (entry, rollout_index, results[offset])
-                )
+                indexed_results.append((entry, rollout_index, results[offset]))
                 offset += 1
         return self._record(step, indexed_results, start)
 
@@ -746,7 +709,11 @@ class HealthCheckRunner:
                 )
             except Exception as error:
                 failed = self._failed(
-                    entry, rollout_index, generation_start, 0, error,
+                    entry,
+                    rollout_index,
+                    generation_start,
+                    0,
+                    error,
                     error_stage="solve_generation",
                 )
                 self._append_rollout(entry, rollout_index, failed)
@@ -775,9 +742,7 @@ class HealthCheckRunner:
                 gold_answer=entry.gold_answer,
             )
             try:
-                scored = await self.scoring_runner.score(
-                    entry.messages(), record
-                )
+                scored = await self.scoring_runner.score(entry.messages(), record)
             except Exception as error:
                 failed = HealthRolloutResult(
                     record=record,
@@ -804,9 +769,7 @@ class HealthCheckRunner:
                     scoring_generate_s=scored.scoring_generate_s,
                     reask_generate_s=scored.reask_generate_s,
                     scoring_prompt_tokens=scored.scoring_prompt_tokens,
-                    scoring_completion_tokens=(
-                        scored.scoring_completion_tokens
-                    ),
+                    scoring_completion_tokens=(scored.scoring_completion_tokens),
                 ),
                 answer_length_tokens=len(generation.token_ids),
                 solve_generate_s=solve_generate_s,
@@ -827,7 +790,20 @@ class HealthCheckRunner:
     ) -> None:
         recorder = self.audit_context.get()
         if recorder is not None:
-            recorder.append(entry, rollout_index, result)
+            try:
+                recorder.append(entry, rollout_index, result)
+            except Exception as error:
+                # Audit persistence is supplementary: preserve the original
+                # aggregates and training batch, but make the gap visible.
+                self.audit_errors.append(
+                    {
+                        "rollout_id": result.record.rollout_id,
+                        "error": f"{type(error).__name__}: {error}",
+                    }
+                )
+                LOGGER.exception(
+                    "health audit append failed for %s", result.record.rollout_id
+                )
 
     def _failed(
         self,
@@ -884,21 +860,21 @@ class HealthCheckRunner:
         rollout_results = [result for _, _, result in results]
         records = [result.record for result in rollout_results]
         recordings = {
-            result.record.rollout_id: result.recording
-            for result in rollout_results
+            result.record.rollout_id: result.recording for result in rollout_results
         }
         recorder = self.audit_context.get()
         if recorder is None:
-            batch = RewardEntryFactory().create(
-                ConfidenceSource.SCORING_SEGMENT,
-                RecordedScorer(recordings),
-            ).score_batch(records)
+            batch = (
+                RewardEntryFactory()
+                .create(
+                    ConfidenceSource.SCORING_SEGMENT,
+                    RecordedScorer(recordings),
+                )
+                .score_batch(records)
+            )
             rewards = list(batch.entries)
         else:
-            rewards = [
-                recorder.reward_for(result)
-                for result in rollout_results
-            ]
+            rewards = [recorder.reward_for(result) for result in rollout_results]
         observations = [
             HealthObservation(
                 group_id=record.group_id,
@@ -911,9 +887,7 @@ class HealthCheckRunner:
                 reward=reward.reward,
                 answer_length_tokens=result.answer_length_tokens,
             )
-            for result, record, reward in zip(
-                rollout_results, records, rewards
-            )
+            for result, record, reward in zip(rollout_results, records, rewards)
         ]
         audits = tuple(
             self.audit_factory.build(
@@ -924,10 +898,9 @@ class HealthCheckRunner:
                 reward,
                 self.config.run_name,
                 self.config.source_revision,
+                self.config.attempt_id,
             )
-            for (entry, rollout_index, result), reward in zip(
-                results, rewards
-            )
+            for (entry, rollout_index, result), reward in zip(results, rewards)
         )
 
         return HealthCheckRecord(
@@ -948,6 +921,7 @@ class HealthCheckRunner:
                 ),
             },
             rollouts=audits,
+            audit_errors=tuple(self.audit_errors),
         )
 
 
@@ -1007,7 +981,12 @@ class HealthCheckHook:
 
     def run(self, step: int) -> None:
         record = self.awaitable_runner.resolve(self.runner.run(step))
-        self.writer.write(record.step, record.report, record.timing)
+        self.writer.write(
+            record.step,
+            record.report,
+            record.timing,
+            audit_errors=record.audit_errors,
+        )
 
     def record_error(self, step: int, error: BaseException) -> None:
         self.writer.write_error(step, error)
@@ -1027,9 +1006,7 @@ class HealthCheckFactory:
         )
         signature = HealthSliceLoader().signature(entries)
         tokenizer = self._tokenizer(verl_config)
-        template = TokenizerChatTemplate(
-            tokenizer, self._template_kwargs(verl_config)
-        )
+        template = TokenizerChatTemplate(tokenizer, self._template_kwargs(verl_config))
         generator = RolloutServerGenerator(llm_client, tokenizer)
         scoring_runner = ScoringSegmentRunner(
             template=template,
@@ -1107,13 +1084,9 @@ class HealthAgentLoopManager:
     @classmethod
     def create(cls, *args: Any, **kwargs: Any) -> HealthAgentLoopManager:
         """Build the proxy; verl calls this classmethod from main_ppo."""
-        module = importlib.import_module(
-            "verl.trainer.ppo.v1.agent_loop_tq"
-        )
+        module = importlib.import_module("verl.trainer.ppo.v1.agent_loop_tq")
         manager_class = getattr(module, "AgentLoopManagerTQ")
-        inner = HealthAwaitableRunner().resolve(
-            manager_class.create(*args, **kwargs)
-        )
+        inner = HealthAwaitableRunner().resolve(manager_class.create(*args, **kwargs))
         config = kwargs.get("config")
         health_config = HealthConfigReader().read(os.environ)
         hook = cls._hook(health_config, config, kwargs.get("llm_client"))
@@ -1145,9 +1118,7 @@ class HealthAgentLoopManager:
             )
             return None
         try:
-            return HealthCheckFactory().create(
-                health_config, config, llm_client
-            )
+            return HealthCheckFactory().create(health_config, config, llm_client)
         except Exception:
             LOGGER.exception("scorer health check setup failed; continuing")
             return None
@@ -1166,7 +1137,5 @@ class HealthAgentLoopManager:
         try:
             self.hook.run(health_step)
         except Exception as error:
-            self.logger.exception(
-                "scorer health check failed at step %s", health_step
-            )
+            self.logger.exception("scorer health check failed at step %s", health_step)
             self.hook.record_error(health_step, error)

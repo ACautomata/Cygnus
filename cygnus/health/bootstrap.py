@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import math
 import random
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
+from decimal import Decimal
 
 from cygnus.reward.calibration import Calibrator
 
@@ -56,6 +56,7 @@ class BootstrapMetric:
 class ClusterPairedBootstrapReport:
     """All observable sampling, pairing, and metric evidence."""
 
+    confidence_view: str
     cluster_key: str
     pair_key: str
     seed: int
@@ -88,24 +89,39 @@ class PercentileInterval:
     """Deterministic nearest-rank percentiles over defined resamples only."""
 
     def report(
-        self, values: Sequence[float], undefined_count: int, confidence_level: float
+        self,
+        values: Sequence[float],
+        undefined_count: int,
+        confidence_level: float,
+        observed: float | None = None,
     ) -> BootstrapMetric:
         if not values:
             return BootstrapMetric(None, None, None, 0, undefined_count)
         ordered = sorted(values)
-        tail = (1.0 - confidence_level) / 2.0
-        lower = self._at(ordered, tail)
-        upper = self._at(ordered, 1.0 - tail)
+        tail = (Decimal(1) - Decimal(str(confidence_level))) / Decimal(2)
+        lower = self._at_decimal(ordered, tail)
+        upper = self._at_decimal(ordered, Decimal(1) - tail)
         return BootstrapMetric(
-            observed=values[0],
+            observed=observed,
             lower=lower,
             upper=upper,
             defined_count=len(values),
             undefined_count=undefined_count,
         )
 
-    def _at(self, ordered: Sequence[float], probability: float) -> float:
-        rank = math.ceil(probability * len(ordered)) - 1
+    def _at_decimal(self, ordered: Sequence[float], probability: Decimal) -> float:
+        """Evaluate ceil(p*n) exactly for the user-facing decimal level."""
+        if probability <= 0:
+            rank = 0
+        else:
+            numerator, denominator = probability.as_integer_ratio()
+            rank = (numerator * len(ordered) + denominator - 1) // denominator - 1
+        return ordered[min(len(ordered) - 1, max(0, rank))]
+
+    def _at_fraction(
+        self, ordered: Sequence[float], numerator: int, denominator: int
+    ) -> float:
+        rank = (numerator * len(ordered) + denominator - 1) // denominator - 1
         return ordered[min(len(ordered) - 1, max(0, rank))]
 
 
@@ -180,6 +196,7 @@ class QuestionClusterPairedBootstrap:
                 undefined_count=interval.undefined_count,
             )
         return ClusterPairedBootstrapReport(
+            confidence_view="group_imputed",
             cluster_key="question_hash",
             pair_key="(question_hash, rollout_index)",
             seed=config.seed,

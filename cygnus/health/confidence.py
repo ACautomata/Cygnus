@@ -50,6 +50,7 @@ class HealthAuditRecord(Protocol):
     reask_used: bool
     format_valid: bool
     parse_status: str
+    scoring_parse_status: str
     solve_token_count: int
     solve_finish_reason: str | None
     scoring_finish_reason: str | None
@@ -520,7 +521,10 @@ class PairedCheckpointAnalysisService:
         for record in records:
             key = (record.question_hash, record.rollout_index)
             if key in identities:
-                raise ValueError(f"duplicate checkpoint rollout identity: {key}")
+                raise ValueError(
+                    f"duplicate checkpoint rollout identity on "
+                    f"(question_hash, rollout_index): {key}"
+                )
             identities[key] = record
         return identities
 

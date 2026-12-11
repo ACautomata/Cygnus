@@ -213,10 +213,17 @@ if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3     "${REPO_ROOT}/scripts/render
     echo "ERROR: recipe does not match the complete Math contract" >&2
     exit 2
 fi
-if ! git -C "${VERL_DAS_ROOT}" diff --quiet --ignore-submodules=none ||    ! git -C "${VERL_DAS_ROOT}/third_party/verl" diff --quiet; then
-    echo "ERROR: verl-das base has unreviewed changes; deploy the audited patches first" >&2
-    exit 2
+VERL_TREE_CLEAN=0
+if git -C "${VERL_DAS_ROOT}" diff --quiet --ignore-submodules=none &&    git -C "${VERL_DAS_ROOT}/third_party/verl" diff --quiet; then
+    VERL_TREE_CLEAN=1
 fi
+if [[ "${VERL_TREE_CLEAN}" != "1" ]]; then
+    if ! VERL_DAS_ROOT="${VERL_DAS_ROOT}" CHECK_ONLY=1 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"; then
+        echo "ERROR: verl-das base is neither clean nor patched exactly as audited" >&2
+        exit 2
+    fi
+fi
+export CYGNUS_HEALTH_ATTEMPT_ID="${RUN_SHA}-$(date +%Y%m%d-%H%M%S)-$$"
 if [[ "${PRECHECK_ONLY}" == "1" ]]; then
     echo "PRECHECK OK: complete Math recipe, external paths, volumes, source revisions and 8 GPUs"
     echo "PRECHECK NOTE: GPU exclusivity must be confirmed by the run coordinator"
@@ -243,7 +250,9 @@ if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" 
     chmod +x "${RUN_DIR}/launch.sh"
 fi
 
-# Record the effective environment so the run can be replayed exactly.
+# Record the effective environment once. A resume gets a new attempt id but
+# must not rewrite the frozen launch record or its original source revision.
+if [[ ! -f "${RUN_DIR}/launch_env.txt" ]]; then
 cat > "${RUN_DIR}/launch_env.txt" <<EOF
 EXPERIMENT_MODE=${EXPERIMENT_MODE}
 PRECHECK_ONLY=0
@@ -294,6 +303,7 @@ HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS}
 HEALTH_SEED=${HEALTH_SEED}
 HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE}
 EOF
+fi
 
 # Tee everything to the run log while keeping the exit code.
 if [[ "${RUBRIC_LOG_TEE:-1}" == "1" ]]; then
@@ -343,6 +353,7 @@ export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
 # Do not export HIP_VISIBLE_DEVICES: Ray assigns one card per actor.
 
+if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
 {
     echo "run_name=${RUN_NAME}"
     echo "run_sha=${RUN_SHA}"
@@ -380,6 +391,7 @@ PY
     git -C "${VERL_DAS_ROOT}" log -1 --oneline
     git -C "${VERL_DAS_ROOT}/third_party/verl" log -1 --oneline
 } > "${RUN_DIR}/env.txt" 2>&1 || true
+fi
 
 # Render the recipe before touching Ray, so a bad recipe aborts early.
 RECIPE_OVERRIDES="${RUN_DIR}/recipe_overrides.txt"
@@ -387,7 +399,9 @@ RECIPE_MODE_ARGS=()
 if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
     RECIPE_MODE_ARGS+=(--require-full-math)
 fi
-/usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" > "${RECIPE_OVERRIDES}"
+if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
+    /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" > "${RECIPE_OVERRIDES}"
+fi
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 
 VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"

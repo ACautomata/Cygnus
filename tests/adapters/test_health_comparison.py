@@ -111,6 +111,12 @@ def test_invalid_format_does_not_prevent_upstream_correctness(tmp_path):
     assert comparison.exact_match_fallback_accepted is False
     assert report.answer_reask.executed is False
     assert report.answer_reask.status == "not_executed_in_health"
+    assert report.format_valid is not None
+    assert report.format_valid.record_count == 0
+    assert (
+        report.format_valid.metrics["group_imputed"]["train"].effective_sample_count
+        == 0
+    )
 
 
 def test_exact_match_fallback_is_visible_after_math_verify_rejects(tmp_path):
@@ -134,6 +140,11 @@ def test_exact_match_fallback_is_visible_after_math_verify_rejects(tmp_path):
     assert comparison.outcome_train == 0
     assert report.full.label_flips.total == 1
     assert report.full.label_flips.format_invalid_corrected == 0
+    assert report.format_valid.record_count == 1
+    assert (
+        report.format_valid.metrics["group_imputed"]["upstream"].effective_sample_count
+        == 1
+    )
 
 
 def test_full_and_question_deduplicated_views_keep_their_own_identities(tmp_path):

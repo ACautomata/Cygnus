@@ -7,6 +7,7 @@ import pytest
 from cygnus.health.bootstrap import (
     BootstrapConfig,
     HealthBootstrapRollout,
+    PercentileInterval,
     QuestionClusterPairedBootstrap,
 )
 
@@ -91,6 +92,16 @@ def test_calibration_differences_reuse_calibrator_and_exclude_undefined_resample
     assert report.metrics["auroc"].undefined_count == 3
     assert report.metrics["ece"].defined_count == 4
     assert report.metrics["ece"].undefined_count == 0
+
+
+def test_nearest_rank_interval_uses_the_25th_and_975th_order_statistics():
+    values = [float(index) for index in range(1000, 0, -1)]
+
+    result = PercentileInterval().report(values, 0, 0.95)
+
+    assert result.lower == 25.0
+    assert result.upper == 975.0
+    assert result.observed is None
 
 
 def test_fixed_configuration_has_identical_json_values():

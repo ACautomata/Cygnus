@@ -45,8 +45,37 @@ from cygnus.adapters.verl_reward import (
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
 from cygnus.reward.rules import AnswerExtractor
 
+HEALTH_AUDIT_SCHEMA_VERSION = 2
+LEGACY_ATTEMPT_ID = "legacy-unidentified"
 
-HEALTH_AUDIT_SCHEMA_VERSION = 1
+
+class JsonlSnapshot:
+    """Decode complete JSONL rows and locate only a torn final line."""
+
+    def read(self, path: Path) -> tuple[list[tuple[int, object]], list[str]]:
+        if not path.is_file():
+            return [], []
+        rows = []
+        torn = []
+        with path.open(encoding="utf-8") as handle:
+            lines = list(handle)
+        last_content = max(
+            (index for index, line in enumerate(lines) if line.strip()),
+            default=-1,
+        )
+        for index, line in enumerate(lines):
+            if not line.strip():
+                continue
+            line_number = index + 1
+            try:
+                row = json.loads(line)
+            except json.JSONDecodeError as error:
+                if index == last_content and not line.endswith("\n"):
+                    torn.append(f"{path}:{line_number}: {error.msg}")
+                    continue
+                raise ValueError(f"{path}:{line_number}: {error}") from error
+            rows.append((line_number, row))
+        return rows, torn
 
 
 @dataclass(frozen=True)
@@ -110,8 +139,10 @@ class HealthRolloutAudit:
     error_stage: str | None
     error_message: str | None
     payloads: tuple[HealthAuditPayload, ...] = ()
+    attempt_id: str = LEGACY_ATTEMPT_ID
 
     PAYLOAD_FIELD: ClassVar[str] = "payloads"
+    OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset({"attempt_id"})
 
     def as_row(self) -> dict[str, object]:
         """Return the persisted flat row; payload text is stored separately."""
@@ -127,22 +158,23 @@ class HealthRolloutAudit:
         if not isinstance(row, dict):
             raise ValueError("health audit row must be a JSON object")
         expected = {
-            field.name for field in fields(cls)
-            if field.name != cls.PAYLOAD_FIELD
+            field.name for field in fields(cls) if field.name != cls.PAYLOAD_FIELD
         }
         actual = set(row)
-        if actual != expected:
-            missing = sorted(expected - actual)
+        missing = expected - actual
+        if missing - cls.OPTIONAL_ROW_FIELDS or actual - expected:
             unknown = sorted(actual - expected)
             raise ValueError(
-                f"health audit schema mismatch; missing={missing}, "
+                f"health audit schema mismatch; "
+                f"missing={sorted(missing - cls.OPTIONAL_ROW_FIELDS)}, "
                 f"unknown={unknown}"
             )
-        if row["schema_version"] != HEALTH_AUDIT_SCHEMA_VERSION:
+        if row["schema_version"] not in (1, HEALTH_AUDIT_SCHEMA_VERSION):
             raise ValueError(
-                f"unsupported health audit schema_version: "
-                f"{row['schema_version']!r}"
+                f"unsupported health audit schema_version: {row['schema_version']!r}"
             )
+        if row["schema_version"] == 1 and "attempt_id" in row:
+            raise ValueError("schema v1 health audit rows cannot have attempt_id")
         return cls(**row)
 
 
@@ -168,6 +200,7 @@ class HealthAuditFactory:
         reward: Any,
         run_name: str,
         source_revision: str,
+        attempt_id: str,
     ) -> HealthRolloutAudit:
         record = result.record
         scoring = result.scoring
@@ -206,9 +239,7 @@ class HealthAuditFactory:
             scoring_finish_reason=(
                 scoring.scoring_finish_reason if scoring is not None else None
             ),
-            scoring_weight_step=(
-                scoring.weight_step if scoring is not None else None
-            ),
+            scoring_weight_step=(scoring.weight_step if scoring is not None else None),
             reask_text_ref=reask_text.ref,
             reask_token_count=(
                 scoring.reask_response_tokens if scoring is not None else 0
@@ -221,13 +252,10 @@ class HealthAuditFactory:
             ),
             reask_used=bool(
                 scoring is not None
-                and scoring.parse_status.value
-                in {"reasked_success", "failed"}
+                and scoring.parse_status.value in {"reasked_success", "failed"}
             ),
             answer_reask_used=False,
-            candidate_answer=self.answer_extractor.last_answer(
-                record.solve_segment
-            ),
+            candidate_answer=self.answer_extractor.last_answer(record.solve_segment),
             gold_answer_ref=gold.ref,
             gold_answer_hash=gold.ref.removeprefix("sha256:"),
             format_valid=bool(diagnostic.format),
@@ -235,9 +263,7 @@ class HealthAuditFactory:
             confidence_initial=(
                 scoring.confidence_initial if scoring is not None else None
             ),
-            confidence_scored=(
-                scoring.confidence if scoring is not None else None
-            ),
+            confidence_scored=(scoring.confidence if scoring is not None else None),
             confidence_final=diagnostic.confidence,
             parse_status=diagnostic.parse_status.value,
             scoring_parse_status=(
@@ -250,6 +276,7 @@ class HealthAuditFactory:
             error_type=result.error_type,
             error_stage=result.error_stage,
             error_message=result.error,
+            attempt_id=attempt_id,
             payloads=payloads,
         )
 
@@ -264,6 +291,7 @@ class HealthAuditRecorder:
         rollouts_per_question: int,
         run_name: str,
         source_revision: str,
+        attempt_id: str,
         sink: HealthAuditSink,
         factory: HealthAuditFactory,
     ) -> None:
@@ -271,6 +299,7 @@ class HealthAuditRecorder:
         self.rollouts_per_question = int(rollouts_per_question)
         self.run_name = run_name
         self.source_revision = source_revision
+        self.attempt_id = attempt_id
         self.sink = sink
         self.factory = factory
         self.entries = {entry.slice_index: entry for entry in entries}
@@ -289,17 +318,20 @@ class HealthAuditRecorder:
             return
         scoring_records = (
             [result]
-            if independent is not None
-            and len(group) < self.rollouts_per_question
+            if independent is not None and len(group) < self.rollouts_per_question
             else [group[index] for index in sorted(group)]
         )
         recordings = {
             item.record.rollout_id: item.recording for item in scoring_records
         }
-        batch = RewardEntryFactory().create(
-            ConfidenceSource.SCORING_SEGMENT,
-            RecordedScorer(recordings),
-        ).score_batch([item.record for item in scoring_records])
+        batch = (
+            RewardEntryFactory()
+            .create(
+                ConfidenceSource.SCORING_SEGMENT,
+                RecordedScorer(recordings),
+            )
+            .score_batch([item.record for item in scoring_records])
+        )
         for item, reward in zip(scoring_records, batch.entries):
             self.rewards[item.record.rollout_id] = reward
         if len(group) < self.rollouts_per_question:
@@ -319,6 +351,7 @@ class HealthAuditRecorder:
                 self.reward_for(item),
                 self.run_name,
                 self.source_revision,
+                self.attempt_id,
             )
             self.sink.append(self.step, audit)
             self.audits[item.record.rollout_id] = audit
@@ -344,12 +377,27 @@ class HealthAuditWriter:
         self.payload_path = self.output_dir / "health_payloads.jsonl"
         self.known_payloads: set[str] = set()
         self.append_lock = threading.Lock()
+        self.jsonl = JsonlSnapshot()
+        self.torn_final_lines: list[str] = []
         self.output_dir.mkdir(parents=True, exist_ok=True)
-        if self.payload_path.is_file():
-            with self.payload_path.open(encoding="utf-8") as handle:
-                for line in handle:
-                    if line.strip():
-                        self.known_payloads.add(str(json.loads(line)["ref"]))
+        rows, self.torn_final_lines = self.jsonl.read(self.payload_path)
+        for line_number, row in rows:
+            try:
+                self.known_payloads.add(str(row["ref"]))
+            except (KeyError, TypeError) as error:
+                raise ValueError(
+                    f"{self.payload_path}:{line_number}: missing payload ref"
+                ) from error
+        if self.torn_final_lines:
+            self._truncate_torn_payload_line()
+
+    def _truncate_torn_payload_line(self) -> None:
+        """Keep subsequent appends on a JSONL boundary after an interrupted write."""
+        with self.payload_path.open("rb") as handle:
+            content = handle.read()
+        last_newline = content.rfind(b"\n")
+        with self.payload_path.open("r+b") as handle:
+            handle.truncate(last_newline + 1)
 
     def append(self, step: int, audit: HealthRolloutAudit) -> None:
         """Write payloads before their record; never swallow an I/O error."""
@@ -366,9 +414,7 @@ class HealthAuditWriter:
                     self.known_payloads.add(payload.ref)
                 handle.flush()
             with self.records_path.open("a", encoding="utf-8") as handle:
-                handle.write(
-                    json.dumps(audit.as_row(), ensure_ascii=False) + "\n"
-                )
+                handle.write(json.dumps(audit.as_row(), ensure_ascii=False) + "\n")
                 handle.flush()
 
 
@@ -380,24 +426,53 @@ class HealthAuditReader:
         self.payload_path = self.path.with_name("health_payloads.jsonl")
         self.payload_cache: dict[str, str] = {}
         self.payload_signature: tuple[int, int] | None = None
+        self.jsonl = JsonlSnapshot()
+        self.torn_final_lines: list[str] = []
 
-    def read(self, step: int | None = None) -> list[HealthRolloutAudit]:
-        """Return records in append order; a missing log means no evidence."""
-        if not self.path.is_file():
+    def select_attempt(
+        self, step: int, attempt_id: str | None = None
+    ) -> list[HealthRolloutAudit]:
+        """Select one explicit or latest saved attempt, never merge identities."""
+        candidates = self.read(step=step)
+        if attempt_id is not None:
+            selected = self.read(step=step, attempt_id=attempt_id)
+            if not selected:
+                raise ValueError(
+                    f"missing health audit attempt {attempt_id!r} for step {step}"
+                )
+            return selected
+        attempts = list(dict.fromkeys(record.attempt_id for record in candidates))
+        if not attempts:
             return []
+        selected_attempt = attempts[-1]
+        if selected_attempt == LEGACY_ATTEMPT_ID and len(attempts) > 1:
+            raise ValueError(
+                "cannot select unidentified legacy attempt beside identified attempts"
+            )
+        return [
+            record for record in candidates if record.attempt_id == selected_attempt
+        ]
+
+    def _record_torn(self, lines: list[str]) -> None:
+        self.torn_final_lines = list(dict.fromkeys(self.torn_final_lines + lines))
+
+    def read(
+        self, step: int | None = None, attempt_id: str | None = None
+    ) -> list[HealthRolloutAudit]:
+        """Return records in stable step/slice/rollout order."""
+        rows, torn = self.jsonl.read(self.path)
+        self._record_torn(torn)
         records = []
-        with self.path.open(encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, start=1):
-                if not line.strip():
-                    continue
-                try:
-                    record = HealthRolloutAudit.from_row(json.loads(line))
-                except (json.JSONDecodeError, TypeError, ValueError) as error:
-                    raise ValueError(
-                        f"{self.path}:{line_number}: {error}"
-                    ) from error
-                if step is None or record.health_step == step:
-                    records.append(record)
+        for line_number, row in rows:
+            try:
+                record = HealthRolloutAudit.from_row(row)
+            except (TypeError, ValueError) as error:
+                raise ValueError(f"{self.path}:{line_number}: {error}") from error
+            if step is not None and record.health_step != step:
+                continue
+            if attempt_id is not None and record.attempt_id != attempt_id:
+                continue
+            records.append(record)
         return sorted(
             records,
             key=lambda record: (
@@ -437,23 +512,29 @@ class HealthAuditReader:
         if signature == self.payload_signature:
             return self.payload_cache
         payloads: dict[str, str] = {}
-        with self.payload_path.open(encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, start=1):
-                if not line.strip():
-                    continue
-                row = json.loads(line)
+        rows, torn = self.jsonl.read(self.payload_path)
+        self._record_torn(torn)
+        for line_number, row in rows:
+            if not isinstance(row, dict):
+                raise ValueError(  # noqa: TRY004 - reader uses ValueError for artifacts
+                    f"{self.payload_path}:{line_number}: expected object"
+                )
+            try:
                 ref = str(row["ref"])
                 text = str(row["text"])
-                digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-                if ref != f"sha256:{digest}":
-                    raise ValueError(
-                        f"{self.payload_path}:{line_number}: payload hash "
-                        "mismatch"
-                    )
-                previous = payloads.get(ref)
-                if previous is not None and previous != text:
-                    raise ValueError(f"conflicting health payload: {ref}")
-                payloads[ref] = text
+            except KeyError as error:
+                raise ValueError(
+                    f"{self.payload_path}:{line_number}: missing {error.args[0]}"
+                ) from error
+            digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            if ref != f"sha256:{digest}":
+                raise ValueError(
+                    f"{self.payload_path}:{line_number}: payload hash mismatch"
+                )
+            previous = payloads.get(ref)
+            if previous is not None and previous != text:
+                raise ValueError(f"conflicting health payload: {ref}")
+            payloads[ref] = text
         self.payload_cache = payloads
         self.payload_signature = signature
         return payloads

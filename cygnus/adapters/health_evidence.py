@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +31,8 @@ class HistoricalAurocCriterion:
     """Immutable historical facts, not retrospective per-sample estimates."""
 
     criterion: str = "AUROC >= 0.6"
+    run_name: str = "rubric-rlcr-t10"
+    scope: str = "historical T10 context only; unrelated to the analyzed run"
     status: str = "historical facts preserved, not recomputed"
     facts: tuple[dict[str, object], ...] = (
         {"step": 0, "auroc": 0.5497600, "meets_criterion": False},
@@ -136,6 +138,7 @@ class SavedRunConfiguration:
         return {
             **summary,
             "run_names": sorted({record.run_name for record in audits}),
+            "attempt_ids": sorted({record.attempt_id for record in audits}),
             "source_revisions": sorted({record.source_revision for record in audits}),
             "slice_indexes": sorted({record.slice_index for record in audits}),
             "question_hashes": sorted({record.question_hash for record in audits}),
@@ -166,12 +169,14 @@ class HealthEvidenceComposer:
         after_step: int,
         config: BootstrapConfig,
         provenance: dict[str, object],
+        before_attempt_id: str | None = None,
+        after_attempt_id: str | None = None,
     ) -> HealthEvidenceReport:
         before_comparison = self.comparison.compare(
-            before_path, before_step, train_questions
+            before_path, before_step, train_questions, before_attempt_id
         )
         after_comparison = self.comparison.compare(
-            after_path, after_step, train_questions
+            after_path, after_step, train_questions, after_attempt_id
         )
         before_confidence = self.confidence.analyze(before_audits).as_row()
         after_confidence = self.confidence.analyze(after_audits).as_row()
@@ -202,29 +207,33 @@ class HealthEvidenceComposer:
             views[view] = {"paired_outcomes": paired}
             bootstrap[view] = {}
             for protocol in ("train", "upstream"):
-                try:
-                    result = self._bootstrap_view(
-                        before_view,
-                        after_view,
-                        view == "deduplicated",
-                        protocol,
-                        config,
-                    ).as_row()
-                except ValueError as error:
-                    if "insufficient paired evidence" not in str(error):
-                        raise
-                    result = {
-                        "status": "insufficient_paired_evidence",
-                        "cluster_key": "question_hash",
-                        "pair_key": "(question_hash, rollout_index)",
-                        "seed": config.seed,
-                        "resample_count": config.resample_count,
-                        "confidence_level": config.confidence_level,
-                        "effective_rollout_count": 0,
-                        "metrics": None,
-                        "reason": str(error),
-                    }
-                bootstrap[view][protocol] = result
+                bootstrap[view][protocol] = {}
+                for confidence_view in ("group_imputed", "parse_failure_zero"):
+                    try:
+                        result = self._bootstrap_view(
+                            before_view,
+                            after_view,
+                            view == "deduplicated",
+                            protocol,
+                            confidence_view,
+                            config,
+                        ).as_row()
+                    except ValueError as error:
+                        if "insufficient paired evidence" not in str(error):
+                            raise
+                        result = {
+                            "status": "insufficient_paired_evidence",
+                            "confidence_view": confidence_view,
+                            "cluster_key": "question_hash",
+                            "pair_key": "(question_hash, rollout_index)",
+                            "seed": config.seed,
+                            "resample_count": config.resample_count,
+                            "confidence_level": config.confidence_level,
+                            "effective_rollout_count": 0,
+                            "metrics": None,
+                            "reason": str(error),
+                        }
+                    bootstrap[view][protocol][confidence_view] = result
         return HealthEvidenceReport(
             schema_version=1,
             status="complete",
@@ -263,6 +272,7 @@ class HealthEvidenceComposer:
         after_comparison,
         deduplicated,
         protocol,
+        confidence_view,
         config,
     ) -> ClusterPairedBootstrapReport:
         def convert(view):
@@ -271,15 +281,26 @@ class HealthEvidenceComposer:
                     audit.question_hash,
                     audit.rollout_index,
                     getattr(label, f"outcome_{protocol}"),
-                    audit.confidence_final,
+                    (
+                        audit.confidence_final
+                        if confidence_view == "group_imputed"
+                        else (
+                            audit.confidence_scored
+                            if audit.confidence_scored is not None
+                            else 0.0
+                        )
+                    ),
                 )
                 for audit, label in view.labeled(deduplicated=deduplicated)
             ]
 
-        return self.bootstrap.compare(
-            convert(before_comparison),
-            convert(after_comparison),
-            config,
+        return replace(
+            self.bootstrap.compare(
+                convert(before_comparison),
+                convert(after_comparison),
+                config,
+            ),
+            confidence_view=confidence_view,
         )
 
 
@@ -325,6 +346,8 @@ class HealthEvidenceReportService:
         train_questions: Iterable[str] = (),
         train_questions_path: str | Path | None = None,
         history_aggregate: str | Path | None = None,
+        before_attempt_id: str | None = None,
+        after_attempt_id: str | None = None,
         config: BootstrapConfig | None = None,
     ) -> HealthEvidenceReport:
         config = config or BootstrapConfig()
@@ -364,8 +387,12 @@ class HealthEvidenceReportService:
             )
         if before_audit is None or after_audit is None:
             raise ValueError("both before and after saved audit paths are required")
-        before_audits = HealthAuditReader(before_audit).read(step=before_step)
-        after_audits = HealthAuditReader(after_audit).read(step=after_step)
+        before_audits = HealthAuditReader(before_audit).select_attempt(
+            before_step, before_attempt_id
+        )
+        after_audits = HealthAuditReader(after_audit).select_attempt(
+            after_step, after_attempt_id
+        )
         if not before_audits or not after_audits:
             raise ValueError("insufficient per-sample evidence at both checkpoints")
         return self.composer.compose(
@@ -378,6 +405,8 @@ class HealthEvidenceReportService:
             after_step,
             config,
             provenance,
+            before_attempt_id,
+            after_attempt_id,
         )
 
 
@@ -416,27 +445,31 @@ class HealthEvidenceTextRenderer:
         )
         for view in ("full", "deduplicated"):
             for protocol in ("train", "upstream"):
-                result = row["bootstrap"][view][protocol]
-                if result["status"] == "insufficient_paired_evidence":
-                    lines.append(f"{view} / {protocol}: insufficient paired evidence")
-                    continue
-                lines.extend(
-                    [
-                        f"{view} / {protocol}",
-                        f"  effective clusters: {result['effective_cluster_count']}",
-                        f"  effective paired rollouts: {result['effective_rollout_count']}",
-                        f"  missing before: {result['missing_before_count']}",
-                        f"  missing after: {result['missing_after_count']}",
-                    ]
-                )
-                for metric, values in result["metrics"].items():
-                    lines.append(
-                        f"  {metric}: observed={self._number(values['observed'])} "
-                        f"interval=[{self._number(values['lower'])}, "
-                        f"{self._number(values['upper'])}] "
-                        f"defined={values['defined_count']} "
-                        f"undefined={values['undefined_count']}"
+                for confidence_view in ("group_imputed", "parse_failure_zero"):
+                    result = row["bootstrap"][view][protocol][confidence_view]
+                    if result["status"] == "insufficient_paired_evidence":
+                        lines.append(
+                            f"{view} / {protocol} / {confidence_view}: "
+                            "insufficient paired evidence"
+                        )
+                        continue
+                    lines.extend(
+                        [
+                            f"{view} / {protocol} / {confidence_view}",
+                            f"  effective clusters: {result['effective_cluster_count']}",
+                            f"  effective paired rollouts: {result['effective_rollout_count']}",
+                            f"  missing before: {result['missing_before_count']}",
+                            f"  missing after: {result['missing_after_count']}",
+                        ]
                     )
+                    for metric, values in result["metrics"].items():
+                        lines.append(
+                            f"  {metric}: observed={self._number(values['observed'])} "
+                            f"interval=[{self._number(values['lower'])}, "
+                            f"{self._number(values['upper'])}] "
+                            f"defined={values['defined_count']} "
+                            f"undefined={values['undefined_count']}"
+                        )
         counts = row["paired_outcomes"]["counts"]
         lines.append(
             "Full train-label paired outcomes: "

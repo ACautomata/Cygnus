@@ -152,9 +152,7 @@ def test_report_handles_all_wrong_and_all_right_groups():
 def test_report_counts_zero_variance_groups_and_parse_failure_rates():
     table = ObservationTable()
     observations = [
-        table.make(
-            "g1", "r1", 1, 0.5, parse_status=ParseStatus.SUCCESS, reward=1.0
-        ),
+        table.make("g1", "r1", 1, 0.5, parse_status=ParseStatus.SUCCESS, reward=1.0),
         table.make(
             "g1",
             "r2",
@@ -163,12 +161,8 @@ def test_report_counts_zero_variance_groups_and_parse_failure_rates():
             parse_status=ParseStatus.REASKED_SUCCESS,
             reward=1.0,
         ),
-        table.make(
-            "g2", "r3", 0, 0.25, parse_status=ParseStatus.IMPUTED, reward=0.9
-        ),
-        table.make(
-            "g2", "r4", 0, 0.75, parse_status=ParseStatus.SUCCESS, reward=1.1
-        ),
+        table.make("g2", "r3", 0, 0.25, parse_status=ParseStatus.IMPUTED, reward=0.9),
+        table.make("g2", "r4", 0, 0.75, parse_status=ParseStatus.SUCCESS, reward=1.1),
     ]
 
     report = HealthReportBuilder().build(observations, group_count=3)
@@ -302,9 +296,7 @@ def test_metrics_writer_writes_step_keyed_lines_and_a_json_summary(tmp_path):
         slice_signature="abc123",
     )
     table = ObservationTable()
-    report = HealthReportBuilder().build(
-        [table.make("g1", "r1")], group_count=1
-    )
+    report = HealthReportBuilder().build([table.make("g1", "r1")], group_count=1)
 
     writer.write(step=0, report=report, timing={"duration_s": 12.0})
     writer.write(step=10, report=report, timing={"duration_s": 13.0})
@@ -319,9 +311,7 @@ def test_metrics_writer_writes_step_keyed_lines_and_a_json_summary(tmp_path):
     assert lines[0]["data"]["health/n"] == 1
     assert lines[0]["data"]["health/duration_s"] == 12.0
 
-    summary = json.loads(
-        (tmp_path / "health_summary.json").read_text(encoding="utf-8")
-    )
+    summary = json.loads((tmp_path / "health_summary.json").read_text(encoding="utf-8"))
     assert summary["slice"]["signature"] == "abc123"
     assert summary["schedule"]["interval"] == 10
     assert [check["step"] for check in summary["checks"]] == [0, 10]
@@ -526,9 +516,7 @@ def test_runner_appends_payloads_needed_to_recompute_each_rollout(tmp_path):
     import asyncio
 
     writer = HealthAuditWriter(tmp_path)
-    record = asyncio.run(
-        HealthRunnerHarness().runner(audit_writer=writer).run(step=10)
-    )
+    record = asyncio.run(HealthRunnerHarness().runner(audit_writer=writer).run(step=10))
     loaded = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)
     reader = HealthAuditReader(tmp_path / "health_rollouts.jsonl")
 
@@ -602,9 +590,7 @@ def test_failed_rollouts_keep_identity_payloads_and_explicit_errors(
     import asyncio
 
     writer = HealthAuditWriter(tmp_path)
-    check = asyncio.run(
-        HealthRunnerHarness().error_runner(stage, writer).run(step=0)
-    )
+    check = asyncio.run(HealthRunnerHarness().error_runner(stage, writer).run(step=0))
     rows = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=0)
     reader = HealthAuditReader(tmp_path / "health_rollouts.jsonl")
 
@@ -715,7 +701,10 @@ def test_one_failed_rollout_does_not_hide_other_records_or_change_sampling(
     assert check.timing["error_count"] == 1.0
     assert [row.rollout_index for row in rows] == [0, 1, 0, 1]
     assert [row.generation_status for row in rows] == [
-        "completed", "completed", "completed", "failed"
+        "completed",
+        "completed",
+        "completed",
+        "failed",
     ]
     assert rows[3].error_type == "TimeoutError"
     assert rows[3].error_stage == "solve_generation"
@@ -765,19 +754,20 @@ def test_completed_rollout_is_appended_before_a_later_rollout_fails(tmp_path):
     assert rows[0].scoring_parse_status == "success"
 
 
-def test_audit_write_failure_is_not_silently_ignored(tmp_path):
+def test_audit_write_failure_preserves_aggregates_and_is_explicit(tmp_path):
     import asyncio
 
     class FailingAuditSink:
         def append(self, step, audit):
             raise OSError("audit disk full")
 
-    with pytest.raises(OSError, match="audit disk full"):
-        asyncio.run(
-            HealthRunnerHarness().runner(
-                audit_writer=FailingAuditSink()
-            ).run(step=0)
-        )
+    check = asyncio.run(
+        HealthRunnerHarness().runner(audit_writer=FailingAuditSink()).run(step=0)
+    )
+
+    assert check.report.as_metrics()["health/n"] == 4
+    assert len(check.audit_errors) == 4
+    assert all("audit disk full" in item["error"] for item in check.audit_errors)
 
 
 def test_audit_recording_preserves_original_sampling_and_aggregate_metrics(
@@ -791,10 +781,12 @@ def test_audit_recording_preserves_original_sampling_and_aggregate_metrics(
         HealthRunnerHarness().runner(generator=baseline_generator).run(step=10)
     )
     recorded = asyncio.run(
-        HealthRunnerHarness().runner(
+        HealthRunnerHarness()
+        .runner(
             audit_writer=HealthAuditWriter(tmp_path),
             generator=recorded_generator,
-        ).run(step=10)
+        )
+        .run(step=10)
     )
 
     assert recorded.report.as_metrics() == baseline.report.as_metrics()
@@ -860,9 +852,7 @@ class FakeLogger:
 
 
 def test_step_reader_unwraps_non_tensor_step_and_validate():
-    batch = FakeBatch(
-        {"global_steps": NonTensor(11), "validate": NonTensor(False)}
-    )
+    batch = FakeBatch({"global_steps": NonTensor(11), "validate": NonTensor(False)})
 
     assert TensorDictStepReader().read(batch) == (11, False)
 
@@ -887,9 +877,7 @@ def test_manager_runs_health_at_step_zero_and_every_interval():
         manager.generate_sequences(batch)
 
     assert hook.steps == [0, 10]
-    assert [id(batch) for batch in inner.batches] == [
-        id(batch) for batch in batches
-    ]
+    assert [id(batch) for batch in inner.batches] == [id(batch) for batch in batches]
     assert all(batch.values.keys() == {"global_steps"} for batch in batches)
 
 
@@ -904,9 +892,7 @@ def test_manager_skips_validation_and_survives_a_failed_check():
         logger=FakeLogger(),
     )
 
-    manager.generate_sequences(
-        FakeBatch({"global_steps": 11, "validate": True})
-    )
+    manager.generate_sequences(FakeBatch({"global_steps": 11, "validate": True}))
     manager.generate_sequences(FakeBatch({"global_steps": 11}))
 
     assert hook.steps == []
@@ -963,9 +949,14 @@ def test_hook_records_audit_write_failure_without_changing_training_batch(
     rows = [
         json.loads(line)
         for line in (tmp_path / "health_metrics.jsonl")
-        .read_text(encoding="utf-8").splitlines()
+        .read_text(encoding="utf-8")
+        .splitlines()
     ]
-    assert "IsADirectoryError" in rows[-1]["data"]["health/error"]
+    assert len(rows) == 1
+    assert rows[0]["data"]["health/n"] == 4
+    assert rows[0]["data"]["health/audit_error_count"] == 4
+    assert "IsADirectoryError" in rows[0]["data"]["health/audit_error"]
+    assert "health/error" not in rows[0]["data"]
 
 
 class FakeSliceReader:
@@ -996,9 +987,7 @@ class FakeSliceWriter:
 
 def test_build_command_freezes_the_first_n_rows_and_records_the_source(tmp_path):
     rows = SliceRows()
-    reader = FakeSliceReader(
-        [rows.make(0, "zero", "0"), rows.make(1, "one", "1")]
-    )
+    reader = FakeSliceReader([rows.make(0, "zero", "0"), rows.make(1, "one", "1")])
     writer = FakeSliceWriter()
     command = HealthSliceBuildCommand(reader=reader, writer=writer)
     output = tmp_path / "slice.jsonl"
@@ -1023,5 +1012,3 @@ def test_build_command_freezes_the_first_n_rows_and_records_the_source(tmp_path)
     assert writer.metadata["prompt_name"] == "gen"
     assert len(writer.metadata["signature"]) == 64
     assert writer.metadata_path == output.with_suffix(".jsonl.meta.json")
-
-

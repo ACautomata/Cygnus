@@ -24,9 +24,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
+from collections.abc import Sequence
 from dataclasses import asdict, replace
 from pathlib import Path
-from typing import Sequence
 
 from cygnus.adapters.datasets import (
     DatasetSpec,
@@ -79,11 +80,11 @@ class PaperEvalCommand:
     """The command-line application for the paper evaluation flow."""
 
     def run(self, argv: Sequence[str] | None = None) -> int:
-        argv = list(argv) if argv is not None else None
+        argv = list(argv) if argv is not None else list(sys.argv[1:])
         args = self.build_parser().parse_args(argv)
-        config = EvaluationConfigLoader(
-            environment=dict(os.environ)
-        ).load(Path(args.config))
+        config = EvaluationConfigLoader(environment=dict(os.environ)).load(
+            Path(args.config)
+        )
         model = self.select_models(config, args.model)[0]
         binding = (
             TrainingEvaluationBinding.load(Path(args.training_run_dir))
@@ -92,21 +93,19 @@ class PaperEvalCommand:
         )
         if binding is not None:
             if model.name != "rubric-rlcr" or model.confidence_source != "rubric":
-                raise SystemExit(
-                    "a T10 training run requires the rubric-rlcr model"
-                )
+                raise SystemExit("a T10 training run requires the rubric-rlcr model")
             if args.limit is not None or args.datasets is not None:
+                raise SystemExit("T10 evaluation requires all eight complete datasets")
+            if args.output is not None:
                 raise SystemExit(
-                    "T10 evaluation requires all eight complete datasets"
+                    "--output is fixed by --training-run-dir; omit --output"
                 )
             model = replace(model, model_id=str(binding.checkpoint_dir))
         datasets = self.select_datasets(config, args.datasets, args.limit)
         served_model = args.served_model or model.model_id
         urls = self.endpoint_urls(args.base_url)
         concurrency = (
-            config.concurrency
-            if args.concurrency is None
-            else args.concurrency
+            config.concurrency if args.concurrency is None else args.concurrency
         )
         if concurrency < 1:
             raise SystemExit("concurrency must be at least 1")
@@ -119,12 +118,8 @@ class PaperEvalCommand:
         )
 
         generator = self.build_generator(urls, served_model, args.timeout)
-        needs_llm_judge = any(
-            dataset.correctness == "llm" for dataset in datasets
-        )
-        judge_catalog = self.build_judge_catalog(
-            config, args, needs_llm_judge
-        )
+        needs_llm_judge = any(dataset.correctness == "llm" for dataset in datasets)
+        judge_catalog = self.build_judge_catalog(config, args, needs_llm_judge)
         evaluator = PaperEvaluation(
             generator=generator,
             judge_catalog=judge_catalog,
@@ -139,17 +134,13 @@ class PaperEvalCommand:
         run = EvaluationRun(
             evaluator=evaluator,
             dataset_loader=HuggingFaceDatasetLoader(),
-            example_log=JsonlEvaluationLog(
-                output_dir / "generations.jsonl"
-            ),
+            example_log=JsonlEvaluationLog(output_dir / "generations.jsonl"),
             result_writer=JsonResultWriter(output_dir / "summary.json"),
         )
         if binding is not None:
             output_dir.mkdir(parents=True, exist_ok=True)
             (output_dir / "launch.json").write_text(
-                json.dumps(
-                    {**binding.as_dict(), "argv": list(argv or [])}, indent=2
-                )
+                json.dumps({**binding.as_dict(), "argv": list(argv or [])}, indent=2)
                 + "\n",
                 encoding="utf-8",
             )
@@ -182,9 +173,7 @@ class PaperEvalCommand:
 
     def endpoint_urls(self, value: str) -> tuple[str, ...]:
         """Split a comma-separated endpoint list and reject an empty result."""
-        urls = tuple(
-            url.strip() for url in value.split(",") if url.strip()
-        )
+        urls = tuple(url.strip() for url in value.split(",") if url.strip())
         if not urls:
             raise SystemExit("at least one --base-url endpoint is required")
         return urls
@@ -254,10 +243,7 @@ class PaperEvalCommand:
             "--concurrency",
             type=int,
             default=None,
-            help=(
-                "concurrent generation requests; "
-                "default: the config concurrency"
-            ),
+            help=("concurrent generation requests; default: the config concurrency"),
         )
         parser.add_argument(
             "--no-resume",
@@ -300,14 +286,10 @@ class PaperEvalCommand:
     def select_models(
         self, config: EvaluationConfig, name: str
     ) -> tuple[ModelSpec, ...]:
-        matches = tuple(
-            model for model in config.models if model.name == name
-        )
+        matches = tuple(model for model in config.models if model.name == name)
         if not matches:
             choices = ", ".join(model.name for model in config.models)
-            raise SystemExit(
-                f"unknown model {name!r}; config has: {choices}"
-            )
+            raise SystemExit(f"unknown model {name!r}; config has: {choices}")
         return matches
 
     def select_datasets(
@@ -320,17 +302,11 @@ class PaperEvalCommand:
         if names is None:
             selected = tuple(config.datasets)
         else:
-            requested = [
-                name.strip() for name in names.split(",") if name.strip()
-            ]
-            unknown = [
-                name for name in requested if name not in known
-            ]
+            requested = [name.strip() for name in names.split(",") if name.strip()]
+            unknown = [name for name in requested if name not in known]
             if unknown:
                 choices = ", ".join(known)
-                raise SystemExit(
-                    f"unknown dataset(s) {unknown}; config has: {choices}"
-                )
+                raise SystemExit(f"unknown dataset(s) {unknown}; config has: {choices}")
             selected = tuple(known[name] for name in requested)
 
         if limit is None:
@@ -362,9 +338,7 @@ class PaperEvalCommand:
                 settings=config.judge,
             )
         return JudgeCatalog(
-            math_judge=MathCorrectnessJudge(
-                AnswerExtractor(), OutcomeJudge()
-            ),
+            math_judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
             exact_judge=ExactMatchJudge(AnswerExtractor()),
             llm_judge=llm_judge,
         )

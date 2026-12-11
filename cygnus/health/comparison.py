@@ -7,35 +7,15 @@ adapter supplies saved audits, restored confidence, and original response text.
 from __future__ import annotations
 
 import hashlib
-import re
-import string
 from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.model import Diagnostic, ParseStatus
 from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
+from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch, OutcomeJudge
 
 UPSTREAM_REFERENCE_REVISION = "be2624b1753d738b9552df4dd6d50ac33b3668ee"
-
-
-class NormalizedExactMatch:
-    """The paper evaluation's normalized exact-match fallback policy."""
-
-    ARTICLES = re.compile(r"\b(a|an|the)\b")
-    PUNCTUATION = frozenset(string.punctuation)
-
-    def matches(self, prediction: str, ground_truth: str) -> bool:
-        return self.normalize(prediction) == self.normalize(ground_truth)
-
-    def normalize(self, text: str) -> str:
-        lowered = text.lower()
-        without_punctuation = "".join(
-            character for character in lowered if character not in self.PUNCTUATION
-        )
-        without_articles = self.ARTICLES.sub(" ", without_punctuation)
-        return " ".join(without_articles.split())
 
 
 @dataclass(frozen=True)
@@ -137,6 +117,7 @@ class HealthComparisonReport:
     answer_reask: AnswerReaskStatus
     deduplicated: ComparisonSubset
     protocol_differences: dict[str, dict[str, object]]
+    format_valid: ComparisonSubset | None = None
     complete_upstream_protocol_reproduced: bool = False
 
     def as_row(self) -> dict[str, object]:
@@ -145,6 +126,7 @@ class HealthComparisonReport:
             "upstream_reference_revision": self.upstream_reference_revision,
             "full": self.full.as_row(),
             "deduplicated": self.deduplicated.as_row(),
+            "format_valid": (self.format_valid.as_row() if self.format_valid else None),
             "answer_reask": self.answer_reask.as_row(),
             "protocol_differences": self.protocol_differences,
             "complete_upstream_protocol_reproduced": (
@@ -318,6 +300,10 @@ class HealthUpstreamComparisonAnalysis:
                 ),
             ),
             protocol_differences=self._protocol_differences(),
+            format_valid=self._subset(
+                tuple(pair for pair in pairs if pair[0].audit.format_valid),
+                selection="format_valid_only_supplementary_calibration_view",
+            ),
         )
 
     def _protocol_differences(self) -> dict[str, dict[str, object]]:
@@ -330,12 +316,12 @@ class HealthUpstreamComparisonAnalysis:
             "decoding": {
                 "aligned": False,
                 "upstream": "temperature=0, seed=42",
-                "health": "saved health decoding configuration (T10: temperature=0.7, seed=43)",
+                "health": "see saved run decoding configuration in the #29 report",
             },
             "rollouts": {
                 "aligned": False,
                 "upstream": "n=1 by default",
-                "health": "saved rollouts per question (T10: n=4)",
+                "health": "see saved rollouts-per-question configuration in the #29 report",
             },
             "confidence_source": {
                 "aligned": False,

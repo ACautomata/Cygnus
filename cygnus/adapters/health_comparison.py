@@ -78,9 +78,10 @@ class HealthUpstreamComparison:
         audit_path: str | Path,
         step: int,
         train_questions: Iterable[str],
+        attempt_id: str | None = None,
     ) -> HealthComparisonReport:
         reader = self.reader or HealthAuditReader(audit_path)
-        audits = reader.read(step=step)
+        audits = reader.select_attempt(step, attempt_id)
         if not audits:
             raise ValueError(f"insufficient per-sample evidence for health step {step}")
         pairs = []

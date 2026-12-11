@@ -47,12 +47,63 @@ def test_training_binding_rejects_a_smoke_run(tmp_path):
         TrainingEvaluationBinding.load(run_dir)
 
 
-def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monkeypatch):
+def test_eval_command_uses_real_argv_when_called_without_an_argument_list(
+    tmp_path, monkeypatch
+):
+    from scripts import eval_math
+
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    argv = [
+        "eval_math.py",
+        "--config",
+        str(ROOT / "configs" / "eval" / "paper-all.json"),
+        "--model",
+        "rubric-rlcr",
+        "--training-run-dir",
+        str(run_dir),
+        "--judge-base-url",
+        "http://127.0.0.1:8007/v1",
+        "--judge-served-model",
+        "llama-judge",
+    ]
+    monkeypatch.setattr(eval_math.sys, "argv", argv)
+    monkeypatch.setattr(eval_math.EvaluationRun, "run", lambda *args, **kwargs: [])
+
+    assert PaperEvalCommand().run() == 0
+    launch = json.loads((run_dir / "evaluation" / "launch.json").read_text())
+    assert launch["argv"] == argv[1:]
+
+
+def test_eval_command_rejects_output_that_would_be_ignored(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+
+    with pytest.raises(SystemExit, match="--output is fixed"):
+        PaperEvalCommand().run(
+            [
+                "--config",
+                str(ROOT / "configs" / "eval" / "paper-all.json"),
+                "--model",
+                "rubric-rlcr",
+                "--training-run-dir",
+                str(run_dir),
+                "--output",
+                str(tmp_path / "ignored"),
+            ]
+        )
+
+
+def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(
+    tmp_path, monkeypatch
+):
     run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
     checkpoint = TrainingRunFixture().write(run_dir)
     captured = {}
 
-    def record_run(self, models, datasets, settings, concurrency=1, run_metadata=None, resume=True):
+    def record_run(
+        self, models, datasets, settings, concurrency=1, run_metadata=None, resume=True
+    ):
         captured["models"] = models
         captured["datasets"] = datasets
         captured["metadata"] = run_metadata
@@ -66,13 +117,20 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
         assert "--training-run-dir" in launch["argv"]
 
     monkeypatch.setattr(EvaluationRun, "run", record_run)
-    exit_code = PaperEvalCommand().run([
-        "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-        "--model", "rubric-rlcr",
-        "--training-run-dir", str(run_dir),
-        "--judge-base-url", "http://127.0.0.1:8007/v1",
-        "--judge-served-model", "llama-judge",
-    ])
+    exit_code = PaperEvalCommand().run(
+        [
+            "--config",
+            str(ROOT / "configs" / "eval" / "paper-all.json"),
+            "--model",
+            "rubric-rlcr",
+            "--training-run-dir",
+            str(run_dir),
+            "--judge-base-url",
+            "http://127.0.0.1:8007/v1",
+            "--judge-served-model",
+            "llama-judge",
+        ]
+    )
 
     assert exit_code == 0
     assert len(captured["datasets"]) == 8
@@ -82,4 +140,9 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
     assert captured["metadata"]["checkpoint_step"] == 234
     assert captured["metadata"]["judge_base_url"] == "http://127.0.0.1:8007/v1"
     assert all(dataset.limit is None for dataset in captured["datasets"])
-    assert json.loads((run_dir / "evaluation" / "launch.json").read_text())["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+    assert (
+        json.loads((run_dir / "evaluation" / "launch.json").read_text())[
+            "training_run_name"
+        ]
+        == "rubric-rlcr-20261208-abcdef1"
+    )

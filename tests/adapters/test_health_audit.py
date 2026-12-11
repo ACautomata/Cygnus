@@ -4,9 +4,9 @@ import asyncio
 import hashlib
 import json
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
-from pathlib import Path
 
 from cygnus.adapters.health import HealthMetricsWriter
 from cygnus.adapters.health_audit import (
@@ -29,9 +29,7 @@ class AuditFixture:
         config = harness.config()
         config = replace(config, output_dir=str(tmp_path))
         writer = HealthAuditWriter(tmp_path)
-        check = asyncio.run(
-            harness.runner(audit_writer=writer).run(step=10)
-        )
+        check = asyncio.run(harness.runner(audit_writer=writer).run(step=10))
         HealthMetricsWriter(
             output_dir=tmp_path,
             config=config,
@@ -48,9 +46,7 @@ class AuditFixture:
         ]
 
     def write_rows(self, tmp_path, rows):
-        with (tmp_path / "health_rollouts.jsonl").open(
-            "w", encoding="utf-8"
-        ) as handle:
+        with (tmp_path / "health_rollouts.jsonl").open("w", encoding="utf-8") as handle:
             for row in rows:
                 handle.write(json.dumps(row) + "\n")
 
@@ -60,9 +56,80 @@ def fixture():
     return AuditFixture()
 
 
-def test_saved_records_reconcile_every_original_aggregate_metric(
+def test_torn_final_jsonl_lines_are_recoverable_but_middle_damage_is_not(
     tmp_path, fixture
 ):
+    fixture.save(tmp_path)
+    for name in ("health_rollouts.jsonl", "health_payloads.jsonl"):
+        path = tmp_path / name
+        with path.open("ab") as handle:
+            handle.write(b'{"ref": "incomplete"')
+
+    writer = HealthAuditWriter(tmp_path)
+    records = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)
+    assert len(records) == 4
+    assert len(writer.torn_final_lines) == 1
+    assert "health_payloads.jsonl:14" in writer.torn_final_lines[0]
+
+    # Use a separate snapshot so the writer's safe truncation does not erase
+    # the condition that the offline reader must report.
+    saved = tmp_path / "reconcile"
+    fixture.save(saved)
+    for name in ("health_rollouts.jsonl", "health_payloads.jsonl"):
+        with (saved / name).open("ab") as handle:
+            handle.write(b'{"ref": "incomplete"')
+    reconciliation = HealthAuditReconciler().reconcile(
+        saved / "health_rollouts.jsonl",
+        saved / "health_metrics.jsonl",
+        10,
+    )
+    assert reconciliation.status == "matched_with_torn_tail"
+    assert len(reconciliation.torn_final_lines) == 2
+
+    path = saved / "health_payloads.jsonl"
+    lines = path.read_text().splitlines()
+    lines[0] = "{broken"
+    path.write_text("\n".join(lines) + "\n")
+    with pytest.raises(ValueError, match="health_payloads.jsonl:1"):
+        HealthAuditReader(saved / "health_rollouts.jsonl").read_text(
+            records[0].question_ref
+        )
+
+
+def test_resumed_attempts_select_the_latest_complete_aggregate(tmp_path, fixture):
+    first = fixture.save(tmp_path)
+    rows = fixture.rows(tmp_path)
+    metrics_path = tmp_path / "health_metrics.jsonl"
+    aggregate = json.loads(metrics_path.read_text().strip())
+    for row in rows:
+        row["attempt_id"] = "attempt-first"
+    aggregate["attempt_id"] = "attempt-first"
+    fixture.write_rows(tmp_path, rows)
+    metrics_path.write_text(json.dumps(aggregate) + "\n")
+
+    # A partial retry is present before the later complete aggregate row.
+    with (tmp_path / "health_rollouts.jsonl").open("a") as handle:
+        partial = dict(rows[0], attempt_id="attempt-second")
+        handle.write(json.dumps(partial) + "\n")
+    with metrics_path.open("a") as handle:
+        handle.write(json.dumps(dict(aggregate, attempt_id="attempt-second")) + "\n")
+    with (tmp_path / "health_rollouts.jsonl").open("a") as handle:
+        for row in rows[1:]:
+            handle.write(json.dumps(dict(row, attempt_id="attempt-second")) + "\n")
+
+    result = HealthAuditReconciler().reconcile(
+        tmp_path / "health_rollouts.jsonl", metrics_path, 10
+    )
+    assert result.status == "matched"
+    assert result.record_count == 4
+    assert result.attempt_id == "attempt-second"
+    assert result.discarded_attempts == (
+        {"attempt_id": "attempt-first", "record_count": 4},
+    )
+    assert result.recomputed.as_metrics() == first.report.as_metrics()
+
+
+def test_saved_records_reconcile_every_original_aggregate_metric(tmp_path, fixture):
     check = fixture.save(tmp_path)
 
     reconciliation = HealthAuditReconciler().reconcile(
@@ -136,12 +203,8 @@ def test_reconciliation_recomputes_correctness_from_persisted_text(
         for line in payload_path.read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
-    audit = HealthAuditReader(
-        tmp_path / "health_rollouts.jsonl"
-    ).read(step=10)[0]
-    ref = (
-        audit.solve_text_ref if target == "solve" else audit.gold_answer_ref
-    )
+    audit = HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)[0]
+    ref = audit.solve_text_ref if target == "solve" else audit.gold_answer_ref
     replacement = None
     for payload in payloads:
         if payload["ref"] == ref:
@@ -150,9 +213,7 @@ def test_reconciliation_recomputes_correctness_from_persisted_text(
                 if target == "solve"
                 else "999"
             )
-            digest = hashlib.sha256(
-                payload["text"].encode("utf-8")
-            ).hexdigest()
+            digest = hashlib.sha256(payload["text"].encode("utf-8")).hexdigest()
             replacement = f"sha256:{digest}"
             payload["ref"] = replacement
     with payload_path.open("w", encoding="utf-8") as handle:
@@ -177,24 +238,14 @@ def test_reconciliation_recomputes_confidence_from_saved_scoring_text(
     tmp_path, fixture
 ):
     fixture.save(tmp_path)
-    reader = HealthAuditReader(tmp_path / "health_rollouts.jsonl")
-    audit = reader.read(step=10)[0]
     rows = fixture.rows(tmp_path)
     assert rows[0]["confidence_initial"] == 0.8
 
-    payloads = [
-        json.loads(line)
-        for line in (tmp_path / "health_payloads.jsonl")
-        .read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
     replacement = "<confidence>0.1</confidence>"
-    replacement_ref = "sha256:" + hashlib.sha256(
-        replacement.encode("utf-8")
-    ).hexdigest()
-    with (tmp_path / "health_payloads.jsonl").open(
-        "a", encoding="utf-8"
-    ) as handle:
+    replacement_ref = (
+        "sha256:" + hashlib.sha256(replacement.encode("utf-8")).hexdigest()
+    )
+    with (tmp_path / "health_payloads.jsonl").open("a", encoding="utf-8") as handle:
         handle.write(json.dumps({"ref": replacement_ref, "text": replacement}) + "\n")
     rows[0]["scoring_text_ref"] = replacement_ref
     fixture.write_rows(tmp_path, rows)
@@ -240,9 +291,7 @@ def test_cli_prints_machine_readable_reconciliation_and_needs_no_training(
 
     fixture.save(tmp_path)
 
-    code = HealthAuditCommand().run(
-        ["--run-dir", str(tmp_path), "--step", "10"]
-    )
+    code = HealthAuditCommand().run(["--run-dir", str(tmp_path), "--step", "10"])
 
     assert code == 0
     output = json.loads(capsys.readouterr().out)

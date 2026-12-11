@@ -1,10 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 
 import pytest
 
 from cygnus.reward.rules import (
     AnswerExtractor,
     FormatRule,
+    MainThreadMathVerifier,
     OutcomeJudge,
     RewardFormula,
 )
@@ -63,6 +65,50 @@ def test_math_verify_grades_numeric_answers():
 def test_math_verify_parses_the_model_answer_not_the_gold():
     assert OUTCOME_JUDGE.is_correct("4", "The answer is 4") is True
     assert OUTCOME_JUDGE.is_correct("4", "no number here") is False
+
+
+def test_math_verify_exceptions_are_graded_incorrect(monkeypatch):
+    from cygnus.reward import rules
+
+    def fail(*args):
+        raise TimeoutError("math verification timed out")
+
+    monkeypatch.setattr(rules, "parse", fail)
+    assert OUTCOME_JUDGE.is_correct("42", "42") is False
+
+
+def test_pool_verification_exceptions_are_graded_incorrect():
+    class RaisingPool:
+        def submit(self, *args):
+            return self
+
+        def result(self):
+            raise TimeoutError("worker timed out")
+
+    verifier = MainThreadMathVerifier()
+    verifier._pool = lambda: RaisingPool()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(verifier.is_correct, "42", "42").result() is False
+
+
+def test_broken_process_pool_is_recreated_before_retry(monkeypatch):
+    class BrokenPool:
+        def submit(self, *args):
+            raise BrokenProcessPool("worker exited")
+
+    class HealthyPool:
+        def submit(self, *args):
+            return self
+
+        def result(self):
+            return True
+
+    pools = iter((BrokenPool(), HealthyPool()))
+    monkeypatch.setattr(
+        verifier := MainThreadMathVerifier(), "_pool", lambda: next(pools)
+    )
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(verifier.is_correct, "42", "42").result() is True
 
 
 def test_outcome_judge_works_from_an_async_worker_thread():

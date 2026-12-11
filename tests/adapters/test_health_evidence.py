@@ -4,6 +4,8 @@ import hashlib
 import json
 
 from cygnus.adapters.health_audit import HealthAuditReader, HealthAuditWriter
+from cygnus.adapters.health_evidence import HealthEvidenceReportService
+from cygnus.health.bootstrap import BootstrapConfig
 from scripts.report_health_evidence import HealthEvidenceReportCommand
 from tests.adapters.test_health_comparison import save_rollout
 
@@ -100,17 +102,20 @@ def test_cli_composes_labels_confidence_pairing_bootstrap_and_history(tmp_path):
     row = json.loads(first)
     assert row["status"] == "complete"
     assert row["schema_version"] == 1
-    assert row["bootstrap"]["full"]["train"]["effective_cluster_count"] == 2
-    assert row["bootstrap"]["full"]["train"]["effective_rollout_count"] == 2
-    assert row["bootstrap"]["full"]["train"]["missing_after_count"] == 1
-    assert row["bootstrap"]["full"]["train"]["metrics"]["accuracy"]["observed"] == 0.5
+    train_bootstrap = row["bootstrap"]["full"]["train"]["group_imputed"]
+    upstream_bootstrap = row["bootstrap"]["full"]["upstream"]["group_imputed"]
+    assert train_bootstrap["effective_cluster_count"] == 2
+    assert train_bootstrap["effective_rollout_count"] == 2
+    assert train_bootstrap["missing_after_count"] == 1
+    assert train_bootstrap["metrics"]["accuracy"]["observed"] == 0.5
+    assert upstream_bootstrap["metrics"]["auroc"]["defined_count"] == 0
+    assert upstream_bootstrap["metrics"]["auroc"]["undefined_count"] == 4
     assert (
-        row["bootstrap"]["full"]["upstream"]["metrics"]["auroc"]["defined_count"] == 0
+        row["bootstrap"]["deduplicated"]["train"]["group_imputed"][
+            "effective_cluster_count"
+        ]
+        == 1
     )
-    assert (
-        row["bootstrap"]["full"]["upstream"]["metrics"]["auroc"]["undefined_count"] == 4
-    )
-    assert row["bootstrap"]["deduplicated"]["train"]["effective_cluster_count"] == 1
     assert row["before"]["comparison"]["full"]["record_count"] == 3
     assert row["after"]["comparison"]["deduplicated"]["record_count"] == 1
     assert row["before"]["confidence"]["distributions"]["correct"]["rollout_count"] == 1
@@ -257,11 +262,11 @@ def test_empty_deduplicated_view_is_explicit_without_erasing_full_view(tmp_path)
     assert report == 0
     row = json.loads((tmp_path / "all-overlap.json").read_text(encoding="utf-8"))
     assert row["status"] == "complete"
-    assert row["bootstrap"]["full"]["train"]["status"] == "complete"
-    assert row["bootstrap"]["deduplicated"]["train"]["status"] == (
+    assert row["bootstrap"]["full"]["train"]["group_imputed"]["status"] == "complete"
+    assert row["bootstrap"]["deduplicated"]["train"]["group_imputed"]["status"] == (
         "insufficient_paired_evidence"
     )
-    assert row["bootstrap"]["deduplicated"]["train"]["metrics"] is None
+    assert row["bootstrap"]["deduplicated"]["train"]["group_imputed"]["metrics"] is None
 
 
 def test_saved_run_configuration_and_readable_diagnostic_details_are_included(tmp_path):
@@ -407,7 +412,7 @@ def test_after_only_train_overlap_is_excluded_from_every_deduplicated_view(
         }
         expected_accuracy = {"train": 1.0, "upstream": 0.0}
         for protocol in ("train", "upstream"):
-            result = row["bootstrap"]["deduplicated"][protocol]
+            result = row["bootstrap"]["deduplicated"][protocol]["group_imputed"]
             assert result["effective_cluster_count"] == 1
             assert result["effective_rollout_count"] == 1
             assert result["missing_before_count"] == 0
@@ -477,7 +482,7 @@ def test_record_order_and_unmatched_rollouts_do_not_swap_bootstrap_labels(tmp_pa
     }
     expected = {"train": -1.0, "upstream": 0.0}
     for protocol, accuracy in expected.items():
-        result = row["bootstrap"]["full"][protocol]
+        result = row["bootstrap"]["full"][protocol]["group_imputed"]
         assert result["metrics"]["accuracy"]["observed"] == accuracy
         assert result["missing_before_count"] == 1
         assert result["missing_after_count"] == 1
@@ -507,7 +512,7 @@ def test_composer_rejects_comparison_records_missing_saved_audits(tmp_path):
     after_audits = HealthAuditReader(after_dir / "health_rollouts.jsonl").read(step=10)
 
     class ExtraLabelComparison:
-        def compare(self, audit_path, step, train_questions):
+        def compare(self, audit_path, step, train_questions, attempt_id=None):
             label = RolloutLabelComparison(
                 rollout_id="health-extra:0",
                 question_hash="extra-question",
@@ -546,3 +551,123 @@ def test_composer_rejects_comparison_records_missing_saved_audits(tmp_path):
             BootstrapConfig(resample_count=1),
             {},
         )
+
+
+def test_cli_serializes_mixed_missing_and_completed_finish_reason_buckets(tmp_path):
+    from scripts.report_health_evidence import HealthEvidenceReportCommand
+
+    for step, directory in ((0, tmp_path / "before"), (10, tmp_path / "after")):
+        writer = HealthAuditWriter(directory)
+        save_rollout(writer, question="shared", outcome_train=int(step == 0))
+        save_rollout(writer, slice_index=1, question="other", solve="")
+        rows = [
+            json.loads(line)
+            for line in (directory / "health_rollouts.jsonl").read_text().splitlines()
+        ]
+        for row in rows:
+            row["health_step"] = step
+            if row["slice_index"] == 1:
+                row["generation_status"] = "failed"
+                row["error_type"] = "GenerationError"
+                row["error_stage"] = "solve_generation"
+                row["error_message"] = "generation stopped"
+                row["solve_finish_reason"] = None
+                row["scoring_finish_reason"] = None
+        with (directory / "health_rollouts.jsonl").open("w") as handle:
+            for row in rows:
+                handle.write(json.dumps(row) + "\n")
+
+    output = tmp_path / "evidence.json"
+    code = HealthEvidenceReportCommand().run(
+        [
+            "--before-audit",
+            str(tmp_path / "before" / "health_rollouts.jsonl"),
+            "--after-audit",
+            str(tmp_path / "after" / "health_rollouts.jsonl"),
+            "--before-step",
+            "0",
+            "--after-step",
+            "10",
+            "--resamples",
+            "2",
+            "--output-json",
+            str(output),
+        ]
+    )
+
+    assert code == 0
+    report = json.loads(output.read_text())
+    finish = report["paired_outcomes"]["decompositions"]["lost"]["after"]
+    assert finish["solve_finish_reason"] == {"stop": 1}
+
+
+def test_single_audit_file_selects_each_checkpoint_attempt_and_strict_mode(tmp_path):
+    audit_path = tmp_path / "health_rollouts.jsonl"
+    writer = HealthAuditWriter(tmp_path)
+    for step, attempt, outcome in (
+        (0, "before", 0),
+        (0, "before-retry", 0),
+        (10, "after", 1),
+    ):
+        save_rollout(writer, question="same", outcome_train=outcome)
+        rows = [json.loads(line) for line in audit_path.read_text().splitlines()]
+        rows[-1] = dict(rows[-1], health_step=step, attempt_id=attempt)
+        audit_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    report = (
+        HealthEvidenceReportService()
+        .build(
+            before_audit=audit_path,
+            after_audit=audit_path,
+            before_step=0,
+            after_step=10,
+            before_attempt_id="before-retry",
+            after_attempt_id="after",
+            config=BootstrapConfig(resample_count=1),
+        )
+        .as_row()
+    )
+    assert report["configuration"]["before_saved"]["attempt_ids"] == ["before-retry"]
+    assert report["configuration"]["after_saved"]["attempt_ids"] == ["after"]
+    assert report["paired_outcomes"]["counts"]["gained"] == 1
+    assert HealthEvidenceReportCommand().run([]) == 0
+    assert HealthEvidenceReportCommand().run(["--strict-evidence"]) == 3
+
+
+def test_bootstrap_reports_both_confidence_protocol_views(tmp_path):
+    before_dir = tmp_path / "before"
+    after_dir = tmp_path / "after"
+    for directory, confidence in ((before_dir, 0.75), (after_dir, 0.25)):
+        writer = HealthAuditWriter(directory)
+        save_rollout(
+            writer, question="one", confidence=confidence, confidence_scored=None
+        )
+        save_rollout(
+            writer,
+            slice_index=1,
+            question="two",
+            confidence=confidence,
+            confidence_scored=0.5,
+            outcome_train=1,
+            format_valid=True,
+        )
+    report = (
+        HealthEvidenceReportService()
+        .build(
+            before_audit=before_dir / "health_rollouts.jsonl",
+            after_audit=after_dir / "health_rollouts.jsonl",
+            before_step=10,
+            after_step=10,
+            config=BootstrapConfig(seed=3, resample_count=8),
+        )
+        .as_row()
+    )
+
+    assert set(report["bootstrap"]["full"]) == {"train", "upstream"}
+    assert set(report["bootstrap"]["full"]["upstream"]) == {
+        "group_imputed",
+        "parse_failure_zero",
+    }
+    for protocol in report["bootstrap"]["full"].values():
+        for confidence_view, result in protocol.items():
+            assert result["confidence_view"] == confidence_view

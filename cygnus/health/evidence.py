@@ -27,7 +27,12 @@ class CheckpointEvidenceView:
         labels = cls._label_index(comparison.full.records)
         identities = {cls._identity(record) for record in records}
         if len(identities) != len(records):
-            raise ValueError("duplicate checkpoint rollout identity")
+            raise ValueError(
+                "duplicate checkpoint rollout identity on "
+                "(question_hash, rollout_id); identical question text in two "
+                "slices must use distinct slice/rollout identities before "
+                "question-level pairing"
+            )
         extra = labels.keys() - identities
         if extra:
             raise ValueError(f"comparison labels without saved audits: {sorted(extra)}")

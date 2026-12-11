@@ -69,6 +69,7 @@ class HealthComparisonCommand:
                 audit_path=audit,
                 step=args.step,
                 train_questions=TrainQuestionReader().read(args.train_questions),
+                attempt_id=args.attempt_id,
             )
             serialized = (
                 json.dumps(
@@ -104,6 +105,7 @@ class HealthComparisonCommand:
         )
         parser.add_argument("--audit", help="override health_rollouts.jsonl path")
         parser.add_argument("--step", required=True, type=int)
+        parser.add_argument("--attempt-id")
         parser.add_argument(
             "--train-questions",
             help='local JSONL with a "question" string per row',
