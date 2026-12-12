@@ -120,3 +120,25 @@ _Avoid_: 默认值, fallback
 **校准指标 (Calibration Metric)**:
 衡量置信度与实际正确率是否一致的指标。本项目用 AUROC、Brier score 和 ECE。
 _Avoid_: 置信度指标
+
+### 概率模型
+
+**信息状态 (Information State)**:
+置信机制给出置信度时能够获得的信息，形式化为条件 σ-代数 `𝓕`。它包含解题段和确定性计算，不包含潜在正确性。
+_Avoid_: 条件 y, 上下文
+
+**潜在正确性 (Latent Correctness)**:
+相对于信息状态未定的正确性指示变量 `C`。逐题正确率是 `p = P(C=1 | 𝓕)`。
+_Avoid_: 标签, ground truth
+
+**条件 Brier 风险 (Conditional Brier Risk)**:
+`E[(Q-C)^2 | 𝓕]`，即给定信息状态时置信度 `Q` 的期望平方误差。
+_Avoid_: Brier score（样本聚合指标）
+
+**确定性打分 (Deterministic Scoring)**:
+给定信息状态后置信度不再随机的打分方式；`Q` 是 `𝓕`-可测的。
+_Avoid_: greedy（解码配置）
+
+**严格优势域 (Strict Superiority Domain)**:
+一个非空的参数或 rollout 条件集合，在该集合上我们的方法相对 RLCR 的某个声明泛函满足严格不等式，并有显式见证。
+_Avoid_: 无条件全面更优
