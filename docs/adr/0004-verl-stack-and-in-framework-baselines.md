@@ -16,3 +16,5 @@ status: accepted
 - 论文发布的 checkpoint 要用我们的评测代码跑一遍，校验指标实现。
 - DCU 上 vLLM sleep mode 不可用。已核对（2026-12-07）：当前镜像的 vLLM 0.11.0 没有 cumem allocator（源码注释「rocm platform does not support cumem allocator」）。`actor_rollout_ref.rollout.enable_sleep_mode` 和 `free_cache_engine` 必须为 false。权重同步和显存安排按服务器的实测来。
 - 基座版本已核对（2026-12-07）：`HYGON-AI/verl-das` 的 `main`（commit `580141f9b7e008d8ea38a7035bfb20b7fc441e86`，版本 `0.9.0.dev`）；子模块 `third_party/verl` 固定到 `verl-project/verl` 的 `release/v0.9.0`（commit `88512193628b95f24916c0898d51a8a877d09203`，版本 `0.9.0`）。源码部署在 `/openbayes/home/cygnus/src/third_party/verl-das`。决策方向不变：继续用这个固定基座。注意：当前镜像不满足 verl 0.9.0 的依赖下限（vLLM 0.11.0、transformers 5.3.0；verl 要求 vLLM >= 0.18.0、transformers >= 5.5.3,<5.11，且缺少 tensordict、TransferQueue、math_verify）。vLLM 0.11 还缺少 `AsyncLLM.pause_generation`/`resume_generation`，`colocate_async` 在源码层面不兼容。训练前必须先解决镜像依赖。详见 `docs/research/verl-server-facts.md`。
+
+- 更正（2026-12-13）：T10 实际训练使用的是 `/openbayes/home/cygnus/python-packages` overlay（vLLM 0.21.0、transformers 5.5.4、torch 2.10.0+dtk），已满足 verl 0.9.0 的声明下限（vLLM >= 0.18.0；transformers >= 5.5.3,< 5.11）。基础镜像仍不满足；任何训练入口必须先挂这个 overlay。
