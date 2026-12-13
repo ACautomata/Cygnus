@@ -1,0 +1,286 @@
+\section{E3 条件层纪律与两层方差分解}
+
+本节对应 \lean{Frontier.Estimator.Variance} 与 \lean{Frontier.Grid.VarianceGrid}。
+条件化变量取 $Y$：**解题段**（不含置信度标签）。$\hat G_U$（greedy 打分段）在给定
+$Y$ 后是确定值；$\hat G_R$（训练温度下采样的标签）在给定 $Y$ 后仍有随机性。下文把
+置信度通道记为 $X \colon \Omega \to \Q$，联合律由有限概率空间 $P$ 的权重给出，
+条件均值由 \lean{FinProb.CondMean} 的定义方程
+\[
+  \mathrm{mass}(y)\cdot m(y) = \mathrm{sliceSum}(y)
+\]
+给出，**不做除法**；零质量切片不进入任何结论。
+
+\paragraph{总方差分解。}
+下面四个辅助引理把平方展开、交叉项消去与 fiberwise 重组拆开，最后组装为全方差公式。
+
+\begin{lemma}[Lean: \lean{est_var_eq}]\label{thm:est_var_eq}
+对任意有限概率空间 $P$ 与可观测 $X$，
+\[
+  \operatorname{Var}_P(X) = E_P[X^2] - (E_P[X])^2 .
+\]
+\end{lemma}
+\begin{proof}
+即 \lean{FinProb.var_eq} 的薄包装。
+\end{proof}
+
+\begin{lemma}[Lean: \lean{est_E_condMean_eq}]\label{thm:est_E_condMean_eq}
+设 $m$ 是给定 $Y$ 的条件均值，则
+\[
+  E_P[m(Y)] = E_P[X].
+\]
+\end{lemma}
+\begin{proof}
+对每个切片求和 $\mathrm{mass}(y)\,m(y) = \mathrm{sliceSum}(y)$，再用
+\lean{Finset.sum_fiberwise} 按 $Y$ 的纤维重组总和。
+\end{proof}
+
+\begin{lemma}[Lean: \lean{est_slice_deviation_eq}]\label{thm:est_slice_deviation_eq}
+对每个切片 $y$，
+\[
+  \sum_{\omega:\,Y(\omega)=y} P.w(\omega)\,\bigl(X(\omega)-m(y)\bigr)
+    = \mathrm{sliceSum}(y) - \mathrm{mass}(y)\,m(y) = 0,
+\]
+最后一步由条件均值的定义方程给出。
+\end{lemma}
+\begin{proof}
+逐项展开并拆分求和，再代入 \lean{FinProb.CondMean.spec}。
+\end{proof}
+
+\begin{lemma}[Lean: \lean{est_E_cross_eq_zero}]\label{thm:est_E_cross_eq_zero}
+交叉项为零：
+\[
+  E_P\bigl[(X - m(Y))\,(m(Y) - E_P[X])\bigr] = 0 .
+\]
+\end{lemma}
+\begin{proof}
+在纤维内因子 $(m(y)-E_P[X])$ 与求和变量无关，交叉项化为
+$(m(y)-E_P[X])$ 乘以 \ref{thm:est_slice_deviation_eq} 中的零。
+\end{proof}
+
+\begin{lemma}[Lean: \lean{est_second_moment_decomp}]\label{thm:est_second_moment_decomp}
+\[
+  E_P\bigl[(X-E_P[X])^2\bigr]
+    = E_P\bigl[(X-m(Y))^2\bigr] + E_P\bigl[(m(Y)-E_P[X])^2\bigr].
+\]
+\end{lemma}
+\begin{proof}
+把 $(X-E_P[X]) = (X-m(Y)) + (m(Y)-E_P[X])$ 平方展开，交叉项由
+\ref{thm:est_E_cross_eq_zero} 消去。
+\end{proof}
+
+\begin{lemma}[Lean: \lean{est_E_cond_sq_eq_sum_sliceVar}]\label{thm:est_E_cond_sq_eq_sum_sliceVar}
+\[
+  E_P\bigl[(X-m(Y))^2\bigr] = \sum_y \operatorname{sliceVar}(y).
+\]
+\end{lemma}
+\begin{proof}
+按 $Y$ 的纤维重排 $E_P[(X-m(Y))^2]$ 的求和。
+\end{proof}
+
+\begin{lemma}[Lean: \lean{est_Var_condMean_eq}]\label{thm:est_Var_condMean_eq}
+\[
+  \operatorname{Var}_P(m(Y)) = E_P\bigl[(m(Y)-E_P[X])^2\bigr].
+\]
+\end{lemma}
+\begin{proof}
+由 \ref{thm:est_E_condMean_eq}，$m(Y)$ 与 $X$ 同均值，故方差以 $E_P[X]$ 为中心。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_total_variance}]\label{thm:est_total_variance}
+设 $P$ 为有限概率空间，$Y$ 为条件化变量，$X$ 为可观测，$m$ 为给定 $Y$ 的条件均值，则
+\[
+  \operatorname{Var}_P(X)
+    = \sum_y \operatorname{Var}_P(X \mid Y=y)
+      + \operatorname{Var}_P\bigl(E_P[X \mid Y]\bigr).
+\]
+其中切片方差按切片质量加权（未归一化），条件均值以定义方程给出。
+\end{theorem}
+\begin{proof}
+由 \ref{thm:est_second_moment_decomp} 分组，再由
+\ref{thm:est_E_cond_sq_eq_sum_sliceVar} 与 \ref{thm:est_Var_condMean_eq} 分别替换两项。
+\end{proof}
+
+\paragraph{条件方差的严格有序。}
+当 $X$ 是 $Y$ 的函数（greedy 打分）时，每个切片方差为零；两标签切片的方差严格为正。
+
+\begin{theorem}[Lean: \lean{est_cond_var_zero_of_det}]\label{thm:est_cond_var_zero_of_det}
+若 $X$ 在给定 $Y$ 后确定（\lean{FinProb.IsDetGiven}），则对每个 $y$，
+\[
+  \operatorname{sliceVar}(y) = 0 .
+\]
+\end{theorem}
+\begin{proof}
+在非空切片上 $X$ 取常数 $a$，由定义方程得 $\mathrm{mass}(y)\,(a-m(y)) = 0$，故
+$\mathrm{mass}(y)\,(a-m(y))^2 = 0$；空切片无求和项。全程不做除法。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_two_point_var_pos}]\label{thm:est_two_point_var_pos}
+设 $a \ne b$，$w_a, w_b > 0$，$w_a + w_b = 1$，则
+\[
+  0 < w_a\bigl(a-(w_a a+w_b b)\bigr)^2 + w_b\bigl(b-(w_a a+w_b b)\bigr)^2 .
+\]
+\end{theorem}
+\begin{proof}
+令 $\mu = w_a a + w_b b$；由 $w_a+w_b=1$ 得 $a-\mu = w_b(a-b)$、
+$b-\mu = -w_a(a-b)$，于是左端等于 $w_a w_b (a-b)^2 > 0$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_GR_cond_var_pos}]\label{thm:est_GR_cond_var_pos}
+在空间 $\mathrm{Fin}\,2 \times \mathrm{Fin}\,2$ 上（第一坐标为解题段 $Y$，第二坐标为
+标签抽样），取均匀权重 $1/4$、标签值 $a \ne b$。存在条件均值使每个切片的标签分支质量
+为 $1/4$、切片质量为 $1/2$，且
+\[
+  \operatorname{sliceVar}(0) = \frac{(a-b)^2}{8} > 0 .
+\]
+即给定解题段后 $\hat G_R$ 仍随机；而 $\hat G_U$ 由
+\ref{thm:est_cond_var_zero_of_det} 条件方差为零。
+\end{theorem}
+\begin{proof}
+切片内两分支等权，条件均值为 $(a+b)/2$；直接计算切片方差并代入 $a \ne b$。
+\end{proof}
+
+\paragraph{总方差之差的符号未定。}
+两个显式见证使用同一置信度通道 $X$（greedy 置信度或标签抽样），其总方差分别落在
+有序的两侧。确定性臂 $\hat G_U$：两个解题段质量 $3/4, 1/4$，greedy 置信度
+$1, 1/2$，故 $\operatorname{Var}(\hat G_U) = 3/64$。标签臂 $\hat G_R$：每个解题段内
+两个标签各占条件质量 $1/2$。
+
+\begin{theorem}[Lean: \lean{est_total_var_order_witness}]\label{thm:est_total_var_order_witness}
+见证 A（$\hat G_U$ 总方差更大）：标签取 $9/20$ 与 $1/2$，两切片均值同为 $19/40$，
+故切片间方差为零，且
+\[
+  \operatorname{Var}(\hat G_R) = \frac{1}{1600}
+    < \frac{3}{64} = \operatorname{Var}(\hat G_U).
+\]
+\end{theorem}
+\begin{proof}
+两切片的条件均值相等，切片方差之和为 $1/1600$；$\hat G_U$ 的两点方差为 $3/64$。
+代入 \ref{thm:est_total_variance} 即得。数值可手算验证。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_total_var_reverse_order_witness}]\label{thm:est_total_var_reverse_order_witness}
+见证 B（$\hat G_R$ 总方差更大）：标签取端点 $0$ 与 $1$，两切片均值同为 $1/2$，且
+\[
+  \frac{3}{64} = \operatorname{Var}(\hat G_U)
+    < \frac{1}{4} = \operatorname{Var}(\hat G_R).
+\]
+\end{theorem}
+\begin{proof}
+切片方差之和为 $1/4$；$\hat G_U$ 的方差仍为 $3/64$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_cond_var_order_but_total_var_undetermined}]\label{thm:est_cond_var_order_but_total_var_undetermined}
+合取陈述（防止把条件方差有序读成总方差有序）：确定性臂每个切片方差为零；两个标签臂
+每个切片方差严格为正；同时
+\[
+  \operatorname{Var}(\hat G_R^{(A)}) < \operatorname{Var}(\hat G_U)
+  \quad\text{且}\quad
+  \operatorname{Var}(\hat G_U) < \operatorname{Var}(\hat G_R^{(B)}).
+\]
+\end{theorem}
+\begin{proof}
+第一项由 \ref{thm:est_cond_var_zero_of_det}；后两项由
+\ref{thm:est_total_var_order_witness} 与 \ref{thm:est_total_var_reverse_order_witness}。
+\end{proof}
+
+\paragraph{网格判定。}
+网格为 $q = n/20$（$n \in \mathrm{Fin}\,21$）。网格命题写成整数标度并由 kernel
+判定（\texttt{decide}）；\lean{*_rat} 推论把整数命题翻译回 $\Q$。
+
+\begin{theorem}[Lean: \lean{grid_total_var_witness_A}]\label{thm:grid_total_var_witness_A}
+整数标度下的见证 A：$4800 > 64$，即 $\tfrac{3}{64} > \tfrac{1}{1600}$ 交叉相乘
+（乘 $64 \cdot 1600 = 102400$）。对应推论见
+\ref{thm:grid_total_var_witness_A_rat}。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_witness_A_rat}]\label{thm:grid_total_var_witness_A_rat}
+$ \tfrac{3}{64} > \tfrac{1}{1600}$。
+\end{theorem}
+\begin{proof}
+把 \ref{thm:grid_total_var_witness_A} 提升到 $\Q$ 后同除 $102400$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_witness_B}]\label{thm:grid_total_var_witness_B}
+整数标度下的见证 B：$16 > 3$，即 $\tfrac{1}{4} > \tfrac{3}{64}$ 交叉相乘（乘 $64$）。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_witness_B_rat}]\label{thm:grid_total_var_witness_B_rat}
+$ \tfrac{1}{4} > \tfrac{3}{64}$。
+\end{theorem}
+\begin{proof}
+把 \ref{thm:grid_total_var_witness_B} 提升到 $\Q$ 后同除 $64$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_cond_var_order}]\label{thm:grid_cond_var_order}
+对每个 $n \in \mathrm{Fin}\,21$，$0 \le n\,(20-n)$，即网格上的
+$q(1-q) = n(20-n)/400 \ge 0$。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_cond_var_order_rat}]\label{thm:grid_cond_var_order_rat}
+对每个 $k \in \mathrm{Fin}\,21$，
+$0 \le q(1-q)$，其中 $q = \mathrm{qNum}(k)/20$。
+\end{theorem}
+\begin{proof}
+把 \ref{thm:grid_cond_var_order} 提升到 $\Q$ 并除以 $400$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_order_closed_form}]\label{thm:grid_total_var_order_closed_form}
+对每个 $n \in \mathrm{Fin}\,21$，
+$n\,(20-n) = 100 - (n-10)^2$；最大值 $100$ 在 $n = 10$（$q = 1/2$）取得。
+\end{theorem}
+\begin{proof}
+由 kernel 判定；$\Q$ 形式见 \ref{thm:grid_total_var_order_closed_form_rat}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_order_closed_form_rat}]\label{thm:grid_total_var_order_closed_form_rat}
+对每个 $k \in \mathrm{Fin}\,21$，
+$q(1-q) = \bigl(100-(k-10)^2\bigr)/400$。
+\end{theorem}
+\begin{proof}
+展开并整理。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_order_boundary_attained}]\label{thm:grid_total_var_order_boundary_attained}
+严格域的边界被网格点触及：$0\,(20-0) = 0$ 且 $20\,(20-20) = 0$，即 $q=0$ 与 $q=1$。
+\end{theorem}
+\begin{proof}
+由 kernel 判定；$\Q$ 形式见 \ref{thm:grid_total_var_order_boundary_attained_rat}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_order_boundary_attained_rat}]\label{thm:grid_total_var_order_boundary_attained_rat}
+在 $q = 0$ 与 $q = 1$ 处 $q(1-q) = 0$。
+\end{theorem}
+\begin{proof}
+代入网格定义。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_var_order_max_attained_rat}]\label{thm:grid_total_var_order_max_attained_rat}
+在 $q = 1/2$（$k = 10$）处 $q(1-q) = 1/4$。
+\end{theorem}
+\begin{proof}
+代入网格定义。
+\end{proof}
+
+\paragraph{形式化边界}
+\begin{itemize}
+  \item 概率模型为有限支撑、$\Q$ 值权重；不使用测度论。条件均值以定义方程给出，不做
+        除法，零质量切片不进入结论。
+  \item $\hat G_U$ 与 $\hat G_R$ 的见证是**置信度通道**的标量实例化：$\hat G_U$ 取
+        greedy 置信度 $1, 1/2$（段质量 $3/4, 1/4$），$\hat G_R$ 在每个解题段内取两个
+        标签值（条件质量各 $1/2$）。完整的策略梯度估计器（含 score 函数与优势）不在
+        本节形式化范围内。
+  \item 总方差之差无固定符号只由显式见证陈述，不作全称命题；条件方差严格有序与总方差
+        符号未定由 \ref{thm:est_cond_var_order_but_total_var_undetermined} 合并表达。
+  \item 网格命题只在 $\mathrm{Fin}$/$\mathbb{Z}$ 上用 kernel \texttt{decide} 判定；
+        \lean{*_rat} 推论负责翻译回 $q = n/20$ 的 $\Q$ 形式。
+  \item 本节没有以 L1 逐题正确率 $p$ 为前提的定理；L2 条件陈述不与 L1 量并列。
+\end{itemize}
