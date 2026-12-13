@@ -1,0 +1,179 @@
+\section{E5 直接依赖项与翻牌面结构}
+
+本节对应 \lean{Frontier.Estimator.Direct} 与 \lean{Frontier.Grid.DirectGrid}。
+奖励以 confidence 通道 $q$ 为变量、正确性指示 $c \in \{0,1\}$ 为参数，
+\lean{rewardQ} 是协议奖励 \lean{rewardOf true} 在 $\mathbb{R}$ 上的逐点提升：
+\[
+  R(c,q) = \tfrac12 + \tfrac{c}{2} + \frac{1 - (c-q)^2}{2}.
+\]
+**两域拼接**：概率层 \lean{FinProb} 是有限、$\Q$ 值的；本节导数层是 $\mathbb{R}$ 上的
+解析陈述。两域只在陈述层拼接——greedy 打分对每个解题段是**一个** $\Q$ 值（E3 的零条件
+方差），本节研究这个值随实参数 $\theta$ 的运动；没有任何 Lean 定理跨域。
+
+\begin{theorem}[Lean: \lean{est_reward_hasDerivAt}]\label{thm:est_reward_hasDerivAt}
+对任意 $c, q \in \mathbb{R}$，\lean{rewardQ c} 在 $q$ 处可导且导数为 $c - q$。
+\end{theorem}
+\begin{proof}
+把 Brier 项写成 $(1 - (c-x)^2)/2$，由链式法则与线性组合得到；见
+\lean{est_reward_deriv_q}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_reward_deriv_q}]\label{thm:est_reward_deriv_q}
+\[
+  \frac{\partial R}{\partial q}(c,q) = c - q .
+\]
+这是 E5 的**直接依赖项**：奖励对置信度的偏导不含 score（对数导数）结构，只含
+$c - q$。
+\end{theorem}
+\begin{proof}
+由 \ref{thm:est_reward_hasDerivAt} 与 \lean{HasDerivAt.deriv}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_reward_deriv_q_mem_Icc}]\label{thm:est_reward_deriv_q_mem_Icc}
+若 $c \in \{0,1\}$ 且 $0 \le q \le 1$，则
+\[
+  c - q \in [-1, 1].
+\]
+\end{theorem}
+\begin{proof}
+分 $c=0$ 与 $c=1$ 两种情形线性算术。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_reward_chain_rule}]\label{thm:est_reward_chain_rule}
+设 $q \colon \mathbb{R} \to \mathbb{R}$ 在 $\theta$ 处有导数 $q'$
+（\lean{HasDerivAt q q' θ}），则
+\[
+  \frac{d}{d\theta}\, R\bigl(c, q(\theta)\bigr) = (c - q(\theta)) \cdot q' .
+\]
+因子 $c - q(\theta)$ 就是直接项；把它保持为独立因子而不并入 score 项，是本节的陈述要点。
+\end{theorem}
+\begin{proof}
+由 \ref{thm:est_reward_hasDerivAt} 与 \lean{HasDerivAt.comp} 复合。
+\end{proof}
+
+\paragraph{翻牌面结构。}
+greedy 解码把每个参数点映到一个 $\Q$ 值；参数扫过时该值分段常数，只在有限个
+**翻牌点**（argmax 改变处）跳跃。下面把翻牌面写成有限集合 $S$。
+
+\begin{theorem}[Lean: \lean{est_deriv_zero_of_locally_const}]\label{thm:est_deriv_zero_of_locally_const}
+若 $q$ 在 $\theta$ 的邻域内恒等于 $q(\theta)$，则 $\operatorname{deriv} q \theta = 0$。
+\end{theorem}
+\begin{proof}
+先用 \lean{Filter.EventuallyEq.deriv_eq} 把导数换成常数函数在同一邻域上的导数，
+再用 \lean{deriv_const}。
+\end{proof}
+
+翻牌面的定义（Lean: \lean{EventuallyConstantOutside}）：存在有限集合 $S$，使得对每个
+$\theta \notin S$，$q$ 在 $\theta$ 的邻域内恒等于 $q(\theta)$
+（\lean{EventuallyConstantOutside q S}）。这里的「几乎处处」精确地指「有限集合 $S$
+之外」。
+
+\begin{theorem}[Lean: \lean{est_direct_terms_vanishing_off_flips}]\label{thm:est_direct_terms_vanishing_off_flips}
+若 \lean{EventuallyConstantOutside q S} 且 $\theta \notin S$，则
+\[
+  \operatorname{deriv} q \theta = 0 ,
+\]
+从而 \ref{thm:est_reward_chain_rule} 中的直接项 $(c - q(\theta))\, q'$ 在 $\theta$ 处为零：
+直接项支撑在翻牌面 $S$ 上。
+\end{theorem}
+\begin{proof}
+对 $\theta \notin S$ 用 \ref{thm:est_deriv_zero_of_locally_const}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_direct_supported_on_flips}]\label{thm:est_direct_supported_on_flips}
+单翻牌面的显式例：对 $t, v_0, v_1, \theta \in \mathbb{R}$，$\theta \ne t$ 时
+\[
+  \operatorname{deriv}\bigl(x \mapsto \text{if } x \le t \text{ then } v_1 \text{ else } v_0\bigr)(\theta) = 0 .
+\]
+\end{theorem}
+\begin{proof}
+在 $t$ 的左右两侧分别取开区间 $\{x < t\}$ 与 $\{x > t\}$，函数在 $\theta$ 的邻域内为常数，
+再用 \ref{thm:est_deriv_zero_of_locally_const}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_var_zero_not_imply_param_indep_witness}]\label{thm:est_var_zero_not_imply_param_indep_witness}
+$\operatorname{Var}(q \mid y) = 0$ 不蕴含参数无关。概率侧：任何对样本空间恒定的确定性
+通道在每个有限分布下方差为零；解析侧：$q(\theta) = \theta^2$ 是完全确定的，却在
+$\theta = 1$ 处有 $\operatorname{deriv} q\, 1 = 2 \ne 0$。
+\end{theorem}
+\begin{proof}
+概率侧由 \lean{FinProb.var_eq} 与 \lean{FinProb.E_const}；解析侧由
+\lean{norm_num [deriv_pow]}。两域只在 docstring 描述的语义处拼接。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_direct_term_nonzero_witness}]\label{thm:est_direct_term_nonzero_witness}
+在典型点 $c = 1$、$q = 1/2$ 处，直接项非零：$c - q = 1/2 \ne 0$。
+\end{theorem}
+\begin{proof}
+数值计算。
+\end{proof}
+
+\paragraph{网格检查。}
+网格把直接项乘以 $20$：$20\,c - n \in [-20,20]$，$c \in \{0,1\}$，$n \in 0..20$。
+
+\begin{theorem}[Lean: \lean{grid_deriv_bound}]\label{thm:grid_deriv_bound}
+对每个 $c \in \{0,1\}$ 与 $n \in \mathrm{Fin}\,21$，
+\[
+  -20 \le 20\,\mathrm{cNum}(c) - \mathrm{qNum}(n) \le 20 .
+\]
+\end{theorem}
+\begin{proof}
+由 kernel 判定；$\Q$ 形式见 \ref{thm:grid_deriv_bound_rat}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_deriv_bound_rat}]\label{thm:grid_deriv_bound_rat}
+对每个 $c \in \{0,1\}$ 与 $k \in \mathrm{Fin}\,21$，
+\[
+  -1 \le c - q(k/20) \le 1 .
+\]
+\end{theorem}
+\begin{proof}
+把整数界逐项转成 $\Q$ 并线性算术。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_direct_term_difference_quotient}]\label{thm:grid_direct_term_difference_quotient}
+参数网格 $\theta_n = n/20$（$n \in \mathrm{Fin}\,20$，步长 $h = 1/20$），greedy 置信度
+取 \lean{flipScore}：$n \le 10$ 时置信度为 $0$，$n > 10$ 时为 $1$（以分子单位 $0,20$ 表示）。
+则有限差商
+\[
+  \frac{q(\theta_{n+1}) - q(\theta_n)}{h} = \mathrm{flipScore}(n+1) - \mathrm{flipScore}(n)
+  = \begin{cases} 20, & n = 10,\\ 0, & \text{否则}.\end{cases}
+\]
+\end{theorem}
+\begin{proof}
+由 kernel 判定；$\Q$ 形式见 \ref{thm:grid_direct_term_difference_quotient_rat}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_direct_term_difference_quotient_rat}]\label{thm:grid_direct_term_difference_quotient_rat}
+在 $q = k/20$ 的 $\Q$ 网格上，\lean{flipScore} 的相邻差商在翻牌 $n = 10$ 处为 $20$，
+其余格点为 $0$。
+\end{theorem}
+\begin{proof}
+由整数命题 \ref{thm:grid_direct_term_difference_quotient} 提升到 $\Q$ 并化简。
+\end{proof}
+
+\paragraph{翻牌率代理。}
+相邻 checkpoint 上按 $(\text{question\_hash}, \text{rollout\_index})$ 配对的贪心置信度变化
+比例
+\[
+  \text{flip-rate proxy} = \frac{\#\{\text{pairs} : q_{\text{prev}} \ne q_{\text{next}}\}}{\#\{\text{pairs}\}}
+\]
+是本节的**可测代理定义**（供 ticket \#64 的可测性表逐行引用），不是 Lean 定理；
+配对键与比例的可测性在数据侧论证，Lean 只覆盖解析侧与网格判定。
+
+\paragraph{形式化边界}
+\begin{itemize}
+  \item Lean 证明的是：直接项存在（\ref{thm:est_reward_deriv_q}）、在典型点非零
+        （\ref{thm:est_direct_term_nonzero_witness}）、在分段常值处为零并支撑于翻牌面
+        （\ref{thm:est_direct_terms_vanishing_off_flips}、\ref{thm:est_direct_supported_on_flips}）。
+  \item 「score-function 不覆盖直接项」是对估计器定义的论证（ADR-0001 的取舍）：直接项
+        $(c-q)\,dq/d\theta$ 不含 score（对数导数）因子，故不被 score 项吸收。这是陈述与
+        实现层面的解释，**不是** Lean 定理；本包不形式化策略梯度估计器。
+  \item 翻牌率代理是可测定义而非定理：它描述数据配对的统计量，本节只给出定义与网格上的
+        素朴离散化（\ref{thm:grid_direct_term_difference_quotient}）；没有任何定理声称
+        代理等于真实翻牌率。
+  \item 概率侧为有限 $\Q$ 值、解析侧为 $\mathbb{R}$；两域只在陈述层拼接，没有任何定理
+        把一个 $\Q$ 方差与一个 $\mathbb{R}$ 导数连接起来。
+  \item 网格命题只在 $\mathrm{Fin}$/$\mathbb{Z}$ 上用 kernel \texttt{decide} 判定，
+        不替代全称定理；本节没有以 L1 逐题正确率 $p$ 为前提的定理。
+\end{itemize}

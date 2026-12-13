@@ -1,0 +1,36 @@
+\documentclass[UTF8]{ctexart}
+\usepackage{amsmath,amsthm}
+\usepackage{amssymb}
+
+\newtheorem{theorem}{定理}
+\newtheorem{lemma}[theorem]{引理}
+\newtheorem{proposition}[theorem]{命题}
+\renewcommand{\proofname}{证明}
+
+\newcommand{\lean}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\Q}{\mathbb{Q}}
+\newcommand{\R}{\mathbb{R}}
+
+\title{Frontier：rubric-RLCR 估计器与机制层定理包}
+\author{Cygnus}
+\date{}
+
+\begin{document}
+\maketitle
+
+本文稿对应 spec \#57 的 Lean 包 \lean{Frontier}（tickets \#58--\#63）。它只陈述
+单步、单组闭式量，以及协议/机制层的奖励性质；结果指标的支配或预测不在证明目标内。
+文中每条命题在标题中标注对应的 Lean 定理名，\lean{} 内的名字可在
+\lean{proofs/Frontier/} 下按模块检索；标签与 Lean 名一一对应。
+
+本包不继承 PR \#23/\#55 的任何结论，也不复活 \#33 的测度论路线；该声明与全部形式化
+边界见第 \ref{sec:scope} 节。
+
+\input{tex/sec-e2-bridge.tex}
+\input{tex/sec-e3-variance.tex}
+\input{tex/sec-e4-baseline.tex}
+\input{tex/sec-mechanism.tex}
+\input{tex/sec-e5-direct.tex}
+\input{tex/sec-scope.tex}
+
+\end{document}

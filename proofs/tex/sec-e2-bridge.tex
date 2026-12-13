@@ -1,0 +1,92 @@
+\section{E2 奖励桥引理}
+
+本节对应 \lean{Frontier.Bridge.RewardIdentity}。奖励函数是协议级事实：格式有效的作答
+在正确性指示 $c$ 与置信度 $q$ 上获得
+\begin{equation}\label{eq:reward}
+  R(c,q) = \tfrac12 + \tfrac{c}{2} + \tfrac{1-(c-q)^2}{2},
+\end{equation}
+格式无效时为 $0$。$c$ 取 $0$ 或 $1$，$q$ 取网格 $q = n/20$（$n=0,\dots,20$）上的值。
+
+\begin{theorem}[Lean: \lean{est_reward_simplify_of_valid}]\label{thm:est_reward_simplify_of_valid}
+设 $c \in \{0,1\}$、$q \in \Q$，则
+\[
+  \tfrac12 + \tfrac{c}{2} + \tfrac{1-(c-q)^2}{2} = 1 + cq - \frac{q^2}{2}.
+\]
+\end{theorem}
+\begin{proof}
+对 $c = 0$ 与 $c = 1$ 分别展开并整理，均为恒等式。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{est_reward_expectation_bridge}]\label{thm:est_reward_expectation_bridge}
+设 $(\Omega, P)$ 为任意有限概率空间，$C, Q \colon \Omega \to \Q$ 为正确性指示与置信度的
+任意联合分布，则
+\[
+  E_P\!\left[\tfrac12 + \tfrac{C}{2} + \tfrac{1-(Q-C)^2}{2}\right]
+    = 1 + \frac{E_P[C] - E_P[(Q-C)^2]}{2}.
+\]
+不要求 $C$ 与 $Q$ 独立，也不要求任何矩条件。
+\end{theorem}
+\begin{proof}
+由期望的线性性逐点展开：每一项的权重乘以常数、指示与平方误差，再按 $P$ 的总质量为一合并。
+\end{proof}
+
+\paragraph{跨层非蕴含。}
+L2 条件化（同一解题段）不决定 L1 平均。形式化证据见
+定理 \ref{thm:est_l2_not_determine_l1_witness}。
+
+\begin{theorem}[Lean: \lean{est_l2_not_determine_l1_witness}]\label{thm:est_l2_not_determine_l1_witness}
+存在两个有限概率空间 $P_1, P_2$ 与 $C \colon \{0,1\} \to \Q$，使得
+$C$ 逐点取 $0$ 或 $1$，$C$ 在两个空间上都是由 $Y = \mathrm{id}$ 决定的函数，但
+$E_{P_1}[C] \neq E_{P_2}[C]$。
+\end{theorem}
+\begin{proof}
+取 $P_1$ 的权重为 $(1/2, 1/2)$、$P_2$ 的权重为 $(1, 0)$、$C = (1, 0)$。此时
+$E_{P_1}[C] = 1/2$，$E_{P_2}[C] = 1$，而 $C$ 对两者都关于 $Y$ 确定。
+\end{proof}
+
+\paragraph{网格判定。}
+网格层把 \eqref{eq:reward} 的 $\tfrac12 + \tfrac{c}{2} + \tfrac{1-(c-q)^2}{2}$ 乘以
+$800$，在整数标度上判定；网格为 $q = n/20$、$n \in \mathrm{Fin}\,21$，
+$c \in \{\mathrm{false}, \mathrm{true}\}$，基数为 $126$（含组大小尺度 $K \in \{2,4,8\}$）。
+命题分别见定理 \ref{thm:grid_reward_bridge}、\ref{thm:grid_reward_ge_half}、
+\ref{thm:grid_reward_eq_half_at_witness}。
+
+\begin{theorem}[Lean: \lean{grid_reward_bridge}]\label{thm:grid_reward_bridge}
+对任意 $c \in \{\mathrm{false},\mathrm{true}\}$ 与 $n \in \{0,\dots,20\}$，
+\[
+  400 + 400\,c + 400 - (20c - n)^2 = 800 + 40\,c\,n - n^2 .
+\]
+\end{theorem}
+\begin{proof}
+两侧均为整数上的恒等式（$c\in\{0,1\}$ 时 $c^2 = c$），由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_reward_ge_half}]\label{thm:grid_reward_ge_half}
+对任意 $c \in \{\mathrm{false},\mathrm{true}\}$ 与 $n \in \{0,\dots,20\}$，
+\[
+  400 \le 800 + 40\,c\,n - n^2 ,
+\]
+即格式有效的奖励不小于 $\tfrac12$。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_reward_eq_half_at_witness}]\label{thm:grid_reward_eq_half_at_witness}
+在见证 $c = 0$、$q = 1$（$n = 20$）处，
+\[
+  800 + 40\cdot 0\cdot 20 - 20^2 = 400 ,
+\]
+即奖励恰为 $\tfrac12$。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\paragraph{形式化边界}
+\begin{itemize}
+  \item 概率模型为有限支撑、$\Q$ 值权重，不使用测度论；E2 对任意有限联合分布成立。
+  \item 格式谓词是抽象布尔值，奖励函数按协议事实引用；解析器与正则不形式化，填补规则留待 ticket \#61。
+  \item 网格命题写成整数标度并只用 kernel \texttt{decide} 判定；\lean{*_rat} 推论把整数命题翻译回 $q = n/20$ 的 $\Q$ 形式。
+  \item 本包没有以 L1 逐题正确率 $p$ 为前提的定理；L2 陈述不与 L1 量并列。
+\end{itemize}

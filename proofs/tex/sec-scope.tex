@@ -1,0 +1,162 @@
+\section{范围、限定与不可继承性}\label{sec:scope}
+
+本节不含新的 Lean 定理（ticket \#63 交付 0 条主陈述）。它把 spec \#57 中「证不到」
+与「不声称」的部分写成显式约束，并给出换名检验、ADR 关系与不可继承声明。本节出现的
+每个数学限定都指向前面已由 Lean 检查的定理；凡没有 Lean 对应物者，明确写「无对应
+Lean 定理」。
+
+\paragraph{E6：TIS 截断对「无偏」的限定。}
+所有带无偏读法的结论都只对\emph{截断前的理想估计器}与同步策略 $\pi_\theta$
+（\lean{trainer_mode = sync}）成立。理由是截断重要性权重 $\min(w,\tau)$ 与理想权重
+$w$ 不是同一个对象：定理 \ref{thm:est_tis_truncation_differs_witness} 在
+$\Q$ 上给出 $\min(3/2,1)=1\neq 3/2$，网格形式见
+\ref{thm:grid_tis_truncation}。因此：
+\begin{itemize}
+  \item 定理 \ref{thm:est_self_inclusive_baseline_scaling_at_piTheta} 与
+    \ref{thm:est_loo_baseline_unbiased_at_piTheta} 的期望是对理想估计器取的；
+    截断后的估计器等于理想估计器需要额外的权重分布前提，本包不予声称。
+  \item 有效样本量定义为 $\mathrm{ESS}=(\sum w)^2/\sum w^2$（$w$ 为重要性权重）。它只是
+    判断前提是否可信的\emph{诊断量}，不是定理，也不进入任何结论句。本包没有为 ESS
+    陈述任何 Lean 命题。
+  \item 异步训练不在范围内：本节所有 $\pi_\theta$ 下标都指同步策略；本包不陈述
+    $\pi_{\mathrm{rollout}}$ 与 $\pi_\theta$ 漂移下的无偏性（漂移测量见 ADR-0003 的
+    讨论与可测性表）。
+\end{itemize}
+
+\paragraph{E7：等 token 预算下的方差优势不声称。}
+方差比较在「固定每题 $K$ 条解题 rollout、每条一次贪婪打分」的预算下定义。总方差之差的
+符号本身就不固定：定理 \ref{thm:est_total_var_order_witness} 给出
+$\operatorname{Var}(\hat G_R)<\operatorname{Var}(\hat G_U)$ 的一个工作点，
+定理 \ref{thm:est_total_var_reverse_order_witness} 给出反向严格不等式，
+二者的合取形式是 \ref{thm:est_cond_var_order_but_total_var_undetermined}。因此本包：
+\begin{itemize}
+  \item 不声称 rubric-rlcr 的估计器方差在整个工作域上更小；条件方差的严格有序不蕴含
+    总方差之差有固定符号。
+  \item 不把上述固定 $K$、一次贪婪打分的比较改读成等\emph{生成 token} 预算下的比较。
+    等 token 预算的方差优势\textbf{不声称}；该情形没有对应的 Lean 定理，也不在证明
+    目标内。打分段的一次贪婪打分是否与解题段消耗同量 token，属于运行时预算问题，
+    不是本包的数学陈述。
+\end{itemize}
+
+\paragraph{不在证明目标内的项目。}
+以下项目\textbf{明确不证、不声称}，本包没有它们的 Lean 定理：
+\begin{enumerate}
+  \item 结果指标（Accuracy、AUROC、ECE、Brier）的支配、预测或严格优势。E2 的桥引理
+    只是恒等式；M4 的三条反例（\ref{thm:mech_not_imply_brier_witness}、
+    \ref{thm:mech_not_imply_ece_witness}、
+    \ref{thm:mech_not_imply_accuracy_witness}）只说明机制层性质\emph{不蕴含}这些
+    指标的优势，而不是反向优势。
+  \item 多步、跨 batch、总体估计量、收敛率与样本复杂度。本包只做单步、单组闭式量。
+  \item MM（minorize--maximize）性质或单调改进。
+  \item 校准不劣化。E5 不声称校准改善，也不改 loss mask（ADR-0001）。
+  \item $K>1$ 采样打分的实现。$K$ 只在 E4 与网格引理中作为纯数学参数出现；「每条
+    rollout 多次采样打分」的运行时通路不存在于本包。
+  \item 任何以 L1 逐题正确率 $p$ 为前提或结论的定理。本包\emph{没有}这样的定理；
+    这是层纪律的最强可审计形式。
+\end{enumerate}
+
+\paragraph{与 ADR-0001--0004 的关系。}
+\begin{itemize}
+  \item \textbf{ADR-0001}（打分段纯推理、loss mask 取舍）：E5 的形式对象是直接依赖项
+    $c-q=\partial R/\partial q$（\ref{thm:est_reward_deriv_q}）及其经参数路径的链式
+    法则（\ref{thm:est_reward_chain_rule}）。「直接项不被 score-function 项吸收」是对
+    估计器定义的论证，不是 Lean 定理；本包不声称校准改善，也不修改 loss mask。
+  \item \textbf{ADR-0002}（奖励按论文代码形式）：E2 与 M1--M3 使用
+    \lean{rewardOf} 的代码形式 $R=\tfrac12+\tfrac c2+\tfrac{1-(c-q)^2}{2}$，而不是
+    论文正文的 Eq.~8；引用时必须说明这一点。
+  \item \textbf{ADR-0003}（打分器与策略共享权重会漂移）：「同一策略点」只在共享基座
+    权重处有定义；漂移测量是前提，不是本包的定理。E4 的所有无偏陈述都带
+    $\pi_\theta$ 下标与同步训练默认，不对漂移后的策略作断言。
+  \item \textbf{ADR-0004}（三 policy 命名与 TIS）：命名与截断边界的讨论按 ADR-0004；
+    本包不修改训练路径，且 E6 把 TIS 的适用范围显式写成本节的限定。
+\end{itemize}
+
+\paragraph{与 \#46--\#50 裁定的关系。}
+\#46 裁定：结果指标的支配或预测不作证明目标；只做单步、单组闭式量；旧证明只继承纯
+代数恒等式，不继承任何严格优势结论。本包遵守该裁定，并把它落实为上面的「不在证明
+目标内」清单。\#47 的符号表、\#48 的条件化纪律、\#49 的「奖励--指标恒等式只作桥引理」
+与 \#50 的估计器随机源/偏差项叙述位置，分别对应 E2（桥引理而非 headline）、E3（三层
+条件化纪律）、E4（$\pi_\theta$ 与同步默认）与 E6（截断前后两个估计器）。本包不新增
+ADR；语义写在 README 与本文稿中。
+
+\paragraph{不可继承性声明。}
+本包\textbf{不继承} PR \#23 与 \#55 的任何结论：旧包的 49 条定理已整体回滚，本包从零
+重建，只重新证明了纯代数恒等式，且每条都重新检查了前提与层标签；旧包的严格优势、
+支配与「没有机制能打败 RLCR 理想极限」类 headline 一概不出现。本包\textbf{不复活}
+\#33 的测度论路线：不出现把 L2 陈述（如 $\operatorname{Var}(q\mid y)=0$）与 L1 量
+（如 $p\in(0,1)$）并列的命题。L2 层符号 \lean{IsDetGiven} 定义在
+\lean{Frontier.Layers.Prob}，\lean{Frontier.Layers.LayerTags} 的跨层见证也使用它；
+\textbf{以 \lean{IsDetGiven} 为前提的切片定理只出现在}
+\lean{Frontier.Estimator.Variance} 的分解与见证中，且没有任何定理以 $p$ 为前提。
+
+\paragraph{换名检验。}
+换名检验的规则：把「rubric-rlcr」替换为任意方法名后\emph{仍然成立}的命题，不计入
+方法性质。
+
+\textbf{诚实结论：没有一条定理的数学内容只在 rubric-rlcr 这个名称下成立。}本包的每条
+定理都是关于包内显式函数（$\lean{FinProb}$、\lean{E}、\lean{Var}、\lean{rewardOf}、
+\lean{impute}、\lean{solveFits}、\lean{rewardQ}）的全称数学陈述；改掉方法名既不会使
+任何一条变假，也不会使任何证明失效。因此\textbf{不能}把任何定理本身当作「rubric-rlcr
+特有的方法性质」；方法性质只体现在\textbf{参数实例化}上——即把方法的做法代入定理的
+方式：
+
+\begin{itemize}
+  \item \textbf{打分段 greedy 打分} $\Rightarrow$ 置信度是解题文本的确定函数
+    $\Rightarrow$ \lean{IsDetGiven} 成立 $\Rightarrow$ 条件方差为零
+    （\ref{thm:est_cond_var_zero_of_det}），并支撑
+    \ref{thm:est_cond_var_order_but_total_var_undetermined} 的确定性一臂；
+  \item \textbf{标签在训练温度下仍随机} $\Rightarrow$ 两标签切片有正条件方差
+    （\ref{thm:est_label_arm_cond_var_pos}）与两条总方差见证；
+  \item \textbf{标签占用长度上限} $\Rightarrow$ 容量域（\ref{thm:mech_capacity_gap}、
+    \ref{thm:mech_capacity_sensitivity}、\ref{thm:grid_capacity_domain}、
+    \ref{thm:grid_capacity_below_boundary}）；
+  \item \textbf{打分段进入奖励}（ADR-0001）$\Rightarrow$ 直接依赖项存在
+    （\ref{thm:est_reward_deriv_q}）并支撑于翻牌面
+    （\ref{thm:est_direct_terms_vanishing_off_flips}、
+    \ref{thm:est_direct_supported_on_flips}）；
+  \item \textbf{TIS 截断路径} $\Rightarrow$ \ref{thm:est_tis_truncation_differs_witness}；
+  \item \textbf{GRPO 式组内比较} $\Rightarrow$ E4 的基线代数（任何分组方法都成立）。
+\end{itemize}
+
+换名后\emph{失去意义}的条目（它们仍真，但不再描述被换名的方法）及其依赖的实例化：
+\begin{center}
+\begin{tabular}{ll}
+  \hline
+  条目 & 依赖的实例化 \\
+  \hline
+  \ref{thm:est_cond_var_zero_of_det}、
+  \ref{thm:est_cond_var_order_but_total_var_undetermined} & 打分段 greedy 打分 \\
+  \ref{thm:est_label_arm_cond_var_pos}、两条总方差见证 & 训练温度下标签仍随机 \\
+  \ref{thm:est_reward_deriv_q}、\ref{thm:est_direct_terms_vanishing_off_flips}、
+  \ref{thm:est_direct_supported_on_flips} & 打分段置信度进入奖励（\lean{rewardQ}） \\
+  \ref{thm:mech_reward_ge_half_of_format_valid}、
+  \ref{thm:mech_imputed_reward_ge_half}、
+  \ref{thm:mech_capacity_gap} & 置信度标签、重问填补、无标签开销 \\
+  \ref{thm:est_tis_truncation_differs_witness} & TIS 截断路径 \\
+  全部 \lean{grid_*} & 本包 $800$ 标度与协议函数 \\
+  \hline
+\end{tabular}
+\end{center}
+
+把上述任何一条读成「rubric-rlcr 的优势」都是本包明确避免的错误；旧清单把
+\ref{thm:est_cond_var_zero_of_det}、\ref{thm:est_label_arm_cond_var_pos} 与
+\ref{thm:est_direct_terms_vanishing_off_flips} 等直接计为方法性质，本轮已按换名检验
+改为上述「参数实例化」口径。
+
+\paragraph{形式化边界（本节汇总）}
+\begin{itemize}
+  \item 概率模型是有限支撑、$\Q$ 值权重；不使用测度论，不构造乘积测度，不形式化
+    条件独立本身。E4 的三条期望前提是独立性与零均值 score 的代数后果，定理不声称
+    从独立性推出它们。
+  \item 协议谓词（格式、解析、重问触发、有效值来源）是抽象布尔值与协议事实；正则、
+    解析器与 math-verify 判定不形式化。ECE 的等宽分桶在 Python 侧完成，Lean 只有
+    单桶代理 $|E Q-E C|$。
+  \item TIS 截断、ESS 诊断、异步 $\pi_{\mathrm{rollout}}$ 漂移均在定理范围外；所有
+    无偏陈述只对截断前理想估计器与同步 $\pi_\theta$ 成立。
+  \item E5 的概率侧是 $\Q$、解析侧是 $\R$；两域只在陈述层拼接，没有任何 Lean 定理
+    跨域连接一个 $\Q$ 方差与一个 $\R$ 导数。
+  \item 网格层的整数标度命题只用 kernel \texttt{decide}，是反例判定与 attainment
+    证据，不替代全称定理；每条网格命题的非平凡性由换名/换参检验说明。
+  \item 本包没有以 L1 逐题正确率 $p$ 为前提的定理；没有把
+    $\operatorname{Var}(q\mid y)=0$ 与 $p\in(0,1)$ 并列的命题。
+\end{itemize}
