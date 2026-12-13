@@ -106,7 +106,32 @@ xelatex -interaction=nonstopmode -halt-on-error tex/main.tex   # 第二遍不得
 
 <!-- ticket-60 -->
 
-（待 ticket #60 填充：E4 基线层。）
+### E4 基线层（ticket #60）
+
+| 模块 | 内容 | 层标注 |
+| --- | --- | --- |
+| `Frontier/Estimator/Baseline.lean` | E4 缩放与 LOO 无偏；前提非空见证、含自身非无偏见证；E6 截断见证 | L3（`π_θ`，同步 `trainer_mode = sync`） |
+| `Frontier/Grid/BaselineGrid.lean` | `grid_baseline_factor`、`grid_loo_factor`、`grid_tis_truncation` 及 `_rat` 桥接 | agnostic（网格层） |
+
+主陈述 5 条（`est_*`）+ 3 条（`grid_*`）= 8 条：
+
+| # | 定理 | 层 |
+| --- | --- | --- |
+| 1 | `est_self_inclusive_baseline_scaling_at_piTheta` | L3 |
+| 2 | `est_loo_baseline_unbiased_at_piTheta` | L3 |
+| 3 | `est_baseline_hypotheses_satisfiable_witness` | L3 |
+| 4 | `est_self_inclusive_not_unbiased_witness` | L3 |
+| 5 | `est_tis_truncation_differs_witness`（E6） | L3 |
+| 6 | `grid_baseline_factor` | agnostic |
+| 7 | `grid_loo_factor` | agnostic |
+| 8 | `grid_tis_truncation`（E6 网格） | agnostic |
+
+辅助引理：`FinProb.E_finset_sum`、`FinProb.E_univ_sum`、`uniform22`、`Xw`、`Dw`，
+以及 `grid_baseline_factor_rat`、`grid_loo_factor_rat`、`grid_tis_truncation_rat`。
+
+前提口径：`hdiag`/`hscore`/`hcross` 是「给定题目时组内 rollout 独立 + score 均值为零」
+的代数后果；乘积测度构造不在 Lean 中形式化，定理不声称从独立性推出它们。
+所有无偏陈述带 `π_θ` 下标与同步训练默认；E6 表明截断后的估计器不同于理想估计器。
 
 <!-- ticket-61 -->
 
