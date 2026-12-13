@@ -276,7 +276,81 @@ M4 的显式数值见证（定理只陈述数值关系，不构成「方法优�
 
 <!-- ticket-62 -->
 
-（待 ticket #62 填充：E5 直接项与导数层。）
+### E5 直接依赖项与翻牌面结构（ticket #62）
+
+| 模块 | 内容 | 层标注 |
+| --- | --- | --- |
+| `Frontier/Estimator/Direct.lean` | 直接依赖项 `∂R/∂q = c − q` 及其在单位方格上的界；沿参数路径的链式法则；局部常值 ⇒ 导数为零；翻牌面 `EventuallyConstantOutside` 与「翻牌外直接项为零」；两步显式反例/见证（零条件方差不蕴含参数无关、典型点直接项非零）；单翻牌步函数的支撑定理 | L2（解析侧 `ℝ`，与 `ℚ` 概率层只在陈述层拼接） |
+| `Frontier/Grid/DirectGrid.lean` | 直接项界 `20c − n ∈ [−20, 20]`；步长 `h = 1/20` 的单翻牌步函数有限差商（翻牌处 `20`、其余 `0`）及两条 `_rat` 桥接 | agnostic（网格层） |
+
+主陈述 10 条（design.md D 节 #62 清单 9 条，其中第 3、4 项各含辅助引理；
+`est_direct_supported_on_flips` 为 ticket #62 正文允诺的「若可行」结构定理，已落地）：
+
+| # | 定理 | 层 |
+| --- | --- | --- |
+| 1 | `est_reward_deriv_q`（伴随 `est_reward_hasDerivAt`） | L2 |
+| 2 | `est_reward_deriv_q_mem_Icc` | L2 |
+| 3 | `est_reward_chain_rule` | L2 |
+| 4 | `est_deriv_zero_of_locally_const` | agnostic |
+| 5 | `est_direct_terms_vanishing_off_flips`（定义 `EventuallyConstantOutside`） | L2 |
+| 6 | `est_var_zero_not_imply_param_indep_witness` | L2（见证，跨域拼接） |
+| 7 | `est_direct_term_nonzero_witness` | L2（见证） |
+| 8 | `est_direct_supported_on_flips` | L2 |
+| 9 | `grid_deriv_bound`（伴随 `grid_deriv_bound_rat`） | agnostic（网格层） |
+| 10 | `grid_direct_term_difference_quotient`（伴随 `grid_direct_term_difference_quotient_rat`） | agnostic（网格层） |
+
+辅助引理（单列，不计入主陈述）：`est_reward_hasDerivAt`；网格定义 `flipScore`；
+`grid_deriv_bound_rat`、`grid_direct_term_difference_quotient_rat`。
+
+两域拼接：概率层 `Frontier.Layers.Prob` 是有限、`ℚ` 值的；`Direct.lean` 的导数层是
+`ℝ` 上的解析陈述。两域只在陈述层拼接——greedy 打分对每个解题段是一个 `ℚ` 值（E3 的
+零条件方差），本节研究这个值随实参数 `θ` 的运动。没有任何 Lean 定理跨域连接一个
+`ℚ` 方差与一个 `ℝ` 导数。
+
+**贪心翻牌率代理（可测定义，不是 Lean 定理，供 ticket #64 的可测性表逐行引用）。**
+给定相邻两个 checkpoint（记为 `prev` 与 `next`），按配对键
+`(question_hash, rollout_index)` 对齐两边的逐样本贪心置信度，记配对集合为 `Pairs`，
+其中 `q_prev(p)`、`q_next(p)` 为配对 `p` 在两边的贪心置信度。翻牌率代理定义为
+\[
+  \text{flipRate} \;=\; \frac{\#\{\,p \in Pairs : q_{prev}(p) \neq q_{next}(p)\,\}}{\#Pairs}.
+\]
+即相邻 checkpoint 上按 `(question_hash, rollout_index)` 配对的贪心置信度变化比例。
+它的可测性依赖配对键的稳定性与逐样本产物的保存；当前训练协议只保存聚合诊断，
+因此 #64 表中该行状态为「证据不足：需 per-sample 配对产物」。本节不为代理陈述任何
+定理，也没有定理声称网格差商等于该代理。
+
+形式化边界（本票新增部分）：Lean 证明的是直接项存在（`est_reward_deriv_q`）、在单位
+方格上有界（`est_reward_deriv_q_mem_Icc`）、经由参数路径的链式法则
+（`est_reward_chain_rule`）、分段常值处为零并支撑于翻牌面
+（`est_direct_terms_vanishing_off_flips`、`est_direct_supported_on_flips`）、以及在典型点
+非零（`est_direct_term_nonzero_witness`）。「score-function 不覆盖直接项」是对估计器定义
+的论证（ADR-0001 的取舍）：直接项 `(c − q)·dq/dθ` 不含 score（对数导数）因子，故不被
+score 项吸收；这是陈述/实现层面的解释，**不是** Lean 定理，本包不形式化策略梯度估计器。
+翻牌率代理是数据侧的可测定义，不是定理；网格差商只是它在朴素单翻牌步函数上的离散
+实例（`grid_direct_term_difference_quotient`），不声称等于真实翻牌率。网格层量化域为
+`Fin 21`（界）与 `Fin 20`（差商），只用 kernel `decide`；网格命题非平凡性由换名/换参
+检验说明：把 `flipScore` 换成常值、改变翻转点或跳变幅度，`grid_direct_term_difference_quotient`
+即不成立；`grid_deriv_bound` 在 `c = 0, n = 20` 与 `c = 1, n = 0` 处取到边界。
+
+### E5 `#print axioms` 输出（临时文件运行后删除）
+
+```
+'Frontier.est_reward_hasDerivAt' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_reward_deriv_q' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_reward_deriv_q_mem_Icc' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_reward_chain_rule' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_deriv_zero_of_locally_const' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_direct_terms_vanishing_off_flips' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_var_zero_not_imply_param_indep_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_direct_term_nonzero_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_direct_supported_on_flips' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_deriv_bound' does not depend on any axioms
+'Frontier.Grid.grid_direct_term_difference_quotient' does not depend on any axioms
+'Frontier.Grid.grid_deriv_bound_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_direct_term_difference_quotient_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+```
+
+`tex/sec-e5-direct.tex` 与本节一一对应（标签 `thm:<Lean 名>`）。
 
 <!-- ticket-63 -->
 
