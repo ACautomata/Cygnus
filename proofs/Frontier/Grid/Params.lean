@@ -18,6 +18,13 @@ namespace Frontier.Grid
 /-- Denominator of the rational grid. -/
 abbrev den : ℤ := 20
 
+/-- The reward scale: the lcm of the denominators of the reward terms, so that every
+reward identity and bound on the grid is an integer statement. -/
+abbrev rewardScale : ℤ := 800
+
+/-- Half of the reward scale: the integer form of the protocol reward floor `1/2`. -/
+abbrev halfScale : ℤ := 400
+
 /-- Grid numerator of `q`: `q = qNum n / 20`. -/
 abbrev qNum (k : Fin 21) : ℤ := (k : ℤ)
 

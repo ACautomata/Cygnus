@@ -67,7 +67,7 @@ theorem grid_total_variance_2x2 :
 The strict order of the within-group (conditional) variance on the grid: two labels
 `a/20 ≠ b/20` with equal branch mass (`10/20` each) have scaled within-group variance
 `1600 · Var = (a - b)^2 > 0`. The equal-mass two-label slice is the instance used by
-`est_GR_cond_var_pos`. -/
+`est_label_arm_cond_var_pos`. -/
 theorem grid_cond_var_strict_order :
     ∀ a b : Fin 21, a ≠ b → (0 : ℤ) < (qNum a - qNum b) ^ 2 := by
   decide
@@ -88,7 +88,9 @@ theorem grid_total_var_order_boundary_attained :
     (0 : ℤ) * (20 - 0) = 0 ∧ (20 : ℤ) * (20 - 20) = 0 := by
   decide
 
-/-- `ℚ` form of witness A: `3/64 > 1/1600`, the cross-multiplied grid statement
+/-- `Layer: agnostic`.
+
+`ℚ` form of witness A: `3/64 > 1/1600`, the cross-multiplied grid statement
 `4800 > 64` divided by `102400`. -/
 theorem grid_total_var_witness_A_rat : (3 : ℚ) / 64 > 1 / 1600 := by
   have h : ((4800 : ℤ) : ℚ) > ((64 : ℤ) : ℚ) := by
@@ -97,7 +99,9 @@ theorem grid_total_var_witness_A_rat : (3 : ℚ) / 64 > 1 / 1600 := by
   have h2 : (1 : ℚ) / 1600 * 102400 = 64 := by norm_num
   nlinarith
 
-/-- `ℚ` form of witness B: `1/4 > 3/64`, the cross-multiplied grid statement `16 > 3`
+/-- `Layer: agnostic`.
+
+`ℚ` form of witness B: `1/4 > 3/64`, the cross-multiplied grid statement `16 > 3`
 divided by `64`. -/
 theorem grid_total_var_witness_B_rat : (1 : ℚ) / 4 > 3 / 64 := by
   have h : ((16 : ℤ) : ℚ) > ((3 : ℤ) : ℚ) := by
@@ -106,7 +110,9 @@ theorem grid_total_var_witness_B_rat : (1 : ℚ) / 4 > 3 / 64 := by
   have h2 : (3 : ℚ) / 64 * 64 = 3 := by norm_num
   nlinarith
 
-/-- `ℚ` form of the grid variance order, on the rational grid `q = qNum k / 20`:
+/-- `Layer: agnostic`.
+
+`ℚ` form of the grid variance order, on the rational grid `q = qNum k / 20`:
 `0 ≤ q (1 - q)`. -/
 theorem grid_cond_var_order_rat (k : Fin 21) :
     (0 : ℚ) ≤ qOfNum (qNum k) * (1 - qOfNum (qNum k)) := by
@@ -120,7 +126,9 @@ theorem grid_cond_var_order_rat (k : Fin 21) :
   push_cast
   nlinarith
 
-/-- `ℚ` form of the `2 × 2` full-variance decomposition, with the grid mass numerators
+/-- `Layer: agnostic`.
+
+`ℚ` form of the `2 × 2` full-variance decomposition, with the grid mass numerators
 `q_a = qNum a / 20` and `q_b = qNum b / 20` (each group has branch masses `q_a, 1 - q_a`
 and `q_b, 1 - q_b`; `X` is the branch indicator). The identity is the scale-normalized
 version of `grid_total_variance_2x2` (the integer identity divided by `400`). -/
@@ -139,7 +147,9 @@ theorem grid_total_variance_2x2_rat (a b : Fin 21) :
   push_cast at h' ⊢
   nlinarith
 
-/-- `ℚ` form of the strict order of the within-group variance: for distinct grid labels
+/-- `Layer: agnostic`.
+
+`ℚ` form of the strict order of the within-group variance: for distinct grid labels
 `a/20 ≠ b/20`, the scaled two-label slice variance `(q_a - q_b)^2` is positive. -/
 theorem grid_cond_var_strict_order_rat (a b : Fin 21) (h : a ≠ b) :
     (0 : ℚ) < (qOfNum (qNum b) - qOfNum (qNum a)) ^ 2 := by
@@ -150,20 +160,26 @@ theorem grid_cond_var_strict_order_rat (a b : Fin 21) (h : a ≠ b) :
   push_cast at h' ⊢
   nlinarith
 
-/-- `ℚ` form of the closed form: `q (1 - q) = (100 - (k - 10)^2) / 400` on the grid. -/
+/-- `Layer: agnostic`.
+
+`ℚ` form of the closed form: `q (1 - q) = (100 - (k - 10)^2) / 400` on the grid. -/
 theorem grid_total_var_order_closed_form_rat (k : Fin 21) :
     qOfNum (qNum k) * (1 - qOfNum (qNum k)) = (100 - ((k : ℚ) - 10) ^ 2) / 400 := by
   simp only [qOfNum, qNum]
   push_cast
   ring
 
-/-- `ℚ` form of boundary attainment: `q (1 - q) = 0` at `q = 0` and `q = 1`. -/
+/-- `Layer: agnostic`.
+
+`ℚ` form of boundary attainment: `q (1 - q) = 0` at `q = 0` and `q = 1`. -/
 theorem grid_total_var_order_boundary_attained_rat :
     qOfNum (qNum 0) * (1 - qOfNum (qNum 0)) = 0 ∧
     qOfNum (qNum 20) * (1 - qOfNum (qNum 20)) = 0 := by
   constructor <;> simp [qOfNum, qNum]
 
-/-- `ℚ` form of the maximum: `q (1 - q) = 1/4` at `q = 1/2` (`k = 10`). -/
+/-- `Layer: agnostic`.
+
+`ℚ` form of the maximum: `q (1 - q) = 1/4` at `q = 1/2` (`k = 10`). -/
 theorem grid_total_var_order_max_attained_rat :
     qOfNum (qNum 10) * (1 - qOfNum (qNum 10)) = 1 / 4 := by
   simp [qOfNum, qNum]

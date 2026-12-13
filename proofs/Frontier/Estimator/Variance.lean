@@ -16,7 +16,7 @@ theorems on top of the finite probability layer `Frontier.Layers.Prob`.
   `Var X = ∑_y Var(X | Y = y) + Var(E[X | Y])`, with the conditional law encoded by
   `CondMean` (a defining equation, no division; zero-mass slices never enter a conclusion).
 * `est_cond_var_zero_of_det` is the L2 determinacy statement; `est_two_point_var_pos` and
-  `est_GR_cond_var_pos` give the positive conditional variance of a two-label slice.
+  `est_label_arm_cond_var_pos` give the positive conditional variance of a two-label slice.
 * The two witnesses `est_total_var_order_witness` and
   `est_total_var_reverse_order_witness` show that the strict order of conditional
   variances does **not** fix the sign of the difference of total variances.
@@ -244,7 +244,7 @@ confidence of a label draw, taking the two distinct values `a ≠ b` with equal 
 `1/4` inside each segment of mass `1/2`. The within-slice variance is `(a - b)^2 / 8 > 0`:
 conditioned on the solve segment `Ĝ_R` is still random, while `Ĝ_U` would be a function of
 `Y` by `est_cond_var_zero_of_det`. -/
-theorem est_GR_cond_var_pos (a b : ℚ) (hab : a ≠ b) :
+theorem est_label_arm_cond_var_pos (a b : ℚ) (hab : a ≠ b) :
     ∃ (P : FinProb (Fin 2 × Fin 2)) (X : Fin 2 × Fin 2 → ℚ)
       (m : FinProb.CondMean P Prod.fst X),
       P.mass Prod.fst 0 = 1 / 2 ∧ (0 : ℚ) < P.mass Prod.fst 0 ∧

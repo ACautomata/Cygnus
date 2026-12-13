@@ -231,17 +231,48 @@ $q = n/20$（$n \in \mathrm{Fin}\,21$）、$c \in \{\mathrm{false},\mathrm{true}
 \label{thm:grid_format_invalid_zero}
 对网格上的任意 $c, n$，格式无效分支的奖励为 $0$
 （\lean{grid_format_invalid_zero_rat}：$R_{\text{invalid}} = 0$）。
+
+该命题是 $\text{if } \mathrm{false} \text{ then } X \text{ else } 0 = 0$ 的定义展开，
+与 $c$、$n$ 无关，只作协议锚点，\emph{不计入}非平凡网格判定；M1 的非平凡双侧网格检查
+是下面的 \ref{thm:grid_format_valid_invalid_gap}。
 \end{theorem}
 \begin{proof}
 由 kernel 判定；无效分支按定义取 $0$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_format_valid_invalid_gap}；协议/机制级]
+\label{thm:grid_format_valid_invalid_gap}
+对网格上的任意 $c, n$，格式有效分支与无效分支之差至少为 $1/2$：
+\[
+  \tfrac12 \le \bigl(800 + 40\,c\,n - n^2\bigr)/800 - 0 ,
+\]
+即整数标度下的 $400 \le (800 + 40\,c\,n - n^2) - 0$（\lean{grid_format_valid_invalid_gap_rat}：
+$R_{\text{valid}} - R_{\text{invalid}} \ge 1/2$）。与上一条不同，本命题依赖奖励表达式，
+是 M1 双侧陈述的非平凡网格检查。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
 \end{proof}
 
 \begin{theorem}[Lean: \lean{grid_capacity_domain}；协议/机制级]
 \label{thm:grid_capacity_domain}
 对任意 $l \in \mathrm{Fin}\,41$，若 $39 < l$ 则 $l \le 40$。网格因此显式包含
 $\ell = 40$：它满足 rubric-rlcr 容量（$40 \le 40$）而违反 RLCR 容量
-（$40 + 1 > 40$）；$\ell = 39$ 是边界点 $L-t$，两容量均成立
-（\lean{grid_capacity_domain_rat}）。
+（$40 + 1 > 40$），这正是两容量的差异点（\lean{grid_capacity_domain_rat}）。
+边界点 $\ell = L - t = 39$ 由下面的 \ref{thm:grid_capacity_below_boundary} 覆盖。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_capacity_below_boundary}；协议/机制级]
+\label{thm:grid_capacity_below_boundary}
+对任意 $l \in \mathrm{Fin}\,41$，若 $l \le 39$ 则 $l + 1 \le 40$。因此边界点
+$\ell = L - t = 39$ 被网格定理覆盖：它同时满足 rubric-rlcr 容量（$39 \le 40$）与
+RLCR 容量（$39 + 1 \le 40$），两容量在该点均成立；与
+\ref{thm:grid_capacity_domain} 合起来，整个网格被量化，$\ell = 40$ 是唯一只有
+rubric-rlcr 容量成立的点（\lean{grid_capacity_below_boundary_rat}：
+$\ell \le 39 \Rightarrow \lean{solveFits}\ 40\ 1\ \ell$）。
 \end{theorem}
 \begin{proof}
 由 kernel 判定。
@@ -254,6 +285,20 @@ $L+t = 41$ 后，网格上的差异域为空（\lean{grid_capacity_sensitivity_r
 \end{theorem}
 \begin{proof}
 由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_mech_impute_empty_boundary}；协议/机制级]
+\label{thm:grid_mech_impute_empty_boundary}
+全组解析失败这一边界点被网格显式触及：空组按协议填补为 $1/2$
+（$\lean{impute}\ [] = 1/2$），它正是网格点 $n = 10$（$q = 10/20 = 1/2$）；该点上的
+格式有效奖励满足
+\[
+  400 \le 800 + 40\,c \cdot 10 - 10^2
+\]
+对 $c \in \{\mathrm{false},\mathrm{true}\}$ 成立，即奖励仍不小于 $1/2$。
+\end{theorem}
+\begin{proof}
+空组由 \lean{impute_nil} 取 $1/2$；整数不等式由 kernel 判定。
 \end{proof}
 
 \begin{theorem}[Lean: \lean{grid_mech_impute}；协议/机制级]

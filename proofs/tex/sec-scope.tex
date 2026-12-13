@@ -15,8 +15,9 @@ $\Q$ 上给出 $\min(3/2,1)=1\neq 3/2$，网格形式见
   \item 定理 \ref{thm:est_self_inclusive_baseline_scaling_at_piTheta} 与
     \ref{thm:est_loo_baseline_unbiased_at_piTheta} 的期望是对理想估计器取的；
     截断后的估计器等于理想估计器需要额外的权重分布前提，本包不予声称。
-  \item 有效样本量（ESS）只是判断前提是否可信的\emph{诊断量}，不是定理，也不进入任何
-    结论句。本包没有为 ESS 陈述任何 Lean 命题。
+  \item 有效样本量定义为 $\mathrm{ESS}=(\sum w)^2/\sum w^2$（$w$ 为重要性权重）。它只是
+    判断前提是否可信的\emph{诊断量}，不是定理，也不进入任何结论句。本包没有为 ESS
+    陈述任何 Lean 命题。
   \item 异步训练不在范围内：本节所有 $\pi_\theta$ 下标都指同步策略；本包不陈述
     $\pi_{\mathrm{rollout}}$ 与 $\pi_\theta$ 漂移下的无偏性（漂移测量见 ADR-0003 的
     讨论与可测性表）。
@@ -83,42 +84,64 @@ ADR；语义写在 README 与本文稿中。
 重建，只重新证明了纯代数恒等式，且每条都重新检查了前提与层标签；旧包的严格优势、
 支配与「没有机制能打败 RLCR 理想极限」类 headline 一概不出现。本包\textbf{不复活}
 \#33 的测度论路线：不出现把 L2 陈述（如 $\operatorname{Var}(q\mid y)=0$）与 L1 量
-（如 $p\in(0,1)$）并列的命题；L2 条件陈述只出现在
+（如 $p\in(0,1)$）并列的命题。L2 层符号 \lean{IsDetGiven} 定义在
+\lean{Frontier.Layers.Prob}，\lean{Frontier.Layers.LayerTags} 的跨层见证也使用它；
+\textbf{以 \lean{IsDetGiven} 为前提的切片定理只出现在}
 \lean{Frontier.Estimator.Variance} 的分解与见证中，且没有任何定理以 $p$ 为前提。
 
 \paragraph{换名检验。}
 换名检验的规则：把「rubric-rlcr」替换为任意方法名后\emph{仍然成立}的命题，不计入
-方法性质。按此规则：
+方法性质。
+
+\textbf{诚实结论：没有一条定理的数学内容只在 rubric-rlcr 这个名称下成立。}本包的每条
+定理都是关于包内显式函数（$\lean{FinProb}$、\lean{E}、\lean{Var}、\lean{rewardOf}、
+\lean{impute}、\lean{solveFits}、\lean{rewardQ}）的全称数学陈述；改掉方法名既不会使
+任何一条变假，也不会使任何证明失效。因此\textbf{不能}把任何定理本身当作「rubric-rlcr
+特有的方法性质」；方法性质只体现在\textbf{参数实例化}上——即把方法的做法代入定理的
+方式：
+
 \begin{itemize}
-  \item \textbf{通用数学（不计入方法性质）}：E2 的点值与期望恒等式
-    （\ref{thm:est_reward_simplify_of_valid}、
-    \ref{thm:est_reward_expectation_bridge}）；E3 的全方差分解与标量代数
-    （\ref{thm:est_total_variance}、\ref{thm:est_two_point_var_pos}）以及两条方差
-    见证的算术；E4 的缩放与 leave-one-out 代数（
-    \ref{thm:est_self_inclusive_baseline_scaling_at_piTheta}、
-    \ref{thm:est_loo_baseline_unbiased_at_piTheta}）；E5 的导数公式、界、链式法则与
-    局部常值结构（\ref{thm:est_reward_deriv_q}、
-    \ref{thm:est_reward_deriv_q_mem_Icc}、\ref{thm:est_reward_chain_rule}、
-    \ref{thm:est_deriv_zero_of_locally_const}）；M1 的奖励下界与格式无效归零
-    （\ref{thm:mech_reward_ge_half_of_format_valid}、
-    \ref{thm:mech_reward_eq_zero_of_format_invalid}）；以及网格层的整数恒等式。
-    这些命题对任何采用同一协议奖励与同一分组比较的方法都成立。
-  \item \textbf{方法性质（少数）}：E3 中 $\hat G_U$ 的条件方差为零
-    （\ref{thm:est_cond_var_zero_of_det}）——它依赖于「贪婪打分对每个解题段是确定
-    函数」这一打分通道性质；E3 中 $\hat G_R$ 的条件方差为正
-    （\ref{thm:est_GR_cond_var_pos}）——它依赖于标签在训练温度下仍随机；E5 的
-    翻牌面结构（\ref{thm:est_direct_terms_vanishing_off_flips}、
-    \ref{thm:est_direct_supported_on_flips}）与
-    \ref{thm:est_var_zero_not_imply_param_indep_witness}——它们刻画的是「打分段的
-    确定性不等于参数无关」这一 rubric-rlcr 特有的直接依赖结构；机制层 M1--M3 的
-    格式有效下界、解析失败填补（\ref{thm:mech_imputed_reward_ge_half}）与容量域
-    （\ref{thm:mech_capacity_gap}）——它们依赖 rubric-rlcr 的协议（置信度标签、
-    重问填补、无标签开销）；E6 的截断限定（\ref{thm:est_tis_truncation_differs_witness}）
-    属于训练路径的适用范围，而非纯代数。
+  \item \textbf{打分段 greedy 打分} $\Rightarrow$ 置信度是解题文本的确定函数
+    $\Rightarrow$ \lean{IsDetGiven} 成立 $\Rightarrow$ 条件方差为零
+    （\ref{thm:est_cond_var_zero_of_det}），并支撑
+    \ref{thm:est_cond_var_order_but_total_var_undetermined} 的确定性一臂；
+  \item \textbf{标签在训练温度下仍随机} $\Rightarrow$ 两标签切片有正条件方差
+    （\ref{thm:est_label_arm_cond_var_pos}）与两条总方差见证；
+  \item \textbf{标签占用长度上限} $\Rightarrow$ 容量域（\ref{thm:mech_capacity_gap}、
+    \ref{thm:mech_capacity_sensitivity}、\ref{thm:grid_capacity_domain}、
+    \ref{thm:grid_capacity_below_boundary}）；
+  \item \textbf{打分段进入奖励}（ADR-0001）$\Rightarrow$ 直接依赖项存在
+    （\ref{thm:est_reward_deriv_q}）并支撑于翻牌面
+    （\ref{thm:est_direct_terms_vanishing_off_flips}、
+    \ref{thm:est_direct_supported_on_flips}）；
+  \item \textbf{TIS 截断路径} $\Rightarrow$ \ref{thm:est_tis_truncation_differs_witness}；
+  \item \textbf{GRPO 式组内比较} $\Rightarrow$ E4 的基线代数（任何分组方法都成立）。
 \end{itemize}
-诚实结论：清单中\textbf{多数}命题是通用数学，真正属于 rubric-rlcr 方法性质的是
-E3 的条件方差零/正结构、机制层 M1--M3、容量域与 E5 的直接依赖结构。把通用数学读成
-方法优势是本包要避免的错误。
+
+换名后\emph{失去意义}的条目（它们仍真，但不再描述被换名的方法）及其依赖的实例化：
+\begin{center}
+\begin{tabular}{ll}
+  \hline
+  条目 & 依赖的实例化 \\
+  \hline
+  \ref{thm:est_cond_var_zero_of_det}、
+  \ref{thm:est_cond_var_order_but_total_var_undetermined} & 打分段 greedy 打分 \\
+  \ref{thm:est_label_arm_cond_var_pos}、两条总方差见证 & 训练温度下标签仍随机 \\
+  \ref{thm:est_reward_deriv_q}、\ref{thm:est_direct_terms_vanishing_off_flips}、
+  \ref{thm:est_direct_supported_on_flips} & 打分段置信度进入奖励（\lean{rewardQ}） \\
+  \ref{thm:mech_reward_ge_half_of_format_valid}、
+  \ref{thm:mech_imputed_reward_ge_half}、
+  \ref{thm:mech_capacity_gap} & 置信度标签、重问填补、无标签开销 \\
+  \ref{thm:est_tis_truncation_differs_witness} & TIS 截断路径 \\
+  全部 \lean{grid_*} & 本包 $800$ 标度与协议函数 \\
+  \hline
+\end{tabular}
+\end{center}
+
+把上述任何一条读成「rubric-rlcr 的优势」都是本包明确避免的错误；旧清单把
+\ref{thm:est_cond_var_zero_of_det}、\ref{thm:est_label_arm_cond_var_pos} 与
+\ref{thm:est_direct_terms_vanishing_off_flips} 等直接计为方法性质，本轮已按换名检验
+改为上述「参数实例化」口径。
 
 \paragraph{形式化边界（本节汇总）}
 \begin{itemize}

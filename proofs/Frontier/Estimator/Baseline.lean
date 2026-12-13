@@ -1,4 +1,5 @@
 import Frontier.Layers.Prob
+import Frontier.Layers.LayerTags
 
 /-!
 # E4: group-baseline scaling and leave-one-out unbiasedness at `π_θ`
@@ -9,7 +10,8 @@ import Frontier.Layers.Prob
 baseline are compared:
 
 * the self-inclusive group mean `(1/K) ∑ j, X j` — it scales the first-order term by
-  `1 - 1/K` and is therefore **not** unbiased;
+  the exact factor `((K-1) : ℚ) / K` (equal to `1 - 1/K` for `K > 0`) and is therefore
+  **not** unbiased;
 * the leave-one-out (LOO) mean `(1/(K-1)) ∑ j ∈ univ.erase i, X j` — it is unbiased
   at `π_θ` provided the group rollouts are independent given the question and the
   score has zero mean.
@@ -56,25 +58,30 @@ open FinProb
 
 Self-inclusive group baseline at `π_θ` (synchronous `trainer_mode = sync`).
 
-With `K` rollouts in a group, the baseline `(1/K) ∑ j, X j` includes the analysed
+With `K > 0` rollouts in a group, the baseline `(1/K) ∑ j, X j` includes the analysed
 rollout `i` itself. Its contribution `(1/K) · g` does not cancel, so the expected
-first-order term is scaled by the exact factor `1 - 1/K`:
+first-order term is scaled by the exact factor `((K-1) : ℚ) / (K : ℚ)`:
 
-`E_θ[(X i - (1/K) ∑ j, X j) · D i] = (1 - 1/K) · g`.
+`E_θ[(X i - (1/K) ∑ j, X j) · D i] = ((K-1)/K) · g`.
 
-`hdiag`, `hscore` and `hcross` are the concrete consequences of independent group
-rollouts given the question and a zero-mean score; the product-measure construction is
-out of scope (see the module docstring). In particular this statement is **not** an
-unbiasedness claim. -/
+`hdiag` and `hcross` are the concrete consequences of independent group rollouts given
+the question and a zero-mean score; the product-measure construction is out of scope
+(see the module docstring). The factor is written as `((K-1) : ℚ) / (K : ℚ)` rather
+than `1 - 1/K` so that the positivity hypothesis `hK` is actually used (the two forms
+agree for `K > 0`).
+
+In particular this statement is **not** an unbiasedness claim. The zero-mean score
+`E[D i] = 0` is **not** a hypothesis here: in this identity the baseline term is
+already covered by `hcross` (the leave-one-out and constant-baseline statements do use
+it, see `est_constant_baseline_at_piTheta`). -/
 theorem est_self_inclusive_baseline_scaling_at_piTheta
     {Ω : Type} [Fintype Ω]
     (d : FinProb Ω) (K : ℕ) (hK : 0 < K)
-    (X D : Fin K → Ω → ℚ) (g : ℚ)
+    (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
-    (hscore : ∀ i, d.E (D i) = 0)
     (hcross : ∀ i j, i ≠ j → d.E (fun ω => X j ω * D i ω) = 0) :
     ∀ i, d.E (fun ω => (X i ω - (1 / (K : ℚ)) * ∑ j, X j ω) * D i ω)
-      = (1 - 1 / (K : ℚ)) * g := by
+      = ((K - 1 : ℕ) : ℚ) / (K : ℚ) * g := by
   intro i
   have hsplit : (fun ω => (X i ω - (1 / (K : ℚ)) * ∑ j, X j ω) * D i ω)
       = fun ω => X i ω * D i ω
@@ -94,7 +101,12 @@ theorem est_self_inclusive_baseline_scaling_at_piTheta
     · intro hmem
       exact absurd (Finset.mem_univ i) hmem
   rw [hsum]
-  ring
+  have hsub : ((K - 1 : ℕ) : ℚ) = (K : ℚ) - 1 := by
+    rw [Nat.cast_sub hK, Nat.cast_one]
+  have hKq : (K : ℚ) ≠ 0 := by
+    exact_mod_cast Nat.pos_iff_ne_zero.mp hK
+  rw [hsub]
+  field_simp
 
 /-- `Layer: L3`.
 
@@ -106,20 +118,28 @@ exactly `g`:
 
 `E_θ[(X i - (1/(K-1)) ∑ j ∈ univ.erase i, X j) · D i] = g`.
 
+In Lean the factor is written with natural-number subtraction,
+`1 / (((K - 1 : ℕ)) : ℚ)`, so that the hypothesis `hK : 1 < K` is actually used (it is
+what makes the cast agree with `(K : ℚ) - 1`).
+
 The hypotheses encode the consequences of independent group rollouts given the question
 and a zero-mean score; the product-measure construction is out of scope. The LOO mean
 requires the group rollouts to be independent given the question, and the score mean to
-be zero; these are assumed here, not constructed. -/
+be zero; these are assumed here, not constructed. As in the self-inclusive identity, the
+zero-mean score `E[D i] = 0` is **not** a hypothesis: the baseline term is covered by
+`hcross`. -/
 theorem est_loo_baseline_unbiased_at_piTheta
     {Ω : Type} [Fintype Ω]
     (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
-    (X D : Fin K → Ω → ℚ) (g : ℚ)
+    (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
-    (hscore : ∀ i, d.E (D i) = 0)
     (hcross : ∀ i j, i ≠ j → d.E (fun ω => X j ω * D i ω) = 0) :
-    ∀ i, d.E (fun ω => (X i ω - (1 / ((K : ℚ) - 1))
+    ∀ i, d.E (fun ω => (X i ω - (1 / (((K - 1 : ℕ)) : ℚ))
         * ∑ j ∈ Finset.univ.erase i, X j ω) * D i ω) = g := by
   intro i
+  have hKm1 : (((K - 1 : ℕ)) : ℚ) = (K : ℚ) - 1 := by
+    rw [Nat.cast_sub (le_of_lt hK), Nat.cast_one]
+  rw [hKm1]
   have hsplit : (fun ω => (X i ω - (1 / ((K : ℚ) - 1))
       * ∑ j ∈ Finset.univ.erase i, X j ω) * D i ω)
       = fun ω => X i ω * D i ω
@@ -138,6 +158,33 @@ theorem est_loo_baseline_unbiased_at_piTheta
       (fun j hj => hcross i j (Finset.ne_of_mem_erase hj).symm)
   rw [hsum, mul_zero, sub_zero]
 
+/-- `Layer: L3`.
+
+Constant group baseline at `π_θ` (synchronous `trainer_mode = sync`).
+
+A constant baseline `b` (for instance a batch-level mean that does not depend on the
+group) leaves the expected first-order term unchanged:
+
+`E_θ[(X i - b) · D i] = g`.
+
+Here the zero-mean score hypothesis is genuinely used: subtracting a constant costs
+nothing precisely because `E_θ[D i] = 0`. This is the statement that explains why the
+missing `hscore` in the two X-baseline identities above is harmless — there the baseline
+term is a linear combination of scores, covered by `hcross`. -/
+theorem est_constant_baseline_at_piTheta
+    {Ω : Type} [Fintype Ω]
+    (d : FinProb Ω) (K : ℕ)
+    (X D : GroupIndex K → Ω → ℚ) (g b : ℚ)
+    (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
+    (hscore : ∀ i, d.E (D i) = 0) :
+    ∀ i, d.E (fun ω => (X i ω - b) * D i ω) = g := by
+  intro i
+  have hsplit : (fun ω => (X i ω - b) * D i ω)
+      = fun ω => X i ω * D i ω - b * D i ω := by
+    funext ω
+    ring
+  rw [hsplit, E_sub, E_mul_left, hdiag i, hscore i, mul_zero, sub_zero]
+
 /-! ## A satisfiable instance of the hypotheses (K = 2, 2 × 2 product space) -/
 
 /-- The uniform distribution on the `2 × 2` product space: two rollouts times two draws. -/
@@ -149,35 +196,35 @@ def uniform22 : FinProb (Fin 2 × Fin 2) where
     norm_num [Fin.sum_univ_two]
 
 /-- Indicator of "rollout `j` drew `t = 0`"; zero for the other rollout. -/
-def Xw (j : Fin 2) (ω : Fin 2 × Fin 2) : ℚ :=
+def Xwitness (j : GroupIndex 2) (ω : Fin 2 × Fin 2) : ℚ :=
   if ω.1 = j ∧ ω.2 = 0 then 1 else 0
 
 /-- Signed draw indicator carried only by rollout `i`; its mean is zero. -/
-def Dw (i : Fin 2) (ω : Fin 2 × Fin 2) : ℚ :=
+def Dwitness (i : GroupIndex 2) (ω : Fin 2 × Fin 2) : ℚ :=
   if ω.1 = i then (if ω.2 = 0 then 1 else -1) else 0
 
 /-- `Layer: L3`.
 
 Diagonal term of the `2 × 2` witness: `E[X i · D i] = 1/4`. -/
-theorem uniform22_diag (i : Fin 2) :
-    uniform22.E (fun ω => Xw i ω * Dw i ω) = 1 / 4 := by
+theorem uniform22_diag (i : GroupIndex 2) :
+    uniform22.E (fun ω => Xwitness i ω * Dwitness i ω) = 1 / 4 := by
   fin_cases i <;>
-    norm_num [FinProb.E, uniform22, Xw, Dw, Fintype.sum_prod_type, Fin.sum_univ_two]
+    norm_num [FinProb.E, uniform22, Xwitness, Dwitness, Fintype.sum_prod_type, Fin.sum_univ_two]
 
 /-- `Layer: L3`.
 
 The score has zero mean on every rollout of the witness. -/
-theorem uniform22_score (i : Fin 2) : uniform22.E (Dw i) = 0 := by
+theorem uniform22_score (i : GroupIndex 2) : uniform22.E (Dwitness i) = 0 := by
   fin_cases i <;>
-    norm_num [FinProb.E, uniform22, Dw, Fintype.sum_prod_type, Fin.sum_univ_two]
+    norm_num [FinProb.E, uniform22, Dwitness, Fintype.sum_prod_type, Fin.sum_univ_two]
 
 /-- `Layer: L3`.
 
 Cross terms vanish on the witness: `X j · D i ≡ 0` for `i ≠ j`. -/
-theorem uniform22_cross {i j : Fin 2} (h : i ≠ j) :
-    uniform22.E (fun ω => Xw j ω * Dw i ω) = 0 := by
+theorem uniform22_cross {i j : GroupIndex 2} (h : i ≠ j) :
+    uniform22.E (fun ω => Xwitness j ω * Dwitness i ω) = 0 := by
   fin_cases i <;> fin_cases j <;> first | exact absurd rfl h |
-    norm_num [FinProb.E, uniform22, Xw, Dw, Fintype.sum_prod_type, Fin.sum_univ_two]
+    norm_num [FinProb.E, uniform22, Xwitness, Dwitness, Fintype.sum_prod_type, Fin.sum_univ_two]
 
 /-- `Layer: L3`.
 
@@ -187,12 +234,12 @@ hypothesis set. Witness: the uniform `2 × 2` product space (rollout `i ∈ {0,1
 draw `t ∈ {0,1}`), `X j = 1` iff the draw is `0` and the rollout is `j`, and
 `D i = ±1` on rollout `i` (mean zero), `0` elsewhere. -/
 theorem est_baseline_hypotheses_satisfiable_witness :
-    ∃ (d : FinProb (Fin 2 × Fin 2)) (X D : Fin 2 → Fin 2 × Fin 2 → ℚ) (g : ℚ),
+    ∃ (d : FinProb (Fin 2 × Fin 2)) (X D : GroupIndex 2 → Fin 2 × Fin 2 → ℚ) (g : ℚ),
       (∀ i, d.E (fun ω => X i ω * D i ω) = g) ∧
       (∀ i, d.E (D i) = 0) ∧
       (∀ i j, i ≠ j → d.E (fun ω => X j ω * D i ω) = 0) ∧
       g ≠ 0 := by
-  refine ⟨uniform22, Xw, Dw, 1 / 4, ?_, ?_, ?_, by norm_num⟩
+  refine ⟨uniform22, Xwitness, Dwitness, 1 / 4, ?_, ?_, ?_, by norm_num⟩
   · intro i; exact uniform22_diag i
   · intro i; exact uniform22_score i
   · intro i j h; exact uniform22_cross h
@@ -200,13 +247,13 @@ theorem est_baseline_hypotheses_satisfiable_witness :
 /-- `Layer: L3`.
 
 Self-inclusive expectation on the witness: `E[(X i - (1/2)(X 0 + X 1)) · D i] = 1/8`. -/
-theorem uniform22_self_inclusive (i : Fin 2) :
-    uniform22.E (fun ω => (Xw i ω - (1 / 2 : ℚ) * ∑ j, Xw j ω) * Dw i ω) = 1 / 8 := by
+theorem uniform22_self_inclusive (i : GroupIndex 2) :
+    uniform22.E (fun ω => (Xwitness i ω - (1 / 2 : ℚ) * ∑ j, Xwitness j ω) * Dwitness i ω) = 1 / 8 := by
   have h := est_self_inclusive_baseline_scaling_at_piTheta (d := uniform22) (K := 2)
-    (hK := by norm_num) (X := Xw) (D := Dw) (g := 1 / 4)
-    (fun i => uniform22_diag i) (fun i => uniform22_score i)
+    (hK := by norm_num) (X := Xwitness) (D := Dwitness) (g := 1 / 4)
+    (fun i => uniform22_diag i)
     (fun i j hij => uniform22_cross hij) i
-  have h8 : (1 - 1 / ((2 : ℕ) : ℚ)) * (1 / 4) = 1 / 8 := by norm_num
+  have h8 : (((2 - 1 : ℕ) : ℚ) / ((2 : ℕ) : ℚ)) * (1 / 4) = 1 / 8 := by norm_num
   rw [h8] at h
   simpa using h
 
@@ -216,14 +263,15 @@ The self-inclusive baseline is **not** unbiased at `π_θ`: on the explicit `K =
 witness with `g = 1/4 ≠ 0`, the expected first-order term is `(1/2) · g = 1/8`, which
 differs from `g = 1/4`. This is the sharpest form of the E4 statement `1 - 1/K ≠ 1`. -/
 theorem est_self_inclusive_not_unbiased_witness :
-    ∃ (d : FinProb (Fin 2 × Fin 2)) (X D : Fin 2 → Fin 2 × Fin 2 → ℚ) (g : ℚ) (i : Fin 2),
+    ∃ (d : FinProb (Fin 2 × Fin 2)) (X D : GroupIndex 2 → Fin 2 × Fin 2 → ℚ) (g : ℚ)
+      (i : GroupIndex 2),
       (∀ i, d.E (fun ω => X i ω * D i ω) = g) ∧
       (∀ i, d.E (D i) = 0) ∧
       (∀ i j, i ≠ j → d.E (fun ω => X j ω * D i ω) = 0) ∧
       g ≠ 0 ∧
       d.E (fun ω => (X i ω - (1 / (2 : ℚ)) * ∑ j, X j ω) * D i ω) = (1 / 2) * g ∧
       (1 / 2) * g ≠ g := by
-  refine ⟨uniform22, Xw, Dw, 1 / 4, 0, ?_, ?_, ?_, by norm_num, ?_, by norm_num⟩
+  refine ⟨uniform22, Xwitness, Dwitness, 1 / 4, 0, ?_, ?_, ?_, by norm_num, ?_, by norm_num⟩
   · intro i; exact uniform22_diag i
   · intro i; exact uniform22_score i
   · intro i j h; exact uniform22_cross h

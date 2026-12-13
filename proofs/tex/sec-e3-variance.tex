@@ -125,7 +125,7 @@ $\mathrm{mass}(y)\,(a-m(y))^2 = 0$；空切片无求和项。全程不做除法�
 $b-\mu = -w_a(a-b)$，于是左端等于 $w_a w_b (a-b)^2 > 0$。
 \end{proof}
 
-\begin{theorem}[Lean: \lean{est_GR_cond_var_pos}]\label{thm:est_GR_cond_var_pos}
+\begin{theorem}[Lean: \lean{est_label_arm_cond_var_pos}]\label{thm:est_label_arm_cond_var_pos}
 在空间 $\mathrm{Fin}\,2 \times \mathrm{Fin}\,2$ 上（第一坐标为解题段 $Y$，第二坐标为
 标签抽样），取均匀权重 $1/4$、标签值 $a \ne b$。存在条件均值使每个切片的标签分支质量
 为 $1/4$、切片质量为 $1/2$，且
@@ -270,7 +270,7 @@ $10/20$）的组内方差在标度 $1600$ 下严格为正：
 \]
 \end{theorem}
 \begin{proof}
-由 kernel 判定；该切片正是 \ref{thm:est_GR_cond_var_pos} 的等权实例。
+由 kernel 判定；该切片正是 \ref{thm:est_label_arm_cond_var_pos} 的等权实例。
 \end{proof}
 
 \begin{theorem}[Lean: \lean{grid_cond_var_strict_order_rat}]\label{thm:grid_cond_var_strict_order_rat}
