@@ -1,0 +1,25 @@
+\documentclass[UTF8]{ctexart}
+\usepackage{amsmath,amsthm}
+\usepackage{amssymb}
+
+\newtheorem{theorem}{定理}
+\newtheorem{lemma}[theorem]{引理}
+\newtheorem{proposition}[theorem]{命题}
+\renewcommand{\proofname}{证明}
+
+\newcommand{\lean}[1]{\texttt{\detokenize{#1}}}
+\newcommand{\Q}{\mathbb{Q}}
+
+\title{Frontier：rubric-RLCR 定理包（E2 桥引理）}
+\author{Cygnus}
+\date{}
+
+\begin{document}
+\maketitle
+
+本文件由 ticket \#58 建立骨架；后续 ticket 以独立分节文件补入，由 ticket \#63 收口。
+文中每条命题标注对应的 Lean 定理名，标签与定理名一一对应。
+
+\input{tex/sec-e2-bridge.tex}
+
+\end{document}

@@ -1,0 +1,13 @@
+/.lake
+*.pdf
+*.aux
+*.log
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.xdv
+*.synctex.gz
+*.olean
+*.ilean
+*.ltar
