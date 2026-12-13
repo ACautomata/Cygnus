@@ -221,3 +221,9 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# OpenBayes CLI local project binding (no secrets)
+.openbayesgear
+.openbayesignore
+openbayes.yaml
+.bayes/

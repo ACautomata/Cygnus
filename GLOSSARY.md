@@ -18,6 +18,26 @@ _Avoid_: RLVR, RLVR 基线
 论文 arXiv:2507.16806 提出的方法。policy 在回答中同时输出不确定性分析和置信度。奖励由格式、答案正确性和 Brier 项组成。
 _Avoid_: confidence reward, 校准奖励法
 
+**续训 (Continued RL)**:
+在已经完成一轮 RL 训练的模型上，用同一个 RL 框架继续训练。
+_Avoid_: RL 后训练（它也指整个 RL 后训练阶段）, continual RL
+
+**格式习得 (Format Acquisition)**:
+模型通过训练学会输出协议要求的新标签。RLCR 要求模型学会 `<analysis>` 与 `<confidence>`；rubric-rlcr 的解题段格式与模型原有格式一致，不需要它。
+_Avoid_: format learning, 格式对齐
+
+**输出协议 (Output Protocol)**:
+模型对调用方承诺的输出结构：标签的种类、顺序与含义。训练奖励里的格式项定义并维持这个结构。
+_Avoid_: output format, 输出格式（与奖励里的格式项混用）
+
+**协议兼容 (Protocol Compatibility)**:
+训练后的模型在原有输出协议下仍能正常作答，且常规响应不新增字段。
+_Avoid_: 格式兼容（会与奖励里的格式项混淆）, backward compatibility
+
+**按需置信度 (On-demand Confidence)**:
+置信度只在调用方显式请求时，由单独一轮 rubric 打分产生；常规解题响应不含它。
+_Avoid_: 每轮置信度, always-on confidence
+
 **对比组 (Baseline Arm)**:
 和 rubric-rlcr 用同样数据、同样步数训练出来的另一个方法的结果。本项目有两个：标准 GRPO 和 RLCR。
 _Avoid_: baseline（不加说明时）
@@ -78,6 +98,16 @@ _Avoid_: format reward, 格式奖励
 解题段的答案是否正确。正确为 1，错误为 0。
 _Avoid_: 标签, label, ground truth, accuracy
 
+### 续训与保留
+
+**灾难性遗忘 (Catastrophic Forgetting)**:
+续训后模型丧失原有能力，表现为在原有任务上大幅、稳定的回退，而不是单次波动。它是能力层面的判断。
+_Avoid_: 掉点, 指标回退
+
+**指标回退 (Benchmark Regression)**:
+续训后模型在预先声明的原有 benchmark 上，分数相对 step 0 下降。是否构成回退由预先声明的容差与统计判据决定。
+_Avoid_: 掉点, 遗忘
+
 ### Health 证据
 
 **health check**:
@@ -116,6 +146,10 @@ _Avoid_: 校准奖励, calibration reward
 _Avoid_: 默认值, fallback
 
 ### 评测
+
+**校准能力 (Calibration Ability)**:
+policy 借助 rubric 打分，把解题时已经形成的判断显式化为置信度，并使置信度与正确性保持一致的能力。rubric 打分激活这一判断，而不是从零产生它；Brier 项通过改变解题段间接训练它。
+_Avoid_: calibration 能力, 置信度能力, 自我校准
 
 **校准指标 (Calibration Metric)**:
 衡量置信度与实际正确率是否一致的指标。本项目用 AUROC、Brier score 和 ECE。
