@@ -41,9 +41,10 @@ theorem grid_mech_reward_ge_half_rat (c : Bool) (n : Fin 21) :
 /-- `Layer: agnostic` (grid/decision layer).
 
 M1 on the grid: the format-invalid reward is `0` at every grid point. -/
-theorem grid_format_invalid_zero (c : Bool) (n : Fin 21) :
-    (if false then (800 + 40 * cNum c * qNum n - qNum n ^ 2) else 0) = 0 := by
-  simp
+theorem grid_format_invalid_zero :
+    ∀ (c : Bool) (n : Fin 21),
+      (if false then (800 + 40 * cNum c * qNum n - qNum n ^ 2) else 0) = (0 : ℤ) := by
+  decide
 
 /-- `Layer: agnostic` (grid/decision layer). `ℚ` form of `grid_format_invalid_zero`,
 stated through the protocol reward function. -/
