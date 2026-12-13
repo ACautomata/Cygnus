@@ -7,8 +7,9 @@
 
 \paragraph{记号。}
 $\Omega$ 为有限概率空间，$d$ 为 $\Q$ 值权重的概率分布，$E_\theta$ 为对 $d$ 的期望。
-第 $i$ 条 rollout 的量为 $X_i \colon \Omega \to \Q$（一阶项的被乘量），其 score 为
-$D_i \colon \Omega \to \Q$。记对角项 $E_\theta[X_i D_i] = g$。三个前提是
+组索引记为 $\mathrm{GroupIndex}\,K = \mathrm{Fin}\,K$（Lean 名 \lean{GroupIndex}，
+L3 组层符号）。第 $i$ 条 rollout 的量为 $X_i \colon \Omega \to \Q$（一阶项的被乘量），
+其 score 为 $D_i \colon \Omega \to \Q$。记对角项 $E_\theta[X_i D_i] = g$。三个前提是
 \begin{align}
   & E_\theta[X_i D_i] = g && \text{（对角项，同一常数 $g$）},\label{eq:e4-diag}\\
   & E_\theta[D_i] = 0 && \text{（score 均值为零）},\label{eq:e4-score}\\
@@ -17,32 +18,39 @@ $D_i \colon \Omega \to \Q$。记对角项 $E_\theta[X_i D_i] = g$。三个前提
 它们正是「给定题目时组内 rollout 独立、score 均值为零」的可检验后果；乘积测度的
 构造、以及独立性本身，均不在形式化范围内。
 
+两条 $X$-基线恒等式（含自身均值与 leave-one-out）只以 \eqref{eq:e4-diag} 与
+\eqref{eq:e4-cross} 为前提：基线是 $X_j$ 的线性组合，其与 $D_i$ 的交叉期望已由
+\eqref{eq:e4-cross} 覆盖，故 $E_\theta[D_i] = 0$ \emph{不是}这两条恒等式的前提。
+\eqref{eq:e4-score} 在下面的常数基线命题中被真正使用。
+
 \paragraph{组内均值基线的精确缩放。}
 含自身的组内均值基线 $\frac1K \sum_j X_j$ 把分析对象 $i$ 自身也计入基线，
 其贡献 $\frac1K g$ 不会抵消，于是一阶项被精确缩放。
 
 \begin{theorem}[Lean: \lean{est_self_inclusive_baseline_scaling_at_piTheta}]\label{thm:est_self_inclusive_baseline_scaling_at_piTheta}
-设 $K > 0$，$X, D \colon \mathrm{Fin}\,K \to \Omega \to \Q$，$g \in \Q$，且
-\eqref{eq:e4-diag}--\eqref{eq:e4-cross} 成立。则在 $\pi_\theta$ 下，对每个 $i$，
+设 $K > 0$，$X, D \colon \mathrm{GroupIndex}\,K \to \Omega \to \Q$，$g \in \Q$，且
+\eqref{eq:e4-diag} 与 \eqref{eq:e4-cross} 成立。则在 $\pi_\theta$ 下，对每个 $i$，
 \[
   E_\theta\!\left[\left(X_i - \frac1K \sum_j X_j\right) D_i\right]
-    = \left(1 - \frac1K\right) g .
+    = \frac{K-1}{K}\, g .
 \]
+其中因子写成 $((K-1):\Q)/(K:\Q)$（与 $1 - 1/K$ 在 $K>0$ 时相同），使前提 $K>0$
+真正参与推导。此处 $E_\theta[D_i] = 0$ 不是前提：基线项由 \eqref{eq:e4-cross} 覆盖。
 \end{theorem}
 \begin{proof}
 由期望的线性性，左端等于 $E_\theta[X_i D_i] - \frac1K \sum_j E_\theta[X_j D_i]$。
-对角项为 $g$，交叉项全为零，故为 $g - g/K$。
+对角项为 $g$，交叉项全为零，故为 $g - g/K = \frac{K-1}{K} g$。
 \end{proof}
 
-此定理是缩放，不是无偏：缩放因子 $1 - 1/K$ 对任何 $K \ge 2$ 都严格小于 $1$。
+此定理是缩放，不是无偏：缩放因子 $(K-1)/K$ 对任何 $K \ge 2$ 都严格小于 $1$。
 
 \paragraph{leave-one-out 基线。}
 把基线改为剔除 $i$ 的均值 $\frac{1}{K-1}\sum_{j \in \mathrm{univ}\setminus\{i\}} X_j$
 后，交叉项的消失使期望恰为 $g$。
 
 \begin{theorem}[Lean: \lean{est_loo_baseline_unbiased_at_piTheta}]\label{thm:est_loo_baseline_unbiased_at_piTheta}
-设 $K > 1$，$X, D \colon \mathrm{Fin}\,K \to \Omega \to \Q$，$g \in \Q$，且
-\eqref{eq:e4-diag}--\eqref{eq:e4-cross} 成立。则在 $\pi_\theta$ 下，对每个 $i$，
+设 $K > 1$，$X, D \colon \mathrm{GroupIndex}\,K \to \Omega \to \Q$，$g \in \Q$，且
+\eqref{eq:e4-diag} 与 \eqref{eq:e4-cross} 成立。则在 $\pi_\theta$ 下，对每个 $i$，
 \[
   E_\theta\!\left[\left(X_i - \frac{1}{K-1}\sum_{j \in \mathrm{univ}\setminus\{i\}} X_j\right) D_i\right] = g .
 \]
@@ -53,14 +61,30 @@ $D_i \colon \Omega \to \Q$。记对角项 $E_\theta[X_i D_i] = g$。三个前提
 \end{proof}
 
 leave-one-out 均值需要给定题目时组内 rollout 独立、且 score 均值为零；这两条被列为
-假设，本包不构造乘积测度。
+假设，本包不构造乘积测度。与含自身均值恒等式一样，$E_\theta[D_i] = 0$ 不是它的前提：
+基线项同样由 \eqref{eq:e4-cross} 覆盖。
+
+\paragraph{常数基线。}
+若基线不依赖组内 rollout（例如批次级常数 $b$），则减去它的代价由 score 均值为零承担：
+这是 \eqref{eq:e4-score} 首次被真正使用的地方。
+
+\begin{proposition}[Lean: \lean{est_constant_baseline_at_piTheta}]\label{thm:est_constant_baseline_at_piTheta}
+设 $b, g \in \Q$，$X, D \colon \mathrm{GroupIndex}\,K \to \Omega \to \Q$，且
+\eqref{eq:e4-diag} 与 \eqref{eq:e4-score} 成立。则在 $\pi_\theta$ 下，对每个 $i$，
+\[
+  E_\theta\bigl[(X_i - b)\, D_i\bigr] = g .
+\]
+\end{proposition}
+\begin{proof}
+左端为 $E_\theta[X_i D_i] - b\,E_\theta[D_i] = g - b \cdot 0 = g$。
+\end{proof}
 
 \paragraph{前提非空与反例。}
 三个前提不是「前提即定理」：下面的显式实例同时满足它们，且 $g \neq 0$。
 
 \begin{theorem}[Lean: \lean{est_baseline_hypotheses_satisfiable_witness}]\label{thm:est_baseline_hypotheses_satisfiable_witness}
 存在有限概率空间 $d$（$2 \times 2$ 乘积空间上的均匀分布：rollout $i \in \{0,1\}$ 与
-抽样 $t \in \{0,1\}$）、$X, D \colon \mathrm{Fin}\,2 \to \Omega \to \Q$ 与 $g \in \Q$，
+抽样 $t \in \{0,1\}$）、$X, D \colon \mathrm{GroupIndex}\,2 \to \Omega \to \Q$ 与 $g \in \Q$，
 使得 \eqref{eq:e4-diag}--\eqref{eq:e4-cross} 同时成立且 $g \neq 0$（见证中 $g = 1/4$）。
 \end{theorem}
 \begin{proof}

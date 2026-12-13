@@ -32,36 +32,50 @@ namespace FinProb
 
 variable {Ω : Type} [Fintype Ω]
 
-/-- Expectation of a rational-valued observable. -/
+/-- `Layer: agnostic`.
+
+Expectation of a rational-valued observable. -/
 def E (P : FinProb Ω) (X : Ω → ℚ) : ℚ := ∑ ω, P.w ω * X ω
 
-/-- Expectation is additive. -/
+/-- `Layer: agnostic`.
+
+Expectation is additive. -/
 theorem E_add (P : FinProb Ω) (X Y : Ω → ℚ) :
     P.E (fun ω => X ω + Y ω) = P.E X + P.E Y := by
   simp only [E, mul_add, Finset.sum_add_distrib]
 
-/-- Expectation is subtractive. -/
+/-- `Layer: agnostic`.
+
+Expectation is subtractive. -/
 theorem E_sub (P : FinProb Ω) (X Y : Ω → ℚ) :
     P.E (fun ω => X ω - Y ω) = P.E X - P.E Y := by
   simp only [E, mul_sub, Finset.sum_sub_distrib]
 
-/-- Expectation commutes with left scalar multiplication. -/
+/-- `Layer: agnostic`.
+
+Expectation commutes with left scalar multiplication. -/
 theorem E_mul_left (P : FinProb Ω) (a : ℚ) (X : Ω → ℚ) :
     P.E (fun ω => a * X ω) = a * P.E X := by
   simp only [E]
   rw [Finset.mul_sum]
   exact Finset.sum_congr rfl (fun ω _ => by ring)
 
-/-- Expectation of a constant observable. -/
+/-- `Layer: agnostic`.
+
+Expectation of a constant observable. -/
 theorem E_const (P : FinProb Ω) (a : ℚ) : P.E (fun _ => a) = a := by
   simp only [E, ← Finset.sum_mul, P.total, one_mul]
 
-/-- Expectation only sees the observable pointwise. -/
+/-- `Layer: agnostic`.
+
+Expectation only sees the observable pointwise. -/
 theorem E_congr (P : FinProb Ω) {X Y : Ω → ℚ} (h : ∀ ω, X ω = Y ω) : P.E X = P.E Y := by
   simp only [E]
   exact Finset.sum_congr rfl (fun ω _ => by rw [h ω])
 
-/-- Expectation of a sum of three observables. -/
+/-- `Layer: agnostic`.
+
+Expectation of a sum of three observables. -/
 theorem E_add3 (P : FinProb Ω) (X Y Z : Ω → ℚ) :
     P.E (fun ω => X ω + Y ω + Z ω) = P.E X + P.E Y + P.E Z := by
   rw [E_add P (fun ω => X ω + Y ω) Z, E_add P X Y]
@@ -69,7 +83,9 @@ theorem E_add3 (P : FinProb Ω) (X Y Z : Ω → ℚ) :
 /-- Variance of a rational-valued observable. -/
 def Var (P : FinProb Ω) (X : Ω → ℚ) : ℚ := P.E (fun ω => (X ω - P.E X) ^ 2)
 
-/-- Computational form of the variance: second moment minus squared mean. -/
+/-- `Layer: agnostic`.
+
+Computational form of the variance: second moment minus squared mean. -/
 theorem var_eq (P : FinProb Ω) (X : Ω → ℚ) :
     P.Var X = P.E (fun ω => X ω ^ 2) - (P.E X) ^ 2 := by
   have h : (fun ω => (X ω - P.E X) ^ 2)
@@ -90,7 +106,11 @@ def mass (P : FinProb Ω) (Y : Ω → κ) (y : κ) : ℚ :=
 def sliceSum (P : FinProb Ω) (Y : Ω → κ) (X : Ω → ℚ) (y : κ) : ℚ :=
   ∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y), P.w ω * X ω
 
-/-- L2 determinacy: the observable `X` is a function of the conditioning variable `Y`. -/
+/-- `Layer: L2` (this definition *is* the L2-layer symbol of the package).
+
+L2 determinacy: the observable `X` is a function of the conditioning variable `Y`.
+A theorem that takes `IsDetGiven P Y X` as a hypothesis is an L2 statement: it says
+that inside every `Y`-slice the confidence channel is a constant. -/
 def IsDetGiven (_P : FinProb Ω) (Y : Ω → κ) (X : Ω → ℚ) : Prop :=
   ∀ ω ω', Y ω = Y ω' → X ω = X ω'
 
