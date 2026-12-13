@@ -390,7 +390,7 @@ toolchain 只带 `leanchecker`/`leanchecker-paranoid`），且无法在本票内
 - E2/E3/E4/E5/机制层的分节文件 `tex/sec-*.tex` 各自由 #58–#62 交付；本票最初只做汇总
   导入、`main.tex` 合编与 README 定稿，未改动叶子模块的数学内容。两轴评审修复轮
   （本文件所在的提交）按评审清单修改了 layer 标注、E4 前提、网格命题、命名与文档；
-  逐条记录见 `.spec57-notes/review-fixes.md`（仓库外笔记）。
+  逐条清单见本次提交的 message 与 `git show`；不引用仓库外笔记。
 - #64 的可测性表在 `proofs/docs/research/`（见下块）；本票不修改其内容。
 
 <!-- ticket-64 -->
