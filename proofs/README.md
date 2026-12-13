@@ -297,4 +297,12 @@ E3 的条件方差零/正结构、E5 的直接依赖结构、机制层 M1–M3 �
 
 <!-- ticket-64 -->
 
-（待 ticket #64 填充：可测性表与证据边界。）
+### 可测性表与证据边界（ticket #64）
+
+完整表见 [`docs/research/spec57-measurability.md`](docs/research/spec57-measurability.md)。
+固定 revision `d035c9cd46eee7af111c52914510a95e386aa104`、运行
+`rubric-rlcr-20261209-051727-d035c9c`：共 10 行，有值 4 行（解析失败率、重问成功率、
+平均置信度、置信度分桶直方图），证据不足 5 行（`Var(q|y)`、贪心翻牌率代理、
+ties/跨 outcome tie 对、不同取值数/众数占比、复算完整性），不适用 1 行
+（`trainer_mode: sync` 下的 ESS 与 IS 权重分位）。证据不足行不进入任何结论句；
+T10 报告的 45.17% 等训练 batch 数字只作二手记录。
