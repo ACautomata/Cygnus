@@ -102,7 +102,87 @@ xelatex -interaction=nonstopmode -halt-on-error tex/main.tex   # 第二遍不得
 
 <!-- ticket-59 -->
 
-（待 ticket #59 填充：E3 方差层与 `var_decomp`。）
+### E3 条件层纪律与两层方差（ticket #59）
+
+| 模块 | 内容 | 层标注 |
+| --- | --- | --- |
+| `Frontier/Estimator/Variance.lean` | E3 全方差分解及其组装引理；确定性切片零方差；两点/两标签切片正方差；总方差顺序的两条显式见证；条件方差有序但总方差符号未定的合取陈述 | L2（外层条件化在解题段 `Y`） |
+| `Frontier/Grid/VarianceGrid.lean` | `grid_total_var_witness_A`、`grid_total_var_witness_B`、`grid_cond_var_order`、`2×2` 全方差分解与条件方差严格序的网格全量化检查、闭式与边界/最大值 attainment，及 `_rat` 桥接推论 | agnostic（网格层） |
+
+主陈述 10 条（design.md D 节 #59 清单：`est_var_eq` 按该节列为第 1 条）：
+
+| # | 定理 | 层 |
+| --- | --- | --- |
+| 1 | `est_var_eq` | agnostic |
+| 2 | `est_total_variance` | L2 |
+| 3 | `est_cond_var_zero_of_det` | L2 |
+| 4 | `est_two_point_var_pos` | agnostic |
+| 5 | `est_GR_cond_var_pos` | L2 |
+| 6 | `est_total_var_order_witness` | L2 |
+| 7 | `est_total_var_reverse_order_witness` | L2 |
+| 8 | `est_cond_var_order_but_total_var_undetermined` | L2 |
+| 9 | `grid_total_var_witness_A`、`grid_total_var_witness_B` | agnostic（网格层） |
+| 10 | `grid_cond_var_order`、`grid_total_var_order_boundary_attained` | agnostic（网格层） |
+
+覆盖主命题的网格全量化检查 2 条（`decide`，量化域 `Fin 21 × Fin 21`）：
+
+| # | 定理 | 层 | 覆盖 |
+| --- | --- | --- | --- |
+| 11 | `grid_total_variance_2x2` | agnostic（网格层） | `est_total_variance`：`2×2` 空间、分支权重 `(a,20−a,b,20−b)/40`、标度 `1600`，含零质量分支边界 |
+| 12 | `grid_cond_var_strict_order` | agnostic（网格层） | `est_GR_cond_var_pos`：`a ≠ b` 时两标签等权切片方差 `(a−b)^2 > 0` |
+
+辅助引理（单列，不计入主陈述）：
+
+- `est_E_condMean_eq`、`est_slice_deviation_eq`、`est_E_cross_eq_zero`、
+  `est_second_moment_decomp`、`est_E_cond_sq_eq_sum_sliceVar`、`est_Var_condMean_eq`
+  （全方差分解的组装步骤）；
+- `grid_total_var_order_closed_form`、`grid_total_var_order_max_attained_rat`，以及
+  `grid_total_var_witness_A_rat`、`grid_total_var_witness_B_rat`、`grid_cond_var_order_rat`、
+  `grid_total_variance_2x2_rat`、`grid_cond_var_strict_order_rat`、
+  `grid_total_var_order_closed_form_rat`、`grid_total_var_order_boundary_attained_rat`。
+
+见证数值（手算 + `norm_num` 复核）：`Var(Ĝ_U) = 3/64`；见证 A 的
+`Var(Ĝ_R) = 1/1600`（标签 `9/20, 1/2`，两切片条件均值同为 `19/40`）；见证 B 的
+`Var(Ĝ_R) = 1/4`（标签 `0, 1`，两切片条件均值同为 `1/2`）。条件方差严格有序
+（`Ĝ_U` 每个切片为零、`Ĝ_R` 每个切片为正），但总方差之差的符号未定：
+`1/1600 < 3/64 < 1/4`。
+
+`#print axioms` 输出（临时文件运行后删除）：
+
+```
+'Frontier.est_var_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_E_condMean_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_slice_deviation_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_E_cross_eq_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_second_moment_decomp' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_E_cond_sq_eq_sum_sliceVar' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_Var_condMean_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_total_variance' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_cond_var_zero_of_det' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_two_point_var_pos' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_GR_cond_var_pos' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_total_var_order_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_total_var_reverse_order_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.est_cond_var_order_but_total_var_undetermined' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_total_var_witness_A' does not depend on any axioms
+'Frontier.Grid.grid_total_var_witness_B' does not depend on any axioms
+'Frontier.Grid.grid_cond_var_order' does not depend on any axioms
+'Frontier.Grid.grid_total_variance_2x2' depends on axioms: [propext]
+'Frontier.Grid.grid_cond_var_strict_order' depends on axioms: [propext]
+'Frontier.Grid.grid_total_var_order_closed_form' depends on axioms: [propext]
+'Frontier.Grid.grid_total_var_order_boundary_attained' does not depend on any axioms
+'Frontier.Grid.grid_total_var_witness_A_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_total_var_witness_B_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_cond_var_order_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_total_variance_2x2_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_cond_var_strict_order_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_total_var_order_closed_form_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_total_var_order_boundary_attained_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+'Frontier.Grid.grid_total_var_order_max_attained_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
+```
+
+没有 `sorryAx`。本节没有以 L1 逐题正确率 `p` 为前提的定理；L2 条件陈述只出现在
+`Frontier/Estimator/Variance.lean`。
 
 <!-- ticket-60 -->
 
