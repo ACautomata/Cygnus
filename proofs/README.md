@@ -203,7 +203,64 @@ xelatex -interaction=nonstopmode -halt-on-error tex/main.tex   # 第二遍不得
 
 <!-- ticket-61 -->
 
-（待 ticket #61 填充：机制层 M1–M4。）
+## 机制层：M1–M4（ticket #61）
+
+全部命题标注为**协议/机制级**（protocol/mechanism level）：格式谓词、解析规则与重问
+填补流程按协议事实引用，不形式化正则表达式、解析器或 math-verify 判定。新增模块：
+
+| 模块 | 内容 | 层标注 |
+| --- | --- | --- |
+| `Frontier/Mechanism/Reward.lean` | M1：`mech_reward_ge_half_of_format_valid`、`mech_reward_eq_zero_of_format_invalid`；M2：递归填补 `impute`（`imputeSum`/`imputeCount`）与 `impute_nil`、`impute_cons`、`impute_pair`、`imputeSum_bounds`、`mech_impute_mem_unit`、`mech_imputed_reward_ge_half`、`mech_rlcr_missing_label_reward_zero`；M3：`solveFits`/`solveFitsRubric`、`rlcrReward`/`rubricReward` 与 `mech_capacity_nonempty`、`mech_capacity_rlcr_truncated`、`mech_capacity_rubric_ge_half`、`mech_capacity_gap`、`mech_capacity_sensitivity` | L2 / agnostic（协议/机制级） |
+| `Frontier/Mechanism/NonImplication.lean` | M4：`mech_not_imply_brier_witness`、`mech_not_imply_ece_witness`、`mech_not_imply_accuracy_witness`；辅助 `brierTerm`、`eceProxy` | L2（协议/机制级） |
+| `Frontier/Grid/MechanismGrid.lean` | `grid_mech_reward_ge_half`、`grid_format_invalid_zero`、`grid_capacity_domain`、`grid_capacity_sensitivity`、`grid_mech_impute`，各配 `_rat` 桥接 | agnostic（网格层） |
+
+主陈述 18 条（机制层 13 + 网格层 5）：
+
+| # | 定理 | 层 |
+| --- | --- | --- |
+| 1 | `mech_reward_ge_half_of_format_valid` | L2 |
+| 2 | `mech_reward_eq_zero_of_format_invalid` | L2 |
+| 3 | `mech_impute_mem_unit` | L2 |
+| 4 | `mech_imputed_reward_ge_half` | L2 |
+| 5 | `mech_rlcr_missing_label_reward_zero` | L2 |
+| 6 | `mech_capacity_nonempty` | L2 |
+| 7 | `mech_capacity_rlcr_truncated` | L2 |
+| 8 | `mech_capacity_rubric_ge_half` | L2 |
+| 9 | `mech_capacity_gap` | L2 |
+| 10 | `mech_capacity_sensitivity` | agnostic |
+| 11 | `mech_not_imply_brier_witness` | L2 |
+| 12 | `mech_not_imply_ece_witness` | L2 |
+| 13 | `mech_not_imply_accuracy_witness` | L2 |
+| 14 | `grid_mech_reward_ge_half` | agnostic |
+| 15 | `grid_format_invalid_zero` | agnostic |
+| 16 | `grid_capacity_domain` | agnostic |
+| 17 | `grid_capacity_sensitivity` | agnostic |
+| 18 | `grid_mech_impute` | agnostic |
+
+M4 的显式数值见证（定理只陈述数值关系，不构成「方法优于」的结论）：
+
+- Brier：配置 A（全部正确、置信度 `1/2`）期望奖励 `11/8 = 1.375`、Brier 项 `1/4`；
+  配置 B（半对半错、置信度 `1`/`0`）期望奖励 `5/4 = 1.25`、Brier 项 `0`。
+- 单桶校准代理 `|E Q - E C|`：配置 A 期望奖励 `11/8`、代理 `1/2`；配置 B（置信度恒
+  `1/2`、半对半错）期望奖励 `9/8 = 1.125`、代理 `0`。
+- 准确率：配置 A（`99/100` 正确且置信度 `1`、`1/100` 错误且置信度 `0`）期望奖励
+  `299/200 = 1.495`、准确率 `99/100`；配置 B（全部正确、置信度 `1/2`）期望奖励
+  `11/8 = 1.375`、准确率 `1`。
+
+形式化边界（本票新增部分）：格式谓词为抽象布尔值，正则与解析器不形式化；正确性指示
+`c` 是协议输入，math-verify 判定不形式化；容量截断只在 `rlcrReward`/`rubricReward`
+定义层面陈述；重问触发与有效值来源是协议事实，Lean 只验证均值填补（空组 `1/2`）的
+区间性质；M4 的校准代理是单桶间隙，等宽 ECE 分桶在 Python 侧完成，不作结论。
+
+网格层把奖励乘以 `800`、容量域取 `L = 40`、`t = 1`，只用 kernel `decide`；网格显式
+覆盖边界点 `ℓ = 39 = L - t`（两容量均成立）与 `ℓ = 40`（rubric 成立、RLCR 截断）。
+
+公理记录（`#print axioms` 实际输出）：机制层 13 条与网格 `_rat` 桥接均依赖
+`[propext, Classical.choice, Quot.sound]` 的子集；`grid_mech_reward_ge_half`、
+`grid_format_invalid_zero` 依赖 `[propext]`；`grid_capacity_domain`、
+`grid_capacity_sensitivity`、`grid_mech_impute` 不依赖任何公理。没有 `sorryAx`。
+
+`tex/sec-mechanism.tex` 与本节一一对应（标签 `thm:<Lean 名>`）。
 
 <!-- ticket-62 -->
 
