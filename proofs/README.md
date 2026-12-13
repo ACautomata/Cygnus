@@ -1,360 +1,299 @@
-# Frontier：rubric-RLCR 定理包
+# Frontier：rubric-RLCR 估计器与机制层定理包
 
-本包从零重建，服务于 spec #57 的估计器层与机制层定理清单。当前内容由 ticket #58
-（E2 桥引理 + 证明管线）交付；ticket #59–#64 在其上填充。包**不继承** PR #23/#55 的
-任何结论，也不复活 #33 路线。
+本包是 spec #57 的可核验交付物，由 tickets #58–#63 增量建成。它把 rubric-rlcr
+相对 RLCR 在**估计器层**（单步策略梯度估计器的条件方差、基线与直接依赖项）与
+**机制层**（协议奖励、解析失败填补、容量域）能正面陈述的命题写成 Lean 定理，并对
+「证不到」的部分给出显式边界。
 
 - 工具链：Lean `v4.36.0`、Mathlib `v4.36.0`（`lake-manifest.json` 固定）。
-- 构建产物不入库：`/.lake`、`*.olean`、`*.ilean`、`*.ltar`、TeX 中间产物与 PDF 均已忽略。
+- 构建产物不入库：`/.lake`、`*.olean`、`*.ilean`、`*.ltar`、TeX 中间产物与 PDF
+  均已由 `proofs/.gitignore` 忽略。
+- **本包不继承 PR #23/#55 的任何结论，不复活 #33 的测度论路线**；详见文末声明。
 
 ## 模块表
 
-| 模块 | 内容 | 层标注 |
-| --- | --- | --- |
-| `Frontier/Layers/Prob.lean` | 有限概率空间 `FinProb`、`E`、`Var`、`var_eq`、`mass`、`sliceSum`、`IsDetGiven`、`CondMean`、`sliceVar` | agnostic |
-| `Frontier/Layers/LayerTags.lean` | 不透明 `QuestionId`/`SolveText`；`est_l2_not_determine_l1_witness` | agnostic（跨层反例） |
-| `Frontier/Layers/Protocol.lean` | 协议/机制级奖励 `rewardOf` 及其化简引理 | L2（协议事实） |
-| `Frontier/Bridge/RewardIdentity.lean` | E2 两条定理：`est_reward_simplify_of_valid`、`est_reward_expectation_bridge` | L2 / agnostic |
-| `Frontier/Grid/Params.lean` | 网格参数（分母 20、`qNum`、`qOfNum`、`cNum`、`kOf`）与 `#eval` 基数 | agnostic（网格层） |
-| `Frontier/Grid/BridgeGrid.lean` | `grid_reward_bridge`、`grid_reward_ge_half`、`grid_reward_eq_half_at_witness` 及 `_rat` 桥接推论 | agnostic（网格层） |
-| `Frontier.lean` | 汇总导入（只含本票模块；#63 收口） | — |
+`Frontier.lean` 是汇总导入，import 全部 15 个叶子模块；`lakefile.toml` 的
+`globs = ["Frontier", "Frontier.+"]` 与 `defaultTargets = ["Frontier"]` 保证
+`lake build` 既编译汇总文件本身、也编译整个 glob（只写 `"Frontier.+"` 时 Lake 不编译
+根模块，`Frontier.lean` 的 import 错误会被漏掉；本票已修正）。import 方向为
+`Layers` ← `Bridge|Estimator|Mechanism` ← `Grid`，无环；`Grid` 不 import 主证明模块。
+
+| 模块 | 内容 | 层标注 | 定理声明数 |
+| --- | --- | --- | ---: |
+| `Frontier/Layers/Prob.lean` | 有限概率空间 `FinProb`、`E`、`Var`、`var_eq`、`mass`、`sliceSum`、`IsDetGiven`、`CondMean`、`sliceVar` | agnostic | 7 |
+| `Frontier/Layers/LayerTags.lean` | 不透明 `QuestionId`/`SolveText`；跨层非确定见证 `est_l2_not_determine_l1_witness` | agnostic | 1 |
+| `Frontier/Layers/Protocol.lean` | 协议/机制级奖励 `rewardOf` 及 `rewardOf_true`/`rewardOf_false` | L2（协议事实） | 2 |
+| `Frontier/Bridge/RewardIdentity.lean` | E2：`est_reward_simplify_of_valid`、`est_reward_expectation_bridge` | L2 / agnostic | 2 |
+| `Frontier/Estimator/Variance.lean` | E3：全方差分解、确定性切片零方差、两标签正方差、总方差顺序两向见证、条件方差有序而总方差未定 | L2（外层条件化在 `Y`） | 14 |
+| `Frontier/Estimator/Baseline.lean` | E4：含自身基线缩放、LOO 无偏、前提可满足见证、含自身非无偏见证；E6 截断见证 | L3（`π_θ`，同步） | 11 |
+| `Frontier/Estimator/Direct.lean` | E5：`∂R/∂q = c − q`、单位方格界、链式法则、局部常值、翻牌面支撑、两域拼接见证 | L2（解析侧 `ℝ`） | 9 |
+| `Frontier/Mechanism/Reward.lean` | M1–M3：格式有效下界/无效归零、重问填补、RLCR 缺标签归零、容量域与敏感性 | L2（协议/机制级） | 14 |
+| `Frontier/Mechanism/NonImplication.lean` | M4：不蕴含 Brier / 校准代理 / 准确率优势的三条数值反例 | L2（协议/机制级） | 3 |
+| `Frontier/Grid/Params.lean` | 网格参数（分母 20、`qNum`、`qOfNum`、`cNum`、`kOf`）与 `#eval` 基数 | agnostic（网格层） | 0 |
+| `Frontier/Grid/BridgeGrid.lean` | E2 网格：`grid_reward_bridge`、`grid_reward_ge_half`、`grid_reward_eq_half_at_witness` 及 `_rat` 桥接 | agnostic（网格层） | 6 |
+| `Frontier/Grid/VarianceGrid.lean` | E3 网格：两条方差见证的交叉相乘、`2×2` 全方差分解、条件方差严格序、闭式与边界/最大值 attainment 及 `_rat` 桥接 | agnostic（网格层） | 15 |
+| `Frontier/Grid/BaselineGrid.lean` | E4/E6 网格：`grid_baseline_factor`、`grid_loo_factor`、`grid_tis_truncation` 及 `_rat` 桥接 | agnostic（网格层） | 6 |
+| `Frontier/Grid/MechanismGrid.lean` | M1–M3 网格：奖励下界、无效归零、容量域/敏感性、两值填补及 `_rat` 桥接 | agnostic（网格层） | 10 |
+| `Frontier/Grid/DirectGrid.lean` | E5 网格：直接项界 `20c − n ∈ [−20,20]`、单翻牌步函数差商及 `_rat` 桥接 | agnostic（网格层） | 4 |
+| `Frontier.lean` | 汇总导入（15 个叶子模块，无新增断言） | — | 0 |
+| **合计** | | | **104** |
+
+每行定理声明数由下式核对（本 README 的数字即为该命令的实际输出）：
+
+```bash
+cd proofs
+grep -cE '^(@\[[^]]*\] )?theorem ' Frontier/Layers/Prob.lean   # 7
+# …逐文件…
+grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l   # 104
+```
 
 ## 定理计数
 
-主陈述 6 条（design.md D 节 #58 清单的逐一展开；该节把网格层三项合并编号为 4–5）：
+定理声明共 **104** 条，分三类（互不重叠，按命名契约区分）：
 
-| # | 定理 | 层 |
-| --- | --- | --- |
-| 1 | `est_reward_simplify_of_valid` | L2 |
-| 2 | `est_reward_expectation_bridge` | agnostic |
-| 3 | `est_l2_not_determine_l1_witness` | agnostic |
-| 4 | `grid_reward_bridge` | agnostic |
-| 5 | `grid_reward_ge_half` | agnostic |
-| 6 | `grid_reward_eq_half_at_witness` | agnostic |
+| 类别 | 计数 | 说明 |
+| --- | ---: | --- |
+| 主陈述 | **57** | E2 6 + E3 15 + E4 8 + E5 10 + 机制层 18（各含网格层主命题） |
+| `_rat` 桥接推论 | **21** | 把网格整数命题翻译回 `q = n/20` 的 `ℚ` 形式并接到协议函数，配套辅助 |
+| 辅助引理 | **26** | `FinProb.E_*`/`var_eq`（9）、`rewardOf_true/false`（2）、`impute_*`/`imputeSum_bounds`（4）、`uniform22_*`（4）、E3 分解组装（6）、`est_reward_hasDerivAt`（1） |
 
-辅助引理（单列，不计入主陈述）：
+主陈述按 ticket 分布：ticket #58 六条（E2 与跨层见证、网格三项），#59 十五条
+（E3 八条全称 + 七条网格），#60 八条（E4 五条 + 网格三项，含 E6），#61 十八条
+（机制层十三条 + 网格五项），#62 十条（E5 八条 + 网格两项），#63/#64 零条 Lean。
+设计文档 D 节的编号把若干成对定理合并计数，故其「44 条」与这里的逐声明计数不同；
+本 README 以实际 `grep -c` 为准。
 
-- `FinProb.E_add`、`FinProb.E_sub`、`FinProb.E_mul_left`、`FinProb.E_const`、`FinProb.E_congr`、`FinProb.E_add3`、`FinProb.var_eq`；
-- `rewardOf_true`、`rewardOf_false`；
-- `grid_reward_bridge_rat`、`grid_reward_ge_half_rat`、`grid_reward_eq_half_at_witness_rat`。
-
-`var_decomp`（A 节的总方差分解）按归属留给 ticket #59（E3），本票不陈述、不留占位。
+TeX 文稿有 **74** 个编号条目（67 个 `theorem` 环境 + 7 个 `lemma` 环境），
+标签 `thm:<Lean 名>` 与 Lean 定理名一一对应；57 条主陈述全部在文稿中带标签，
+其余 17 个标签是文稿中展开陈述的 `_rat` 推论。
 
 ## 构建
 
 ```bash
 cd proofs
-lake exe cache get        # 首次；或按 .spec57-notes/BUILD-PRIMER.md 用 cp -al 预热
+# 首次：预热 Mathlib olean（硬链接共享，见 .spec57-notes/BUILD-PRIMER.md）
+mkdir -p .lake
+cp -al <主 worktree>/proofs/.lake/packages .lake/packages
+# 或：lake exe cache get
 lake build                # 退出码 0
 ```
 
-网格基数由 `Frontier/Grid/Params.lean` 的 `#eval` 打印：
+实际构建：**18282 jobs**（15 个叶子模块 + 根模块 `Frontier`），`lake build` 退出码 0；
+16 个 `.olean`（15 个叶子模块 + 汇总模块）均生成于 `.lake/build/lib/lean/` 下
+（`find .lake/build/lib/lean -name '*.olean' | wc -l` = 16）。
+禁止 `lake update`（会改 manifest rev）；禁止 `native_decide`。
 
-```
-21    -- (Finset.range 21).card
-126   -- (Finset.range 21).card * 2 * 3（n ∈ Fin 21 × c ∈ Bool × K ∈ {2,4,8}）
-```
-
-## TeX
+## TeX 编译
 
 ```bash
 cd proofs
 xelatex -interaction=nonstopmode -halt-on-error tex/main.tex
-xelatex -interaction=nonstopmode -halt-on-error tex/main.tex   # 第二遍不得有 undefined reference
+xelatex -interaction=nonstopmode -halt-on-error tex/main.tex   # 第二遍
 ```
 
-`tex/sec-e2-bridge.tex` 中每条命题的 `\label{thm:<Lean 名>}` 与 Lean 定理名一一对应。
+两遍均退出码 0；第二遍无 `undefined reference` 警告；输出 **25 页**。
+`main.tex` 依次 `\input` 六个分节：e2/e3/e4/mechanism/e5/scope。每条命题在标题中
+标注 Lean 名，`\label{thm:<Lean 名>}` 与之一一对应。
 
-## 公理记录
+## 网格 = 整数标度
 
-临时文件（已删除，未入库）中执行 `#print axioms`，输出如下：
+`decide` 在 `ℚ` 上不化简（实测于 probe2），因此网格层把所有格点写成**缩放整数**
+命题，只用 kernel 的 `decide`（不用 `native_decide`）：
 
+- 格点：`q = n/20`（`n : Fin 21`，覆盖 `q = 0` 与 `q = 1`）；`c ∈ {false, true}`；
+  `K ∈ {2,4,8}`（`kOf`）。
+- 标度：奖励类命题乘 `800`（`lcm` 分母）；`2×2` 方差分解乘 `1600`；直接项界乘 `20`；
+  差商步长 `h = 1/20`。每条命题显式写出标度，网格参数集中在 `Grid/Params.lean`。
+- 基数：`#eval` 输出 `21`（`Finset.range 21`）与 `126`（`21 × 2 × 3`，含 `K` 尺度）。
+- 角色：网格是**反例判定与 attainment 证据**，不替代主模块的全称定理；每条网格
+  命题另有 `_rat` 推论把它翻译回 `ℚ` 并连接到协议函数。
+
+## 完整性审计
+
+### 禁止词扫描
+
+```bash
+grep -rnE 'sorry|admit|native_decide|^axiom' proofs --include='*.lean'
 ```
-'Frontier.est_reward_simplify_of_valid' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_reward_expectation_bridge' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_l2_not_determine_l1_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_reward_bridge' depends on axioms: [propext]
-'Frontier.Grid.grid_reward_ge_half' depends on axioms: [propext]
-'Frontier.Grid.grid_reward_eq_half_at_witness' depends on axioms: [propext]
-'Frontier.Grid.grid_reward_bridge_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_reward_ge_half_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_reward_eq_half_at_witness_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.FinProb.var_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
-```
 
-没有 `sorryAx`；网格判定只经过 kernel（`decide`）。
+无任何命中（退出码 1）。注释中也不含这些词。包内无 `sorryAx`。
+
+### `#print axioms` 汇总（按模块）
+
+网格命题全部是同一 `ℚ` 空间上的可判定格点命题，证明项经 kernel 检查（`decide` 不
+使用 VM 信任）。临时文件 `proofs/_ax63.lean` 对全部 104 条定理逐条执行 `#print axioms`，经
+`lake env lean` 运行（退出码 0）后删除（未入库）。完整输出按模块归纳如下；**全部
+104 条的公理集合都是 `[propext, Classical.choice, Quot.sound]` 的子集，无
+`sorryAx`，也无任何自定义公理**。
+
+| 模块 | 定理数 | 公理集合 |
+| --- | ---: | --- |
+| `Layers/Prob` | 7 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Layers/LayerTags` | 1 | `[propext, Classical.choice, Quot.sound]` |
+| `Layers/Protocol` | 2 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Bridge/RewardIdentity` | 2 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Estimator/Variance` | 14 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Estimator/Baseline` | 11 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Estimator/Direct` | 9 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Mechanism/Reward` | 14 | 12 条 `[propext, Classical.choice, Quot.sound]`；2 条 `[propext, Quot.sound]`（`mech_capacity_nonempty`、`mech_capacity_sensitivity`） |
+| `Mechanism/NonImplication` | 3 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Grid/BridgeGrid` | 6 | 3 条 `[propext]`；3 条 `[propext, Classical.choice, Quot.sound]` |
+| `Grid/VarianceGrid` | 15 | 4 条无公理；3 条 `[propext]`；8 条 `[propext, Classical.choice, Quot.sound]` |
+| `Grid/BaselineGrid` | 6 | 1 条无公理；2 条 `[propext]`；3 条 `[propext, Classical.choice, Quot.sound]` |
+| `Grid/MechanismGrid` | 10 | 3 条无公理；2 条 `[propext]`；5 条 `[propext, Classical.choice, Quot.sound]` |
+| `Grid/DirectGrid` | 4 | 2 条无公理；2 条 `[propext, Classical.choice, Quot.sound]` |
+
+合计：**82** 条依赖 `[propext, Classical.choice, Quot.sound]`，**2** 条依赖
+`[propext, Quot.sound]`，**10** 条只依赖 `[propext]`，**10** 条不依赖任何公理。
+
+只在 `[propext]` 下的 10 条（网格整数恒等式/不等式）：
+`grid_reward_bridge`、`grid_reward_ge_half`、`grid_reward_eq_half_at_witness`、
+`grid_total_variance_2x2`、`grid_cond_var_strict_order`、
+`grid_total_var_order_closed_form`、`grid_baseline_factor`、`grid_loo_factor`、
+`grid_mech_reward_ge_half`、`grid_format_invalid_zero`。
+
+不依赖任何公理的 10 条（`decide` 闭项判定）：
+`grid_total_var_witness_A`、`grid_total_var_witness_B`、`grid_cond_var_order`、
+`grid_total_var_order_boundary_attained`、`grid_tis_truncation`、
+`grid_capacity_domain`、`grid_capacity_sensitivity`、`grid_mech_impute`、
+`grid_deriv_bound`、`grid_direct_term_difference_quotient`。
+
+`Classical.choice` 只出现在证明 term 的有限和重排与 `Finset` 过滤中，不引入任何
+关于策略、分布或奖励的额外存在性假设。
+
+### `lean4checker` 复核
+
+**未执行（不可用）**。`lean4checker` 未安装在本机（`command -v lean4checker` 无输出，
+toolchain 只带 `leanchecker`/`leanchecker-paranoid`），且无法在本票内获取并构建。
+作为替代，尝试了 Lean 自带的独立 kernel 重放 `lake env leanchecker Frontier`：该
+进程在重放 Mathlib 依赖闭包时被系统杀死（exit 137，内存压力），未能完成。因此本包
+的 kernel 可信度依据是：`lake build` 退出码 0（所有证明项经 Lean kernel 检查）、
+`decide` 走 kernel 而非 VM、以及上面的 `#print axioms` 全表。`lean4checker` 的
+独立复核留作后续可选步骤，未在本票声明为已完成。
+
+## 换名检验
+
+规则：把「rubric-rlcr」替换为任意方法名后仍然成立的命题，不计入方法性质。
+
+**通用数学（不计入方法性质，占多数）**：
+
+- E2 点值恒等式 `est_reward_simplify_of_valid` 与期望桥 `est_reward_expectation_bridge`；
+- E3 全方差分解 `est_total_variance`、标量两点方差 `est_two_point_var_pos`，以及两条
+  方差见证的算术（`est_total_var_order_witness`、`est_total_var_reverse_order_witness`）；
+- E4 缩放与 LOO 代数 `est_self_inclusive_baseline_scaling_at_piTheta`、
+  `est_loo_baseline_unbiased_at_piTheta`；
+- E5 导数公式 `est_reward_deriv_q`、界 `est_reward_deriv_q_mem_Icc`、链式法则
+  `est_reward_chain_rule`、局部常值引理 `est_deriv_zero_of_locally_const`；
+- 机制层 M1 的下界与无效归零 `mech_reward_ge_half_of_format_valid`、
+  `mech_reward_eq_zero_of_format_invalid`；
+- 全部网格整数命题与 `_rat` 桥接。
+
+**方法性质（少数，依赖 rubric-rlcr 的打分通道或协议）**：
+
+- E3 的 `est_cond_var_zero_of_det`：仅当打分通道对每个解题段给出确定值（贪婪打分）
+  时条件方差为零；
+- E3 的 `est_GR_cond_var_pos`：训练温度下标签仍随机，故条件方差为正；
+- E5 的翻牌面结构 `est_direct_terms_vanishing_off_flips`、`est_direct_supported_on_flips`
+  与 `est_var_zero_not_imply_param_indep_witness`：刻画「确定性不等于参数无关」的
+  直接依赖结构；
+- 机制层 M1–M3 的格式有效下界、解析失败填补
+  `mech_imputed_reward_ge_half`、容量域 `mech_capacity_gap` 与敏感性；
+- E6 的截断限定 `est_tis_truncation_differs_witness`（训练路径适用范围，非纯代数）。
+
+**诚实结论**：57 条主陈述中，多数是通用数学；真正属于 rubric-rlcr 方法性质的是
+E3 的条件方差零/正结构、E5 的直接依赖结构、机制层 M1–M3 的协议性质与容量域，
+以及 E6 的适用范围限定。把通用数学读成方法优势是本包明确避免的错误。
+
+## 独立反例审查记录
+
+审查方式：一个**独立子代理**（`general-purpose`，全新的上下文）只收到从 Lean 源码
+摘出的定理陈述、前提与定义（不含证明，不含仓库路径）；任务是逐条构造反例或指出前提
+缺失。
+
+**结论：未发现任何假命题。** 51 组陈述（把成对定理合并计）全部成立。审查方同时提出
+以下方法学弱点，本包如实记录并给出处置：
+
+1. `est_l2_not_determine_l1_witness` 中的条件变量取 `Y = id`，`id` 是单射，使
+   `IsDetGiven` 自动成立。定理内容因此只是「同一 `0/1` 判定函数在不同分布下有不同
+   期望」。处置：**保留不改**。在模型口径里 `Y = id` 表示「每个解题段是独立样本，
+   `c` 是它的确定函数」——L2 确定性在这一模型中本就是逐段确定；定理要展示的正是
+   「逐段确定不固定跨段的 L1 平均」，即两个分布对 `Y` 的不同加权给出不同期望。
+   该限制已写入定理 docstring 与 TeX 的跨层非蕴含段。
+2. `est_var_zero_not_imply_param_indep_witness` 是两项事实的合取：在有限 `ℚ` 空间上
+   常值函数方差为零，以及 `q(θ)=θ²` 在 `θ=1` 处导数为 `2`。二者属于不同域，由
+   定理本身并不构造跨域对象。处置：**保留不改**，因为没有任何单一 Lean 类型能同时
+   承载 `ℚ` 方差与 `ℝ` 导数；「同一确定性函数既是零方差的又是参数相关的」这一读数
+   是两域拼接的解释，已在 docstring、README 与 TeX 中显式标为形式化边界，不作为
+   Lean 定理。
+3. 部分网格命题（如 `grid_total_var_witness_A` 的 `4800 > 64`、`grid_cond_var_order`、
+   `grid_capacity_sensitivity`）是纯整数算术，不引用包内定义。处置：**保留不改**；
+   它们在设计上就是见证/attainment 证据与网格判定，已在换名检验中归入「通用数学」，
+   从不作为方法性质或全称定理出售。
+
+审查方另确认两条技术关切无问题：(a) `est_total_variance` 在零质量切片上安全——该切片
+所有权重为零，`sliceVar = 0`，`CondMean.spec` 退化为 `0 = 0`，`c y` 的任意取值不影响
+两侧；(b) E4 的三条前提对每个 `K ≥ 2` 都可满足（取 `Ω = Fin K × Fin 2` 上的均匀分布，
+`D_i` 在块 `i` 上取 `±1`，`X_i` 在块 `i` 的 `t=0` 半边取 `2Kg`），因此 E4 不是空前提。
 
 ## 形式化边界
 
-1. **概率模型**：有限支撑、`ℚ` 值权重，不使用测度论。所有陈述对任意有限联合分布成立，不要求独立或矩假设。
-2. **协议/机制级**：格式谓词是抽象 `Bool`；奖励函数 `rewardOf` 按协议事实引用，正则/解析器不形式化。填补规则留待 ticket #61。
-3. **层纪律**：本包没有任何以 L1 逐题正确率 `p` 为前提的定理；`est_l2_not_determine_l1_witness` 是跨层组合不可构造的最小证据；L2 陈述不与 L1 量并列。包内不出现 `v_U = 0` 与 `p ∈ (0,1)` 并存的命题。
-4. **网格层**：所有网格命题写成整数标度（分母 800），只用 kernel `decide`；`_rat` 推论负责把整数命题翻译回 `q = k/20` 的 `ℚ` 形式并连接到 `rewardOf`。网格是反例判定与 attainment 证据，不替代全称定理。
-5. **入口**：本票不新增任何 Python 测试或运行时入口；`cygnus/`、`configs/`、`scripts/` 与训练路径不受影响。
+1. **概率模型**：有限支撑、`ℚ` 值权重，不使用测度论；不构造乘积测度，不形式化条件
+   独立本身。E4 的三条期望前提是「给定题目时组内 rollout 独立 + score 均值为零」的
+   代数后果，定理不声称从独立性推出它们。
+2. **层纪律**：本包**没有**任何以 L1 逐题正确率 `p` 为前提或结论的定理。`IsDetGiven`
+   / 切片结论只出现在 `Frontier/Estimator/Variance.lean` 的分解与见证中。包内不存在
+   把 `Var(q|y)=0` 与 `p ∈ (0,1)` 并列的命题（不复活 #33）。
+3. **协议谓词**：格式谓词是抽象 `Bool`，解析器、正则、math-verify 判定、重问触发与
+   有效值来源均按协议事实引用，不形式化。ECE 的等宽分桶在 Python 侧完成，Lean 只有
+   单桶代理 `|E Q − E C|`。
+4. **E6/TIS 与 ESS**：所有无偏陈述只对截断前理想估计器与同步 `π_θ`
+   （`trainer_mode = sync`）成立；截断后的偏差不声称。ESS 只是诊断量，没有 Lean 定理。
+5. **E7 与等 token 预算**：方差比较只在「固定每题 K 条 rollout、每条一次贪婪打分」下
+   定义；等生成 token 预算下的方差优势**不声称**，无对应 Lean 定理。
+6. **E5 两域拼接**：概率侧为 `ℚ`、解析侧为 `ℝ`；两域只在陈述层拼接，没有任何 Lean
+   定理跨域连接一个 `ℚ` 方差与一个 `ℝ` 导数。翻牌率代理是数据侧定义，不是定理。
+7. **不在证明目标内**：结果指标（Accuracy/AUROC/ECE/Brier）的支配或预测；多步、跨
+   batch、总体估计量、收敛率、样本复杂度；MM 或单调改进；校准不劣化；`K>1` 采样打分
+   实现。M4 的三条反例只说明机制性质**不蕴含**这些指标的优势。
+8. **网格层**：整数标度 + kernel `decide`，是反例判定与 attainment 证据，不替代全称
+   定理。
+9. **入口**：本包不新增 Python 测试或运行时入口；`cygnus/`、`configs/`、`scripts/`
+   与训练路径不受影响。
+
+## 与 ADR-0001–0004 及 #46–#50 裁定的关系
+
+- **ADR-0001**：打分段纯推理是 E5 直接依赖项存在的根因。E5 形式化 `∂R/∂q = c − q`
+  及其链式法则；「直接项不被 score-function 项吸收」是对估计器定义的论证，不是 Lean
+  定理。本包不声称校准改善，不改 loss mask。
+- **ADR-0002**：奖励按论文**代码形式** `R = 1/2 + c/2 + (1 − (c−q)²)/2`（即
+  `1 + cq − q²/2`），不是论文正文 Eq. 8；E2 与 M1–M3 均引用该形式。
+- **ADR-0003**：打分器与策略共享权重会漂移；「同一策略点」只在共享基座权重处有定义，
+  漂移测量是前提而非定理。E4 的全部无偏陈述带 `π_θ` 下标与同步训练默认。
+- **ADR-0004**：三 policy 命名与 TIS 的来源；本包不改训练路径，E6 把 TIS 的适用
+  范围写成本包的显式限定。
+- **#46**：结果指标的支配或预测不作证明目标；只做单步、单组闭式量；旧证明只继承纯
+  代数恒等式，不继承任何严格优势结论。已由「不在证明目标内」清单落实。
+- **#47–#50**：符号表/条件化纪律/奖励-指标恒等式的桥引理角色/估计器随机源与偏差项
+  叙述位置，分别对应 E2（桥引理而非 headline）、E3（三层条件化纪律）、E4
+  （`π_θ` 与同步默认）与 E6（截断前后两个估计器）。本包不新增 ADR。
+
+## 不继承声明
+
+- **不继承 PR #23/#55 的任何结论。** 旧包的 49 条定理已由 #55 整体回滚；本包从零
+  重建，只重新证明了纯代数恒等式，且每条都重新检查前提与层标签。旧包的严格优势、
+  弱/严格帕累托支配、「没有机制能打败 RLCR 理想极限」类 headline、以 `risk` 为名的
+  Brier 结果指标结论一律不出现。
+- **不复活 #33 的测度论路线。** 不出现把 L2 陈述（如 `Var(q|y)=0`）与 L1 量
+  （如 `p ∈ (0,1)`）并列的命题；L2 条件陈述只在 `Frontier/Estimator/Variance.lean`
+  的分解步骤与见证内部出现。
+- 任何无 `π` 下标的「无偏」陈述都不是本包的命题：所有无偏读法都带 `_at_piTheta`
+  后缀与同步训练默认，或显式标注为理想估计器。
 
 ## 与其他 ticket 的接口
 
-- #59：在本包 `FinProb` 上添加 `var_decomp` 与 E3 方差定理；可复用 `E_*` 与 `var_eq`。
-- #60：E4 基线定理，使用 `FinProb.E` 的线性性。
-- #61：机制层引用 `rewardOf` 与格式谓词抽象。
-- #62：E5 在 `ℝ` 上另起 `noncomputable section`，只借用本包类型区分的约定。
-- #63：完成 `Frontier.lean` 汇总导入、TeX 收口与本 README 定稿。
-
-<!-- ticket-59 -->
-
-### E3 条件层纪律与两层方差（ticket #59）
-
-| 模块 | 内容 | 层标注 |
-| --- | --- | --- |
-| `Frontier/Estimator/Variance.lean` | E3 全方差分解及其组装引理；确定性切片零方差；两点/两标签切片正方差；总方差顺序的两条显式见证；条件方差有序但总方差符号未定的合取陈述 | L2（外层条件化在解题段 `Y`） |
-| `Frontier/Grid/VarianceGrid.lean` | `grid_total_var_witness_A`、`grid_total_var_witness_B`、`grid_cond_var_order`、`2×2` 全方差分解与条件方差严格序的网格全量化检查、闭式与边界/最大值 attainment，及 `_rat` 桥接推论 | agnostic（网格层） |
-
-主陈述 10 条（design.md D 节 #59 清单：`est_var_eq` 按该节列为第 1 条）：
-
-| # | 定理 | 层 |
-| --- | --- | --- |
-| 1 | `est_var_eq` | agnostic |
-| 2 | `est_total_variance` | L2 |
-| 3 | `est_cond_var_zero_of_det` | L2 |
-| 4 | `est_two_point_var_pos` | agnostic |
-| 5 | `est_GR_cond_var_pos` | L2 |
-| 6 | `est_total_var_order_witness` | L2 |
-| 7 | `est_total_var_reverse_order_witness` | L2 |
-| 8 | `est_cond_var_order_but_total_var_undetermined` | L2 |
-| 9 | `grid_total_var_witness_A`、`grid_total_var_witness_B` | agnostic（网格层） |
-| 10 | `grid_cond_var_order`、`grid_total_var_order_boundary_attained` | agnostic（网格层） |
-
-覆盖主命题的网格全量化检查 2 条（`decide`，量化域 `Fin 21 × Fin 21`）：
-
-| # | 定理 | 层 | 覆盖 |
-| --- | --- | --- | --- |
-| 11 | `grid_total_variance_2x2` | agnostic（网格层） | `est_total_variance`：`2×2` 空间、分支权重 `(a,20−a,b,20−b)/40`、标度 `1600`，含零质量分支边界 |
-| 12 | `grid_cond_var_strict_order` | agnostic（网格层） | `est_GR_cond_var_pos`：`a ≠ b` 时两标签等权切片方差 `(a−b)^2 > 0` |
-
-辅助引理（单列，不计入主陈述）：
-
-- `est_E_condMean_eq`、`est_slice_deviation_eq`、`est_E_cross_eq_zero`、
-  `est_second_moment_decomp`、`est_E_cond_sq_eq_sum_sliceVar`、`est_Var_condMean_eq`
-  （全方差分解的组装步骤）；
-- `grid_total_var_order_closed_form`、`grid_total_var_order_max_attained_rat`，以及
-  `grid_total_var_witness_A_rat`、`grid_total_var_witness_B_rat`、`grid_cond_var_order_rat`、
-  `grid_total_variance_2x2_rat`、`grid_cond_var_strict_order_rat`、
-  `grid_total_var_order_closed_form_rat`、`grid_total_var_order_boundary_attained_rat`。
-
-见证数值（手算 + `norm_num` 复核）：`Var(Ĝ_U) = 3/64`；见证 A 的
-`Var(Ĝ_R) = 1/1600`（标签 `9/20, 1/2`，两切片条件均值同为 `19/40`）；见证 B 的
-`Var(Ĝ_R) = 1/4`（标签 `0, 1`，两切片条件均值同为 `1/2`）。条件方差严格有序
-（`Ĝ_U` 每个切片为零、`Ĝ_R` 每个切片为正），但总方差之差的符号未定：
-`1/1600 < 3/64 < 1/4`。
-
-`#print axioms` 输出（临时文件运行后删除）：
-
-```
-'Frontier.est_var_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_E_condMean_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_slice_deviation_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_E_cross_eq_zero' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_second_moment_decomp' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_E_cond_sq_eq_sum_sliceVar' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_Var_condMean_eq' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_total_variance' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_cond_var_zero_of_det' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_two_point_var_pos' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_GR_cond_var_pos' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_total_var_order_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_total_var_reverse_order_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_cond_var_order_but_total_var_undetermined' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_total_var_witness_A' does not depend on any axioms
-'Frontier.Grid.grid_total_var_witness_B' does not depend on any axioms
-'Frontier.Grid.grid_cond_var_order' does not depend on any axioms
-'Frontier.Grid.grid_total_variance_2x2' depends on axioms: [propext]
-'Frontier.Grid.grid_cond_var_strict_order' depends on axioms: [propext]
-'Frontier.Grid.grid_total_var_order_closed_form' depends on axioms: [propext]
-'Frontier.Grid.grid_total_var_order_boundary_attained' does not depend on any axioms
-'Frontier.Grid.grid_total_var_witness_A_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_total_var_witness_B_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_cond_var_order_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_total_variance_2x2_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_cond_var_strict_order_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_total_var_order_closed_form_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_total_var_order_boundary_attained_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_total_var_order_max_attained_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-```
-
-没有 `sorryAx`。本节没有以 L1 逐题正确率 `p` 为前提的定理；L2 条件陈述只出现在
-`Frontier/Estimator/Variance.lean`。
-
-<!-- ticket-60 -->
-
-### E4 基线层（ticket #60）
-
-| 模块 | 内容 | 层标注 |
-| --- | --- | --- |
-| `Frontier/Estimator/Baseline.lean` | E4 缩放与 LOO 无偏；前提非空见证、含自身非无偏见证；E6 截断见证 | L3（`π_θ`，同步 `trainer_mode = sync`） |
-| `Frontier/Grid/BaselineGrid.lean` | `grid_baseline_factor`、`grid_loo_factor`、`grid_tis_truncation` 及 `_rat` 桥接 | agnostic（网格层） |
-
-主陈述 5 条（`est_*`）+ 3 条（`grid_*`）= 8 条：
-
-| # | 定理 | 层 |
-| --- | --- | --- |
-| 1 | `est_self_inclusive_baseline_scaling_at_piTheta` | L3 |
-| 2 | `est_loo_baseline_unbiased_at_piTheta` | L3 |
-| 3 | `est_baseline_hypotheses_satisfiable_witness` | L3 |
-| 4 | `est_self_inclusive_not_unbiased_witness` | L3 |
-| 5 | `est_tis_truncation_differs_witness`（E6） | L3 |
-| 6 | `grid_baseline_factor` | agnostic |
-| 7 | `grid_loo_factor` | agnostic |
-| 8 | `grid_tis_truncation`（E6 网格） | agnostic |
-
-辅助引理：`FinProb.E_finset_sum`、`FinProb.E_univ_sum`、`uniform22`、`Xw`、`Dw`，
-以及 `grid_baseline_factor_rat`、`grid_loo_factor_rat`、`grid_tis_truncation_rat`。
-
-前提口径：`hdiag`/`hscore`/`hcross` 是「给定题目时组内 rollout 独立 + score 均值为零」
-的代数后果；乘积测度构造不在 Lean 中形式化，定理不声称从独立性推出它们。
-所有无偏陈述带 `π_θ` 下标与同步训练默认；E6 表明截断后的估计器不同于理想估计器。
-
-<!-- ticket-61 -->
-
-## 机制层：M1–M4（ticket #61）
-
-全部命题标注为**协议/机制级**（protocol/mechanism level）：格式谓词、解析规则与重问
-填补流程按协议事实引用，不形式化正则表达式、解析器或 math-verify 判定。新增模块：
-
-| 模块 | 内容 | 层标注 |
-| --- | --- | --- |
-| `Frontier/Mechanism/Reward.lean` | M1：`mech_reward_ge_half_of_format_valid`、`mech_reward_eq_zero_of_format_invalid`；M2：递归填补 `impute`（`imputeSum`/`imputeCount`）与 `impute_nil`、`impute_cons`、`impute_pair`、`imputeSum_bounds`、`mech_impute_mem_unit`、`mech_imputed_reward_ge_half`、`mech_rlcr_missing_label_reward_zero`；M3：`solveFits`/`solveFitsRubric`、`rlcrReward`/`rubricReward` 与 `mech_capacity_nonempty`、`mech_capacity_rlcr_truncated`、`mech_capacity_rubric_ge_half`、`mech_capacity_gap`、`mech_capacity_sensitivity` | L2 / agnostic（协议/机制级） |
-| `Frontier/Mechanism/NonImplication.lean` | M4：`mech_not_imply_brier_witness`、`mech_not_imply_ece_witness`、`mech_not_imply_accuracy_witness`；辅助 `brierTerm`、`eceProxy` | L2（协议/机制级） |
-| `Frontier/Grid/MechanismGrid.lean` | `grid_mech_reward_ge_half`、`grid_format_invalid_zero`、`grid_capacity_domain`、`grid_capacity_sensitivity`、`grid_mech_impute`，各配 `_rat` 桥接 | agnostic（网格层） |
-
-主陈述 18 条（机制层 13 + 网格层 5）：
-
-| # | 定理 | 层 |
-| --- | --- | --- |
-| 1 | `mech_reward_ge_half_of_format_valid` | L2 |
-| 2 | `mech_reward_eq_zero_of_format_invalid` | L2 |
-| 3 | `mech_impute_mem_unit` | L2 |
-| 4 | `mech_imputed_reward_ge_half` | L2 |
-| 5 | `mech_rlcr_missing_label_reward_zero` | L2 |
-| 6 | `mech_capacity_nonempty` | L2 |
-| 7 | `mech_capacity_rlcr_truncated` | L2 |
-| 8 | `mech_capacity_rubric_ge_half` | L2 |
-| 9 | `mech_capacity_gap` | L2 |
-| 10 | `mech_capacity_sensitivity` | agnostic |
-| 11 | `mech_not_imply_brier_witness` | L2 |
-| 12 | `mech_not_imply_ece_witness` | L2 |
-| 13 | `mech_not_imply_accuracy_witness` | L2 |
-| 14 | `grid_mech_reward_ge_half` | agnostic |
-| 15 | `grid_format_invalid_zero` | agnostic |
-| 16 | `grid_capacity_domain` | agnostic |
-| 17 | `grid_capacity_sensitivity` | agnostic |
-| 18 | `grid_mech_impute` | agnostic |
-
-M4 的显式数值见证（定理只陈述数值关系，不构成「方法优于」的结论）：
-
-- Brier：配置 A（全部正确、置信度 `1/2`）期望奖励 `11/8 = 1.375`、Brier 项 `1/4`；
-  配置 B（半对半错、置信度 `1`/`0`）期望奖励 `5/4 = 1.25`、Brier 项 `0`。
-- 单桶校准代理 `|E Q - E C|`：配置 A 期望奖励 `11/8`、代理 `1/2`；配置 B（置信度恒
-  `1/2`、半对半错）期望奖励 `9/8 = 1.125`、代理 `0`。
-- 准确率：配置 A（`99/100` 正确且置信度 `1`、`1/100` 错误且置信度 `0`）期望奖励
-  `299/200 = 1.495`、准确率 `99/100`；配置 B（全部正确、置信度 `1/2`）期望奖励
-  `11/8 = 1.375`、准确率 `1`。
-
-形式化边界（本票新增部分）：格式谓词为抽象布尔值，正则与解析器不形式化；正确性指示
-`c` 是协议输入，math-verify 判定不形式化；容量截断只在 `rlcrReward`/`rubricReward`
-定义层面陈述；重问触发与有效值来源是协议事实，Lean 只验证均值填补（空组 `1/2`）的
-区间性质；M4 的校准代理是单桶间隙，等宽 ECE 分桶在 Python 侧完成，不作结论。
-
-网格层把奖励乘以 `800`、容量域取 `L = 40`、`t = 1`，只用 kernel `decide`；网格显式
-覆盖边界点 `ℓ = 39 = L - t`（两容量均成立）与 `ℓ = 40`（rubric 成立、RLCR 截断）。
-
-公理记录（`#print axioms` 实际输出）：机制层 13 条与网格 `_rat` 桥接均依赖
-`[propext, Classical.choice, Quot.sound]` 的子集；`grid_mech_reward_ge_half`、
-`grid_format_invalid_zero` 依赖 `[propext]`；`grid_capacity_domain`、
-`grid_capacity_sensitivity`、`grid_mech_impute` 不依赖任何公理。没有 `sorryAx`。
-
-`tex/sec-mechanism.tex` 与本节一一对应（标签 `thm:<Lean 名>`）。
-
-<!-- ticket-62 -->
-
-### E5 直接依赖项与翻牌面结构（ticket #62）
-
-| 模块 | 内容 | 层标注 |
-| --- | --- | --- |
-| `Frontier/Estimator/Direct.lean` | 直接依赖项 `∂R/∂q = c − q` 及其在单位方格上的界；沿参数路径的链式法则；局部常值 ⇒ 导数为零；翻牌面 `EventuallyConstantOutside` 与「翻牌外直接项为零」；两步显式反例/见证（零条件方差不蕴含参数无关、典型点直接项非零）；单翻牌步函数的支撑定理 | L2（解析侧 `ℝ`，与 `ℚ` 概率层只在陈述层拼接） |
-| `Frontier/Grid/DirectGrid.lean` | 直接项界 `20c − n ∈ [−20, 20]`；步长 `h = 1/20` 的单翻牌步函数有限差商（翻牌处 `20`、其余 `0`）及两条 `_rat` 桥接 | agnostic（网格层） |
-
-主陈述 10 条（design.md D 节 #62 清单 9 条，其中第 3、4 项各含辅助引理；
-`est_direct_supported_on_flips` 为 ticket #62 正文允诺的「若可行」结构定理，已落地）：
-
-| # | 定理 | 层 |
-| --- | --- | --- |
-| 1 | `est_reward_deriv_q`（伴随 `est_reward_hasDerivAt`） | L2 |
-| 2 | `est_reward_deriv_q_mem_Icc` | L2 |
-| 3 | `est_reward_chain_rule` | L2 |
-| 4 | `est_deriv_zero_of_locally_const` | agnostic |
-| 5 | `est_direct_terms_vanishing_off_flips`（定义 `EventuallyConstantOutside`） | L2 |
-| 6 | `est_var_zero_not_imply_param_indep_witness` | L2（见证，跨域拼接） |
-| 7 | `est_direct_term_nonzero_witness` | L2（见证） |
-| 8 | `est_direct_supported_on_flips` | L2 |
-| 9 | `grid_deriv_bound`（伴随 `grid_deriv_bound_rat`） | agnostic（网格层） |
-| 10 | `grid_direct_term_difference_quotient`（伴随 `grid_direct_term_difference_quotient_rat`） | agnostic（网格层） |
-
-辅助引理（单列，不计入主陈述）：`est_reward_hasDerivAt`；网格定义 `flipScore`；
-`grid_deriv_bound_rat`、`grid_direct_term_difference_quotient_rat`。
-
-两域拼接：概率层 `Frontier.Layers.Prob` 是有限、`ℚ` 值的；`Direct.lean` 的导数层是
-`ℝ` 上的解析陈述。两域只在陈述层拼接——greedy 打分对每个解题段是一个 `ℚ` 值（E3 的
-零条件方差），本节研究这个值随实参数 `θ` 的运动。没有任何 Lean 定理跨域连接一个
-`ℚ` 方差与一个 `ℝ` 导数。
-
-**贪心翻牌率代理（可测定义，不是 Lean 定理，供 ticket #64 的可测性表逐行引用）。**
-给定相邻两个 checkpoint（记为 `prev` 与 `next`），按配对键
-`(question_hash, rollout_index)` 对齐两边的逐样本贪心置信度，记配对集合为 `Pairs`，
-其中 `q_prev(p)`、`q_next(p)` 为配对 `p` 在两边的贪心置信度。翻牌率代理定义为
-\[
-  \text{flipRate} \;=\; \frac{\#\{\,p \in Pairs : q_{prev}(p) \neq q_{next}(p)\,\}}{\#Pairs}.
-\]
-即相邻 checkpoint 上按 `(question_hash, rollout_index)` 配对的贪心置信度变化比例。
-它的可测性依赖配对键的稳定性与逐样本产物的保存；当前训练协议只保存聚合诊断，
-因此 #64 表中该行状态为「证据不足：需 per-sample 配对产物」。本节不为代理陈述任何
-定理，也没有定理声称网格差商等于该代理。
-
-形式化边界（本票新增部分）：Lean 证明的是直接项存在（`est_reward_deriv_q`）、在单位
-方格上有界（`est_reward_deriv_q_mem_Icc`）、经由参数路径的链式法则
-（`est_reward_chain_rule`）、分段常值处为零并支撑于翻牌面
-（`est_direct_terms_vanishing_off_flips`、`est_direct_supported_on_flips`）、以及在典型点
-非零（`est_direct_term_nonzero_witness`）。「score-function 不覆盖直接项」是对估计器定义
-的论证（ADR-0001 的取舍）：直接项 `(c − q)·dq/dθ` 不含 score（对数导数）因子，故不被
-score 项吸收；这是陈述/实现层面的解释，**不是** Lean 定理，本包不形式化策略梯度估计器。
-翻牌率代理是数据侧的可测定义，不是定理；网格差商只是它在朴素单翻牌步函数上的离散
-实例（`grid_direct_term_difference_quotient`），不声称等于真实翻牌率。网格层量化域为
-`Fin 21`（界）与 `Fin 20`（差商），只用 kernel `decide`；网格命题非平凡性由换名/换参
-检验说明：把 `flipScore` 换成常值、改变翻转点或跳变幅度，`grid_direct_term_difference_quotient`
-即不成立；`grid_deriv_bound` 在 `c = 0, n = 20` 与 `c = 1, n = 0` 处取到边界。
-
-### E5 `#print axioms` 输出（临时文件运行后删除）
-
-```
-'Frontier.est_reward_hasDerivAt' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_reward_deriv_q' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_reward_deriv_q_mem_Icc' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_reward_chain_rule' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_deriv_zero_of_locally_const' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_direct_terms_vanishing_off_flips' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_var_zero_not_imply_param_indep_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_direct_term_nonzero_witness' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.est_direct_supported_on_flips' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_deriv_bound' does not depend on any axioms
-'Frontier.Grid.grid_direct_term_difference_quotient' does not depend on any axioms
-'Frontier.Grid.grid_deriv_bound_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-'Frontier.Grid.grid_direct_term_difference_quotient_rat' depends on axioms: [propext, Classical.choice, Quot.sound]
-```
-
-`tex/sec-e5-direct.tex` 与本节一一对应（标签 `thm:<Lean 名>`）。
-
-<!-- ticket-63 -->
-
-（待 ticket #63 填充：汇总导入、TeX 收口、换名检验与最终定理 → 层总表。）
+- E2/E3/E4/E5/机制层的分节文件 `tex/sec-*.tex` 各自由 #58–#62 交付；本票只做汇总
+  导入、`main.tex` 合编与 README 定稿，未改动任何叶子模块的数学内容。
+- #64 的可测性表在 `proofs/docs/research/`（见下块）；本票不修改其内容。
 
 <!-- ticket-64 -->
 

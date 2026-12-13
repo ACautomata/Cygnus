@@ -2,14 +2,34 @@ import Frontier.Layers.Prob
 import Frontier.Layers.LayerTags
 import Frontier.Layers.Protocol
 import Frontier.Bridge.RewardIdentity
+import Frontier.Estimator.Variance
+import Frontier.Estimator.Baseline
+import Frontier.Estimator.Direct
+import Frontier.Mechanism.Reward
+import Frontier.Mechanism.NonImplication
 import Frontier.Grid.Params
 import Frontier.Grid.BridgeGrid
+import Frontier.Grid.VarianceGrid
+import Frontier.Grid.BaselineGrid
+import Frontier.Grid.MechanismGrid
+import Frontier.Grid.DirectGrid
 
 /-!
 # Frontier
 
 Proof package for the rubric-RLCR estimator and mechanism rows of spec #57.
 
-This umbrella file imports only the modules created by ticket #58. Tickets #59–#64 add
-their own modules; ticket #63 completes this import list.
+`Layer: agnostic` (umbrella file).
+
+This umbrella file imports every leaf module of the package: the three layer modules
+(`Layers/Prob`, `Layers/LayerTags`, `Layers/Protocol`), the bridge module
+(`Bridge/RewardIdentity`), the three estimator modules (`Estimator/Variance`,
+`Estimator/Baseline`, `Estimator/Direct`), the two mechanism modules
+(`Mechanism/Reward`, `Mechanism/NonImplication`), and the six grid modules
+(`Grid/Params`, `Grid/BridgeGrid`, `Grid/VarianceGrid`, `Grid/BaselineGrid`,
+`Grid/MechanismGrid`, `Grid/DirectGrid`) — fifteen leaf modules in total.
+
+`lakefile.toml` sets `globs = ["Frontier", "Frontier.+"]`, and `defaultTargets = ["Frontier"]`,
+so `lake build` compiles this file, its whole import closure, and every globbed module.
+Nothing here asserts a theorem; the mathematics lives in the leaf modules.
 -/
