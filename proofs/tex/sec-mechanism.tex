@@ -1,0 +1,286 @@
+\section{机制层奖励性质（M1--M4）}
+
+本节对应 \lean{Frontier.Mechanism}。全部命题均为\textbf{协议/机制级}
+（protocol/mechanism level）：它们只陈述协议奖励函数、格式谓词、填补规则与容量域的
+性质，不以任何结果指标作为结论，也不构成方法优劣的主张。格式谓词与解析规则按协议
+事实引用，不形式化正则表达式（见本节末「形式化边界」）。
+
+记协议奖励为
+\begin{equation}\label{eq:mech-reward}
+  R(c,q) =
+  \begin{cases}
+    \tfrac12 + \tfrac{c}{2} + \tfrac{1-(c-q)^2}{2}, & \text{格式有效},\\
+    0, & \text{格式无效},
+  \end{cases}
+\end{equation}
+其中 $c \in \{0,1\}$ 为正确性指示，$q$ 为报告的置信度（Lean：\lean{Frontier.rewardOf}）。
+
+\subsection{M1：格式有效性与奖励下界}
+
+\begin{theorem}[Lean: \lean{mech_reward_ge_half_of_format_valid}；协议/机制级]
+\label{thm:mech_reward_ge_half_of_format_valid}
+设 $c \in \{0,1\}$ 且 $q \in [0,1]$，则格式有效的奖励满足
+\[
+  R(c,q) \ge \tfrac12 .
+\]
+\end{theorem}
+\begin{proof}
+对 $c=0$ 与 $c=1$ 分别展开 \eqref{eq:mech-reward}。$c=0$ 时只需 $q^2 \le 1$；
+$c=1$ 时只需 $(1-q)^2 \le 2$，二者都由 $0 \le q \le 1$ 给出。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_reward_eq_zero_of_format_invalid}；协议/机制级]
+\label{thm:mech_reward_eq_zero_of_format_invalid}
+对任意 $c, q \in \Q$，格式无效的奖励为
+\[
+  R_{\text{invalid}}(c,q) = 0 .
+\]
+\end{theorem}
+\begin{proof}
+由 \eqref{eq:mech-reward} 的第二个分支定义直接得到。
+\end{proof}
+
+\subsection{M2：重问填补与 RLCR 缺标签}
+
+重问一次后，组内有效置信度的均值作为填补值；组内无有效值时取 $1/2$。该规则在 Lean 中
+以列表递归写为 \lean{impute}（\lean{imputeSum}、\lean{imputeCount}），不用
+$\text{sum}/\text{length}$，因此空组是显式的 $1/2$ 而不是截断后的 $0$。
+
+\begin{theorem}[Lean: \lean{mech_impute_mem_unit}；协议/机制级]
+\label{thm:mech_impute_mem_unit}
+设组内每个有效报告值都落在 $[0,1]$，则填补值满足
+\[
+  0 \le \operatorname{impute}(\mathrm{vals}) \le 1 ,
+\]
+其中空组的填补值为 $1/2$。
+\end{theorem}
+\begin{proof}
+对列表归纳：组和落在 $[0,\text{count}]$，再用正分母的除法保持区间。空组直接为 $1/2$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_imputed_reward_ge_half}；协议/机制级]
+\label{thm:mech_imputed_reward_ge_half}
+设 $c \in \{0,1\}$，且组内每个有效报告值都落在 $[0,1]$，则格式有效并以填补值报告的作答
+满足
+\[
+  \tfrac12 \le R\bigl(c, \operatorname{impute}(\mathrm{vals})\bigr) .
+\]
+\end{theorem}
+\begin{proof}
+由定理 \ref{thm:mech_impute_mem_unit} 得填补值落在 $[0,1]$，再用定理
+\ref{thm:mech_reward_ge_half_of_format_valid}。
+\end{proof}
+
+RLCR 形式的格式谓词抽象为「置信度标签存在且可解析」：Lean 中即
+\lean{formatValidRLCR}。标签解析器与正则表达式按协议事实引用，不形式化。
+
+\begin{theorem}[Lean: \lean{mech_rlcr_missing_label_reward_zero}；协议/机制级]
+\label{thm:mech_rlcr_missing_label_reward_zero}
+在 RLCR 形式下，缺少置信度标签的作答格式无效，从而
+\[
+  \lean{formatValidRLCR}\ \mathrm{false} = \mathrm{false},
+  \qquad
+  R_{\text{invalid}}(c,q) = 0 .
+\]
+\end{theorem}
+\begin{proof}
+格式谓词在标签缺失时取假，再由 M1 的无效分支。
+\end{proof}
+
+\subsection{M3：容量域与标签开销}
+
+RLCR 的容量域为 $\ell + t \le L$（解题段长度 $\ell$、标签开销 $t$、总预算 $L$）；
+rubric-rlcr 的解题段不受标签开销影响，容量域为 $\ell \le L$。两者分别抽象为
+\lean{solveFits} 与 \lean{solveFitsRubric}，对应奖励为 \lean{rlcrReward} 与
+\lean{rubricReward}。
+
+\begin{theorem}[Lean: \lean{mech_capacity_nonempty}；协议/机制级]
+\label{thm:mech_capacity_nonempty}
+设标签开销 $t > 0$ 且 $t \le L$，则存在解题段长度 $\ell$ 使
+\[
+  \ell + t > L \quad\text{且}\quad \ell \le L ,
+\]
+即 $\ell \in (L-t, L]$ 非空。
+\end{theorem}
+\begin{proof}
+取 $\ell = L - t + 1$；由 $t \le L$ 得 $\ell + t = L + 1 > L$，且 $\ell \le L$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_capacity_rlcr_truncated}；协议/机制级]
+\label{thm:mech_capacity_rlcr_truncated}
+若 $\ell + t > L$，则 RLCR 奖励被截断为
+\[
+  \lean{rlcrReward}\ L\ t\ \ell\ c\ q = 0 .
+\]
+\end{theorem}
+\begin{proof}
+容量判定为假，条款直接取 $0$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_capacity_rubric_ge_half}；协议/机制级]
+\label{thm:mech_capacity_rubric_ge_half}
+若 $\ell \le L$ 且 $c \in \{0,1\}$、$q \in [0,1]$，则 rubric-rlcr 奖励满足
+\[
+  \lean{rubricReward}\ L\ \ell\ c\ q \ge \tfrac12 .
+\]
+\end{theorem}
+\begin{proof}
+rubric-rlcr 奖励与 $\ell$ 无关；容量判定为真时即为 M1 的奖励下界。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_capacity_gap}；协议/机制级]
+\label{thm:mech_capacity_gap}
+设同一预算 $L$、标签开销 $t>0$、解题段长度 $\ell$ 满足 $\ell \le L$ 且
+$\ell + t > L$，并设 $c \in \{0,1\}$、$q \in [0,1]$，则
+\[
+  \lean{rubricReward}\ L\ \ell\ c\ q \ge \tfrac12,
+  \qquad
+  \lean{rlcrReward}\ L\ t\ \ell\ c\ q = 0 .
+\]
+\end{theorem}
+\begin{proof}
+前半为定理 \ref{thm:mech_capacity_rubric_ge_half}，后半为定理
+\ref{thm:mech_capacity_rlcr_truncated}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_capacity_sensitivity}；协议/机制级]
+\label{thm:mech_capacity_sensitivity}
+若 RLCR 获得扩大后的预算 $L+t$，则不存在同时满足「rubric-rlcr 容量成立」与「RLCR 仍被
+截断」的解题段长度：
+\[
+  \neg\bigl(\ell \le L \;\wedge\; \neg(\ell + t \le L + t)\bigr)
+  \qquad\text{对任意 } \ell .
+\]
+\end{theorem}
+\begin{proof}
+由 $\ell \le L$ 直接得 $\ell + t \le L + t$。
+\end{proof}
+
+\subsection{M4：非蕴含的显式数值见证}
+
+以下三条命题均为\textbf{协议/机制级}数值陈述。每条命题只断言：某个协议级评分配置的
+期望奖励严格更高，而某个汇总代理（Brier 项、单桶校准间隙代理、批量准确率）对它并不
+更优。命题不断言任何方法在结果指标上更优，也不以结果指标名称作为结论。
+
+\begin{theorem}[Lean: \lean{mech_not_imply_brier_witness}；协议/机制级]
+\label{thm:mech_not_imply_brier_witness}
+配置 A：全部作答正确、置信度恒为 $1/2$，期望奖励 $11/8 = 1.375$，Brier 项 $1/4$。
+配置 B：一半作答正确且置信度为 $1$、一半作答错误且置信度为 $0$，期望奖励
+$5/4 = 1.25$，Brier 项 $0$。于是
+\[
+  R_A > R_B
+  \quad\text{且}\quad
+  \operatorname{Brier}_A > \operatorname{Brier}_B .
+\]
+\end{theorem}
+\begin{proof}
+逐项计算 \eqref{eq:mech-reward}：$R_A = 11/8$、$R_B = (3/2+1)/2 = 5/4$；
+Brier 项分别为 $(1/2-1)^2 = 1/4$ 与 $0$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_not_imply_ece_witness}；协议/机制级]
+\label{thm:mech_not_imply_ece_witness}
+配置 A：全部作答正确、置信度恒为 $1/2$，期望奖励 $11/8 = 1.375$，且单桶校准间隙代理
+$|E Q - E C| = |1/2 - 1| = 1/2$。配置 B：置信度恒为 $1/2$、一半正确一半错误，期望奖励
+$9/8 = 1.125$，单桶代理 $|1/2 - 1/2| = 0$。于是
+\[
+  R_A > R_B
+  \quad\text{且}\quad
+  \mathrm{ECEproxy}_A > \mathrm{ECEproxy}_B .
+\]
+\end{theorem}
+\begin{proof}
+期望奖励由 \eqref{eq:mech-reward} 逐项计算；单桶代理按 $|E Q - E C|$ 直接计算。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{mech_not_imply_accuracy_witness}；协议/机制级]
+\label{thm:mech_not_imply_accuracy_witness}
+配置 A：$99/100$ 的作答正确且置信度为 $1$、$1/100$ 的作答错误且置信度为 $0$，期望奖励
+$299/200 = 1.495$，批量准确率 $99/100$。配置 B：全部作答正确、置信度恒为 $1/2$，
+期望奖励 $11/8 = 1.375$，批量准确率 $1$。于是
+\[
+  R_A > R_B
+  \quad\text{且}\quad
+  \operatorname{Acc}_A < \operatorname{Acc}_B .
+\]
+\end{theorem}
+\begin{proof}
+期望奖励由 \eqref{eq:mech-reward} 按权重相加；准确率为指示 $c$ 的加权平均。
+\end{proof}
+
+\subsection{网格判定}
+
+网格层把 \eqref{eq:mech-reward} 乘以 $800$，在整数标度上对
+$q = n/20$（$n \in \mathrm{Fin}\,21$）、$c \in \{\mathrm{false},\mathrm{true}\}$ 判定；
+容量域取 $L = 40$、$t = 1$，即 $\ell \in \mathrm{Fin}\,41$。每条整数命题由 kernel
+\texttt{decide} 判定，\lean{*_rat} 推论把它翻译回 $\Q$ 并连接到本节定理。
+
+\begin{theorem}[Lean: \lean{grid_mech_reward_ge_half}；协议/机制级]
+\label{thm:grid_mech_reward_ge_half}
+对任意 $c \in \{\mathrm{false},\mathrm{true}\}$ 与 $n \in \{0,\dots,20\}$，
+\[
+  400 \le 800 + 40\,c\,n - n^2 ,
+\]
+即网格上的格式有效奖励不小于 $1/2$（\lean{grid_mech_reward_ge_half_rat}：$R \ge 1/2$）。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_format_invalid_zero}；协议/机制级]
+\label{thm:grid_format_invalid_zero}
+对网格上的任意 $c, n$，格式无效分支的奖励为 $0$
+（\lean{grid_format_invalid_zero_rat}：$R_{\text{invalid}} = 0$）。
+\end{theorem}
+\begin{proof}
+由 kernel 判定；无效分支按定义取 $0$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_capacity_domain}；协议/机制级]
+\label{thm:grid_capacity_domain}
+对任意 $l \in \mathrm{Fin}\,41$，若 $39 < l$ 则 $l \le 40$。网格因此显式包含
+$\ell = 40$：它满足 rubric-rlcr 容量（$40 \le 40$）而违反 RLCR 容量
+（$40 + 1 > 40$）；$\ell = 39$ 是边界点 $L-t$，两容量均成立
+（\lean{grid_capacity_domain_rat}）。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_capacity_sensitivity}；协议/机制级]
+\label{thm:grid_capacity_sensitivity}
+对任意 $l \in \mathrm{Fin}\,41$，若 $l \le 40$ 则 $l + 1 \le 41$：RLCR 获得扩大预算
+$L+t = 41$ 后，网格上的差异域为空（\lean{grid_capacity_sensitivity_rat}）。
+\end{theorem}
+\begin{proof}
+由 kernel 判定。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_mech_impute}；协议/机制级]
+\label{thm:grid_mech_impute}
+对任意 $a, b \in \mathrm{Fin}\,21$，缩放整数满足
+\[
+  0 \le a + b \le 40 ,
+\]
+即两个网格点 $a/20, b/20$ 的均值落在 $[0,1]$
+（\lean{grid_mech_impute_rat}：$\operatorname{impute}[a/20,b/20] = (a+b)/40$）。
+\end{theorem}
+\begin{proof}
+由 kernel 判定；均值形式由 \lean{impute_pair} 展开。
+\end{proof}
+
+\paragraph{形式化边界}
+\begin{itemize}
+  \item \textbf{正则}：格式谓词是抽象布尔值（\lean{formatValidRLCR} 等）；答案格式的
+    正则表达式与解析器按协议事实引用，本包不形式化。
+  \item \textbf{math-verify}：正确性指示 $c$ 是协议给定的输入；数学验证的判定过程
+    不作为 Lean 函数或定理出现。
+  \item \textbf{截断}：容量域与截断只在奖励定义（\lean{rlcrReward}、\lean{rubricReward}）
+    的层面陈述，不涉及真实长度计量、分词或 token 预算的实现细节。
+  \item \textbf{填补来源}：一次重问的触发条件与哪些作答被视为「有效值」属于协议事实；
+    Lean 只验证均值填补（空组取 $1/2$）的区间性质，不验证采集流程。
+  \item \textbf{ECE 分桶}：M4 的校准代理是单桶间隙 $|E Q - E C|$；等宽 ECE 分桶由
+    Python 侧完成，本包不形式化分桶规则，也不以分桶后的指标作为结论。
+  \item \textbf{网格}：整数标度命题只由 kernel \texttt{decide} 判定，是判定与见证证据，
+    不替代本节的全称定理；\lean{*_rat} 推论负责与 $\Q$ 形式连接。
+\end{itemize}
