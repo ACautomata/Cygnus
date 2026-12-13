@@ -11,7 +11,7 @@ $Y$ 后是确定值；$\hat G_R$（训练温度下采样的标签）在给定 $Y
 给出，**不做除法**；零质量切片不进入任何结论。
 
 \paragraph{总方差分解。}
-下面四个辅助引理把平方展开、交叉项消去与 fiberwise 重组拆开，最后组装为全方差公式。
+下面六个辅助引理把平方展开、交叉项消去与 fiberwise 重组拆开，最后组装为全方差公式。
 
 \begin{lemma}[Lean: \lean{est_var_eq}]\label{thm:est_var_eq}
 对任意有限概率空间 $P$ 与可观测 $X$，
@@ -185,7 +185,10 @@ $1, 1/2$，故 $\operatorname{Var}(\hat G_U) = 3/64$。标签臂 $\hat G_R$：�
 
 \paragraph{网格判定。}
 网格为 $q = n/20$（$n \in \mathrm{Fin}\,21$）。网格命题写成整数标度并由 kernel
-判定（\texttt{decide}）；\lean{*_rat} 推论把整数命题翻译回 $\Q$。
+判定（\texttt{decide}）；\lean{*_rat} 推论把整数命题翻译回 $\Q$。除见证数值的固定点
+（\ref{thm:grid_total_var_witness_A}、\ref{thm:grid_total_var_witness_B}）外，
+\ref{thm:grid_total_variance_2x2} 是全方差分解在 $2 \times 2$ 网格上的全量化版本，
+\ref{thm:grid_cond_var_strict_order} 是两标签条件方差严格为正的全量化版本。
 
 \begin{theorem}[Lean: \lean{grid_total_var_witness_A}]\label{thm:grid_total_var_witness_A}
 整数标度下的见证 A：$4800 > 64$，即 $\tfrac{3}{64} > \tfrac{1}{1600}$ 交叉相乘
@@ -231,6 +234,53 @@ $0 \le q(1-q)$，其中 $q = \mathrm{qNum}(k)/20$。
 \end{theorem}
 \begin{proof}
 把 \ref{thm:grid_cond_var_order} 提升到 $\Q$ 并除以 $400$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_variance_2x2}]\label{thm:grid_total_variance_2x2}
+$2 \times 2$ 网格上的全方差分解：空间为 $\mathrm{Fin}\,2 \times \mathrm{Fin}\,2$
+（$y$ 组 $\times$ 分支），分支权重为 $(a, 20-a, b, 20-b)/40$（$a, b \in \mathrm{Fin}\,21$），
+$X$ 为分支正确性指示（分支 $0$ 取 $0$、分支 $1$ 取 $1$）。在整数标度 $1600$ 上，
+\[
+  (a+b)(40-a-b) = 2\bigl(a(20-a) + b(20-b)\bigr) + (b-a)^2 ,
+\]
+左端为 $1600 \cdot \operatorname{Var}(X)$，右端两项分别为组内部分与组间部分。
+网格包含 $a=0$、$a=20$（第一组出现零质量分支）及 $b$ 的对应边界；条件均值以定义方程
+给出，不做除法，故边界点同样成立。
+\end{theorem}
+\begin{proof}
+由 kernel 判定（量化域 $21 \times 21$）。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_total_variance_2x2_rat}]\label{thm:grid_total_variance_2x2_rat}
+令 $q_a = \mathrm{qNum}(a)/20$、$q_b = \mathrm{qNum}(b)/20$，则
+\[
+  (q_a + q_b)(2 - q_a - q_b)
+    = 2\bigl(q_a(1-q_a) + q_b(1-q_b)\bigr) + (q_b - q_a)^2 .
+\]
+\end{theorem}
+\begin{proof}
+把 \ref{thm:grid_total_variance_2x2} 提升到 $\Q$ 并除以 $400$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_cond_var_strict_order}]\label{thm:grid_cond_var_strict_order}
+对任意 $a, b \in \mathrm{Fin}\,21$，若 $a \ne b$，则两点标签切片（分支等权
+$10/20$）的组内方差在标度 $1600$ 下严格为正：
+\[
+  (0 : \mathbb{Z}) < (a - b)^2 .
+\]
+\end{theorem}
+\begin{proof}
+由 kernel 判定；该切片正是 \ref{thm:est_GR_cond_var_pos} 的等权实例。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{grid_cond_var_strict_order_rat}]\label{thm:grid_cond_var_strict_order_rat}
+对 $a \ne b$，
+\[
+  0 < (q_b - q_a)^2 .
+\]
+\end{theorem}
+\begin{proof}
+把 \ref{thm:grid_cond_var_strict_order} 提升到 $\Q$。
 \end{proof}
 
 \begin{theorem}[Lean: \lean{grid_total_var_order_closed_form}]\label{thm:grid_total_var_order_closed_form}
@@ -281,6 +331,9 @@ $q(1-q) = \bigl(100-(k-10)^2\bigr)/400$。
   \item 总方差之差无固定符号只由显式见证陈述，不作全称命题；条件方差严格有序与总方差
         符号未定由 \ref{thm:est_cond_var_order_but_total_var_undetermined} 合并表达。
   \item 网格命题只在 $\mathrm{Fin}$/$\mathbb{Z}$ 上用 kernel \texttt{decide} 判定；
-        \lean{*_rat} 推论负责翻译回 $q = n/20$ 的 $\Q$ 形式。
+        \lean{*_rat} 推论负责翻译回 $q = n/20$ 的 $\Q$ 形式。\ref{thm:grid_total_variance_2x2}
+        是主命题在 $2 \times 2$ 网格上的全量化检查（含零质量分支边界），
+        \ref{thm:grid_cond_var_strict_order} 是条件方差严格正的全量化检查；
+        它们不替代全称定理。
   \item 本节没有以 L1 逐题正确率 $p$ 为前提的定理；L2 条件陈述不与 L1 量并列。
 \end{itemize}
