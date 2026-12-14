@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from cygnus.health.attempts import HealthAttemptSelection
+from cygnus.adapters.health_attempts import HealthAttemptSelectionService
 
 
 @dataclass(frozen=True)
@@ -172,6 +172,7 @@ class AcceptanceEvaluator:
         health_metrics: Sequence[Mapping[str, Any]],
         reward_summary: Mapping[str, Any],
         exit_code: int | None,
+        health_issues: Sequence[Mapping[str, Any]] = (),
     ) -> tuple[CriterionResult, ...]:
         protocol_errors = self._protocol_errors(environment)
         if protocol_errors:
@@ -206,70 +207,39 @@ class AcceptanceEvaluator:
         """
         return environment.get("REWARD_SHAPE") or "paper"
 
-    def _health_by_step(self, records) -> dict[int, dict[str, Any]]:
-        return {
-            step: dict(row.get("data") or {})
-            for step, row in self.health_attempts(
-                records, allow_audit_errors=True
-            ).items()
-        }
-
     @staticmethod
-    def _health_by_step_raw(records) -> dict[int, list[Mapping[str, Any]]]:
-        by_step: dict[int, list[Mapping[str, Any]]] = {}
-        for record in records:
-            if record.get("step") is not None:
-                by_step.setdefault(int(record["step"]), []).append(record)
-        return by_step
+    def _health_by_step(records) -> dict[int, dict[str, Any]]:
+        return {
+            int(record["step"]): dict(record.get("data") or {})
+            for record in records
+            if record.get("step") is not None
+        }
 
     @staticmethod
     def health_attempts(
         records, *, allow_audit_errors: bool = False
     ) -> dict[int, Mapping[str, Any]]:
         """Keep only complete attempts; partial evidence is never a fallback."""
-        selected = {}
-        for step, attempts in AcceptanceEvaluator._health_by_step_raw(records).items():
-            try:
-                row, _ = HealthAttemptSelection().select(
-                    attempts, allow_audit_errors=allow_audit_errors
-                )
-            except ValueError:
-                continue
-            selected[step] = row
-        return selected
+        selected = HealthAttemptSelectionService().select_records(
+            records, allow_audit_errors=allow_audit_errors
+        )
+        return {
+            step: item.aggregate
+            for step, item in selected.items()
+            if item.aggregate is not None
+        }
 
     @staticmethod
     def health_issues(records) -> tuple[dict[str, Any], ...]:
         """Report audit gaps and discarded attempts beside the selected rows."""
-        issues: list[dict[str, Any]] = []
-        for step, attempts in AcceptanceEvaluator._health_by_step_raw(records).items():
-            try:
-                row, discarded = HealthAttemptSelection().select(
-                    attempts, allow_audit_errors=True
-                )
-            except ValueError as error:
-                issues.append({
-                    "step": step,
-                    "attempt_id": None,
-                    "kind": "selection_error",
-                    "detail": str(error),
-                })
-                continue
-            data = row.get("data") or {}
-            if data.get("health/audit_error"):
-                issues.append({
-                    "step": step,
-                    "attempt_id": HealthAttemptSelection().identify(row),
-                    "kind": "audit_error",
-                    "detail": str(data["health/audit_error"]),
-                })
-            issues.extend({
-                "step": step,
-                "attempt_id": item["attempt_id"],
-                "kind": "discarded_attempt",
-                "detail": str(item["reason"]),
-            } for item in discarded)
-        return tuple(issues)
+        selected = HealthAttemptSelectionService().select_records(
+            records, allow_audit_errors=True
+        )
+        return tuple(
+            issue
+            for item in selected.values()
+            for issue in item.issues
+        )
 
     def _protocol_errors(
         self, environment: Mapping[str, str]
@@ -549,27 +519,39 @@ class RunReportBuilder:
         reader: RunArtifactReader | None = None,
         evaluator: AcceptanceEvaluator | None = None,
         evaluation_evaluator: EvaluationEvaluator | None = None,
+        selection: HealthAttemptSelectionService | None = None,
     ) -> None:
         self.reader = reader or RunArtifactReader()
         self.evaluator = evaluator or AcceptanceEvaluator()
         self.evaluation_evaluator = evaluation_evaluator or EvaluationEvaluator()
+        self.selection = selection or HealthAttemptSelectionService()
 
     def build(self, run_dir: Path) -> RunReport:
         environment = self.reader.environment(run_dir)
         raw_health = self.reader.health_metrics(run_dir)
+        selected = self.selection.select_records(
+            raw_health, allow_audit_errors=True
+        )
         health_metrics = sorted(
-            self.evaluator.health_attempts(
-                raw_health, allow_audit_errors=True
-            ).values(),
+            (
+                dict(item.aggregate)
+                for item in selected.values()
+                if item.aggregate is not None
+            ),
             key=lambda record: int(record.get("step") or 0),
         )
-        health_issues = self.evaluator.health_issues(raw_health)
+        health_issues = tuple(
+            issue
+            for item in selected.values()
+            for issue in item.issues
+        )
         criteria = self.evaluator.evaluate(
             environment=environment,
             training_metrics=self.reader.training_metrics(run_dir),
             health_metrics=health_metrics,
             reward_summary=self.reader.reward_summary(run_dir),
             exit_code=self.reader.exit_code(run_dir),
+            health_issues=health_issues,
         )
         evaluation = self.evaluation_evaluator.evaluate(
             self.reader.evaluation_summary(run_dir), environment

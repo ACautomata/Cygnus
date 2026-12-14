@@ -9,13 +9,13 @@ through one interface.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from cygnus.adapters.health_audit import HealthRolloutAudit, JsonlSnapshot
-from cygnus.health.attempts import HealthAttemptSelection
+from cygnus.adapters.health_records import HealthRolloutAudit, JsonlSnapshot
+from cygnus.health.attempts import LEGACY_ATTEMPT_ID, HealthAttemptSelection
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,7 @@ class HealthAttemptSelectionService:
     ) -> None:
         self.selection = selection or HealthAttemptSelection()
         self.jsonl = jsonl or JsonlSnapshot()
+        self.selected_attempt_id: str | None = None
         self.torn_final_lines: list[str] = []
 
     def select(
@@ -83,6 +84,8 @@ class HealthAttemptSelectionService:
                     "an explicit --attempt-id selects saved audit rows "
                     "for diagnosis",
                 )
+            if audit_path is not None:
+                return SelectedHealthAttempt(None, (), (), ())
             return self._failure(
                 step, f"missing aggregate health row for step {step}"
             )
@@ -97,6 +100,155 @@ class HealthAttemptSelectionService:
         except ValueError as error:
             return self._failure(step, str(error))
         return self._selected(step, selected, tuple(discarded), candidates)
+
+    def select_records(
+        self,
+        records: Sequence[Mapping[str, Any]],
+        *,
+        allow_audit_errors: bool = False,
+    ) -> dict[int, SelectedHealthAttempt]:
+        """Select each recorded health step once and report its issues."""
+        by_step: dict[int, list[Mapping[str, Any]]] = {}
+        for record in records:
+            if record.get("step") is not None:
+                by_step.setdefault(int(record["step"]), []).append(record)
+        selected: dict[int, SelectedHealthAttempt] = {}
+        for step, attempts in by_step.items():
+            try:
+                row, discarded = self.selection.select(
+                    attempts, allow_audit_errors=allow_audit_errors
+                )
+            except ValueError as error:
+                selected[step] = self._failure(step, str(error))
+                continue
+            selected[step] = SelectedHealthAttempt(
+                aggregate=row,
+                discarded=tuple(discarded),
+                audits=(),
+                issues=self._issues(step, row, tuple(discarded)),
+            )
+        return selected
+
+    def select_with_audits(
+        self,
+        step: int,
+        metrics_path: str | Path,
+        audits: Sequence[HealthRolloutAudit] = (),
+        attempt_id: str | None = None,
+        allow_aggregate_only: bool = False,
+        allow_audit_errors: bool = False,
+    ) -> SelectedHealthAttempt:
+        """Select one step from metrics and already-loaded matching audits."""
+        step = int(step)
+        self.torn_final_lines = []
+        self.selected_attempt_id = None
+        path = Path(metrics_path)
+        aggregates, _ = self._aggregates(path, step) if path.is_file() else ((), False)
+        if not aggregates:
+            return self._failure(
+                step, f"missing aggregate health row for step {step}"
+            )
+        audit_rows = tuple(audits)
+        counts = self._counts(audit_rows)
+        try:
+            selected, discarded = self.selection.select(
+                aggregates,
+                counts,
+                attempt_id,
+                allow_aggregate_only=allow_aggregate_only,
+                allow_audit_errors=allow_audit_errors,
+            )
+        except ValueError as error:
+            return self._failure(step, str(error))
+        discarded_items = list(discarded)
+        if audit_rows:
+            excluded = {item["attempt_id"] for item in discarded_items}
+            eligible = [
+                audit for audit in audit_rows if audit.attempt_id not in excluded
+            ]
+            if attempt_id is not None:
+                eligible = [
+                    audit for audit in audit_rows if audit.attempt_id == attempt_id
+                ]
+            if eligible:
+                attempts = {audit.attempt_id for audit in eligible}
+                if len(attempts) != 1:
+                    return self._failure(
+                        step,
+                        "aggregate attempt has no unique matching audit attempt: "
+                        f"{attempts}",
+                    )
+                selected_attempt = eligible[-1].attempt_id
+            else:
+                selected_attempt = LEGACY_ATTEMPT_ID
+            for attempt, count in counts.items():
+                if attempt != selected_attempt and not any(
+                    item["attempt_id"] == attempt for item in discarded_items
+                ):
+                    discarded_items.append(
+                        {
+                            "attempt_id": attempt,
+                            "record_count": count,
+                            "reason": "not selected",
+                        }
+                    )
+            selected_audits = tuple(
+                audit
+                for audit in audit_rows
+                if audit.attempt_id == selected_attempt
+            )
+        else:
+            selected_attempt = attempt_id or self.selection.identify(selected)
+            selected_audits = ()
+        self.selected_attempt_id = selected_attempt
+        discarded_tuple = tuple(discarded_items)
+        return SelectedHealthAttempt(
+            aggregate=selected,
+            discarded=discarded_tuple,
+            audits=selected_audits,
+            issues=self._issues(step, selected, discarded_tuple),
+        )
+
+    def explicit_selection_status(
+        self,
+        step: int,
+        metrics_path: str | Path,
+        attempt_id: str,
+        record_count: int,
+    ) -> dict[str, object]:
+        """Describe whether an explicit attempt also has a complete aggregate."""
+        status: dict[str, object] = {
+            "mode": "explicit",
+            "attempt_id": attempt_id,
+            "record_count": int(record_count),
+            "complete_aggregate": False,
+            "reason": None,
+        }
+        metrics = Path(metrics_path)
+        if not metrics.is_file():
+            status["reason"] = "health_metrics.jsonl is absent"
+            return status
+        rows, _ = self.jsonl.read(metrics)
+        aggregates = tuple(
+            row
+            for _, row in rows
+            if isinstance(row, dict) and row.get("step") == int(step)
+        )
+        if not aggregates:
+            status["reason"] = f"no aggregate health row for step {step}"
+            return status
+        try:
+            selected, _ = self.selection.select(
+                aggregates,
+                {attempt_id: int(record_count)},
+                attempt_id,
+            )
+        except ValueError as error:
+            status["reason"] = str(error)
+            return status
+        status["complete_aggregate"] = True
+        status["aggregate_attempt_id"] = self.selection.identify(selected)
+        return status
 
     def _standalone(
         self,

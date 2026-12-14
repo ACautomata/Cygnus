@@ -3,6 +3,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+from cygnus.adapters.health_attempts import HealthAttemptSelectionService
+from cygnus.adapters.run_report import (
+    AcceptanceEvaluator,
+    RunReportBuilder,
+)
+from cygnus.health.attempts import HealthAttemptSelection
 from scripts.report_rubric_rlcr_run import RunReportCommand
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -532,3 +538,100 @@ def test_audit_gap_is_reported_without_discarding_a_complete_aggregate(tmp_path)
         }
     ]
     assert "健康记录问题" in (tmp_path / "report.md").read_text()
+
+
+class CountingHealthSelection(HealthAttemptSelection):
+    """Record which steps the report builder asks the policy to select."""
+
+    def __init__(self):
+        self.selected_steps = []
+
+    def select(
+        self,
+        aggregates,
+        rollout_counts=None,
+        attempt_id=None,
+        allow_aggregate_only=False,
+        allow_audit_errors=False,
+    ):
+        self.selected_steps.append(int(aggregates[0]["step"]))
+        return super().select(
+            aggregates,
+            rollout_counts,
+            attempt_id,
+            allow_aggregate_only=allow_aggregate_only,
+            allow_audit_errors=allow_audit_errors,
+        )
+
+
+def test_run_report_builder_selects_each_health_step_once(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [
+        dict(json.loads(line), attempt_id="complete")
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    rows.append({
+        "step": 10,
+        "attempt_id": "failed",
+        "data": {"health/n": 0, "health/error": "preempted"},
+    })
+    fixture._write_jsonl(path, rows)
+    counting = CountingHealthSelection()
+
+    report = RunReportBuilder(
+        selection=HealthAttemptSelectionService(selection=counting)
+    ).build(tmp_path)
+
+    assert len(report.health) == 24
+    assert counting.selected_steps == list(range(0, 234, 10))
+    assert report.health_issues == (
+        {
+            "step": 10,
+            "attempt_id": "failed",
+            "kind": "discarded_attempt",
+            "detail": "preempted",
+        },
+    )
+
+
+def test_acceptance_evaluator_uses_pre_selected_health_rows_without_reselecting():
+    evaluator = AcceptanceEvaluator()
+    steps = list(range(0, 234, 10))
+    health = [
+        {
+            "step": step,
+            "attempt_id": "selected",
+            "data": {
+                "health/n": "invalid-if-reselected",
+                "health/groups": 500,
+                "health/auroc": 0.7,
+                "health/brier_score": 0.2,
+                "health/ece": 0.1,
+                "health/accuracy": 0.1 + 0.2 * index / 23,
+                "health/reward_mean": 0.2 + 0.1 * index / 23,
+                "health/parse_failure_rate_after": 0.005,
+            },
+        }
+        for index, step in enumerate(steps)
+    ]
+
+    criteria = evaluator.evaluate(
+        environment=dict(AcceptanceEvaluator.EXPECTED_ENVIRONMENT),
+        training_metrics=[{"step": step} for step in range(1, 235)],
+        health_metrics=health,
+        reward_summary={"reask_parse_failure_rate_after": 0.005},
+        exit_code=0,
+        health_issues=(),
+    )
+
+    assert {item.criterion_id: item.status for item in criteria} == {
+        "training": "PASS",
+        "auroc": "PASS",
+        "parse": "PASS",
+    }

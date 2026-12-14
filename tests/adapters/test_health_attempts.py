@@ -681,3 +681,48 @@ def test_service_issues_match_the_existing_run_report_issue_derivation(
 
     assert result.aggregate["attempt_id"] == "complete"
     assert result.issues == AcceptanceEvaluator.health_issues(records)
+
+
+def test_service_selects_recorded_health_rows_once_per_step_with_issues():
+    service = HealthAttemptSelectionService()
+    records = [
+        {"step": 10, "attempt_id": "complete", "data": {"health/n": 4}},
+        {
+            "step": 10,
+            "attempt_id": "failed",
+            "data": {"health/n": 0, "health/error": "preempted"},
+        },
+        {
+            "step": 20,
+            "attempt_id": "bad",
+            "data": {"health/n": "invalid"},
+        },
+    ]
+
+    selected = service.select_records(records, allow_audit_errors=True)
+
+    assert list(selected) == [10, 20]
+    assert selected[10].aggregate["attempt_id"] == "complete"
+    assert selected[10].issues == (
+        {
+            "step": 10,
+            "attempt_id": "failed",
+            "kind": "discarded_attempt",
+            "detail": "preempted",
+        },
+    )
+    assert selected[20].aggregate is None
+    assert selected[20].issues == (
+        {
+            "step": 20,
+            "attempt_id": None,
+            "kind": "selection_error",
+            "detail": "aggregate health/n must be an integer",
+        },
+    )
+
+
+def test_health_metrics_reader_is_removed():
+    from cygnus.adapters import health_reconciliation
+
+    assert "Health" + "MetricsReader" not in vars(health_reconciliation)
