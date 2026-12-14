@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+import json
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
 
-from cygnus.reward.model import ConfidenceSource, RewardShapeKind
+from cygnus.reward.model import ConfidenceSource, RewardConfig, RewardShapeKind
 
 
 class GrpoRecipe:
@@ -175,19 +176,14 @@ class RewardArm:
             )
         if not isinstance(self.reward_tau, float):
             object.__setattr__(self, "reward_tau", float(self.reward_tau))
-        if not self.reward_tau > 0.0:
-            raise ValueError(
-                f"reward_tau must be positive, got {self.reward_tau!r}"
-            )
-        if (
-            self.reward_shape is RewardShapeKind.BIMODAL
-            and self.confidence_source is ConfidenceSource.NONE
-        ):
-            raise ValueError(
-                "reward_shape='bimodal' needs a confidence source, but "
-                "confidence_source='none' provides none: the confidence gate "
-                "has nothing to gate on"
-            )
+        # The kernel owns the reward rules (a positive tau, and bimodal needing
+        # a confidence source). Constructing its config here validates the arm
+        # with the same policy instead of restating it in the adapter.
+        RewardConfig(
+            confidence_source=self.confidence_source,
+            reward_shape=self.reward_shape,
+            reward_tau=self.reward_tau,
+        )
 
 
 class TwoArmRecipes:
@@ -262,6 +258,60 @@ class ArmDeployment:
 
     def shared_values(self) -> dict[str, Any]:
         return asdict(self)
+
+
+@dataclass(frozen=True)
+class ArmDeploymentRecord:
+    """One arm's deployment tagged with the arm name, for on-disk comparison.
+
+    The launcher writes this to ``arm_deployment-<arm>.json`` so the sibling
+    arm's launch can compare against it. Keeping the arm name inside the file
+    means a comparison never relies on the file name alone.
+    """
+
+    arm: str
+    deployment: ArmDeployment
+
+    def as_json(self) -> dict[str, Any]:
+        return {"arm": self.arm, "deployment": self.deployment.shared_values()}
+
+    @classmethod
+    def from_json(cls, payload: Any) -> ArmDeploymentRecord:
+        if not isinstance(payload, Mapping) or set(payload) != {"arm", "deployment"}:
+            raise ValueError(
+                "arm deployment record must have exactly 'arm' and "
+                f"'deployment' keys, got {payload!r}"
+            )
+        values = payload["deployment"]
+        expected = {field.name for field in fields(ArmDeployment)}
+        if not isinstance(values, Mapping) or set(values) != expected:
+            raise ValueError(
+                "arm deployment values must be exactly "
+                f"{sorted(expected)}, got {values!r}"
+            )
+        return cls(arm=str(payload["arm"]), deployment=ArmDeployment(**values))
+
+
+class ArmDeploymentFile:
+    """Reads and writes one arm's deployment record as JSON on disk."""
+
+    def write(self, path: str | Path, record: ArmDeploymentRecord) -> None:
+        Path(path).write_text(
+            json.dumps(record.as_json(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    def read(self, path: str | Path) -> ArmDeploymentRecord:
+        path = Path(path)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            raise ValueError(f"{path}: cannot read arm deployment: {error}") from error
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{path}: invalid arm deployment JSON: {error}") from error
+        return ArmDeploymentRecord.from_json(payload)
 
 
 class ArmSymmetryCheck:
