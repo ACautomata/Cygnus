@@ -101,7 +101,7 @@ grep -rhE '^(@\[[^]]*\] )?theorem [A-Za-z0-9_]+_rat\b' Frontier --include='*.lea
 - `Mechanism/RewardIdentityFailure`（2）：`E_cast_real`、`brierScore_eq_cast`。
 
 `est_reward_hasDerivAt` **只**归入辅助引理这一类：它是 `est_reward_deriv_q` 的导数构造，
-不是主陈述（虽然它在 TeX 中有条目）。主陈述 83 条按 ticket 分布：
+不是主陈述（虽然它在 TeX 中有条目）。主陈述 111 条按 ticket 分布：
 
 - #58 六条：E2 两条 + 跨层见证一条 + E2 网格三条；
 - #59 十四条：E3 全称七条 + E3 网格七条；
