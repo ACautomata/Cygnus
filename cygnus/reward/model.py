@@ -75,4 +75,7 @@ class Diagnostic:
     outcome: int
     confidence: float | None
     parse_status: ParseStatus
+    # The paper formula's report quantity: ``1 - (outcome - confidence) ** 2``.
+    # It is independent of the reward shape that composed the reward, so
+    # offline analysis can compare runs across shapes.
     brier_term: float
