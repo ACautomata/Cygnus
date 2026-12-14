@@ -30,7 +30,7 @@ TAGC_SOLVE = (
     "<think>3 + 4 = 7</think><answer>7</answer>"
     "<analysis>The arithmetic is direct.</analysis><confidence>0.8</confidence>"
 )
-SHAPE_FIELDS = {"reward_shape", "gate", "shape_term"}
+SHAPE_FIELDS = {"reward_shape", "gate", "shape_term", "reward_tau"}
 # Fields every write-out point already had under the same name. The other
 # pre-existing fields kept their own per-point names (``parse_status`` versus
 # ``kernel_parse_status``, ``confidence`` versus ``confidence_final``); those
@@ -303,6 +303,7 @@ def summary_rows():
             "gate": 0.1,
             "shape_term": -0.1,
             "reward_shape": "bimodal",
+            "reward_tau": 0.2,
         },
         {
             "group_id": "g1",
@@ -315,7 +316,8 @@ def summary_rows():
             "reward": 1.1,
             "gate": None,
             "shape_term": None,
-            "reward_shape": "paper",
+            "reward_shape": "bimodal",
+            "reward_tau": 0.2,
         },
         {
             "group_id": "g2",
@@ -329,6 +331,7 @@ def summary_rows():
             "gate": 0.9,
             "shape_term": 0.1,
             "reward_shape": "bimodal",
+            "reward_tau": 0.2,
         },
         {
             "group_id": "g2",
@@ -341,7 +344,8 @@ def summary_rows():
             "reward": 0.0,
             "gate": None,
             "shape_term": None,
-            "reward_shape": "paper",
+            "reward_shape": "bimodal",
+            "reward_tau": 0.2,
         },
     ]
 
@@ -381,3 +385,80 @@ def test_summary_of_an_empty_run_keeps_the_pilot_keys(tmp_path):
     assert summary["gate_mean"] is None
     assert summary["low_confidence_mass"] is None
     assert summary["low_confidence_accuracy"] is None
+
+
+def test_summary_records_the_shape_and_tau_of_the_run(tmp_path):
+    (tmp_path / "reward-diagnostics-1.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in summary_rows()) + "\n",
+        encoding="utf-8",
+    )
+
+    summary = RewardDiagnosticsSummary(tmp_path).compute()
+
+    assert summary["reward_shape"] == "bimodal"
+    assert summary["reward_tau"] == pytest.approx(0.2)
+    assert summary["reward_shape_counts"] == {"bimodal": 4}
+
+
+def test_summary_refuses_to_pool_rows_from_two_reward_shapes(tmp_path):
+    rows = summary_rows()
+    rows[1]["reward_shape"] = "paper"
+    (tmp_path / "reward-diagnostics-1.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        RewardDiagnosticsSummary(tmp_path).compute()
+
+    message = str(excinfo.value)
+    assert "bimodal" in message
+    assert "paper" in message
+
+
+def test_summary_refuses_to_pool_rows_from_two_taus(tmp_path):
+    rows = summary_rows()
+    rows[0]["reward_tau"] = 0.3
+    (tmp_path / "reward-diagnostics-1.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ValueError) as excinfo:
+        RewardDiagnosticsSummary(tmp_path).compute()
+
+    assert "tau" in str(excinfo.value)
+
+
+def test_summary_reads_rows_written_before_the_shape_columns_as_paper(tmp_path):
+    rows = summary_rows()
+    for row in rows:
+        for field in ("reward_shape", "gate", "shape_term", "reward_tau"):
+            del row[field]
+    (tmp_path / "reward-diagnostics-1.jsonl").write_text(
+        "\n".join(json.dumps(row) for row in rows) + "\n",
+        encoding="utf-8",
+    )
+
+    summary = RewardDiagnosticsSummary(tmp_path).compute()
+
+    assert summary["reward_shape"] == "paper"
+    assert summary["reward_tau"] is None
+    assert summary["reward_shape_counts"] == {"paper": 4}
+    assert summary["gate_mean"] is None
+
+
+def test_the_verl_diagnostics_row_records_the_tau_the_entry_used(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("CYGNUS_REWARD_SHAPE", "bimodal")
+    monkeypatch.setenv("CYGNUS_REWARD_TAU", "0.3")
+    rollout = ShapeRollout()
+    path = tmp_path / "d.jsonl"
+    RewardDiagnosticsLog(path).append(
+        [rollout.row()], [rollout.reward("bimodal")]
+    )
+
+    row = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+
+    assert row["reward_tau"] == pytest.approx(0.3)

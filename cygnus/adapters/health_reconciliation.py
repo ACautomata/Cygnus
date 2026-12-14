@@ -166,8 +166,10 @@ class HealthObservationReader:
     def __init__(
         self,
         confidence_parser: ConfidenceParser | None = None,
+        entry_factory: RewardEntryFactory | None = None,
     ) -> None:
         self.confidence_parser = confidence_parser or ConfidenceParser()
+        self.entry_factory = entry_factory or RewardEntryFactory()
         self.comparator = SavedValueComparator()
 
     def observations(
@@ -205,7 +207,7 @@ class HealthObservationReader:
             for audit in audits
         }
         batch = (
-            RewardEntryFactory()
+            self.entry_factory
             .create(
                 ConfidenceSource.SCORING_SEGMENT,
                 RecordedScorer(recordings),
@@ -260,8 +262,8 @@ class HealthObservationReader:
             ) from error
 
     def _require_current_shape(self, recorded: RewardShapeKind) -> None:
-        """Fail loudly when the environment would recompute another shape."""
-        actual = RewardEntryFactory().configured_shape()
+        """Fail loudly when the env would recompute another shape."""
+        actual = self.entry_factory.configured_shape()
         if recorded is actual:
             return
         raise ValueError(
@@ -279,10 +281,22 @@ class HealthObservationReader:
         """Return the tau the rows recorded and verify it against the current one.
 
         Only the bimodal shape reads tau, so paper rows return ``None`` and
-        replay leaves the value alone. A bimodal row must carry a tau; without
-        one its saved rewards cannot be proven to match, so replay refuses
-        instead of guessing the current default.
+        replay leaves the value alone. Every bimodal row must carry a tau;
+        without one its saved rewards cannot be proven to match, so replay
+        refuses instead of guessing the current default. Skipping a row that
+        lacks the tau would let one row without the value vouch for a batch
+        whose saved rewards it cannot reproduce.
         """
+        missing = [
+            audit.rollout_id for audit in audits if audit.reward_tau is None
+        ]
+        if shape is RewardShapeKind.BIMODAL and missing:
+            raise ValueError(
+                "health audit rows record no reward tau for the bimodal "
+                f"shape ({', '.join(missing[:3])}"
+                f"{'...' if len(missing) > 3 else ''}); their rewards cannot "
+                "be replayed"
+            )
         recorded = {audit.reward_tau for audit in audits if audit.reward_tau is not None}
         if len(recorded) > 1:
             raise ValueError(
@@ -291,12 +305,7 @@ class HealthObservationReader:
             )
         if shape is not RewardShapeKind.BIMODAL:
             return None
-        if not recorded:
-            raise ValueError(
-                "health audit rows record no reward tau for the bimodal shape; "
-                "their rewards cannot be replayed"
-            )
-        actual = RewardEntryFactory().configured_tau()
+        actual = self.entry_factory.configured_tau()
         recorded_tau = next(iter(recorded))
         if recorded_tau != actual:
             raise ValueError(
@@ -360,6 +369,8 @@ class HealthObservationReader:
             "confidence_final": audit.confidence_final,
             "parse_status": audit.parse_status,
             "brier_term": audit.brier_term,
+            "gate": audit.gate,
+            "shape_term": audit.shape_term,
             "reward": audit.reward,
         }
         actual = {
@@ -368,6 +379,8 @@ class HealthObservationReader:
             "confidence_final": diagnostic.confidence,
             "parse_status": diagnostic.parse_status.value,
             "brier_term": diagnostic.brier_term,
+            "gate": diagnostic.gate,
+            "shape_term": diagnostic.shape_term,
             "reward": reward,
         }
         self.comparator.validate(expected, actual, audit.rollout_id)

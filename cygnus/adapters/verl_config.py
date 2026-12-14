@@ -264,23 +264,40 @@ class ArmDeployment:
 class ArmDeploymentRecord:
     """One arm's deployment tagged with the arm name, for on-disk comparison.
 
-    The launcher writes this to ``arm_deployment-<arm>.json`` so the sibling
-    arm's launch can compare against it. Keeping the arm name inside the file
-    means a comparison never relies on the file name alone.
+    The launcher writes this to ``arm_deployment-<arm>.json`` in a directory
+    both arms share so the sibling arm's launch can compare against it. Keeping
+    the arm name inside the file means a comparison never relies on the file
+    name alone. The shape and tau are not shared quantities between the arms
+    (they are the one allowed difference), so they are recorded for provenance
+    rather than compared: they make a tau scan visible and let the launcher
+    refuse to reuse a record left behind by another experiment.
     """
 
     arm: str
     deployment: ArmDeployment
+    reward_shape: str = "paper"
+    reward_tau: float | None = None
 
     def as_json(self) -> dict[str, Any]:
-        return {"arm": self.arm, "deployment": self.deployment.shared_values()}
+        return {
+            "arm": self.arm,
+            "deployment": self.deployment.shared_values(),
+            "reward_shape": self.reward_shape,
+            "reward_tau": self.reward_tau,
+        }
 
     @classmethod
     def from_json(cls, payload: Any) -> ArmDeploymentRecord:
-        if not isinstance(payload, Mapping) or set(payload) != {"arm", "deployment"}:
+        required = {"arm", "deployment"}
+        optional = {"reward_shape", "reward_tau"}
+        if (
+            not isinstance(payload, Mapping)
+            or not required <= set(payload)
+            or set(payload) - (required | optional)
+        ):
             raise ValueError(
-                "arm deployment record must have exactly 'arm' and "
-                f"'deployment' keys, got {payload!r}"
+                "arm deployment record must have 'arm' and 'deployment' keys "
+                f"and at most {sorted(optional)} besides, got {payload!r}"
             )
         values = payload["deployment"]
         expected = {field.name for field in fields(ArmDeployment)}
@@ -289,7 +306,13 @@ class ArmDeploymentRecord:
                 "arm deployment values must be exactly "
                 f"{sorted(expected)}, got {values!r}"
             )
-        return cls(arm=str(payload["arm"]), deployment=ArmDeployment(**values))
+        tau = payload.get("reward_tau")
+        return cls(
+            arm=str(payload["arm"]),
+            deployment=ArmDeployment(**values),
+            reward_shape=str(payload.get("reward_shape", "paper")),
+            reward_tau=None if tau is None else float(tau),
+        )
 
 
 class ArmDeploymentFile:
@@ -371,5 +394,7 @@ class ArmRecipeRenderer:
         overrides = self.recipe.overrides()
         overrides.append(f"{self.SHAPE_OVERRIDE}={arm.reward_shape.value}")
         if arm.reward_shape is RewardShapeKind.BIMODAL:
-            overrides.append(f"{self.TAU_OVERRIDE}={arm.reward_tau}")
+            # Quoted so Hydra keeps the env var a string, as every other
+            # environment override in the launcher does.
+            overrides.append(f'{self.TAU_OVERRIDE}="{arm.reward_tau}"')
         return overrides

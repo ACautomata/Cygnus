@@ -31,6 +31,14 @@ class RewardShapeKind(str, Enum):
     BIMODAL = "bimodal"
 
 
+# The widest gate transition the bimodal shape accepts. Tau is a transition
+# width on the normalised [0, 1] confidence interval; a width larger than the
+# interval itself no longer describes a transition between the two corners.
+# The bound also rejects the range where the gate's normaliser underflows to
+# zero (tau of about 1e15 and above divides by 0.0 at the first reward).
+MAX_REWARD_TAU = 1.0
+
+
 @dataclass(frozen=True)
 class RolloutRecord:
     """One rollout to be scored.
@@ -69,9 +77,12 @@ class RewardConfig:
             )
         if not isinstance(self.reward_tau, float):
             object.__setattr__(self, "reward_tau", float(self.reward_tau))
-        if not self.reward_tau > 0.0:
+        # ``nan`` fails every comparison, so this one test rejects it together
+        # with ``inf``, non-positive widths, and widths wider than the interval.
+        if not 0.0 < self.reward_tau <= MAX_REWARD_TAU:
             raise ValueError(
-                f"reward_tau must be positive, got {self.reward_tau!r}"
+                "reward_tau must be a finite width in (0, "
+                f"{MAX_REWARD_TAU}], got {self.reward_tau!r}"
             )
         if (
             self.reward_shape is RewardShapeKind.BIMODAL
@@ -114,3 +125,8 @@ class Diagnostic:
     reward_shape: str = "paper"
     gate: float | None = None
     shape_term: float | None = None
+    # The gate width the shape used. Only the bimodal shape reads tau, so paper
+    # diagnostics record ``None``. It comes from the config that produced this
+    # reward, not from the environment, so a replay compares the value the run
+    # scored with even when it was passed explicitly.
+    reward_tau: float | None = None

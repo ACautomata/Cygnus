@@ -139,8 +139,12 @@ def test_record_mode_writes_the_arm_file_and_notes_the_missing_sibling(tmp_path)
         "/mnt/data/big-math-digits-tabc",
         "--rollout-n",
         "32",
-        "--run-dir",
+        "--record-dir",
         str(tmp_path),
+        "--reward-shape",
+        "bimodal",
+        "--reward-tau",
+        "0.3",
     )
 
     assert result.returncode == 0, result.stderr
@@ -148,6 +152,8 @@ def test_record_mode_writes_the_arm_file_and_notes_the_missing_sibling(tmp_path)
     assert saved.arm == "b"
     assert saved.deployment.rollout_n == 32
     assert saved.deployment.temperature == 0.7
+    assert saved.reward_shape == "bimodal"
+    assert saved.reward_tau == 0.3
     assert "skipping cross-arm comparison" in result.stdout
 
 
@@ -164,7 +170,7 @@ def test_record_mode_rejects_a_rollout_n_that_differs_from_the_recipe(tmp_path):
         "/mnt/data/big-math-digits-tabc",
         "--rollout-n",
         "16",
-        "--run-dir",
+        "--record-dir",
         str(tmp_path),
     )
 

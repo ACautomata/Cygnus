@@ -133,3 +133,18 @@ def test_rows_written_before_the_shape_columns_replay_as_the_paper_shape(
         audit.reward for audit in audits
     ]
     assert replay.reconcile(tmp_path).status == "matched"
+
+
+def test_replay_compares_the_recorded_gate_and_shape_term(
+    tmp_path, replay, monkeypatch
+):
+    replay.set_shape(monkeypatch, "bimodal")
+    replay.save(tmp_path)
+    rows = replay.rows(tmp_path)
+    rows[0]["gate"] = 0.123
+    replay.write_rows(tmp_path, rows)
+
+    with pytest.raises(ValueError) as excinfo:
+        replay.reconcile(tmp_path)
+
+    assert "gate" in str(excinfo.value)

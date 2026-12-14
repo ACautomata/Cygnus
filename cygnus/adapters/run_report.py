@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -51,6 +51,9 @@ class RunReport:
     evaluation: EvaluationResult
     health: tuple[dict[str, Any], ...]
     health_issues: tuple[dict[str, Any], ...] = ()
+    # The reward diagnostics summary the acceptance evaluator read, so the
+    # Markdown writer can show the pilot series without reading files again.
+    reward_summary: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -64,6 +67,13 @@ class RunReport:
                 "checks": list(self.health),
                 "issues": list(self.health_issues),
             },
+            # Only present when the run wrote a reward summary, so a paper run
+            # without one keeps its previous report shape.
+            **(
+                {"reward_summary": dict(self.reward_summary)}
+                if self.reward_summary
+                else {}
+            ),
         }
 
 
@@ -147,6 +157,13 @@ class AcceptanceEvaluator:
         ("auroc", "第 0 步和训练中 AUROC 不低于 0.6"),
         ("parse", "重问后解析失败不超过 1%"),
     )
+    # ADR-0007: the bimodal arm trains a decision rather than a probability, so
+    # its calibration metrics are report quantities, never gates. A criterion
+    # with this status is shown and never changes the overall verdict.
+    REPORT_ONLY = "REPORT"
+    BIMODAL_SHAPE = "bimodal"
+    PILOT_TITLE = "pilot 判据：置信门与低置信分桶（只报告）"
+    AUROC_REPORT_TITLE = "AUROC（双峰臂只报告；ADR-0007）"
 
     def evaluate(
         self,
@@ -170,11 +187,24 @@ class AcceptanceEvaluator:
         )
         health = self._health_by_step(health_metrics)
         health_complete = self._health_complete(health)
-        return (
+        bimodal = self.reward_shape(environment) == self.BIMODAL_SHAPE
+        criteria = [
             self._training(steps, health, health_complete, exit_code),
-            self._auroc(health, health_complete),
-            self._parse(health, health_complete, reward_summary),
-        )
+            self._auroc(health, health_complete, report_only=bimodal),
+        ]
+        if bimodal:
+            criteria.append(self._pilot(reward_summary))
+        criteria.append(self._parse(health, health_complete, reward_summary))
+        return tuple(criteria)
+
+    @staticmethod
+    def reward_shape(environment: Mapping[str, str]) -> str:
+        """The reward shape the launcher froze for this run.
+
+        Runs that predate the arms and the default single run record an empty
+        value; both scored with the paper shape.
+        """
+        return environment.get("REWARD_SHAPE") or "paper"
 
     def _health_by_step(self, records) -> dict[int, dict[str, Any]]:
         return {
@@ -299,13 +329,22 @@ class AcceptanceEvaluator:
         self,
         health: Mapping[int, Mapping[str, Any]],
         health_complete: bool,
+        report_only: bool = False,
     ) -> CriterionResult:
-        title = self.TITLES[1][1]
+        title = self.AUROC_REPORT_TITLE if report_only else self.TITLES[1][1]
         values = [
             data.get("health/auroc")
             for _, data in sorted(health.items())
         ]
         defined = [float(value) for value in values if value is not None]
+        if report_only:
+            evidence = (
+                f"{len(defined)}/{len(self.EXPECTED_HEALTH_STEPS)} 个健康点；"
+                f"最低 AUROC {min(defined):.4f}；"
+                if defined
+                else "没有已定义的 AUROC；"
+            ) + "双峰臂只报告、不设门（ADR-0007）。"
+            return self._result("auroc", title, self.REPORT_ONLY, evidence)
         below = [value for value in defined if value < 0.6]
         if below:
             return self._result(
@@ -321,6 +360,40 @@ class AcceptanceEvaluator:
             "PASS",
             f"{len(defined)}/24 个健康点；最低 AUROC {min(defined):.4f}。",
         )
+
+    def _pilot(self, reward_summary: Mapping[str, Any]) -> CriterionResult:
+        """Report the pilot criteria of the bimodal arm.
+
+        The abort line that consumes these numbers is defined by the pilot
+        protocol, not by this report, so the criterion reports and never gates.
+        """
+        keys = (
+            "gate_mean",
+            "low_confidence_mass",
+            "low_confidence_accuracy",
+            "reward_tau",
+        )
+        missing = [key for key in keys if reward_summary.get(key) is None]
+        if missing:
+            return self._result(
+                "pilot",
+                self.PILOT_TITLE,
+                self.REPORT_ONLY,
+                "奖励诊断汇总缺少：" + "、".join(missing) + "。",
+            )
+        return self._result(
+            "pilot",
+            self.PILOT_TITLE,
+            self.REPORT_ONLY,
+            f"gate_mean {self._format(reward_summary['gate_mean'])}；"
+            f"low_confidence_mass {self._format(reward_summary['low_confidence_mass'])}；"
+            f"low_confidence_accuracy {self._format(reward_summary['low_confidence_accuracy'])}；"
+            f"τ {self._format(reward_summary['reward_tau'])}。",
+        )
+
+    @staticmethod
+    def _format(value: Any) -> str:
+        return f"{float(value):.4f}"
 
     def _parse(
         self,
@@ -501,7 +574,13 @@ class RunReportBuilder:
         evaluation = self.evaluation_evaluator.evaluate(
             self.reader.evaluation_summary(run_dir), environment
         )
-        statuses = {item.status for item in criteria}
+        # Report-only rows are shown and never gate, so the verdict reads the
+        # gating statuses alone.
+        statuses = {
+            item.status
+            for item in criteria
+            if item.status != AcceptanceEvaluator.REPORT_ONLY
+        }
         overall = (
             "FAIL"
             if "FAIL" in statuses
@@ -518,6 +597,7 @@ class RunReportBuilder:
             evaluation=evaluation,
             health=tuple(health_metrics),
             health_issues=health_issues,
+            reward_summary=dict(self.reader.reward_summary(run_dir)),
         )
 
 
@@ -532,23 +612,59 @@ class HealthCurveWriter:
         ("health/accuracy", "accuracy"),
         ("health/reward_mean", "reward"),
     )
+    # The bimodal pilot criteria live in the reward diagnostics summary, one
+    # value per training step, not in the health-metrics stream. The curve
+    # writer draws them beside the health panels when the run is a bimodal arm.
+    PILOT_METRICS = (
+        ("pilot/gate_mean", "gate mean (bimodal pilot)"),
+        ("pilot/low_confidence_accuracy", "low-confidence accuracy (bimodal)"),
+    )
+    PANEL_WIDTH = 470
+    PANEL_HEIGHT = 215
 
     def write(
-        self, run_dir: Path, health: Sequence[Mapping[str, Any]]
+        self,
+        run_dir: Path,
+        health: Sequence[Mapping[str, Any]],
+        pilot: Sequence[Mapping[str, Any]] = (),
     ) -> None:
+        records = list(health) + list(pilot)
+        metrics = list(self.METRICS)
+        if pilot:
+            metrics.extend(self.PILOT_METRICS)
+        height = 65 + self.PANEL_HEIGHT * ((len(metrics) + 1) // 2) + 10
         lines = [
-            '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720">',
-            '<rect width="960" height="720" fill="white"/>',
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="960" '
+            f'height="{height}" viewBox="0 0 960 {height}">',
+            f'<rect width="960" height="{height}" fill="white"/>',
             '<text x="30" y="28" font-family="sans-serif" font-size="18">rubric-rlcr scorer health</text>',
         ]
-        for index, (key, label) in enumerate(self.METRICS):
-            x = 45 + (index % 2) * 470
-            y = 65 + (index // 2) * 215
-            lines.extend(self._panel(health, key, label, x, y))
+        for index, (key, label) in enumerate(metrics):
+            x = 45 + (index % 2) * self.PANEL_WIDTH
+            y = 65 + (index // 2) * self.PANEL_HEIGHT
+            lines.extend(self._panel(records, key, label, x, y))
         lines.append("</svg>")
         (Path(run_dir) / "health_curves.svg").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
+
+    def pilot_records(
+        self, summary: Mapping[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Turn the per-step reward summary into curve records."""
+        by_step = summary.get("by_step") or {}
+        return [
+            {
+                "step": int(step),
+                "data": {
+                    "pilot/gate_mean": values.get("gate_mean"),
+                    "pilot/low_confidence_accuracy": values.get(
+                        "low_confidence_accuracy"
+                    ),
+                },
+            }
+            for step, values in sorted(by_step.items(), key=lambda item: int(item[0]))
+        ]
 
     def _panel(
         self,
@@ -617,17 +733,36 @@ class RunReportWriter:
         (run_dir / "report.md").write_text(
             self._markdown(report), encoding="utf-8"
         )
-        self.curve_writer.write(run_dir, report.health)
+        pilot = (
+            self.curve_writer.pilot_records(report.reward_summary)
+            if AcceptanceEvaluator.reward_shape(report.environment)
+            == AcceptanceEvaluator.BIMODAL_SHAPE
+            else []
+        )
+        self.curve_writer.write(run_dir, report.health, pilot)
+
+    def _arm_label(self, report: RunReport) -> str:
+        arm = report.environment.get("REWARD_ARM") or ""
+        if not arm:
+            return ""
+        shape = AcceptanceEvaluator.reward_shape(report.environment)
+        return f"（{arm.upper()} 臂）"
 
     def _markdown(self, report: RunReport) -> str:
+        shape = AcceptanceEvaluator.reward_shape(report.environment)
+        arm = report.environment.get("REWARD_ARM") or ""
         lines = [
-            "# rubric-rlcr 主实验运行报告",
+            f"# rubric-rlcr 主实验运行报告{self._arm_label(report)}",
             "",
             f"- 运行名：`{report.run_name}`",
             f"- 模式：`{report.experiment_mode}`",
             f"- 总体状态：**{report.overall_status}**",
-            "",
         ]
+        if arm:
+            tau = report.environment.get("REWARD_TAU")
+            tau_text = f"，τ = {tau}" if tau else ""
+            lines.append(f"- 奖励臂：`{arm}`（形状 `{shape}`{tau_text}）")
+        lines.append("")
         if report.experiment_mode != "full":
             lines.extend(
                 [
@@ -651,7 +786,11 @@ class RunReportWriter:
                 "",
                 "判据 1 比较固定 500 题切片的第 0 与第 230 步；不把短期趋势外推为完整训练结论。",
                 "",
-                "## 三条成立判据",
+                (
+                    "## 成立判据（含只报告行）"
+                    if shape == AcceptanceEvaluator.BIMODAL_SHAPE
+                    else "## 三条成立判据"
+                ),
                 "",
                 "| 判据 | 状态 | 证据 |",
                 "|---|---|---|",
@@ -682,6 +821,23 @@ class RunReportWriter:
                 f"{self._number(data.get('health/accuracy'))} | "
                 f"{self._number(data.get('health/reward_mean'))} | "
                 f"{self._number(data.get('health/parse_failure_rate_after'))} |"
+            )
+        pilot_rows = self._pilot_rows(report)
+        if pilot_rows:
+            lines.extend(
+                [
+                    "",
+                    "## pilot 判据（双峰臂，只报告）",
+                    "",
+                    "| Step | gate mean | low-confidence mass | low-confidence accuracy |",
+                    "|---:|---:|---:|---:|",
+                ]
+            )
+            lines.extend(
+                f"| {row['step']} | {self._number(row.get('gate_mean'))} | "
+                f"{self._number(row.get('low_confidence_mass'))} | "
+                f"{self._number(row.get('low_confidence_accuracy'))} |"
+                for row in pilot_rows
             )
         if report.health_issues:
             lines.extend(
@@ -726,6 +882,20 @@ class RunReportWriter:
             )
         lines.append("")
         return "\n".join(lines)
+
+    def _pilot_rows(self, report: RunReport) -> list[dict[str, Any]]:
+        if (
+            AcceptanceEvaluator.reward_shape(report.environment)
+            != AcceptanceEvaluator.BIMODAL_SHAPE
+        ):
+            return []
+        by_step = report.reward_summary.get("by_step") or {}
+        return [
+            {"step": int(step), **values}
+            for step, values in sorted(
+                by_step.items(), key=lambda item: int(item[0])
+            )
+        ]
 
     def _number(self, value: Any) -> str:
         return "n/a" if value is None else f"{float(value):.4f}"

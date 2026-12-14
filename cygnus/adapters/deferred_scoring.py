@@ -348,6 +348,7 @@ class DeferredScoringEvidence:
             "reward_shape": diagnostic.reward_shape,
             "gate": diagnostic.gate,
             "shape_term": diagnostic.shape_term,
+            "reward_tau": diagnostic.reward_tau,
             "reward": float(entry.reward),
             "scoring_elapsed_s": item.recording.scoring_elapsed_s,
             "scoring_generate_s": item.recording.scoring_generate_s,

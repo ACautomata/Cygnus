@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Protocol
 
-from cygnus.reward.model import RewardConfig, RewardShapeKind
+from cygnus.reward.model import MAX_REWARD_TAU, RewardConfig, RewardShapeKind
 from cygnus.reward.rules import RewardFormula
 
 # Bimodal corner geometry (spec #89). The four corners, in descending order,
@@ -156,11 +156,19 @@ class ConfidenceGate:
     ``θ`` the semantic midpoint (0.5: "I believe I am more likely right than
     not") and ``τ`` the transition width. The gate is strictly increasing on
     ``[0, 1]`` and takes the endpoints exactly: ``s(0) = 0`` and ``s(1) = 1``.
+
+    ``τ`` must be a finite width no wider than the interval it normalises
+    (``MAX_REWARD_TAU``); see that constant for why the bound exists. The
+    kernel already enforces it in ``RewardConfig``, and the gate re-checks it
+    so a gate built directly cannot divide by a zero normaliser.
     """
 
     def __init__(self, midpoint: float = 0.5, tau: float = 0.2) -> None:
-        if tau <= 0.0:
-            raise ValueError(f"tau must be positive, got {tau!r}")
+        if not 0.0 < tau <= MAX_REWARD_TAU:
+            raise ValueError(
+                "tau must be a finite width in (0, "
+                f"{MAX_REWARD_TAU}], got {tau!r}"
+            )
         self.midpoint = float(midpoint)
         self.tau = float(tau)
         self.lower = self._logistic(-self.midpoint / self.tau)
@@ -203,6 +211,14 @@ class BimodalRewardShape:
     outcome and confidence (paper reward ``0.5 + 0.5 * outcome + 0.5 * brier``,
     through the same formula object), so the two arms stay comparable. A
     format failure zeroes every term, as the paper shape does.
+
+    A format-valid rollout always carries a confidence under every supported
+    source: the scoring-segment source imputes a failed parse from the group
+    mean (0.5 when no rollout in the group produced one), and the rollout-tag
+    source's ``tabc`` format gate rejects an unparsable tag before the shape is
+    asked. ``compose`` raising on a missing confidence therefore reports an
+    internal invariant violation rather than a data condition; inventing a
+    neutral gate for it would fabricate evidence the shape cannot define.
     """
 
     name = "bimodal"

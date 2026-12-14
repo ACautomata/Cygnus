@@ -9,6 +9,16 @@ checkpoint, or connects to training. Historical aggregate-only checkpoints
 return a machine-readable ``insufficient_evidence`` report instead of
 inventing per-sample statistics. Use ``--strict-evidence`` to make that state
 a non-zero exit for automated evidence gates.
+
+Replay rebuilds the reward shape and tau the audit rows recorded and refuses
+any other value, so auditing a bimodal arm needs that shape and tau in the
+process environment::
+
+    CYGNUS_REWARD_SHAPE=bimodal CYGNUS_REWARD_TAU=0.3 \
+        python scripts/audit_health.py --run-dir /persistent/run --step 10
+
+``--reward-shape`` and ``--reward-tau`` set the same two values for this
+command without exporting them for anything else.
 """
 
 from __future__ import annotations
@@ -25,7 +35,11 @@ SOURCE_ROOT = Path(__file__).resolve().parents[1]
 if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
-from cygnus.adapters.health_reconciliation import HealthAuditReconciler
+from cygnus.adapters.health_reconciliation import (
+    HealthAuditReconciler,
+    HealthObservationReader,
+)
+from cygnus.adapters.verl_reward import RewardEntryFactory
 
 
 class HealthAuditCommand:
@@ -35,7 +49,13 @@ class HealthAuditCommand:
         args = self.build_parser().parse_args(argv)
         run_dir = Path(args.run_dir)
         try:
-            result = HealthAuditReconciler().reconcile(
+            result = HealthAuditReconciler(
+                observation_reader=HealthObservationReader(
+                    entry_factory=RewardEntryFactory(
+                        shape=args.reward_shape, tau=args.reward_tau
+                    )
+                )
+            ).reconcile(
                 audit_path=Path(args.audit) if args.audit else (
                     run_dir / "health_rollouts.jsonl"
                 ),
@@ -82,6 +102,23 @@ class HealthAuditCommand:
             "--strict-evidence",
             action="store_true",
             help="reject aggregate-only history instead of reporting it",
+        )
+        parser.add_argument(
+            "--reward-shape",
+            choices=("paper", "bimodal"),
+            default=None,
+            help=(
+                "reward shape to replay with; defaults to CYGNUS_REWARD_SHAPE"
+            ),
+        )
+        parser.add_argument(
+            "--reward-tau",
+            type=float,
+            default=None,
+            help=(
+                "bimodal gate width to replay with; defaults to "
+                "CYGNUS_REWARD_TAU"
+            ),
         )
         return parser
 
