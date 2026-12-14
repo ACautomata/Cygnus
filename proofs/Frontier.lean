@@ -10,6 +10,7 @@ import Frontier.Mechanism.NonImplication
 import Frontier.Mechanism.BayesAct
 import Frontier.Mechanism.Bimodal
 import Frontier.Mechanism.BimodalBayesAct
+import Frontier.Mechanism.RewardIdentityFailure
 import Frontier.Grid.Params
 import Frontier.Grid.BridgeGrid
 import Frontier.Grid.VarianceGrid
@@ -27,12 +28,11 @@ Proof package for the rubric-RLCR estimator and mechanism rows of spec #57.
 This umbrella file imports every leaf module of the package: the three layer modules
 (`Layers/Prob`, `Layers/LayerTags`, `Layers/Protocol`), the bridge module
 (`Bridge/RewardIdentity`), the three estimator modules (`Estimator/Variance`,
-`Estimator/Baseline`, `Estimator/Direct`), the five mechanism modules
+`Estimator/Baseline`, `Estimator/Direct`), the six mechanism modules
 (`Mechanism/Reward`, `Mechanism/NonImplication`, `Mechanism/BayesAct`, `Mechanism/Bimodal`,
-`Mechanism/BimodalBayesAct`),
-and the six grid modules (`Grid/Params`, `Grid/BridgeGrid`, `Grid/VarianceGrid`,
-`Grid/BaselineGrid`, `Grid/MechanismGrid`, `Grid/DirectGrid`) — eighteen leaf modules in
-total.
+`Mechanism/BimodalBayesAct`, `Mechanism/RewardIdentityFailure`), and the six grid modules
+(`Grid/Params`, `Grid/BridgeGrid`, `Grid/VarianceGrid`, `Grid/BaselineGrid`,
+`Grid/MechanismGrid`, `Grid/DirectGrid`) — nineteen leaf modules in total.
 
 `lakefile.toml` sets `globs = ["Frontier", "Frontier.+"]`, and `defaultTargets = ["Frontier"]`,
 so `lake build` compiles this file, its whole import closure, and every globbed module.
