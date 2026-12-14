@@ -5,14 +5,12 @@ from __future__ import annotations
 import bisect
 import math
 from dataclasses import dataclass
-from typing import Iterable, Sequence
-
-from cygnus.reward.model import Diagnostic
+from typing import Sequence
 
 
 @dataclass(frozen=True)
 class CalibrationReport:
-    """Aggregate metrics over the diagnostics of one batch."""
+    """Aggregate metrics over one batch of calibration samples."""
 
     n: int
     auroc: float | None
@@ -21,7 +19,7 @@ class CalibrationReport:
 
 
 class Calibrator:
-    """Computes the paper's calibration metrics over diagnostics."""
+    """Computes the paper's calibration metrics over calibration samples."""
 
     def auroc(
         self, confidences: Sequence[float], outcomes: Sequence[int]
@@ -101,21 +99,31 @@ class Calibrator:
             error += (count / total) * abs(mean_confidence - mean_outcome)
         return error
 
-    def report(self, diagnostics: Iterable[Diagnostic]) -> CalibrationReport:
-        """Aggregate diagnostics that carry a confidence value."""
-        confidences: list[float] = []
-        outcomes: list[int] = []
-        for diagnostic in diagnostics:
-            if diagnostic.confidence is None:
-                continue
-            confidences.append(diagnostic.confidence)
-            outcomes.append(diagnostic.outcome)
-
+    def report(
+        self,
+        confidences: Sequence[float | None],
+        outcomes: Sequence[int],
+    ) -> CalibrationReport:
+        """Aggregate calibration samples, skipping missing confidences."""
+        if len(confidences) != len(outcomes):
+            raise ValueError("confidences and outcomes must have equal length")
+        present_confidences = [
+            float(confidence)
+            for confidence in confidences
+            if confidence is not None
+        ]
+        present_outcomes = [
+            int(outcome)
+            for confidence, outcome in zip(confidences, outcomes)
+            if confidence is not None
+        ]
         return CalibrationReport(
-            n=len(confidences),
-            auroc=self.auroc(confidences, outcomes),
-            brier_score=self.brier_score(confidences, outcomes),
-            ece=self.expected_calibration_error(confidences, outcomes),
+            n=len(present_confidences),
+            auroc=self.auroc(present_confidences, present_outcomes),
+            brier_score=self.brier_score(present_confidences, present_outcomes),
+            ece=self.expected_calibration_error(
+                present_confidences, present_outcomes
+            ),
         )
 
     def _pairs(
