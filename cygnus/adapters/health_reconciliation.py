@@ -30,6 +30,7 @@ from cygnus.reward.model import (
     ConfidenceSource,
     Diagnostic,
     ParseStatus,
+    RewardShapeKind,
 )
 from cygnus.reward.parse import ConfidenceParser
 
@@ -174,6 +175,18 @@ class HealthObservationReader:
         audits: list[HealthRolloutAudit],
         reader: HealthAuditReader,
     ) -> tuple[list[Any], set[str]]:
+        """Replay saved texts with the reward shape the audit rows recorded.
+
+        The shape is a run artifact, so replay rebuilds it from the rows and
+        refuses to run when the current ``CYGNUS_REWARD_SHAPE`` disagrees:
+        silently recomputing with a different shape would make the saved
+        rewards unverifiable. Rows written before the shape columns existed
+        read back as the paper shape, which is what those runs actually used;
+        they are still compared against the environment and fail the same way
+        when it is now bimodal.
+        """
+        shape = self._recorded_shape(audits)
+        self._require_current_shape(shape)
         records = [reader.rollout_record(audit) for audit in audits]
         for audit in audits:
             self._validate_scoring(audit, reader)
@@ -190,6 +203,7 @@ class HealthObservationReader:
             .create(
                 ConfidenceSource.SCORING_SEGMENT,
                 RecordedScorer(recordings),
+                shape=shape,
             )
             .score_batch(records)
         )
@@ -212,6 +226,43 @@ class HealthObservationReader:
             )
             source_indices.add(audit.source_index)
         return observations, source_indices
+
+    def _recorded_shape(
+        self,
+        audits: list[HealthRolloutAudit],
+    ) -> RewardShapeKind:
+        """Return the single shape recorded by one batch of audit rows."""
+        first_rollout: dict[str, str] = {}
+        for audit in audits:
+            first_rollout.setdefault(audit.reward_shape, audit.rollout_id)
+        if len(first_rollout) != 1:
+            described = ", ".join(
+                f"{shape!r} (first seen at {rollout_id})"
+                for shape, rollout_id in sorted(first_rollout.items())
+            )
+            raise ValueError(
+                "health audit rows disagree on the recorded reward shape: "
+                f"{described}; one replay batch must come from one shape"
+            )
+        raw = next(iter(first_rollout))
+        try:
+            return RewardShapeKind(raw)
+        except ValueError as error:
+            raise ValueError(
+                f"health audit rows record an unknown reward shape: {raw!r}"
+            ) from error
+
+    def _require_current_shape(self, recorded: RewardShapeKind) -> None:
+        """Fail loudly when the environment would recompute another shape."""
+        actual = RewardEntryFactory().configured_shape()
+        if recorded is actual:
+            return
+        raise ValueError(
+            "health replay shape mismatch: "
+            f"recorded={recorded.value!r}, actual={actual.value!r}; "
+            "replay rebuilds the recorded shape and never falls back to "
+            "CYGNUS_REWARD_SHAPE"
+        )
 
     def _validate_scoring(
         self,

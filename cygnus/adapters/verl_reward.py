@@ -97,6 +97,10 @@ class RewardEntryFactory:
             calibrator=Calibrator(),
         )
 
+    def configured_shape(self) -> RewardShapeKind:
+        """Return the shape an unparameterized ``create`` call would use."""
+        return self._shape(None)
+
     def _shape(
         self, explicit: RewardShapeKind | str | None
     ) -> RewardShapeKind:
