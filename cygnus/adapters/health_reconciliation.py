@@ -446,7 +446,7 @@ class HealthAuditReconciler:
         saved = dict(selected.aggregate["data"])
         discarded = list(selected.discarded)
         selected_attempt = (
-            self.selection.selected_attempt_id
+            selected.selected_attempt_id
             or attempt_id
             or LEGACY_ATTEMPT_ID
         )
@@ -473,7 +473,7 @@ class HealthAuditReconciler:
                 torn_final_lines=tuple(
                     dict.fromkeys(
                         reader.torn_final_lines
-                        + self.selection.torn_final_lines
+                        + list(selected.torn_final_lines)
                     )
                 ),
             )
@@ -484,7 +484,7 @@ class HealthAuditReconciler:
         )
         torn_lines = tuple(
             dict.fromkeys(
-                reader.torn_final_lines + self.selection.torn_final_lines
+                reader.torn_final_lines + list(selected.torn_final_lines)
             )
         )
         recomputed = HealthReportBuilder().build(

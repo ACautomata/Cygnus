@@ -73,7 +73,6 @@ from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import (
     AnswerExtractor,
     OutcomeJudge,
-    RewardFormula,
 )
 
 
@@ -135,7 +134,6 @@ class PaperEvalCommand:
                 config, model, generator
             ),
             calibrator=Calibrator(),
-            reward_formula=RewardFormula(),
             prompt_catalog=PaperPromptCatalog(),
             answer_fallback=PaperAnswerFallback(AnswerExtractor()),
         )

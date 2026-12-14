@@ -52,7 +52,7 @@ from cygnus.reward.calibration import Calibrator
 from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import AnswerExtractor, RewardFormula
+from cygnus.reward.rules import AnswerExtractor
 from cygnus.reward.scorer import ReaskRequest, Scorer
 
 
@@ -472,7 +472,6 @@ class PaperEvaluation:
         judge_catalog: JudgeCatalog,
         confidence_strategies: ConfidenceStrategyCatalog,
         calibrator: Calibrator,
-        reward_formula: RewardFormula,
         prompt_catalog: PaperPromptCatalog,
         answer_fallback: PaperAnswerFallback | None = None,
     ) -> None:
@@ -480,7 +479,6 @@ class PaperEvaluation:
         self.judge_catalog = judge_catalog
         self.confidence_strategies = confidence_strategies
         self.calibrator = calibrator
-        self.reward_formula = reward_formula
         self.prompt_catalog = prompt_catalog
         self.answer_fallback = answer_fallback or PaperAnswerFallback(
             AnswerExtractor()

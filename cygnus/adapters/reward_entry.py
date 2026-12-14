@@ -5,21 +5,12 @@ from __future__ import annotations
 import os
 from typing import Any
 
-from cygnus.reward.calibration import Calibrator
 from cygnus.reward.entry import RewardEntry
 from cygnus.reward.model import (
     MAX_REWARD_TAU,
     ConfidenceSource,
     RewardConfig,
     RewardShapeKind,
-)
-from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import (
-    AnswerExtractor,
-    FormatRule,
-    OutcomeJudge,
-    RewardFormula,
 )
 from cygnus.reward.scorer import ReaskRequest, Scorer
 
@@ -83,17 +74,9 @@ class RewardEntryFactory:
         shape: RewardShapeKind | str | None = None,
         tau: float | str | None = None,
     ) -> RewardEntry:
-        confidence_parser = ConfidenceParser()
-        return RewardEntry(
-            scorer=scorer or AbsentScorer(),
-            config=self.config(source, shape=shape, tau=tau),
-            rubric=Rubric(),
-            confidence_parser=confidence_parser,
-            format_rule=FormatRule(confidence_parser),
-            answer_extractor=AnswerExtractor(),
-            outcome_judge=OutcomeJudge(),
-            reward_formula=RewardFormula(),
-            calibrator=Calibrator(),
+        return RewardEntry.create(
+            scorer or AbsentScorer(),
+            self.config(source, shape=shape, tau=tau),
         )
 
     def configured_shape(self) -> RewardShapeKind:

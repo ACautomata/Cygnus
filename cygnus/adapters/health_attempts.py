@@ -26,10 +26,16 @@ class SelectedHealthAttempt:
     discarded: tuple[dict[str, object], ...]
     audits: tuple[HealthRolloutAudit, ...]
     issues: tuple[dict[str, Any], ...]
+    selected_attempt_id: str | None = None
+    torn_final_lines: tuple[str, ...] = ()
 
 
 class HealthAttemptSelectionService:
-    """Select a complete attempt from saved health metrics and audit rows."""
+    """Select a complete attempt from saved health metrics and audit rows.
+
+    Per-call results travel on ``SelectedHealthAttempt``; the service keeps no
+    cross-call mutable selection state.
+    """
 
     def __init__(
         self,
@@ -38,8 +44,6 @@ class HealthAttemptSelectionService:
     ) -> None:
         self.selection = selection or HealthAttemptSelection()
         self.jsonl = jsonl or JsonlSnapshot()
-        self.selected_attempt_id: str | None = None
-        self.torn_final_lines: list[str] = []
 
     def select(
         self,
@@ -51,20 +55,24 @@ class HealthAttemptSelectionService:
         allow_audit_errors: bool = False,
     ) -> SelectedHealthAttempt:
         step = int(step)
-        self.torn_final_lines = []
-        candidates = (
-            self._audits(Path(audit_path), step)
-            if audit_path is not None
-            else ()
-        )
+        torn: list[str] = []
+        if audit_path is not None:
+            candidates, audit_torn = self._audits(Path(audit_path), step)
+            torn.extend(audit_torn)
+        else:
+            candidates = ()
         counts = self._counts(candidates)
         metrics = Path(metrics_path) if metrics_path is not None else None
         if metrics is not None:
-            aggregates, metrics_exists = self._aggregates(metrics, step)
+            aggregates, metrics_exists, metrics_torn = self._aggregates(metrics, step)
+            torn.extend(metrics_torn)
         else:
             aggregates, metrics_exists = (), False
+        torn_lines = tuple(torn)
         if metrics is None or (not metrics_exists and audit_path is not None):
-            return self._standalone(step, candidates, counts, attempt_id)
+            return self._standalone(
+                step, candidates, counts, attempt_id, torn_lines
+            )
         if attempt_id is not None:
             return self._explicit(
                 step,
@@ -75,6 +83,7 @@ class HealthAttemptSelectionService:
                 attempt_id=attempt_id,
                 allow_aggregate_only=allow_aggregate_only,
                 allow_audit_errors=allow_audit_errors,
+                torn_lines=torn_lines,
             )
         if not aggregates:
             if audit_path is not None and counts:
@@ -83,11 +92,16 @@ class HealthAttemptSelectionService:
                     f"no complete aggregate health attempt for step {step}; "
                     "an explicit --attempt-id selects saved audit rows "
                     "for diagnosis",
+                    torn_lines=torn_lines,
                 )
             if audit_path is not None:
-                return SelectedHealthAttempt(None, (), (), ())
+                return SelectedHealthAttempt(
+                    None, (), (), (), torn_final_lines=torn_lines
+                )
             return self._failure(
-                step, f"missing aggregate health row for step {step}"
+                step,
+                f"missing aggregate health row for step {step}",
+                torn_lines=torn_lines,
             )
         try:
             selected, discarded = self.selection.select(
@@ -98,8 +112,14 @@ class HealthAttemptSelectionService:
                 allow_audit_errors=allow_audit_errors,
             )
         except ValueError as error:
-            return self._failure(step, str(error))
-        return self._selected(step, selected, tuple(discarded), candidates)
+            return self._failure(step, str(error), torn_lines=torn_lines)
+        return self._selected_result(
+            step,
+            selected,
+            tuple(discarded),
+            candidates,
+            torn_lines=torn_lines,
+        )
 
     def select_records(
         self,
@@ -129,6 +149,17 @@ class HealthAttemptSelectionService:
             )
         return selected
 
+    def report_issues(
+        self,
+        selected: Mapping[int, SelectedHealthAttempt],
+    ) -> tuple[dict[str, Any], ...]:
+        """Flatten per-step selection issues in step order for report output."""
+        return tuple(
+            issue
+            for item in selected.values()
+            for issue in item.issues
+        )
+
     def select_with_audits(
         self,
         step: int,
@@ -140,13 +171,13 @@ class HealthAttemptSelectionService:
     ) -> SelectedHealthAttempt:
         """Select one step from metrics and already-loaded matching audits."""
         step = int(step)
-        self.torn_final_lines = []
-        self.selected_attempt_id = None
         path = Path(metrics_path)
-        aggregates, _ = self._aggregates(path, step) if path.is_file() else ((), False)
+        aggregates, _, torn_lines = self._aggregates(path, step)
         if not aggregates:
             return self._failure(
-                step, f"missing aggregate health row for step {step}"
+                step,
+                f"missing aggregate health row for step {step}",
+                torn_lines=torn_lines,
             )
         audit_rows = tuple(audits)
         counts = self._counts(audit_rows)
@@ -159,7 +190,7 @@ class HealthAttemptSelectionService:
                 allow_audit_errors=allow_audit_errors,
             )
         except ValueError as error:
-            return self._failure(step, str(error))
+            return self._failure(step, str(error), torn_lines=torn_lines)
         discarded_items = list(discarded)
         if audit_rows:
             excluded = {item["attempt_id"] for item in discarded_items}
@@ -167,9 +198,7 @@ class HealthAttemptSelectionService:
                 audit for audit in audit_rows if audit.attempt_id not in excluded
             ]
             if attempt_id is not None:
-                eligible = [
-                    audit for audit in audit_rows if audit.attempt_id == attempt_id
-                ]
+                eligible = list(self._matching_audits(audit_rows, attempt_id))
             if eligible:
                 attempts = {audit.attempt_id for audit in eligible}
                 if len(attempts) != 1:
@@ -177,36 +206,23 @@ class HealthAttemptSelectionService:
                         step,
                         "aggregate attempt has no unique matching audit attempt: "
                         f"{attempts}",
+                        torn_lines=torn_lines,
                     )
                 selected_attempt = eligible[-1].attempt_id
             else:
                 selected_attempt = LEGACY_ATTEMPT_ID
-            for attempt, count in counts.items():
-                if attempt != selected_attempt and not any(
-                    item["attempt_id"] == attempt for item in discarded_items
-                ):
-                    discarded_items.append(
-                        {
-                            "attempt_id": attempt,
-                            "record_count": count,
-                            "reason": "not selected",
-                        }
-                    )
-            selected_audits = tuple(
-                audit
-                for audit in audit_rows
-                if audit.attempt_id == selected_attempt
+            discarded_items = self._append_unselected(
+                discarded_items, counts, selected_attempt
             )
         else:
             selected_attempt = attempt_id or self.selection.identify(selected)
-            selected_audits = ()
-        self.selected_attempt_id = selected_attempt
-        discarded_tuple = tuple(discarded_items)
-        return SelectedHealthAttempt(
-            aggregate=selected,
-            discarded=discarded_tuple,
-            audits=selected_audits,
-            issues=self._issues(step, selected, discarded_tuple),
+        return self._selected_result(
+            step,
+            selected,
+            tuple(discarded_items),
+            audit_rows,
+            selected_attempt=selected_attempt,
+            torn_lines=torn_lines,
         )
 
     def explicit_selection_status(
@@ -225,15 +241,10 @@ class HealthAttemptSelectionService:
             "reason": None,
         }
         metrics = Path(metrics_path)
-        if not metrics.is_file():
+        aggregates, exists, _ = self._aggregates(metrics, int(step))
+        if not exists:
             status["reason"] = "health_metrics.jsonl is absent"
             return status
-        rows, _ = self.jsonl.read(metrics)
-        aggregates = tuple(
-            row
-            for _, row in rows
-            if isinstance(row, dict) and row.get("step") == int(step)
-        )
         if not aggregates:
             status["reason"] = f"no aggregate health row for step {step}"
             return status
@@ -256,25 +267,42 @@ class HealthAttemptSelectionService:
         candidates: tuple[HealthRolloutAudit, ...],
         counts: dict[str, int],
         attempt_id: str | None,
+        torn_lines: tuple[str, ...],
     ) -> SelectedHealthAttempt:
         if attempt_id is not None:
-            matching = tuple(
-                audit for audit in candidates if audit.attempt_id == attempt_id
-            )
+            matching = self._matching_audits(candidates, attempt_id)
             if not matching:
                 return self._failure(
                     step,
                     f"missing health audit attempt {attempt_id!r} for step {step}",
+                    torn_lines=torn_lines,
                 )
-            return SelectedHealthAttempt(None, (), matching, ())
+            return SelectedHealthAttempt(
+                None,
+                (),
+                matching,
+                (),
+                selected_attempt_id=attempt_id,
+                torn_final_lines=torn_lines,
+            )
         if not counts:
-            return SelectedHealthAttempt(None, (), (), ())
+            return SelectedHealthAttempt(
+                None, (), (), (), torn_final_lines=torn_lines
+            )
         if len(counts) == 1:
-            return SelectedHealthAttempt(None, (), tuple(candidates), ())
+            return SelectedHealthAttempt(
+                None,
+                (),
+                tuple(candidates),
+                (),
+                selected_attempt_id=next(iter(counts)),
+                torn_final_lines=torn_lines,
+            )
         return self._failure(
             step,
             f"no complete aggregate health attempt for step {step}; "
             "an explicit --attempt-id selects saved audit rows for diagnosis",
+            torn_lines=torn_lines,
         )
 
     def _explicit(
@@ -288,22 +316,27 @@ class HealthAttemptSelectionService:
         attempt_id: str,
         allow_aggregate_only: bool,
         allow_audit_errors: bool,
+        torn_lines: tuple[str, ...],
     ) -> SelectedHealthAttempt:
-        matching = tuple(
-            audit for audit in candidates if audit.attempt_id == attempt_id
-        )
+        matching = self._matching_audits(candidates, attempt_id)
         if audit_requested and not matching:
             return self._failure(
                 step,
                 f"missing health audit attempt {attempt_id!r} for step {step}",
+                torn_lines=torn_lines,
             )
         if not aggregates:
             detail = f"missing aggregate health row for step {step}"
             if audit_requested:
                 return SelectedHealthAttempt(
-                    None, (), matching, self._selection_issues(step, detail)
+                    None,
+                    (),
+                    matching,
+                    self._selection_issues(step, detail),
+                    selected_attempt_id=attempt_id,
+                    torn_final_lines=torn_lines,
                 )
-            return self._failure(step, detail)
+            return self._failure(step, detail, torn_lines=torn_lines)
         try:
             selected, discarded = self.selection.select(
                 aggregates,
@@ -315,28 +348,71 @@ class HealthAttemptSelectionService:
         except ValueError as error:
             if audit_requested:
                 return SelectedHealthAttempt(
-                    None, (), matching, self._selection_issues(step, str(error))
+                    None,
+                    (),
+                    matching,
+                    self._selection_issues(step, str(error)),
+                    selected_attempt_id=attempt_id,
+                    torn_final_lines=torn_lines,
                 )
-            return self._failure(step, str(error))
-        return self._selected(step, selected, tuple(discarded), candidates)
+            return self._failure(step, str(error), torn_lines=torn_lines)
+        return self._selected_result(
+            step,
+            selected,
+            tuple(discarded),
+            candidates,
+            torn_lines=torn_lines,
+        )
 
-    def _selected(
+    def _selected_result(
         self,
         step: int,
         selected: Mapping[str, Any],
         discarded: tuple[dict[str, object], ...],
-        candidates: tuple[HealthRolloutAudit, ...],
+        candidates: Sequence[HealthRolloutAudit],
+        *,
+        selected_attempt: str | None = None,
+        torn_lines: tuple[str, ...] = (),
     ) -> SelectedHealthAttempt:
-        selected_attempt = self.selection.identify(selected)
-        audits = tuple(
-            audit for audit in candidates if audit.attempt_id == selected_attempt
+        attempt = (
+            self.selection.identify(selected)
+            if selected_attempt is None
+            else selected_attempt
         )
         return SelectedHealthAttempt(
             aggregate=selected,
             discarded=tuple(discarded),
-            audits=audits,
-            issues=self._issues(step, selected, discarded),
+            audits=self._matching_audits(candidates, attempt),
+            issues=self._issues(step, selected, tuple(discarded)),
+            selected_attempt_id=attempt,
+            torn_final_lines=torn_lines,
         )
+
+    @staticmethod
+    def _matching_audits(
+        audits: Sequence[HealthRolloutAudit], attempt_id: str | None
+    ) -> tuple[HealthRolloutAudit, ...]:
+        return tuple(audit for audit in audits if audit.attempt_id == attempt_id)
+
+    @staticmethod
+    def _append_unselected(
+        discarded: Sequence[dict[str, object]],
+        counts: Mapping[str, int],
+        selected_attempt: str,
+    ) -> list[dict[str, object]]:
+        items = list(discarded)
+        for attempt, count in counts.items():
+            if attempt != selected_attempt and not any(
+                item["attempt_id"] == attempt for item in items
+            ):
+                items.append(
+                    {
+                        "attempt_id": attempt,
+                        "record_count": count,
+                        "reason": "not selected",
+                    }
+                )
+        return items
 
     def _issues(
         self,
@@ -366,9 +442,19 @@ class HealthAttemptSelectionService:
         )
         return tuple(issues)
 
-    def _failure(self, step: int, detail: str) -> SelectedHealthAttempt:
+    def _failure(
+        self,
+        step: int,
+        detail: str,
+        *,
+        torn_lines: tuple[str, ...] = (),
+    ) -> SelectedHealthAttempt:
         return SelectedHealthAttempt(
-            None, (), (), self._selection_issues(step, detail)
+            None,
+            (),
+            (),
+            self._selection_issues(step, detail),
+            torn_final_lines=torn_lines,
         )
 
     @staticmethod
@@ -386,11 +472,10 @@ class HealthAttemptSelectionService:
 
     def _aggregates(
         self, path: Path, step: int
-    ) -> tuple[tuple[Mapping[str, Any], ...], bool]:
+    ) -> tuple[tuple[Mapping[str, Any], ...], bool, tuple[str, ...]]:
         if not path.is_file():
-            return (), False
+            return (), False, ()
         rows, torn = self.jsonl.read(path)
-        self.torn_final_lines.extend(torn)
         return (
             tuple(
                 row
@@ -398,13 +483,13 @@ class HealthAttemptSelectionService:
                 if isinstance(row, dict) and row.get("step") == step
             ),
             True,
+            tuple(torn),
         )
 
     def _audits(
         self, path: Path, step: int
-    ) -> tuple[HealthRolloutAudit, ...]:
+    ) -> tuple[tuple[HealthRolloutAudit, ...], tuple[str, ...]]:
         rows, torn = self.jsonl.read(path)
-        self.torn_final_lines.extend(torn)
         records = []
         for line_number, row in rows:
             try:
@@ -414,15 +499,18 @@ class HealthAttemptSelectionService:
             if record.health_step != step:
                 continue
             records.append(record)
-        return tuple(
-            sorted(
-                records,
-                key=lambda record: (
-                    record.health_step,
-                    record.slice_index,
-                    record.rollout_index,
-                ),
-            )
+        return (
+            tuple(
+                sorted(
+                    records,
+                    key=lambda record: (
+                        record.health_step,
+                        record.slice_index,
+                        record.rollout_index,
+                    ),
+                )
+            ),
+            tuple(torn),
         )
 
     @staticmethod
