@@ -5,20 +5,11 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from cygnus.reward.calibration import Calibrator
 from cygnus.reward.entry import BatchResult, RewardEntry
 from cygnus.reward.model import (
     ConfidenceSource,
     RewardConfig,
     RolloutRecord,
-)
-from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import (
-    AnswerExtractor,
-    FormatRule,
-    OutcomeJudge,
-    RewardFormula,
 )
 from cygnus.reward.scorer import ReaskRequest
 
@@ -92,16 +83,6 @@ class RecordedBatchScoring:
         records: Sequence[RolloutRecord],
         recordings: Mapping[str, RolloutScoreRecording],
     ) -> BatchResult:
-        confidence_parser = ConfidenceParser()
-        entry = RewardEntry(
-            scorer=RecordedScorer(recordings),
-            config=self.config,
-            rubric=Rubric(),
-            confidence_parser=confidence_parser,
-            format_rule=FormatRule(confidence_parser),
-            answer_extractor=AnswerExtractor(),
-            outcome_judge=OutcomeJudge(),
-            reward_formula=RewardFormula(),
-            calibrator=Calibrator(),
-        )
-        return entry.score_batch(records)
+        return RewardEntry.create(
+            RecordedScorer(recordings), self.config
+        ).score_batch(records)

@@ -33,17 +33,17 @@ class JsonlSnapshot:
                         raise ValueError(
                             f"{path}:{line_number}: invalid UTF-8: {error}"
                         ) from error
-                    yield line_number, _TornLine("truncated UTF-8")
+                    yield line_number, TornJsonlLine("truncated UTF-8")
                     continue
                 try:
                     row = json.loads(text)
                 except json.JSONDecodeError as error:
                     if not complete and handle.tell() > last_offset:
-                        yield line_number, _TornLine(error.msg)
+                        yield line_number, TornJsonlLine(error.msg)
                         continue
                     raise ValueError(f"{path}:{line_number}: {error}") from error
                 if mark_unterminated and not complete and handle.tell() > last_offset:
-                    yield line_number, _TornLine("complete JSON without final newline")
+                    yield line_number, TornJsonlLine("complete JSON without final newline")
                     continue
                 yield line_number, row
 
@@ -51,7 +51,7 @@ class JsonlSnapshot:
         rows = []
         torn = []
         for line_number, row in self.iter_rows(path):
-            if isinstance(row, _TornLine):
+            if isinstance(row, TornJsonlLine):
                 torn.append(f"{path}:{line_number}: {row}")
             else:
                 rows.append((line_number, row))
@@ -61,7 +61,7 @@ class JsonlSnapshot:
         """Remove an incomplete tail, or add its missing record boundary."""
         damaged = []
         for line_number, row in self.iter_rows(path, mark_unterminated=True):
-            if isinstance(row, _TornLine):
+            if isinstance(row, TornJsonlLine):
                 damaged.append((line_number, row))
         if not damaged:
             return []
@@ -81,7 +81,7 @@ class JsonlSnapshot:
 
 
 @dataclass(frozen=True)
-class _TornLine:
+class TornJsonlLine:
     message: str
 
     def __str__(self) -> str:

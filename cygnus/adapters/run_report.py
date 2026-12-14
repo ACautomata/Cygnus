@@ -172,7 +172,6 @@ class AcceptanceEvaluator:
         health_metrics: Sequence[Mapping[str, Any]],
         reward_summary: Mapping[str, Any],
         exit_code: int | None,
-        health_issues: Sequence[Mapping[str, Any]] = (),
     ) -> tuple[CriterionResult, ...]:
         protocol_errors = self._protocol_errors(environment)
         if protocol_errors:
@@ -232,14 +231,9 @@ class AcceptanceEvaluator:
     @staticmethod
     def health_issues(records) -> tuple[dict[str, Any], ...]:
         """Report audit gaps and discarded attempts beside the selected rows."""
-        selected = HealthAttemptSelectionService().select_records(
-            records, allow_audit_errors=True
-        )
-        return tuple(
-            issue
-            for item in selected.values()
-            for issue in item.issues
-        )
+        service = HealthAttemptSelectionService()
+        selected = service.select_records(records, allow_audit_errors=True)
+        return service.report_issues(selected)
 
     def _protocol_errors(
         self, environment: Mapping[str, str]
@@ -540,18 +534,13 @@ class RunReportBuilder:
             ),
             key=lambda record: int(record.get("step") or 0),
         )
-        health_issues = tuple(
-            issue
-            for item in selected.values()
-            for issue in item.issues
-        )
+        health_issues = self.selection.report_issues(selected)
         criteria = self.evaluator.evaluate(
             environment=environment,
             training_metrics=self.reader.training_metrics(run_dir),
             health_metrics=health_metrics,
             reward_summary=self.reader.reward_summary(run_dir),
             exit_code=self.reader.exit_code(run_dir),
-            health_issues=health_issues,
         )
         evaluation = self.evaluation_evaluator.evaluate(
             self.reader.evaluation_summary(run_dir), environment

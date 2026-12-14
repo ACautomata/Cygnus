@@ -32,7 +32,7 @@ from cygnus.adapters.scripted_scorer import ScriptedScorer
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import AnswerExtractor, OutcomeJudge, RewardFormula
+from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
 from tests.adapters.fakes import (
     ExampleDatasets,
     ScriptedGenerator,
@@ -119,7 +119,6 @@ class RunHarness:
             judge_catalog=judge_catalog,
             confidence_strategies=confidence_strategies,
             calibrator=Calibrator(),
-            reward_formula=RewardFormula(),
             prompt_catalog=PaperPromptCatalog(),
         )
         loader = StaticDatasetLoader(examples)

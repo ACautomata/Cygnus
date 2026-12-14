@@ -46,7 +46,7 @@ from cygnus.adapters.health_records import (
     HealthAuditPayload,
     HealthRolloutAudit,
     JsonlSnapshot,
-    _TornLine,
+    TornJsonlLine,
 )
 from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
@@ -330,7 +330,7 @@ class HealthAuditWriter:
         self.torn_final_lines: list[str] = []
         self.output_dir.mkdir(parents=True, exist_ok=True)
         for line_number, row in self.jsonl.iter_rows(self.payload_path):
-            if isinstance(row, _TornLine):
+            if isinstance(row, TornJsonlLine):
                 continue
             try:
                 self.known_payloads.add(str(row["ref"]))
@@ -411,6 +411,15 @@ class HealthAuditReader:
             self.path.with_name("health_metrics.jsonl"),
             audit_path=self.path,
             attempt_id=attempt_id,
+        )
+        # Record only the audit file torn tail; the sibling metrics file is
+        # never part of this reader's audit snapshot.
+        self._record_torn(
+            [
+                line
+                for line in result.torn_final_lines
+                if line.startswith(f"{self.path}:")
+            ]
         )
         if attempt_id is not None and result.audits:
             return list(result.audits)

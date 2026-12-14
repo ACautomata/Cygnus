@@ -540,11 +540,15 @@ def test_audit_gap_is_reported_without_discarding_a_complete_aggregate(tmp_path)
     assert "健康记录问题" in (tmp_path / "report.md").read_text()
 
 
-class CountingHealthSelection(HealthAttemptSelection):
+class CountingHealthSelection:
     """Record which steps the report builder asks the policy to select."""
 
     def __init__(self):
+        self.selection = HealthAttemptSelection()
         self.selected_steps = []
+
+    def identify(self, aggregate):
+        return self.selection.identify(aggregate)
 
     def select(
         self,
@@ -555,7 +559,7 @@ class CountingHealthSelection(HealthAttemptSelection):
         allow_audit_errors=False,
     ):
         self.selected_steps.append(int(aggregates[0]["step"]))
-        return super().select(
+        return self.selection.select(
             aggregates,
             rollout_counts,
             attempt_id,
@@ -627,7 +631,6 @@ def test_acceptance_evaluator_uses_pre_selected_health_rows_without_reselecting(
         health_metrics=health,
         reward_summary={"reask_parse_failure_rate_after": 0.005},
         exit_code=0,
-        health_issues=(),
     )
 
     assert {item.criterion_id: item.status for item in criteria} == {
