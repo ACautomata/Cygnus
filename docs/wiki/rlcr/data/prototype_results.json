@@ -1,0 +1,235 @@
+{
+  "checks": [
+    {
+      "name": "code reward is affine transform of Eq. 8",
+      "source": "iclr2026_conference.tex Eq. rrlcf/eq:rrlcf2 + reward_fns.py brier_reward",
+      "expected": 0.0,
+      "observed": 1.1102230246251565e-16,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "log-score calibrated-reward derivative vanishes at p = 1/(e+1)",
+      "source": "Appendix Comparing Log Score and Brier Score: derivative log(p/(1-p)) + 1",
+      "expected": 0.0,
+      "observed": -2.220446049250313e-16,
+      "tolerance": 1e-12,
+      "passed": true
+    },
+    {
+      "name": "p* = 1/(e+1) ~= 0.269",
+      "source": "Appendix Comparing Log Score and Brier Score",
+      "expected": 0.269,
+      "observed": 0.2689414213699951,
+      "tolerance": 0.0005,
+      "passed": true
+    },
+    {
+      "name": "Brier expected reward strictly increasing in p",
+      "source": "Theorem 1 / Fig. log-plot",
+      "expected": true,
+      "observed": true,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "smallest Brier expected-reward increment on 0.01 grid is positive",
+      "source": "Theorem 1: E_brier(p,p) = p^2, increment at p=0 is 1e-4",
+      "expected": 0.0001,
+      "observed": 0.00010000000000000028,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA RLCR ECE",
+      "source": "Table 1(a) / tab:stacked_tables_joint_caption",
+      "expected": 0.03,
+      "observed": 0.03,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA RLCR Brier",
+      "source": "Table 1(a)",
+      "expected": 0.21,
+      "observed": 0.21,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA RLVR ECE",
+      "source": "Table 1(a)",
+      "expected": 0.37,
+      "observed": 0.37,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "Math RLCR AUROC",
+      "source": "Table 1(b)",
+      "expected": 0.67,
+      "observed": 0.67,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "Math SFT+RLCR OOD Acc",
+      "source": "Table 1(b)",
+      "expected": 43.8,
+      "observed": 43.8,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA RLCR w/o Analysis tokens",
+      "source": "Table 3 / tab:analysis_ablation",
+      "expected": 113.0,
+      "observed": 113.0,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA RLCR-Log accuracy",
+      "source": "Appendix tab:hotpot-log",
+      "expected": 59.5,
+      "observed": 59.5,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA Calibration RL Full Seq accuracy",
+      "source": "Appendix tab:app-rl-baselines",
+      "expected": 0.0,
+      "observed": 0.0,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "SFT+RLCR tweaked OOD accuracy",
+      "source": "Appendix tab:app-forgetting",
+      "expected": 49.8,
+      "observed": 49.8,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA ECE reduction RLVR -> RLCR",
+      "source": "derived from Table 1(a)",
+      "expected": 0.34,
+      "observed": 0.34,
+      "tolerance": 0.0001,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA-trained OOD ECE RLCR",
+      "source": "derived from Table 1(a)",
+      "expected": 0.21,
+      "observed": 0.21,
+      "tolerance": 1e-09,
+      "passed": true
+    },
+    {
+      "name": "HotpotQA accuracy gap RLCR - RLVR",
+      "source": "derived from Table 1(a)",
+      "expected": -0.9,
+      "observed": -0.9,
+      "tolerance": 0.0001,
+      "passed": true
+    }
+  ],
+  "failed": [],
+  "priority_probe": [
+    {
+      "hypothesis": "H5 仅校准奖励的正确性权重 lambda 边界",
+      "metric": "accuracy loss when calibration-only full sequence",
+      "observed": 0.0,
+      "gap": 1.0,
+      "note": "lambda=0 collapse to 0% accuracy"
+    },
+    {
+      "hypothesis": "H2 判定型/双峰奖励是否提升 AUROC 与决策质量（本仓库 ADR-0007 方向）",
+      "metric": "1 - HotpotQA AUROC of RLCR",
+      "observed": 0.69,
+      "gap": 0.31,
+      "note": "论文只探索 Brier 形状"
+    },
+    {
+      "hypothesis": "H1 低置信分桶与绝对校准（OOD ECE 仍为 0.21）",
+      "metric": "OOD ECE of HotpotQA-trained RLCR",
+      "observed": 0.21,
+      "gap": 0.21,
+      "note": "距完美校准的绝对误差"
+    },
+    {
+      "hypothesis": "H3 SFT+RLCR 的 OOD 准确率崩塌是否可由 prompt/正则修复",
+      "metric": "OOD accuracy RLVR - SFT+RLCR (original)",
+      "observed": 8.7,
+      "gap": 0.087,
+      "note": "单行 prompt 已把 OOD 准确率从 43.8% 提升到 49.8%"
+    },
+    {
+      "hypothesis": "H4 置信度是否必须来自推理链（analysis 消融）",
+      "metric": "ECE increase when analysis removed",
+      "observed": 0.06,
+      "gap": 0.06,
+      "note": "deleting analysis raises ECE from 0.03 to 0.09"
+    }
+  ],
+  "brier_vs_log_at_p": [
+    {
+      "p": 0.0,
+      "brier_expected_reward": 0.0,
+      "log_expected_reward": null
+    },
+    {
+      "p": 0.1,
+      "brier_expected_reward": 0.01,
+      "log_expected_reward": -0.225083
+    },
+    {
+      "p": 0.2,
+      "brier_expected_reward": 0.04,
+      "log_expected_reward": -0.300402
+    },
+    {
+      "p": 0.3,
+      "brier_expected_reward": 0.09,
+      "log_expected_reward": -0.310864
+    },
+    {
+      "p": 0.4,
+      "brier_expected_reward": 0.16,
+      "log_expected_reward": -0.273012
+    },
+    {
+      "p": 0.5,
+      "brier_expected_reward": 0.25,
+      "log_expected_reward": -0.193147
+    },
+    {
+      "p": 0.6,
+      "brier_expected_reward": 0.36,
+      "log_expected_reward": -0.073012
+    },
+    {
+      "p": 0.7,
+      "brier_expected_reward": 0.49,
+      "log_expected_reward": 0.089136
+    },
+    {
+      "p": 0.8,
+      "brier_expected_reward": 0.64,
+      "log_expected_reward": 0.299598
+    },
+    {
+      "p": 0.9,
+      "brier_expected_reward": 0.81,
+      "log_expected_reward": 0.574917
+    },
+    {
+      "p": 1.0,
+      "brier_expected_reward": 1.0,
+      "log_expected_reward": null
+    }
+  ]
+}

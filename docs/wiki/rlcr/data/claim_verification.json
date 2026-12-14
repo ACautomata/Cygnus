@@ -1,0 +1,64 @@
+{
+  "seed": 20261214,
+  "sample_size": 8,
+  "total_claims": 16,
+  "passed": 8,
+  "results": [
+    {
+      "claim_id": "C03",
+      "statement": "Official HotPotQA RLCR config weights format/accuracy/brier each 0.5.",
+      "source": "official-code/RLCR/configs/Qwen-7B/hotpot/RLCR.yaml",
+      "verdict": true,
+      "evidence": "yaml reward_weights line matches"
+    },
+    {
+      "claim_id": "C05",
+      "statement": "Math-trained RLCR has in-distribution AUROC 0.67.",
+      "source": "tab:stacked_tables_joint_caption block 1",
+      "verdict": true,
+      "evidence": "extracted value 0.67"
+    },
+    {
+      "claim_id": "C06",
+      "statement": "SFT+RLCR drops to 43.8% OOD accuracy on Math.",
+      "source": "tab:stacked_tables_joint_caption block 1",
+      "verdict": true,
+      "evidence": "extracted value 43.8"
+    },
+    {
+      "claim_id": "C02",
+      "statement": "RLCR reward Eq. 8 is c - (q - c)^2.",
+      "source": "arxiv-src/iclr2026_conference.tex Eq. rrlcf2",
+      "verdict": true,
+      "evidence": "tex contains the squared-error term"
+    },
+    {
+      "claim_id": "C01",
+      "statement": "Theorem 1 states that for any y the expected RLCR reward is maximized when q = p_y.",
+      "source": "arxiv-src/iclr2026_conference.tex (Theorem 1)",
+      "verdict": true,
+      "evidence": "tex contains 'maximized when $q = p_y$'"
+    },
+    {
+      "claim_id": "C04",
+      "statement": "HotPotQA-trained RLCR has in-distribution ECE 0.03.",
+      "source": "tab:stacked_tables_joint_caption block 0",
+      "verdict": true,
+      "evidence": "extracted value 0.03"
+    },
+    {
+      "claim_id": "C16",
+      "statement": "The official tabc format pattern requires </think>, <answer>, <analysis>, <confidence> in that order.",
+      "source": "official-code/RLCR/reward_fns.py",
+      "verdict": true,
+      "evidence": "reward_fns contains tabc pattern"
+    },
+    {
+      "claim_id": "C13",
+      "statement": "The SFT+RLCR prompt fix is one sentence about not arbitrarily putting numbers in answer tags.",
+      "source": "arxiv-src/iclr2026_conference.tex appendix Analyzing SFT+RLCR",
+      "verdict": true,
+      "evidence": "tex contains the clarifying instruction"
+    }
+  ]
+}
