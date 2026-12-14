@@ -46,6 +46,22 @@ class RewardEntry:
     confidences in the same group (0.5 when the group has none).
     """
 
+    @classmethod
+    def create(cls, scorer: Scorer, config: RewardConfig) -> RewardEntry:
+        """Build an entry with the kernel's default collaborators."""
+        confidence_parser = ConfidenceParser()
+        return cls(
+            scorer=scorer,
+            config=config,
+            rubric=Rubric(),
+            confidence_parser=confidence_parser,
+            format_rule=FormatRule(confidence_parser),
+            answer_extractor=AnswerExtractor(),
+            outcome_judge=OutcomeJudge(),
+            reward_formula=RewardFormula(),
+            calibrator=Calibrator(),
+        )
+
     def __init__(
         self,
         scorer: Scorer,
@@ -92,7 +108,8 @@ class RewardEntry:
         return BatchResult(
             entries=tuple(entries),
             calibration=self.calibrator.report(
-                entry.diagnostic for entry in entries
+                [entry.diagnostic.confidence for entry in entries],
+                [entry.diagnostic.outcome for entry in entries],
             ),
         )
 

@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.adapters.rubric_agent_loop import (
     RolloutServerGenerator,
     TokenizerChatTemplate,
@@ -37,17 +38,15 @@ from cygnus.adapters.scoring_segment import (
     ScoringSegmentRunner,
 )
 from cygnus.adapters.verl_reward import (
-    RecordedScorer,
     RewardDiagnosticsLog,
-    RewardEntryFactory,
     RewardExtraInfo,
-    RolloutScoreRecording,
     VerlRolloutReader,
     VerlRolloutRow,
 )
 from cygnus.reward.entry import RolloutReward
 from cygnus.reward.model import ConfidenceSource
 from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.recorded import RecordedBatchScoring, RolloutScoreRecording
 from cygnus.reward.rubric import Rubric
 
 
@@ -264,12 +263,9 @@ class DeferredScoringPass:
         recordings = {
             item.deferred.row.rollout_id: item.recording for item in scored
         }
-        factory = self.entry_factory
-        entry = factory.create(
-            ConfidenceSource.SCORING_SEGMENT,
-            RecordedScorer(recordings),
-        )
-        result = entry.score_batch(records)
+        result = RecordedBatchScoring(
+            self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+        ).score(records, recordings)
         for item in scored:
             item.deferred.row.recording = item.recording
         self.evidence.append(scored, result.entries)
