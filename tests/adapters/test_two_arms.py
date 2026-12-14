@@ -135,7 +135,7 @@ def test_arm_b_adds_the_bimodal_shape_and_the_default_tau():
 
     assert renderer.overrides(TwoArmRecipes().bimodal_arm) == (
         recipe.overrides()
-        + [f"{SHAPE_OVERRIDE}=bimodal", f"{TAU_OVERRIDE}=0.2"]
+        + [f"{SHAPE_OVERRIDE}=bimodal", f'{TAU_OVERRIDE}="0.2"']
     )
 
 
@@ -232,7 +232,7 @@ def test_the_arm_b_render_is_the_default_plus_the_bimodal_shape_and_tau():
     assert arm_b.returncode == 0, arm_b.stderr
     assert arm_b.lines == RenderedRecipe().lines + [
         f"{SHAPE_OVERRIDE}=bimodal",
-        f"{TAU_OVERRIDE}=0.2",
+        f'{TAU_OVERRIDE}="0.2"',
     ]
 
 
@@ -240,7 +240,8 @@ def test_the_arm_b_render_accepts_a_tau_scan():
     arm_b = RenderedRecipe("--arm", "b", "--reward-tau", "0.3")
 
     assert arm_b.returncode == 0, arm_b.stderr
-    assert arm_b.lines[-1] == f"{TAU_OVERRIDE}=0.3"
+    assert arm_b.lines[-1] == f'{TAU_OVERRIDE}="0.3"'
+
 
 
 def test_the_render_rejects_an_unknown_arm():

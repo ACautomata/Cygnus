@@ -136,6 +136,11 @@ export PYTORCH_ALLOC_CONF=${PYTORCH_ALLOC_CONF:-expandable_segments:True}
 export TOKENIZERS_PARALLELISM=true
 export TRANSFORMERS_VERBOSITY=error
 export CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"
+# Pin the reward shape: these baselines use the paper reward, and an ambient
+# CYGNUS_REWARD_SHAPE / CYGNUS_REWARD_TAU (for example left over from a bimodal
+# arm launch) must not silently change their reward.
+export CYGNUS_REWARD_SHAPE=paper
+unset CYGNUS_REWARD_TAU
 export CYGNUS_ROLLOUT_N="${ROLLOUT_N}"
 export CYGNUS_REWARD_DIAGNOSTICS_DIR="${PLACEHOLDER_DIAG_DIR}"
 export CYGNUS_DEFERRED_SCORING="${DEFERRED_SCORING}"

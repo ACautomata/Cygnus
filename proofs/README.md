@@ -38,14 +38,14 @@ Mechanism/Reward`（把网格奖励界接到 M1、`impute` 与 `solveFits`）。
 | `Frontier/Mechanism/NonImplication.lean` | M4：不蕴含 Brier / 校准代理 / 准确率优势的三条数值反例 | L2（协议/机制级） | 3 |
 | `Frontier/Mechanism/BayesAct.lean` | L1：论文形状的 Bayes act `q* = p`——期望奖励、闭式、增益恒等式 `E(p,p) − E(p,q) = (q−p)²/2`，最大值与严格性 | L2（协议事实） | 4 |
 | `Frontier/Mechanism/Bimodal.lean` | L3/L4：置信门端点与严格递增、四角精确值及严格降序、分支象限单调、做对溢价闭式与危害区边界存在唯一；双峰低下界（`1/20`）单列；M4 双峰对照见证 | L2（解析侧 `ℝ`） | 33 |
+| `Frontier/Mechanism/BimodalBayesAct.lean` | L2：门值期望的仿射式、端点最优（`≤ max`，不做区间内极大值断言）、`q = 1` 最优当且仅当 `p > p* = 25/41`、任意 `θ ∈ (0,1)`/`τ > 0` 下最优与阈值不随 `θ, τ` 改变（「平滑不改变最优」）、参数化双峰族的 `p* + s* = 1` 双向条件（当且仅当两峰等高）；数值实例 `p* = 25/41 ≈ 0.6098`、`s* = 12/41 ≈ 0.2927`、`p* + s* = 37/41 ≈ 0.9024` | L2（协议事实，解析侧 `ℝ`） | 31 |
+| `Frontier/Mechanism/RewardIdentityFailure.lean` | L5：双峰形状下 `E[reward] = 1 + (E[C] − Brier)/2` 的两个数值失效见证（完美硬判定 `7/5` vs `5/4`；过度自信 `31/40` vs `1`）、存在性、同配置下论文形状满足恒等式的对照 | L2（见证）/ agnostic（对照） | 13 |
 | `Frontier/Grid/Params.lean` | 网格参数（分母 20、`qNum`、`qOfNum`、`cNum`、`kOf`、标度 `rewardScale = 800`、`halfScale = 400`）与 `#eval` 基数 | agnostic（网格层） | 0 |
 | `Frontier/Grid/BridgeGrid.lean` | E2 网格：`grid_reward_bridge`、`grid_reward_ge_half`、`grid_reward_eq_half_at_witness` 及 `_rat` 桥接 | agnostic（网格层） | 6 |
 | `Frontier/Grid/VarianceGrid.lean` | E3 网格：两条方差见证的交叉相乘、`2×2` 全方差分解、条件方差严格序、闭式与边界/最大值 attainment 及 `_rat` 桥接 | agnostic（网格层） | 15 |
 | `Frontier/Grid/BaselineGrid.lean` | E4/E6 网格：`grid_baseline_factor`、`grid_loo_factor`、`grid_tis_truncation` 及 `_rat` 桥接 | agnostic（网格层） | 6 |
 | `Frontier/Grid/MechanismGrid.lean` | M1–M3 网格：奖励下界（`grid_mech_reward_ge_half` 为 `grid_reward_ge_half` 别名）、双侧间距 `grid_format_valid_invalid_gap`、无效归零、容量域/边界/敏感性、空组填补边界、两值填补及 `_rat` 桥接 | agnostic（网格层） | 15 |
 | `Frontier/Grid/DirectGrid.lean` | E5 网格：直接项界 `20c − n ∈ [−20,20]`、单翻牌步函数差商及 `_rat` 桥接 | agnostic（网格层） | 4 |
-| `Frontier/Mechanism/BimodalBayesAct.lean` | L2：门值期望的仿射式、端点最优（`≤ max`，不做区间内极大值断言）、`q = 1` 最优当且仅当 `p > p* = 25/41`、任意 `θ ∈ (0,1)`/`τ > 0` 下最优与阈值不随 `θ, τ` 改变（「平滑不改变最优」）、参数化双峰族的 `p* + s* = 1` 双向条件（当且仅当两峰等高）；数值实例 `p* = 25/41 ≈ 0.6098`、`s* = 12/41 ≈ 0.2927`、`p* + s* = 37/41 ≈ 0.9024` | L2（协议事实，解析侧 `ℝ`） | 31 |
-| `Frontier/Mechanism/RewardIdentityFailure.lean` | L5：双峰形状下 `E[reward] = 1 + (E[C] − Brier)/2` 的两个数值失效见证（完美硬判定 `7/5` vs `5/4`；过度自信 `31/40` vs `1`）、存在性、同配置下论文形状满足恒等式的对照 | L2（见证）/ agnostic（对照） | 13 |
 | `Frontier.lean` | 汇总导入（19 个叶子模块，无新增断言） | — | 0 |
 | **合计** | | | **191** |
 
@@ -108,7 +108,7 @@ grep -rhE '^(@\[[^]]*\] )?theorem [A-Za-z0-9_]+_rat\b' Frontier --include='*.lea
 - #60 九条：E4 六条（含新增常数基线）+ E4/E6 网格三条；
 - #61 二十一条：机制层十三条 + 机制网格八条（含新增三条）；
 - #62 十条：E5 八条 + E5 网格两条；
-- #95 二十一条：L3 八条（门端点精确两条、严格递增一条、四角精确四条、严格降序一条）+ 分支象限单调两条 + L4 九条（溢价闭式两条、边界闭式一条、边界取值一条、边界负值一条、零点当且仅当一条、边界唯一一条、危害区 confidence 唯一一条）+ 低下界一条 + M4 对照两条；
+- #95 二十一条：L3 八条（门端点精确两条、严格递增一条、四角精确四条、严格降序一条）+ 分支象限单调两条 + L4 八条（溢价闭式两条、边界取值一条、边界负值一条、零点当且仅当一条、门值边界唯一一条、任意 `θ, τ` 下门值唯一一条、危害区 confidence 唯一一条）+ 低下界一条 + M4 对照两条。`bimodal_premium_boundary_closed_form`（`s* = 12/41` 的算术闭式）归入辅助引理，不在 L4 主陈述内，以免同一名字同时出现在两类名单里；
 - #93 两条：L1 论文形状 Bayes act 的最大值（`mech_bayes_act_paper_le`）与严格性
   （`mech_bayes_act_paper_lt`）；
 - #99 十七条：L2 端点最优两条（门值版与门组合版）、判定阈值 `q=1` 最优当且仅当 `p > 25/41`
@@ -360,9 +360,10 @@ toolchain 只带 `leanchecker`/`leanchecker-paranoid`），且无法在本票内
 1. **概率模型**：有限支撑、`ℚ` 值权重，不使用测度论；不构造乘积测度，不形式化条件
    独立本身。E4 的三条期望前提是「给定题目时组内 rollout 独立 + score 均值为零」的
    代数后果，定理不声称从独立性推出它们。
-2. **层纪律**：除 `Mechanism/BayesAct.lean` 的论文形状 Bayes act 外（它把信息状态下的
-   正确概率 `p ∈ [0,1]` 作为参数，是协议/机制事实，不涉及任何条件方差），本包**没有**
-   任何以 L1 逐题正确率 `p` 为前提或结论的定理。L2 的符号是
+2. **层纪律**：除 `Mechanism/BayesAct.lean` 的论文形状 Bayes act 与
+   `Mechanism/BimodalBayesAct.lean` 的双峰 Bayes act 外（二者都把信息状态下的正确概率
+   `p ∈ [0,1]` 作为参数，是协议/机制事实，不涉及任何条件方差），本包**没有**任何以 L1
+   逐题正确率 `p` 为前提或结论的定理。L2 的符号是
    `Frontier.Layers.Prob` 中定义的 `IsDetGiven`；`Frontier.Layers.LayerTags` 的跨层
    见证也使用它（其结论改用 L1 符号 `L1Rate`）。**以 `IsDetGiven` 为前提的切片定理只
    出现在 `Frontier/Estimator/Variance.lean`** 的分解与见证中。包内不存在把

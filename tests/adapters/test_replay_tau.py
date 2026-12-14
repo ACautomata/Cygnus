@@ -10,6 +10,12 @@ import pytest
 
 from cygnus.adapters.health_audit import HealthAuditReader
 from cygnus.adapters.health_reconciliation import HealthObservationReader
+from cygnus.adapters.verl_reward import (
+    RecordedScorer,
+    RewardEntryFactory,
+)
+from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from scripts.audit_health import HealthAuditCommand
 from tests.adapters.test_health_audit import AuditFixture
 
 
@@ -25,6 +31,9 @@ class TauReplay:
         audits = reader.read(step=10)
         observations, _ = HealthObservationReader().observations(audits, reader)
         return observations, audits
+
+    def write_rows(self, tmp_path, rows):
+        AuditFixture().write_rows(tmp_path, rows)
 
 
 def test_the_audit_row_records_the_tau_the_bimodal_run_used(tmp_path, monkeypatch):
@@ -75,3 +84,99 @@ def test_replay_fails_when_the_environment_tau_differs_from_the_record(
     message = str(excinfo.value)
     assert "recorded_tau=0.2" in message
     assert "actual_tau=0.3" in message
+
+
+def test_the_recorded_tau_comes_from_the_entry_not_the_environment(monkeypatch):
+    # ``create(tau=...)`` bypasses CYGNUS_REWARD_TAU. The diagnostic must still
+    # record the width the reward actually used, or replay would compare the
+    # environment with itself and rebuild the wrong gate.
+    monkeypatch.setenv("CYGNUS_REWARD_TAU", "0.2")
+    record = RolloutRecord(
+        rollout_id="r1",
+        group_id="g1",
+        question="What is 3 + 4?",
+        solve_segment=(
+            "<think>3 + 4 = 7</think><answer>7</answer>"
+            "<analysis>Direct.</analysis><confidence>0.8</confidence>"
+        ),
+        gold_answer="7",
+    )
+
+    reward = (
+        RewardEntryFactory()
+        .create(
+            ConfidenceSource.ROLLOUT_TAG,
+            RecordedScorer({}),
+            shape="bimodal",
+            tau=0.3,
+        )
+        .score_batch([record])
+        .entries[0]
+    )
+
+    assert reward.diagnostic.reward_tau == pytest.approx(0.3)
+
+
+def test_replay_refuses_a_bimodal_row_without_the_recorded_tau(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("CYGNUS_REWARD_SHAPE", "bimodal")
+    monkeypatch.setenv("CYGNUS_REWARD_TAU", "0.3")
+    TauReplay().save(tmp_path)
+    rows = TauReplay().rows(tmp_path)
+    del rows[0]["reward_tau"]
+    TauReplay().write_rows(tmp_path, rows)
+
+    with pytest.raises(ValueError) as excinfo:
+        TauReplay().replay(tmp_path)
+
+    assert "reward tau" in str(excinfo.value)
+
+
+def test_replay_refuses_rows_that_disagree_on_the_recorded_tau(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("CYGNUS_REWARD_SHAPE", "bimodal")
+    monkeypatch.setenv("CYGNUS_REWARD_TAU", "0.3")
+    TauReplay().save(tmp_path)
+    rows = TauReplay().rows(tmp_path)
+    rows[0]["reward_tau"] = 0.4
+    TauReplay().write_rows(tmp_path, rows)
+
+    with pytest.raises(ValueError) as excinfo:
+        TauReplay().replay(tmp_path)
+
+    message = str(excinfo.value)
+    assert "0.3" in message
+    assert "0.4" in message
+
+
+def test_the_audit_cli_passes_the_recorded_shape_and_tau_without_the_environment(
+    tmp_path, monkeypatch, capsys
+):
+    # The replay refuses a process environment that disagrees with the record,
+    # so an operator auditing a bimodal arm never has to export the two
+    # variables: the flags carry them into the replay factory only.
+    monkeypatch.setenv("CYGNUS_REWARD_SHAPE", "bimodal")
+    monkeypatch.setenv("CYGNUS_REWARD_TAU", "0.3")
+    TauReplay().save(tmp_path)
+    monkeypatch.delenv("CYGNUS_REWARD_SHAPE")
+    monkeypatch.delenv("CYGNUS_REWARD_TAU")
+
+    code = HealthAuditCommand().run(
+        [
+            "--run-dir",
+            str(tmp_path),
+            "--step",
+            "10",
+            "--reward-shape",
+            "bimodal",
+            "--reward-tau",
+            "0.3",
+        ]
+    )
+
+    assert code == 0
+    import json
+
+    assert json.loads(capsys.readouterr().out)["status"] == "matched"

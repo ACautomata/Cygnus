@@ -20,7 +20,10 @@
 #   GPU_MEM_UTIL, TENSOR_PARALLEL,
 #   GROUP_TIMEOUT_S, HEALTH_SLICE_PATH, HEALTH_CONCURRENCY, MICRO_BATCH,
 #   REWARD_ARM (empty = the current run; a = paper shape, b = bimodal shape),
-#   REWARD_TAU (only for REWARD_ARM=b; defaults to 0.2)
+#   REWARD_TAU (only for REWARD_ARM=b; defaults to 0.2),
+#   ARM_RECORD_DIR (required by REWARD_ARM: one shared persistent directory
+#     outside RUN_DIR where both arms record their deployment; give each
+#     experiment, including each tau of a scan, its own directory)
 # Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
@@ -39,6 +42,7 @@ REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-1}
 # spec #89 validation experiment; the only difference between them is the shape.
 REWARD_ARM=${REWARD_ARM:-}
 REWARD_TAU=${REWARD_TAU:-}
+ARM_RECORD_DIR=${ARM_RECORD_DIR:-}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S:-600}
 EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}
 PRECHECK_ONLY=${PRECHECK_ONLY:-0}
@@ -139,11 +143,24 @@ if [[ "${REWARD_ARM}" == "b" ]]; then
     REWARD_SHAPE=bimodal
     REWARD_TAU="${REWARD_TAU:-0.2}"
 fi
+# Arm runs compare their deployments across arm-specific run directories, so
+# the records need one shared directory that is neither arm's RUN_DIR.
+if [[ -n "${REWARD_ARM}" && -z "${ARM_RECORD_DIR}" ]]; then
+    echo "ERROR: REWARD_ARM requires ARM_RECORD_DIR, a shared persistent directory for both arms' deployment records" >&2
+    exit 2
+fi
+if [[ -z "${REWARD_ARM}" && -n "${ARM_RECORD_DIR}" ]]; then
+    echo "ERROR: ARM_RECORD_DIR only applies with REWARD_ARM=a or b" >&2
+    exit 2
+fi
 REWARD_ARGS=()
+ARM_RECORD_ARGS=()
 if [[ -n "${REWARD_ARM}" ]]; then
     REWARD_ARGS+=(--arm "${REWARD_ARM}")
+    ARM_RECORD_ARGS+=(--reward-shape "${REWARD_SHAPE}")
     if [[ "${REWARD_ARM}" == "b" ]]; then
         REWARD_ARGS+=(--reward-tau "${REWARD_TAU}")
+        ARM_RECORD_ARGS+=(--reward-tau "${REWARD_TAU}")
     fi
 fi
 
@@ -158,7 +175,11 @@ CKPT_DIR="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/checkpoints"
 HEALTH_OUTPUT_DIR="${RUN_DIR}"
 DIAG_DIR="${RUN_DIR}/reward_diagnostics"
 
-for SAFE_PATH in "${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${RUN_ROOT}" "${HEALTH_SLICE_PATH}" "${HEALTH_OUTPUT_DIR}"; do
+SAFE_PATHS=("${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${RUN_ROOT}" "${HEALTH_SLICE_PATH}" "${HEALTH_OUTPUT_DIR}")
+if [[ -n "${ARM_RECORD_DIR}" ]]; then
+    SAFE_PATHS+=("${ARM_RECORD_DIR}")
+fi
+for SAFE_PATH in "${SAFE_PATHS[@]}"; do
     case "${SAFE_PATH}" in
         ""|/|/root|/root/*|/tmp|/tmp/*)
             echo "ERROR: unsafe non-persistent path: ${SAFE_PATH}" >&2
@@ -195,6 +216,14 @@ case "${HEALTH_OUTPUT_DIR}/" in
     "${CKPT_ROOT%/}/"*) ;;
     *) echo "ERROR: HEALTH_OUTPUT_DIR must be inside CKPT_ROOT" >&2; exit 2 ;;
 esac
+if [[ -n "${ARM_RECORD_DIR}" ]]; then
+    case "${ARM_RECORD_DIR}/" in
+        "${CKPT_ROOT%/}/"*) ;;
+        *) echo "ERROR: ARM_RECORD_DIR must be inside CKPT_ROOT so both arms keep their records on the persistent volume" >&2; exit 2 ;;
+    esac
+fi
+# ARM_RECORD_DIR is a child of CKPT_ROOT, whose dedicated mount is checked
+# below; the record directory itself may not exist yet.
 for MOUNT_PATH in "${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${HEALTH_SLICE_PATH}"; do
     if ! MOUNT_TARGET=$(findmnt -T "${MOUNT_PATH}" -n -o TARGET); then
         echo "ERROR: cannot identify the filesystem mount for ${MOUNT_PATH}" >&2
@@ -270,6 +299,9 @@ if [[ "${PRECHECK_ONLY}" == "1" ]]; then
 fi
 
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}"
+if [[ -n "${ARM_RECORD_DIR}" ]]; then
+    mkdir -p "${ARM_RECORD_DIR}"
+fi
 # An old exit status belongs to the previous attempt, not this running launch.
 rm -f "${RUN_DIR}/exit_code"
 finish_run() {
@@ -288,7 +320,27 @@ if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" 
     cp "${SCRIPT_PATH}" "${RUN_DIR}/launch.sh"
     sed -i "s|^RUN_NAME=.*|RUN_NAME=\"${RUN_NAME}\"|" "${RUN_DIR}/launch.sh"
     sed -i "s|^REPO_ROOT=.*|REPO_ROOT=\"${REPO_ROOT}\"|" "${RUN_DIR}/launch.sh"
+    # Pin the arm too, so resuming through the frozen script cannot drop it.
+    if [[ -n "${REWARD_ARM}" ]]; then
+        sed -i "s|^REWARD_ARM=.*|REWARD_ARM=\"${REWARD_ARM}\"|" "${RUN_DIR}/launch.sh"
+        sed -i "s|^REWARD_TAU=.*|REWARD_TAU=\"${REWARD_TAU}\"|" "${RUN_DIR}/launch.sh"
+        sed -i "s|^ARM_RECORD_DIR=.*|ARM_RECORD_DIR=\"${ARM_RECORD_DIR}\"|" "${RUN_DIR}/launch.sh"
+    fi
     chmod +x "${RUN_DIR}/launch.sh"
+fi
+
+# A resume must keep the arm it was frozen with: the frozen environment, the
+# cached recipe overrides, and env.txt are never rewritten, so a launch that
+# switched arms or tau would leave the driver and the reward workers on two
+# different shapes.
+if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
+    for FROZEN_KEY in REWARD_ARM REWARD_SHAPE REWARD_TAU ARM_RECORD_DIR; do
+        FROZEN_VALUE=$(sed -n "s/^${FROZEN_KEY}=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+        if [[ "${FROZEN_VALUE}" != "${!FROZEN_KEY}" ]]; then
+            echo "ERROR: this run directory was frozen with ${FROZEN_KEY}='${FROZEN_VALUE}' but this launch sets '${!FROZEN_KEY}'; use a new RUN_NAME for another arm or tau" >&2
+            exit 2
+        fi
+    done
 fi
 
 # Record the effective environment once. A resume gets a new attempt id but
@@ -307,6 +359,7 @@ DATA_DIR=${DATA_DIR}
 CKPT_ROOT=${CKPT_ROOT}
 CYGNUS_CKPT_ROOT=${CYGNUS_CKPT_ROOT}
 RUN_ROOT=${RUN_ROOT}
+ARM_RECORD_DIR=${ARM_RECORD_DIR}
 RUN_DIR=${RUN_DIR}
 CKPT_DIR=${CKPT_DIR}
 DIAG_DIR=${DIAG_DIR}
@@ -405,6 +458,12 @@ if [[ -n "${REWARD_ARM}" ]]; then
     else
         unset CYGNUS_REWARD_TAU
     fi
+else
+    # The default single run pins the paper shape. An ambient
+    # CYGNUS_REWARD_SHAPE would otherwise switch this run to the bimodal shape
+    # while env.txt and launch_env.txt record an empty value.
+    export CYGNUS_REWARD_SHAPE=paper
+    unset CYGNUS_REWARD_TAU
 fi
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
@@ -422,7 +481,9 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
     echo "agent_loop_config=${AGENT_LOOP_CONFIG}"
     echo "default_agent_loop=${DEFAULT_AGENT_LOOP}"
     echo "confidence_source=${CONFIDENCE_SOURCE} reward_num_workers=${REWARD_NUM_WORKERS} group_timeout_s=${GROUP_TIMEOUT_S}"
-    echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE} reward_tau=${REWARD_TAU}"
+    # The default single run pins the paper shape even though REWARD_SHAPE is
+    # empty, so env.txt records the effective shape.
+    echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE:-paper} reward_tau=${REWARD_TAU}"
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
     echo "health_solve_max_tokens=${HEALTH_SOLVE_MAX_TOKENS} health_scoring_max_tokens=${HEALTH_SCORING_MAX_TOKENS} health_reask_max_tokens=${HEALTH_REASK_MAX_TOKENS} health_seed=${HEALTH_SEED} health_temperature=${HEALTH_TEMPERATURE}"
@@ -457,17 +518,32 @@ RECIPE_MODE_ARGS=()
 if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
     RECIPE_MODE_ARGS+=(--require-full-math)
 fi
-if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
-    /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_OVERRIDES}"
+if [[ ! -f "${RECIPE_OVERRIDES}" || -n "${REWARD_ARM}" ]]; then
+    # An arm renders its shape override into the cached file, so a reused run
+    # directory must prove the cache belongs to this arm and tau; the render is
+    # deterministic for the same recipe and arm.
+    RECIPE_RENDER="${RUN_DIR}/recipe_overrides.rendered"
+    /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_RENDER}"
+    if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
+        mv "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"
+    elif [[ -n "${REWARD_ARM}" ]] && ! cmp -s "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"; then
+        rm -f "${RECIPE_RENDER}"
+        echo "ERROR: ${RECIPE_OVERRIDES} does not match this arm's render (REWARD_ARM=${REWARD_ARM}); the run directory belongs to another arm or tau, use a new RUN_NAME" >&2
+        exit 2
+    else
+        rm -f "${RECIPE_RENDER}"
+    fi
 fi
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 
-# Before any cluster work, record this arm's deployment and, when the sibling
-# arm has already recorded its own, prove the two share every deployment
-# quantity. On the first arm's launch the sibling file does not exist yet:
-# comparing against a guessed deployment would prove nothing, so only this
-# arm's record (recipe + launcher inputs) is validated and the cross-arm
-# comparison is deferred until the sibling writes its file.
+# Before any cluster work, record this arm's deployment in the shared record
+# directory and, when the sibling arm has already recorded its own, prove the
+# two share every deployment quantity. The arms have distinct run directories,
+# so the records live in ARM_RECORD_DIR instead. On the first arm's launch the
+# sibling file does not exist yet: comparing against a guessed deployment
+# would prove nothing, so only this arm's record (recipe + launcher inputs) is
+# validated and the cross-arm comparison is deferred until the sibling writes
+# its file.
 if [[ -n "${REWARD_ARM}" ]]; then
     if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 \
         "${REPO_ROOT}/scripts/check_arm_symmetry.py" record \
@@ -476,7 +552,8 @@ if [[ -n "${REWARD_ARM}" ]]; then
         --model-path "${MODEL_PATH}" \
         --data-dir "${DATA_DIR}" \
         --rollout-n "${ROLLOUT_N}" \
-        --run-dir "${RUN_DIR}"; then
+        --record-dir "${ARM_RECORD_DIR}" \
+        "${ARM_RECORD_ARGS[@]}"; then
         echo "ERROR: arm deployment precheck failed; refusing to launch" >&2
         exit 2
     fi

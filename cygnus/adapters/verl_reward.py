@@ -28,6 +28,7 @@ from typing import Any, Sequence
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.entry import RolloutReward, RewardEntry
 from cygnus.reward.model import (
+    MAX_REWARD_TAU,
     ConfidenceSource,
     RewardConfig,
     RewardShapeKind,
@@ -65,13 +66,23 @@ class RewardEntryFactory:
     ``CYGNUS_REWARD_SHAPE`` selects ``paper`` (default) or ``bimodal``, and
     ``CYGNUS_REWARD_TAU`` sets the bimodal gate width (default ``0.2``). An
     unreadable value raises instead of silently falling back, so a mistyped
-    experiment configuration cannot contaminate a run. Explicit arguments
-    take precedence over the environment and exist for tests and callers
-    that know the shape.
+    experiment configuration cannot contaminate a run. Explicit arguments,
+    or constructor values, take precedence over the environment and exist for
+    tests and callers that know the shape.
     """
 
     DEFAULT_SHAPE = RewardShapeKind.PAPER.value
     DEFAULT_TAU = "0.2"
+
+    def __init__(
+        self,
+        shape: RewardShapeKind | str | None = None,
+        tau: float | str | None = None,
+    ) -> None:
+        # Explicit constructor values let an offline tool (the health replay)
+        # name the shape and tau it audits without rewriting the environment.
+        self.default_shape = shape
+        self.default_tau = tau
 
     def create(
         self,
@@ -108,11 +119,12 @@ class RewardEntryFactory:
     def _shape(
         self, explicit: RewardShapeKind | str | None
     ) -> RewardShapeKind:
-        raw = (
-            explicit
-            if explicit is not None
-            else os.environ.get("CYGNUS_REWARD_SHAPE", self.DEFAULT_SHAPE)
-        )
+        if explicit is not None:
+            raw = explicit
+        elif self.default_shape is not None:
+            raw = self.default_shape
+        else:
+            raw = os.environ.get("CYGNUS_REWARD_SHAPE", self.DEFAULT_SHAPE)
         try:
             return RewardShapeKind(raw)
         except ValueError as error:
@@ -122,20 +134,22 @@ class RewardEntryFactory:
             ) from error
 
     def _tau(self, explicit: float | str | None) -> float:
-        raw = (
-            explicit
-            if explicit is not None
-            else os.environ.get("CYGNUS_REWARD_TAU", self.DEFAULT_TAU)
-        )
+        if explicit is not None:
+            raw = explicit
+        elif self.default_tau is not None:
+            raw = self.default_tau
+        else:
+            raw = os.environ.get("CYGNUS_REWARD_TAU", self.DEFAULT_TAU)
         try:
             value = float(raw)
         except (TypeError, ValueError) as error:
             raise ValueError(
                 f"CYGNUS_REWARD_TAU must be a number, got {raw!r}"
             ) from error
-        if value <= 0.0:
+        if not 0.0 < value <= MAX_REWARD_TAU:
             raise ValueError(
-                f"CYGNUS_REWARD_TAU must be positive, got {raw!r}"
+                "CYGNUS_REWARD_TAU must be a finite width in "
+                f"(0, {MAX_REWARD_TAU}], got {raw!r}"
             )
         return value
 
@@ -492,6 +506,7 @@ class RewardDiagnosticsLog:
             "reward_shape": diagnostic.reward_shape,
             "gate": diagnostic.gate,
             "shape_term": diagnostic.shape_term,
+            "reward_tau": diagnostic.reward_tau,
             "reward": float(entry.reward) + penalty,
             "overlong_penalty": penalty,
             "gold_answer": row.gold_answer,
@@ -612,6 +627,11 @@ class RewardDiagnosticsSummary:
         {"success", "reasked_success", "imputed", "failed"}
     )
     HISTOGRAM_EDGES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+    # The low-confidence bucket of the bimodal pilot. It is the harm-zone
+    # boundary (about 0.353) rounded down for the default tau of 0.2; the
+    # boundary moves with tau (about 0.313 at 0.4 and 0.413 at 0.1), so a tau
+    # scan must read ``reward_tau`` from the summary instead of assuming that
+    # this fixed bucket is just below the harm zone.
     LOW_CONFIDENCE_THRESHOLD = 0.35
 
     def __init__(self, directory: Path) -> None:
@@ -621,8 +641,12 @@ class RewardDiagnosticsSummary:
         rows = self._rows()
         if not rows:
             return self._empty()
+        shape_counts, reward_tau = self._shape_provenance(rows)
         summary = {
             "n": len(rows),
+            "reward_shape": next(iter(shape_counts)),
+            "reward_shape_counts": shape_counts,
+            "reward_tau": reward_tau,
             "groups": len({row["group_id"] for row in rows}),
             "format_mean": self._mean(rows, "format"),
             "outcome_mean": self._mean(rows, "outcome"),
@@ -658,6 +682,9 @@ class RewardDiagnosticsSummary:
         return {
             "n": 0,
             "groups": 0,
+            "reward_shape": None,
+            "reward_shape_counts": {},
+            "reward_tau": None,
             "format_mean": None,
             "outcome_mean": None,
             "accuracy": None,
@@ -684,6 +711,41 @@ class RewardDiagnosticsSummary:
             "scoring_share_of_generation": None,
             "by_step": {},
         }
+
+    def _shape_provenance(
+        self, rows: Sequence[Mapping[str, Any]]
+    ) -> tuple[dict[str, int], float | None]:
+        """Return the one reward shape and tau these rows were scored with.
+
+        One run directory holds one arm, so rows of two shapes (a resumed run
+        that switched arms, or two launches sharing a directory) are never
+        pooled: the means and pilot criteria would silently mix two reward
+        definitions. Rows written before the shape column existed read back as
+        the paper shape, which is what those runs used.
+        """
+        counts: dict[str, int] = {}
+        for row in rows:
+            shape = str(row.get("reward_shape") or "paper")
+            counts[shape] = counts.get(shape, 0) + 1
+        if len(counts) > 1:
+            described = ", ".join(
+                f"{shape} ({count} rows)" for shape, count in sorted(counts.items())
+            )
+            raise ValueError(
+                "reward diagnostics hold more than one reward shape: "
+                f"{described}; one run directory must hold one shape"
+            )
+        taus = {
+            float(row["reward_tau"])
+            for row in rows
+            if row.get("reward_tau") is not None
+        }
+        if len(taus) > 1:
+            raise ValueError(
+                "reward diagnostics hold more than one reward tau: "
+                f"{sorted(taus)}; one run directory must hold one tau"
+            )
+        return counts, next(iter(taus)) if taus else None
 
     def _rows(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
@@ -723,9 +785,11 @@ class RewardDiagnosticsSummary:
 
         ``low_confidence_mass`` and ``low_confidence_accuracy`` divide by the
         rows that carry a confidence value, the same population the confidence
-        statistics use. The bucket is ``confidence <= 0.35`` inclusive; the
-        threshold sits just below the bimodal harm-zone boundary (about
-        0.353), so the pilot measures the low-confidence tail itself.
+        statistics use. The bucket is ``confidence <= 0.35`` inclusive; for the
+        default tau of 0.2 that sits just below the bimodal harm-zone boundary
+        (about 0.353), so the pilot measures the low-confidence tail itself.
+        The boundary moves with tau, so compare the bucket against the
+        ``reward_tau`` the summary reports.
         """
         gates = [
             float(row["gate"])

@@ -11,6 +11,7 @@ from cygnus.reward.model import (
     Diagnostic,
     ParseStatus,
     RewardConfig,
+    RewardShapeKind,
     RolloutRecord,
 )
 from cygnus.reward.parse import ConfidenceParser
@@ -186,5 +187,12 @@ class RewardEntry:
             reward_shape=self.shape.name,
             gate=composition.gate,
             shape_term=composition.shape_term,
+            # Read from this entry's own config, not the environment: an entry
+            # built with an explicit tau must record the tau it used.
+            reward_tau=(
+                self.config.reward_tau
+                if self.config.reward_shape is RewardShapeKind.BIMODAL
+                else None
+            ),
         )
         return RolloutReward(reward=composition.reward, diagnostic=diagnostic)
