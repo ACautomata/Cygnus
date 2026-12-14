@@ -57,7 +57,6 @@ from cygnus.adapters.verl_reward import (
 from cygnus.reward.calibration import CalibrationReport, Calibrator
 from cygnus.reward.model import (
     ConfidenceSource,
-    Diagnostic,
     ParseStatus,
     RolloutRecord,
 )
@@ -426,17 +425,9 @@ class HealthReportBuilder:
         return groups
 
     def _calibration(self, rows: Sequence[HealthObservation]) -> CalibrationReport:
-        paired = [row for row in rows if row.confidence is not None]
-        return self.calibrator.report(self._diagnostic_view(row) for row in paired)
-
-    def _diagnostic_view(self, row: HealthObservation) -> Diagnostic:
-        return Diagnostic(
-            rollout_id=row.rollout_id,
-            format=row.format,
-            outcome=row.outcome,
-            confidence=row.confidence,
-            parse_status=row.parse_status,
-            brier_term=row.brier_term,
+        return self.calibrator.report(
+            [row.confidence for row in rows],
+            [row.outcome for row in rows],
         )
 
     def _confidence_mean(self, rows: Sequence[HealthObservation]) -> float | None:

@@ -11,7 +11,6 @@ from collections.abc import Iterable
 from dataclasses import asdict, dataclass
 
 from cygnus.reward.calibration import Calibrator
-from cygnus.reward.model import Diagnostic, ParseStatus
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch, OutcomeJudge
 
@@ -197,17 +196,7 @@ class HealthCalibrationComparison:
         confidences = [
             self._confidence(readout, confidence_view) for readout, _ in pairs
         ]
-        calibration = self.calibrator.report(
-            Diagnostic(
-                rollout_id=record.rollout_id,
-                format=0,
-                outcome=outcome,
-                confidence=confidence,
-                parse_status=ParseStatus.SUCCESS,
-                brier_term=0.0,
-            )
-            for (_, record), outcome, confidence in zip(pairs, outcomes, confidences)
-        )
+        calibration = self.calibrator.report(confidences, outcomes)
         return ProtocolMetrics(
             accuracy=sum(outcomes) / len(outcomes) if outcomes else None,
             auroc=calibration.auroc,
