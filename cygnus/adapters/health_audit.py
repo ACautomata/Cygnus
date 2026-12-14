@@ -191,9 +191,14 @@ class HealthRolloutAudit:
     error_message: str | None
     payloads: tuple[HealthAuditPayload, ...] = ()
     attempt_id: str = LEGACY_ATTEMPT_ID
+    reward_shape: str = "paper"
+    gate: float | None = None
+    shape_term: float | None = None
 
     PAYLOAD_FIELD: ClassVar[str] = "payloads"
-    OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset({"attempt_id"})
+    OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {"attempt_id", "reward_shape", "gate", "shape_term"}
+    )
 
     def as_row(self) -> dict[str, object]:
         """Return the persisted flat row; payload text is stored separately."""
@@ -323,6 +328,9 @@ class HealthAuditFactory:
                 else result.recording.parse_status
             ),
             brier_term=diagnostic.brier_term,
+            reward_shape=diagnostic.reward_shape,
+            gate=diagnostic.gate,
+            shape_term=diagnostic.shape_term,
             reward=reward.reward,
             error_type=result.error_type,
             error_stage=result.error_stage,
