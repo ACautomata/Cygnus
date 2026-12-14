@@ -23,7 +23,9 @@ unprefixed SHA-256 hex strings. ``confidence_initial`` is the first scoring
 parse, ``confidence_scored`` is after confidence reask, and
 ``confidence_final`` is after the existing group imputation. ``parse_status``
 is the reward diagnostic status; ``scoring_parse_status`` is the raw scoring
-status (including ``missing`` for an absent scoring segment).
+status (including ``missing`` for an absent scoring segment). ``reward_shape``,
+``gate``, and ``shape_term`` record the reward shape that produced the reward;
+rows written before those fields existed read back as the paper shape.
 ``answer_reask_used`` is always false in this health flow: the paper's answer
 fallback was not executed. ``generation_status``, ``error_type``, and
 ``error_stage`` distinguish failures from a normal empty answer.
@@ -47,7 +49,7 @@ from cygnus.health.attempts import (
     LEGACY_ATTEMPT_ID,
     HealthAttemptSelection,
 )
-from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from cygnus.reward.model import ConfidenceSource, RewardShapeKind, RolloutRecord
 from cygnus.reward.rules import AnswerExtractor
 
 HEALTH_AUDIT_SCHEMA_VERSION = 2
@@ -191,9 +193,18 @@ class HealthRolloutAudit:
     error_message: str | None
     payloads: tuple[HealthAuditPayload, ...] = ()
     attempt_id: str = LEGACY_ATTEMPT_ID
+    reward_shape: str = "paper"
+    gate: float | None = None
+    shape_term: float | None = None
+    # The gate width the reward used. It is meaningful only for the bimodal
+    # shape, so paper runs record ``None``; a bimodal run records the tau its
+    # ``RewardConfig`` carried, so replay can prove it used the same value.
+    reward_tau: float | None = None
 
     PAYLOAD_FIELD: ClassVar[str] = "payloads"
-    OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset({"attempt_id"})
+    OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {"attempt_id", "reward_shape", "gate", "shape_term", "reward_tau"}
+    )
 
     def as_row(self) -> dict[str, object]:
         """Return the persisted flat row; payload text is stored separately."""
@@ -237,10 +248,20 @@ class HealthAuditSink(Protocol):
 
 
 class HealthAuditFactory:
-    """Compose generation, reward, and identity facts into one audit DTO."""
+    """Compose generation, reward, and identity facts into one audit DTO.
 
-    def __init__(self, answer_extractor: AnswerExtractor | None = None) -> None:
+    The reward tau is read from the entry factory that produced the reward, so
+    the row records the gate width the run actually scored with. Paper runs do
+    not use tau, so they record ``None``.
+    """
+
+    def __init__(
+        self,
+        answer_extractor: AnswerExtractor | None = None,
+        entry_factory: RewardEntryFactory | None = None,
+    ) -> None:
         self.answer_extractor = answer_extractor or AnswerExtractor()
+        self.entry_factory = entry_factory or RewardEntryFactory()
 
     def build(
         self,
@@ -323,6 +344,14 @@ class HealthAuditFactory:
                 else result.recording.parse_status
             ),
             brier_term=diagnostic.brier_term,
+            reward_shape=diagnostic.reward_shape,
+            gate=diagnostic.gate,
+            shape_term=diagnostic.shape_term,
+            reward_tau=(
+                self.entry_factory.configured_tau()
+                if diagnostic.reward_shape == RewardShapeKind.BIMODAL.value
+                else None
+            ),
             reward=reward.reward,
             error_type=result.error_type,
             error_stage=result.error_stage,

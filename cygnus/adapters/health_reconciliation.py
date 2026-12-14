@@ -30,6 +30,7 @@ from cygnus.reward.model import (
     ConfidenceSource,
     Diagnostic,
     ParseStatus,
+    RewardShapeKind,
 )
 from cygnus.reward.parse import ConfidenceParser
 
@@ -174,6 +175,24 @@ class HealthObservationReader:
         audits: list[HealthRolloutAudit],
         reader: HealthAuditReader,
     ) -> tuple[list[Any], set[str]]:
+        """Replay saved texts with the reward shape the audit rows recorded.
+
+        The shape is a run artifact, so replay rebuilds it from the rows and
+        refuses to run when the current ``CYGNUS_REWARD_SHAPE`` disagrees:
+        silently recomputing with a different shape would make the saved
+        rewards unverifiable. Rows written before the shape columns existed
+        read back as the paper shape, which is what those runs actually used;
+        they are still compared against the environment and fail the same way
+        when it is now bimodal.
+
+        The bimodal reward also depends on tau, so replay applies the same
+        rule to it: the recorded tau must equal the current
+        ``CYGNUS_REWARD_TAU`` and is then passed explicitly into the entry, so
+        a pilot that scanned tau can never be replayed with the default.
+        """
+        shape = self._recorded_shape(audits)
+        self._require_current_shape(shape)
+        tau = self._recorded_tau(audits, shape)
         records = [reader.rollout_record(audit) for audit in audits]
         for audit in audits:
             self._validate_scoring(audit, reader)
@@ -190,6 +209,8 @@ class HealthObservationReader:
             .create(
                 ConfidenceSource.SCORING_SEGMENT,
                 RecordedScorer(recordings),
+                shape=shape,
+                tau=tau,
             )
             .score_batch(records)
         )
@@ -212,6 +233,79 @@ class HealthObservationReader:
             )
             source_indices.add(audit.source_index)
         return observations, source_indices
+
+    def _recorded_shape(
+        self,
+        audits: list[HealthRolloutAudit],
+    ) -> RewardShapeKind:
+        """Return the single shape recorded by one batch of audit rows."""
+        first_rollout: dict[str, str] = {}
+        for audit in audits:
+            first_rollout.setdefault(audit.reward_shape, audit.rollout_id)
+        if len(first_rollout) != 1:
+            described = ", ".join(
+                f"{shape!r} (first seen at {rollout_id})"
+                for shape, rollout_id in sorted(first_rollout.items())
+            )
+            raise ValueError(
+                "health audit rows disagree on the recorded reward shape: "
+                f"{described}; one replay batch must come from one shape"
+            )
+        raw = next(iter(first_rollout))
+        try:
+            return RewardShapeKind(raw)
+        except ValueError as error:
+            raise ValueError(
+                f"health audit rows record an unknown reward shape: {raw!r}"
+            ) from error
+
+    def _require_current_shape(self, recorded: RewardShapeKind) -> None:
+        """Fail loudly when the environment would recompute another shape."""
+        actual = RewardEntryFactory().configured_shape()
+        if recorded is actual:
+            return
+        raise ValueError(
+            "health replay shape mismatch: "
+            f"recorded={recorded.value!r}, actual={actual.value!r}; "
+            "replay rebuilds the recorded shape and never falls back to "
+            "CYGNUS_REWARD_SHAPE"
+        )
+
+    def _recorded_tau(
+        self,
+        audits: list[HealthRolloutAudit],
+        shape: RewardShapeKind,
+    ) -> float | None:
+        """Return the tau the rows recorded and verify it against the current one.
+
+        Only the bimodal shape reads tau, so paper rows return ``None`` and
+        replay leaves the value alone. A bimodal row must carry a tau; without
+        one its saved rewards cannot be proven to match, so replay refuses
+        instead of guessing the current default.
+        """
+        recorded = {audit.reward_tau for audit in audits if audit.reward_tau is not None}
+        if len(recorded) > 1:
+            raise ValueError(
+                "health audit rows disagree on the recorded reward tau: "
+                f"{sorted(recorded)!r}; one replay batch must come from one tau"
+            )
+        if shape is not RewardShapeKind.BIMODAL:
+            return None
+        if not recorded:
+            raise ValueError(
+                "health audit rows record no reward tau for the bimodal shape; "
+                "their rewards cannot be replayed"
+            )
+        actual = RewardEntryFactory().configured_tau()
+        recorded_tau = next(iter(recorded))
+        if recorded_tau != actual:
+            raise ValueError(
+                "health replay tau mismatch: "
+                f"recorded_tau={recorded_tau!r}, actual_tau={actual!r}; "
+                "replay rebuilds the recorded tau and never falls back to "
+                "CYGNUS_REWARD_TAU"
+            )
+        return recorded_tau
 
     def _validate_scoring(
         self,

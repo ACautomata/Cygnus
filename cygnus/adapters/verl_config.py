@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import json
+from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Mapping
 
 import yaml
+
+from cygnus.reward.model import ConfidenceSource, RewardConfig, RewardShapeKind
 
 
 class GrpoRecipe:
@@ -138,3 +142,234 @@ class PaperMathRecipe:
                 "recipe does not match the full Math contract: "
                 + "; ".join(mismatches)
             )
+
+
+@dataclass(frozen=True)
+class RewardArm:
+    """One arm of the validation experiment: a reward shape on a readout.
+
+    The arms of spec #89 keep the paper's text-parsed confidence source and
+    differ in the reward shape alone. The B2 expected-value readout is not
+    implemented in this repository and is deliberately not representable: the
+    only readable confidence sources are ``ConfidenceSource`` members, so an
+    arm naming B2 fails at construction instead of rendering a run that
+    nothing can score.
+    """
+
+    name: str
+    reward_shape: RewardShapeKind
+    reward_tau: float
+    confidence_source: ConfidenceSource
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.reward_shape, RewardShapeKind):
+            object.__setattr__(
+                self,
+                "reward_shape",
+                RewardShapeKind(self.reward_shape),
+            )
+        if not isinstance(self.confidence_source, ConfidenceSource):
+            object.__setattr__(
+                self,
+                "confidence_source",
+                ConfidenceSource(self.confidence_source),
+            )
+        if not isinstance(self.reward_tau, float):
+            object.__setattr__(self, "reward_tau", float(self.reward_tau))
+        # The kernel owns the reward rules (a positive tau, and bimodal needing
+        # a confidence source). Constructing its config here validates the arm
+        # with the same policy instead of restating it in the adapter.
+        RewardConfig(
+            confidence_source=self.confidence_source,
+            reward_shape=self.reward_shape,
+            reward_tau=self.reward_tau,
+        )
+
+
+class TwoArmRecipes:
+    """The two arms of spec #89: A keeps the paper run, B is bimodal.
+
+    Both arms take their confidence from the scoring segment. A renders the
+    same overrides as the main run; B adds only the shape and tau overrides.
+    """
+
+    DEFAULT_TAU = 0.2
+
+    def __init__(self) -> None:
+        self.paper_arm = RewardArm(
+            name="a",
+            reward_shape=RewardShapeKind.PAPER,
+            reward_tau=self.DEFAULT_TAU,
+            confidence_source=ConfidenceSource.SCORING_SEGMENT,
+        )
+        self.bimodal_arm = RewardArm(
+            name="b",
+            reward_shape=RewardShapeKind.BIMODAL,
+            reward_tau=self.DEFAULT_TAU,
+            confidence_source=ConfidenceSource.SCORING_SEGMENT,
+        )
+
+    def arms(self) -> tuple[RewardArm, ...]:
+        return (self.paper_arm, self.bimodal_arm)
+
+    def arm(self, name: str) -> RewardArm:
+        for arm in self.arms():
+            if arm.name == name:
+                return arm
+        raise ValueError(
+            f"unknown arm {name!r}: expected one of "
+            + ", ".join(arm.name for arm in self.arms())
+        )
+
+
+@dataclass(frozen=True)
+class ArmDeployment:
+    """The deployment quantities every arm of the experiment must share.
+
+    The checkpoint path and the data directory are launcher inputs, not recipe
+    values; the remaining quantities are read from the recipe, so an arm that
+    was handed a drifted recipe shows up as a broken shared quantity rather
+    than as a silent difference between runs.
+    """
+
+    model_path: str
+    data_dir: str
+    rollout_n: int
+    temperature: float
+    max_response_length: int
+    total_training_steps: int
+    seed: int
+
+    @classmethod
+    def from_recipe(
+        cls, recipe: GrpoRecipe, model_path: str, data_dir: str
+    ) -> ArmDeployment:
+        recipe.validate()
+        values = recipe.values
+        return cls(
+            model_path=model_path,
+            data_dir=data_dir,
+            rollout_n=values["actor_rollout_ref.rollout.n"],
+            temperature=values["actor_rollout_ref.rollout.temperature"],
+            max_response_length=values["data.max_response_length"],
+            total_training_steps=values["trainer.total_training_steps"],
+            seed=values["data.seed"],
+        )
+
+    def shared_values(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class ArmDeploymentRecord:
+    """One arm's deployment tagged with the arm name, for on-disk comparison.
+
+    The launcher writes this to ``arm_deployment-<arm>.json`` so the sibling
+    arm's launch can compare against it. Keeping the arm name inside the file
+    means a comparison never relies on the file name alone.
+    """
+
+    arm: str
+    deployment: ArmDeployment
+
+    def as_json(self) -> dict[str, Any]:
+        return {"arm": self.arm, "deployment": self.deployment.shared_values()}
+
+    @classmethod
+    def from_json(cls, payload: Any) -> ArmDeploymentRecord:
+        if not isinstance(payload, Mapping) or set(payload) != {"arm", "deployment"}:
+            raise ValueError(
+                "arm deployment record must have exactly 'arm' and "
+                f"'deployment' keys, got {payload!r}"
+            )
+        values = payload["deployment"]
+        expected = {field.name for field in fields(ArmDeployment)}
+        if not isinstance(values, Mapping) or set(values) != expected:
+            raise ValueError(
+                "arm deployment values must be exactly "
+                f"{sorted(expected)}, got {values!r}"
+            )
+        return cls(arm=str(payload["arm"]), deployment=ArmDeployment(**values))
+
+
+class ArmDeploymentFile:
+    """Reads and writes one arm's deployment record as JSON on disk."""
+
+    def write(self, path: str | Path, record: ArmDeploymentRecord) -> None:
+        Path(path).write_text(
+            json.dumps(record.as_json(), indent=2, sort_keys=True) + "\n",
+            encoding="utf-8",
+        )
+
+    def read(self, path: str | Path) -> ArmDeploymentRecord:
+        path = Path(path)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError as error:
+            raise ValueError(f"{path}: cannot read arm deployment: {error}") from error
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise ValueError(f"{path}: invalid arm deployment JSON: {error}") from error
+        return ArmDeploymentRecord.from_json(payload)
+
+
+class ArmSymmetryCheck:
+    """Refuses to start a two-arm run whose arms stopped being symmetric.
+
+    Every arm carries the deployment it will run under. The check compares the
+    shared quantities item by item and names each divergence, so a drifted
+    checkpoint, dataset, or hyperparameter fails before the cluster is busy.
+    """
+
+    def validate(
+        self,
+        deployments: Mapping[str, ArmDeployment],
+        arms: TwoArmRecipes,
+    ) -> None:
+        expected = [arm.name for arm in arms.arms()]
+        if sorted(deployments) != sorted(expected):
+            raise ValueError(
+                "each arm needs exactly one deployment: got "
+                f"{sorted(deployments)}, expected {sorted(expected)}"
+            )
+        reference_name = expected[0]
+        reference = deployments[reference_name].shared_values()
+        divergences = []
+        for name in expected[1:]:
+            for key, value in deployments[name].shared_values().items():
+                if value != reference[key]:
+                    divergences.append(
+                        f"{key} differs between arms: "
+                        f"{reference_name}={reference[key]!r}, {name}={value!r}"
+                    )
+        if divergences:
+            raise ValueError(
+                "arm symmetry is broken: " + "; ".join(divergences)
+            )
+
+
+class ArmRecipeRenderer:
+    """Composes one arm's overrides from the shared recipe and its shape.
+
+    The base overrides are the recipe's own, in the recipe's order, so arm A
+    stays verbatim equal to the current main run and arm B differs only by the
+    two appended runtime environment overrides.
+    """
+
+    SHAPE_OVERRIDE = (
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_SHAPE"
+    )
+    TAU_OVERRIDE = (
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_TAU"
+    )
+
+    def __init__(self, recipe: GrpoRecipe) -> None:
+        self.recipe = recipe
+
+    def overrides(self, arm: RewardArm) -> list[str]:
+        overrides = self.recipe.overrides()
+        overrides.append(f"{self.SHAPE_OVERRIDE}={arm.reward_shape.value}")
+        if arm.reward_shape is RewardShapeKind.BIMODAL:
+            overrides.append(f"{self.TAU_OVERRIDE}={arm.reward_tau}")
+        return overrides

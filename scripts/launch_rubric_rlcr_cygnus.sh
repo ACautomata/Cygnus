@@ -18,7 +18,9 @@
 #   PROJECT_ROOT, VERL_DAS_ROOT, MODEL_PATH,
 #   DATA_DIR, CKPT_ROOT, RUN_ROOT, RECIPE_PATH,
 #   GPU_MEM_UTIL, TENSOR_PARALLEL,
-#   GROUP_TIMEOUT_S, HEALTH_SLICE_PATH, HEALTH_CONCURRENCY, MICRO_BATCH
+#   GROUP_TIMEOUT_S, HEALTH_SLICE_PATH, HEALTH_CONCURRENCY, MICRO_BATCH,
+#   REWARD_ARM (empty = the current run; a = paper shape, b = bimodal shape),
+#   REWARD_TAU (only for REWARD_ARM=b; defaults to 0.2)
 # Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
@@ -33,6 +35,10 @@ AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_lo
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-1}
+# Empty keeps the current single-run behavior. ``a``/``b`` run one arm of the
+# spec #89 validation experiment; the only difference between them is the shape.
+REWARD_ARM=${REWARD_ARM:-}
+REWARD_TAU=${REWARD_TAU:-}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S:-600}
 EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}
 PRECHECK_ONLY=${PRECHECK_ONLY:-0}
@@ -105,6 +111,40 @@ fi
 if [[ "${PRECHECK_ONLY}" != "0" && "${PRECHECK_ONLY}" != "1" ]]; then
     echo "ERROR: PRECHECK_ONLY must be 0 or 1" >&2
     exit 2
+fi
+case "${REWARD_ARM}" in
+    "")
+        if [[ -n "${REWARD_TAU}" ]]; then
+            echo "ERROR: REWARD_TAU requires REWARD_ARM=b" >&2
+            exit 2
+        fi
+        ;;
+    a)
+        if [[ -n "${REWARD_TAU}" ]]; then
+            echo "ERROR: REWARD_TAU only applies to REWARD_ARM=b" >&2
+            exit 2
+        fi
+        ;;
+    b) ;;
+    *)
+        echo "ERROR: REWARD_ARM must be a or b, got '${REWARD_ARM}'" >&2
+        exit 2
+        ;;
+esac
+REWARD_SHAPE=""
+if [[ "${REWARD_ARM}" == "a" ]]; then
+    REWARD_SHAPE=paper
+fi
+if [[ "${REWARD_ARM}" == "b" ]]; then
+    REWARD_SHAPE=bimodal
+    REWARD_TAU="${REWARD_TAU:-0.2}"
+fi
+REWARD_ARGS=()
+if [[ -n "${REWARD_ARM}" ]]; then
+    REWARD_ARGS+=(--arm "${REWARD_ARM}")
+    if [[ "${REWARD_ARM}" == "b" ]]; then
+        REWARD_ARGS+=(--reward-tau "${REWARD_TAU}")
+    fi
 fi
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
@@ -208,7 +248,7 @@ if ! /usr/bin/python3 -c 'import torch; raise SystemExit(torch.cuda.device_count
     echo "ERROR: T10 requires all 8 GPUs" >&2
     exit 2
 fi
-if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3     "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}"     --require-full-math >/dev/null; then
+if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3     "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}"     --require-full-math "${REWARD_ARGS[@]}" >/dev/null; then
     echo "ERROR: recipe does not match the complete Math contract" >&2
     exit 2
 fi
@@ -274,6 +314,9 @@ RECIPE_PATH=${RECIPE_PATH}
 AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG}
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP}
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE}
+REWARD_ARM=${REWARD_ARM}
+REWARD_SHAPE=${REWARD_SHAPE}
+REWARD_TAU=${REWARD_TAU}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S}
 TOTAL_STEPS=${TOTAL_STEPS}
@@ -351,6 +394,18 @@ export CYGNUS_HEALTH_SCORING_MAX_TOKENS="${HEALTH_SCORING_MAX_TOKENS}"
 export CYGNUS_HEALTH_REASK_MAX_TOKENS="${HEALTH_REASK_MAX_TOKENS}"
 export CYGNUS_HEALTH_SEED="${HEALTH_SEED}"
 export CYGNUS_HEALTH_TEMPERATURE="${HEALTH_TEMPERATURE}"
+# The shape (and, for the bimodal arm, its tau) must reach the reward workers.
+# The training process inherits these exports, and the rendered arm recipe also
+# carries them through ray_kwargs.ray_init.runtime_env.env_vars so remote actors
+# see the same values. Arm a must not carry a tau at all.
+if [[ -n "${REWARD_ARM}" ]]; then
+    export CYGNUS_REWARD_SHAPE="${REWARD_SHAPE}"
+    if [[ "${REWARD_ARM}" == "b" ]]; then
+        export CYGNUS_REWARD_TAU="${REWARD_TAU}"
+    else
+        unset CYGNUS_REWARD_TAU
+    fi
+fi
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
 # Do not export HIP_VISIBLE_DEVICES: Ray assigns one card per actor.
@@ -367,6 +422,7 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
     echo "agent_loop_config=${AGENT_LOOP_CONFIG}"
     echo "default_agent_loop=${DEFAULT_AGENT_LOOP}"
     echo "confidence_source=${CONFIDENCE_SOURCE} reward_num_workers=${REWARD_NUM_WORKERS} group_timeout_s=${GROUP_TIMEOUT_S}"
+    echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE} reward_tau=${REWARD_TAU}"
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
     echo "health_solve_max_tokens=${HEALTH_SOLVE_MAX_TOKENS} health_scoring_max_tokens=${HEALTH_SCORING_MAX_TOKENS} health_reask_max_tokens=${HEALTH_REASK_MAX_TOKENS} health_seed=${HEALTH_SEED} health_temperature=${HEALTH_TEMPERATURE}"
@@ -402,9 +458,29 @@ if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
     RECIPE_MODE_ARGS+=(--require-full-math)
 fi
 if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
-    /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" > "${RECIPE_OVERRIDES}"
+    /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_OVERRIDES}"
 fi
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
+
+# Before any cluster work, record this arm's deployment and, when the sibling
+# arm has already recorded its own, prove the two share every deployment
+# quantity. On the first arm's launch the sibling file does not exist yet:
+# comparing against a guessed deployment would prove nothing, so only this
+# arm's record (recipe + launcher inputs) is validated and the cross-arm
+# comparison is deferred until the sibling writes its file.
+if [[ -n "${REWARD_ARM}" ]]; then
+    if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 \
+        "${REPO_ROOT}/scripts/check_arm_symmetry.py" record \
+        --arm "${REWARD_ARM}" \
+        --recipe "${RECIPE_PATH}" \
+        --model-path "${MODEL_PATH}" \
+        --data-dir "${DATA_DIR}" \
+        --rollout-n "${ROLLOUT_N}" \
+        --run-dir "${RUN_DIR}"; then
+        echo "ERROR: arm deployment precheck failed; refusing to launch" >&2
+        exit 2
+    fi
+fi
 
 VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
 

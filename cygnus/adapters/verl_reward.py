@@ -30,6 +30,7 @@ from cygnus.reward.entry import RolloutReward, RewardEntry
 from cygnus.reward.model import (
     ConfidenceSource,
     RewardConfig,
+    RewardShapeKind,
     RolloutRecord,
 )
 from cygnus.reward.parse import ConfidenceParser
@@ -58,17 +59,35 @@ class AbsentScorer:
 
 
 class RewardEntryFactory:
-    """Builds the kernel entry for one confidence source."""
+    """Builds the kernel entry for one confidence source.
+
+    The reward shape follows the ``CYGNUS_CONFIDENCE_SOURCE`` convention:
+    ``CYGNUS_REWARD_SHAPE`` selects ``paper`` (default) or ``bimodal``, and
+    ``CYGNUS_REWARD_TAU`` sets the bimodal gate width (default ``0.2``). An
+    unreadable value raises instead of silently falling back, so a mistyped
+    experiment configuration cannot contaminate a run. Explicit arguments
+    take precedence over the environment and exist for tests and callers
+    that know the shape.
+    """
+
+    DEFAULT_SHAPE = RewardShapeKind.PAPER.value
+    DEFAULT_TAU = "0.2"
 
     def create(
         self,
         source: ConfidenceSource,
         scorer: Scorer | None = None,
+        shape: RewardShapeKind | str | None = None,
+        tau: float | str | None = None,
     ) -> RewardEntry:
         confidence_parser = ConfidenceParser()
         return RewardEntry(
             scorer=scorer or AbsentScorer(),
-            config=RewardConfig(source),
+            config=RewardConfig(
+                source,
+                reward_shape=self._shape(shape),
+                reward_tau=self._tau(tau),
+            ),
             rubric=Rubric(),
             confidence_parser=confidence_parser,
             format_rule=FormatRule(confidence_parser),
@@ -77,6 +96,48 @@ class RewardEntryFactory:
             reward_formula=RewardFormula(),
             calibrator=Calibrator(),
         )
+
+    def configured_shape(self) -> RewardShapeKind:
+        """Return the shape an unparameterized ``create`` call would use."""
+        return self._shape(None)
+
+    def configured_tau(self) -> float:
+        """Return the tau an unparameterized ``create`` call would use."""
+        return self._tau(None)
+
+    def _shape(
+        self, explicit: RewardShapeKind | str | None
+    ) -> RewardShapeKind:
+        raw = (
+            explicit
+            if explicit is not None
+            else os.environ.get("CYGNUS_REWARD_SHAPE", self.DEFAULT_SHAPE)
+        )
+        try:
+            return RewardShapeKind(raw)
+        except ValueError as error:
+            raise ValueError(
+                "CYGNUS_REWARD_SHAPE must be 'paper' or 'bimodal', "
+                f"got {raw!r}"
+            ) from error
+
+    def _tau(self, explicit: float | str | None) -> float:
+        raw = (
+            explicit
+            if explicit is not None
+            else os.environ.get("CYGNUS_REWARD_TAU", self.DEFAULT_TAU)
+        )
+        try:
+            value = float(raw)
+        except (TypeError, ValueError) as error:
+            raise ValueError(
+                f"CYGNUS_REWARD_TAU must be a number, got {raw!r}"
+            ) from error
+        if value <= 0.0:
+            raise ValueError(
+                f"CYGNUS_REWARD_TAU must be positive, got {raw!r}"
+            )
+        return value
 
 
 class OverlongPenalty:
@@ -428,6 +489,9 @@ class RewardDiagnosticsLog:
             "confidence": diagnostic.confidence,
             "parse_status": diagnostic.parse_status.value,
             "brier_term": diagnostic.brier_term,
+            "reward_shape": diagnostic.reward_shape,
+            "gate": diagnostic.gate,
+            "shape_term": diagnostic.shape_term,
             "reward": float(entry.reward) + penalty,
             "overlong_penalty": penalty,
             "gold_answer": row.gold_answer,
@@ -548,6 +612,7 @@ class RewardDiagnosticsSummary:
         {"success", "reasked_success", "imputed", "failed"}
     )
     HISTOGRAM_EDGES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+    LOW_CONFIDENCE_THRESHOLD = 0.35
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
@@ -573,6 +638,7 @@ class RewardDiagnosticsSummary:
             ),
             "parse_status_counts": self._status_counts(rows),
         }
+        summary.update(self._shape_stats(rows))
         summary.update(self._parse_failure_rates(rows))
         summary.update(self._confidence_stats(rows))
         summary.update(self._scoring_stats(rows))
@@ -602,6 +668,9 @@ class RewardDiagnosticsSummary:
             "reask_parse_failure_rate_before": None,
             "reask_parse_failure_rate_after": None,
             "reask_recovery_rate": None,
+            "gate_mean": None,
+            "low_confidence_mass": None,
+            "low_confidence_accuracy": None,
             "confidence_mean": None,
             "confidence_std": None,
             "confidence_min": None,
@@ -646,6 +715,42 @@ class RewardDiagnosticsSummary:
             status = str(row["parse_status"])
             counts[status] = counts.get(status, 0) + 1
         return counts
+
+    def _shape_stats(
+        self, rows: Sequence[Mapping[str, Any]]
+    ) -> dict[str, object]:
+        """Pilot criteria: the gate level and the low-confidence tail.
+
+        ``low_confidence_mass`` and ``low_confidence_accuracy`` divide by the
+        rows that carry a confidence value, the same population the confidence
+        statistics use. The bucket is ``confidence <= 0.35`` inclusive; the
+        threshold sits just below the bimodal harm-zone boundary (about
+        0.353), so the pilot measures the low-confidence tail itself.
+        """
+        gates = [
+            float(row["gate"])
+            for row in rows
+            if row.get("gate") is not None
+        ]
+        scored = [
+            row for row in rows if row.get("confidence") is not None
+        ]
+        low = [
+            row
+            for row in scored
+            if float(row["confidence"]) <= self.LOW_CONFIDENCE_THRESHOLD
+        ]
+        return {
+            "gate_mean": sum(gates) / len(gates) if gates else None,
+            "low_confidence_mass": (
+                len(low) / len(scored) if scored else None
+            ),
+            "low_confidence_accuracy": (
+                sum(int(row["outcome"]) for row in low) / len(low)
+                if low
+                else None
+            ),
+        }
 
     def _parse_failure_rates(
         self, rows: Sequence[Mapping[str, Any]]
@@ -757,6 +862,7 @@ class RewardDiagnosticsSummary:
                 "brier_mean": self._mean(step_rows, "brier_term"),
                 "reward_mean": self._mean(step_rows, "reward"),
             }
+            payload.update(self._shape_stats(step_rows))
             payload.update(self._parse_failure_rates(step_rows))
             confidence = self._confidence_stats(step_rows)
             payload["confidence_mean"] = confidence["confidence_mean"]
