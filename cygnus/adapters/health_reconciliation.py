@@ -13,15 +13,17 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from cygnus.adapters.health import HealthObservation, HealthReportBuilder
+from cygnus.adapters.health_attempts import (
+    HealthAttemptSelectionService,
+    SelectedHealthAttempt,
+)
 from cygnus.adapters.health_audit import (
     HEALTH_AUDIT_SCHEMA_VERSION,
-    LEGACY_ATTEMPT_ID,
     HealthAuditReader,
     HealthRolloutAudit,
-    JsonlSnapshot,
 )
 from cygnus.adapters.reward_entry import RewardEntryFactory
-from cygnus.health.attempts import HealthAttemptSelection
+from cygnus.health.attempts import LEGACY_ATTEMPT_ID
 from cygnus.reward.model import (
     ConfidenceSource,
     Diagnostic,
@@ -37,45 +39,6 @@ from cygnus.reward.recorded import (
 
 class HealthEvidenceUnavailable(ValueError):
     """The requested evidence does not exist; aggregates cannot replace it."""
-
-
-class HealthMetricsReader:
-    """Select a complete aggregate attempt without hiding partial retries."""
-
-    def __init__(self) -> None:
-        self.jsonl = JsonlSnapshot()
-        self.selected_attempt_id: str | None = None
-        self.torn_final_lines: list[str] = []
-
-    def read(self, path: str | Path, step: int) -> dict[str, object]:
-        row, _ = self.read_attempt(path, step, {}, allow_aggregate_only=True)
-        return dict(row)
-
-    def read_attempt(
-        self,
-        path: str | Path,
-        step: int,
-        rollout_counts: dict[str, int],
-        attempt_id: str | None = None,
-        allow_aggregate_only: bool = False,
-    ) -> tuple[dict[str, object], list[dict[str, object]]]:
-        path = Path(path)
-        rows, self.torn_final_lines = self.jsonl.read(path)
-        matches = [
-            row
-            for _, row in rows
-            if isinstance(row, dict) and row.get("step") == int(step)
-        ]
-        if not matches:
-            raise ValueError(f"missing aggregate health row for step {step}")
-        selected, discarded = HealthAttemptSelection().select(
-            matches,
-            rollout_counts,
-            attempt_id,
-            allow_aggregate_only=allow_aggregate_only,
-        )
-        self.selected_attempt_id = HealthAttemptSelection().identify(selected)
-        return dict(selected["data"]), list(discarded)
 
 
 @dataclass(frozen=True)
@@ -442,12 +405,12 @@ class HealthAuditReconciler:
     def __init__(
         self,
         reader: HealthAuditReader | None = None,
-        metrics_reader: HealthMetricsReader | None = None,
+        selection: HealthAttemptSelectionService | None = None,
         observation_reader: HealthObservationSource | None = None,
         comparison: HealthAggregateComparison | None = None,
     ) -> None:
         self.reader = reader
-        self.metrics_reader = metrics_reader or HealthMetricsReader()
+        self.selection = selection or HealthAttemptSelectionService()
         self.observation_reader = observation_reader or HealthObservationReader()
         self.comparison = comparison or HealthAggregateComparison()
 
@@ -465,35 +428,29 @@ class HealthAuditReconciler:
             raise ValueError("health reconciliation tolerance must be >= 0")
         reader = self.reader or HealthAuditReader(audit_path)
         candidates = reader.read(step=int(step))
-        counts = self._attempt_counts(candidates)
         if not candidates:
-            saved, discarded = self.metrics_reader.read_attempt(
-                metrics_path,
+            selected = self.selection.select_with_audits(
                 int(step),
-                counts,
-                attempt_id,
+                metrics_path,
+                attempt_id=attempt_id,
                 allow_aggregate_only=True,
             )
-            selected_attempt = (
-                attempt_id
-                or self.metrics_reader.selected_attempt_id
-                or LEGACY_ATTEMPT_ID
-            )
         else:
-            saved, discarded = self.metrics_reader.read_attempt(
-                metrics_path, int(step), counts, attempt_id
+            selected = self.selection.select_with_audits(
+                int(step),
+                metrics_path,
+                tuple(candidates),
+                attempt_id=attempt_id,
             )
-            selected_attempt = self._selected_attempt(candidates, discarded, attempt_id)
-        audits = [
-            record for record in candidates if record.attempt_id == selected_attempt
-        ]
-        discarded.extend(
-            {"attempt_id": attempt, "record_count": count,
-             "reason": "not selected"}
-            for attempt, count in counts.items()
-            if attempt != selected_attempt
-            and not any(item["attempt_id"] == attempt for item in discarded)
+        self._require_selected(selected)
+        saved = dict(selected.aggregate["data"])
+        discarded = list(selected.discarded)
+        selected_attempt = (
+            self.selection.selected_attempt_id
+            or attempt_id
+            or LEGACY_ATTEMPT_ID
         )
+        audits = list(selected.audits)
         if not audits:
             message = (
                 "aggregate-only history: per-sample evidence is absent; "
@@ -515,7 +472,8 @@ class HealthAuditReconciler:
                 discarded_attempts=tuple(discarded),
                 torn_final_lines=tuple(
                     dict.fromkeys(
-                        reader.torn_final_lines + self.metrics_reader.torn_final_lines
+                        reader.torn_final_lines
+                        + self.selection.torn_final_lines
                     )
                 ),
             )
@@ -526,7 +484,7 @@ class HealthAuditReconciler:
         )
         torn_lines = tuple(
             dict.fromkeys(
-                reader.torn_final_lines + self.metrics_reader.torn_final_lines
+                reader.torn_final_lines + self.selection.torn_final_lines
             )
         )
         recomputed = HealthReportBuilder().build(
@@ -555,25 +513,12 @@ class HealthAuditReconciler:
             torn_final_lines=torn_lines,
         )
 
-    def _attempt_counts(self, audits) -> dict[str, int]:
-        counts: dict[str, int] = {}
-        for audit in audits:
-            counts[audit.attempt_id] = counts.get(audit.attempt_id, 0) + 1
-        return counts
-
-    def _selected_attempt(self, audits, discarded, explicit=None) -> str:
-        excluded = {item["attempt_id"] for item in discarded}
-        candidates = [audit for audit in audits if audit.attempt_id not in excluded]
-        if explicit is not None:
-            candidates = [audit for audit in audits if audit.attempt_id == explicit]
-        if not candidates:
-            return LEGACY_ATTEMPT_ID
-        attempts = {audit.attempt_id for audit in candidates}
-        if len(attempts) != 1:
-            raise ValueError(
-                f"aggregate attempt has no unique matching audit attempt: {attempts}"
-            )
-        return candidates[-1].attempt_id
+    def _require_selected(self, selected: SelectedHealthAttempt) -> None:
+        for issue in selected.issues:
+            if issue["kind"] == "selection_error":
+                raise ValueError(issue["detail"])
+        if selected.aggregate is None:
+            raise ValueError("no complete aggregate health attempt")
 
     def _validate_identities(self, audits: list[HealthRolloutAudit], step: int) -> None:
         identities = set()
