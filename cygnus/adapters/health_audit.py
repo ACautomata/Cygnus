@@ -23,7 +23,9 @@ unprefixed SHA-256 hex strings. ``confidence_initial`` is the first scoring
 parse, ``confidence_scored`` is after confidence reask, and
 ``confidence_final`` is after the existing group imputation. ``parse_status``
 is the reward diagnostic status; ``scoring_parse_status`` is the raw scoring
-status (including ``missing`` for an absent scoring segment).
+status (including ``missing`` for an absent scoring segment). ``reward_shape``,
+``gate``, and ``shape_term`` record the reward shape that produced the reward;
+rows written before those fields existed read back as the paper shape.
 ``answer_reask_used`` is always false in this health flow: the paper's answer
 fallback was not executed. ``generation_status``, ``error_type``, and
 ``error_stage`` distinguish failures from a normal empty answer.
