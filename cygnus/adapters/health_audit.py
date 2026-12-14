@@ -49,7 +49,7 @@ from cygnus.health.attempts import (
     LEGACY_ATTEMPT_ID,
     HealthAttemptSelection,
 )
-from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from cygnus.reward.model import ConfidenceSource, RewardShapeKind, RolloutRecord
 from cygnus.reward.rules import AnswerExtractor
 
 HEALTH_AUDIT_SCHEMA_VERSION = 2
@@ -196,10 +196,14 @@ class HealthRolloutAudit:
     reward_shape: str = "paper"
     gate: float | None = None
     shape_term: float | None = None
+    # The gate width the reward used. It is meaningful only for the bimodal
+    # shape, so paper runs record ``None``; a bimodal run records the tau its
+    # ``RewardConfig`` carried, so replay can prove it used the same value.
+    reward_tau: float | None = None
 
     PAYLOAD_FIELD: ClassVar[str] = "payloads"
     OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset(
-        {"attempt_id", "reward_shape", "gate", "shape_term"}
+        {"attempt_id", "reward_shape", "gate", "shape_term", "reward_tau"}
     )
 
     def as_row(self) -> dict[str, object]:
@@ -244,10 +248,20 @@ class HealthAuditSink(Protocol):
 
 
 class HealthAuditFactory:
-    """Compose generation, reward, and identity facts into one audit DTO."""
+    """Compose generation, reward, and identity facts into one audit DTO.
 
-    def __init__(self, answer_extractor: AnswerExtractor | None = None) -> None:
+    The reward tau is read from the entry factory that produced the reward, so
+    the row records the gate width the run actually scored with. Paper runs do
+    not use tau, so they record ``None``.
+    """
+
+    def __init__(
+        self,
+        answer_extractor: AnswerExtractor | None = None,
+        entry_factory: RewardEntryFactory | None = None,
+    ) -> None:
         self.answer_extractor = answer_extractor or AnswerExtractor()
+        self.entry_factory = entry_factory or RewardEntryFactory()
 
     def build(
         self,
@@ -333,6 +347,11 @@ class HealthAuditFactory:
             reward_shape=diagnostic.reward_shape,
             gate=diagnostic.gate,
             shape_term=diagnostic.shape_term,
+            reward_tau=(
+                self.entry_factory.configured_tau()
+                if diagnostic.reward_shape == RewardShapeKind.BIMODAL.value
+                else None
+            ),
             reward=reward.reward,
             error_type=result.error_type,
             error_stage=result.error_stage,

@@ -101,6 +101,10 @@ class RewardEntryFactory:
         """Return the shape an unparameterized ``create`` call would use."""
         return self._shape(None)
 
+    def configured_tau(self) -> float:
+        """Return the tau an unparameterized ``create`` call would use."""
+        return self._tau(None)
+
     def _shape(
         self, explicit: RewardShapeKind | str | None
     ) -> RewardShapeKind:
