@@ -48,11 +48,9 @@ from cygnus.adapters.health_records import (
     JsonlSnapshot,
     _TornLine,
 )
-from cygnus.adapters.verl_reward import (
-    RecordedScorer,
-    RewardEntryFactory,
-)
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from cygnus.reward.recorded import RecordedBatchScoring
 from cygnus.reward.rules import AnswerExtractor
 
 LOGGER = logging.getLogger("cygnus.health.audit")
@@ -217,13 +215,11 @@ class HealthAuditRecorder:
         recordings = {
             item.record.rollout_id: item.recording for item in scoring_records
         }
-        batch = (
-            RewardEntryFactory()
-            .create(
-                ConfidenceSource.SCORING_SEGMENT,
-                RecordedScorer(recordings),
-            )
-            .score_batch([item.record for item in scoring_records])
+        batch = RecordedBatchScoring(
+            RewardEntryFactory().config(ConfidenceSource.SCORING_SEGMENT)
+        ).score(
+            [item.record for item in scoring_records],
+            recordings,
         )
         for item, reward in zip(scoring_records, batch.entries):
             self.rewards[item.record.rollout_id] = reward
