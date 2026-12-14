@@ -22,6 +22,7 @@ from cygnus.reward.rules import (
     RewardFormula,
 )
 from cygnus.reward.scorer import ReaskRequest, Scorer
+from cygnus.reward.shape import RewardShape, RewardShapeSelector
 
 
 @dataclass(frozen=True)
@@ -64,6 +65,9 @@ class RewardEntry:
         self.answer_extractor = answer_extractor
         self.outcome_judge = outcome_judge
         self.reward_formula = reward_formula
+        self.shape: RewardShape = RewardShapeSelector().select(
+            config, reward_formula
+        )
         self.calibrator = calibrator
 
     def score_batch(self, records: Sequence[RolloutRecord]) -> BatchResult:
@@ -168,26 +172,16 @@ class RewardEntry:
                 answer is not None
                 and self.outcome_judge.is_correct(record.gold_answer, answer)
             )
-            if confidence is not None and self.config.brier_coefficient > 0.0:
-                brier = self.reward_formula.brier_term(outcome, confidence)
-            else:
-                brier = 0.0
         else:
             outcome = 0
-            brier = 0.0
 
-        reward = self.reward_formula.compose(
-            format_valid,
-            outcome,
-            brier,
-            self.config.brier_coefficient,
-        )
+        composition = self.shape.compose(format_valid, outcome, confidence)
         diagnostic = Diagnostic(
             rollout_id=record.rollout_id,
             format=int(format_valid),
             outcome=outcome,
             confidence=confidence,
             parse_status=status,
-            brier_term=brier,
+            brier_term=composition.brier_term,
         )
-        return RolloutReward(reward=reward, diagnostic=diagnostic)
+        return RolloutReward(reward=composition.reward, diagnostic=diagnostic)
