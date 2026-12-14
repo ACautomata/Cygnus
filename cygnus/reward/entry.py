@@ -183,5 +183,8 @@ class RewardEntry:
             confidence=confidence,
             parse_status=status,
             brier_term=composition.brier_term,
+            reward_shape=self.shape.name,
+            gate=composition.gate,
+            shape_term=composition.shape_term,
         )
         return RolloutReward(reward=composition.reward, diagnostic=diagnostic)
