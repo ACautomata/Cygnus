@@ -23,7 +23,9 @@ unprefixed SHA-256 hex strings. ``confidence_initial`` is the first scoring
 parse, ``confidence_scored`` is after confidence reask, and
 ``confidence_final`` is after the existing group imputation. ``parse_status``
 is the reward diagnostic status; ``scoring_parse_status`` is the raw scoring
-status (including ``missing`` for an absent scoring segment).
+status (including ``missing`` for an absent scoring segment). ``reward_shape``,
+``gate``, and ``shape_term`` record the reward shape that produced the reward;
+rows written before those fields existed read back as the paper shape.
 ``answer_reask_used`` is always false in this health flow: the paper's answer
 fallback was not executed. ``generation_status``, ``error_type``, and
 ``error_stage`` distinguish failures from a normal empty answer.
@@ -191,9 +193,14 @@ class HealthRolloutAudit:
     error_message: str | None
     payloads: tuple[HealthAuditPayload, ...] = ()
     attempt_id: str = LEGACY_ATTEMPT_ID
+    reward_shape: str = "paper"
+    gate: float | None = None
+    shape_term: float | None = None
 
     PAYLOAD_FIELD: ClassVar[str] = "payloads"
-    OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset({"attempt_id"})
+    OPTIONAL_ROW_FIELDS: ClassVar[frozenset[str]] = frozenset(
+        {"attempt_id", "reward_shape", "gate", "shape_term"}
+    )
 
     def as_row(self) -> dict[str, object]:
         """Return the persisted flat row; payload text is stored separately."""
@@ -323,6 +330,9 @@ class HealthAuditFactory:
                 else result.recording.parse_status
             ),
             brier_term=diagnostic.brier_term,
+            reward_shape=diagnostic.reward_shape,
+            gate=diagnostic.gate,
+            shape_term=diagnostic.shape_term,
             reward=reward.reward,
             error_type=result.error_type,
             error_stage=result.error_stage,
