@@ -10,7 +10,12 @@ from typing import Sequence
 from cygnus.adapters.scripted_scorer import ScriptedScorer
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.entry import BatchResult, RewardEntry
-from cygnus.reward.model import ConfidenceSource, RewardConfig, RolloutRecord
+from cygnus.reward.model import (
+    ConfidenceSource,
+    RewardConfig,
+    RewardShapeKind,
+    RolloutRecord,
+)
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import (
@@ -32,10 +37,14 @@ class DemoCommand:
         args = self.build_parser().parse_args(argv)
         records = self.load_records(Path(args.rollouts))
         script = self.load_script(Path(args.scorer))
-        config = RewardConfig(ConfidenceSource(args.confidence_source))
+        config = RewardConfig(
+            ConfidenceSource(args.confidence_source),
+            reward_shape=RewardShapeKind(args.reward_shape),
+            reward_tau=args.reward_tau,
+        )
         scorer = ScriptedScorer(script)
         result = self.reward_entry(scorer, config).score_batch(records)
-        self.print_result(result)
+        self.print_result(result, config)
         return 0
 
     def build_parser(self) -> argparse.ArgumentParser:
@@ -49,6 +58,12 @@ class DemoCommand:
             choices=[source.value for source in ConfidenceSource],
             default=ConfidenceSource.SCORING_SEGMENT.value,
         )
+        parser.add_argument(
+            "--reward-shape",
+            choices=[shape.value for shape in RewardShapeKind],
+            default=RewardShapeKind.PAPER.value,
+        )
+        parser.add_argument("--reward-tau", type=float, default=0.2)
         return parser
 
     def load_records(self, path: Path) -> list[RolloutRecord]:
@@ -95,7 +110,7 @@ class DemoCommand:
             calibrator=Calibrator(),
         )
 
-    def print_result(self, result: BatchResult) -> None:
+    def print_result(self, result: BatchResult, config: RewardConfig) -> None:
         for entry in result.entries:
             diagnostic = entry.diagnostic
             print(
@@ -105,7 +120,10 @@ class DemoCommand:
                 f"outcome={diagnostic.outcome} "
                 f"confidence={self.format_number(diagnostic.confidence)} "
                 f"parse_status={diagnostic.parse_status.value} "
-                f"brier_term={diagnostic.brier_term:.3f}"
+                f"brier_term={diagnostic.brier_term:.3f} "
+                f"shape={diagnostic.reward_shape} "
+                f"gate={self.format_number(diagnostic.gate)} "
+                f"shape_term={self.format_number(diagnostic.shape_term)}"
             )
 
         report = result.calibration
@@ -114,6 +132,10 @@ class DemoCommand:
             f"AUROC={self.format_number(report.auroc)} "
             f"Brier={self.format_number(report.brier_score)} "
             f"ECE={self.format_number(report.ece)}"
+        )
+        print(
+            f"reward_shape={config.reward_shape.value} "
+            f"tau={config.reward_tau:.3f}"
         )
 
     def format_number(self, value: float | None) -> str:
