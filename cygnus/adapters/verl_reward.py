@@ -25,133 +25,13 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Sequence
 
-from cygnus.reward.calibration import Calibrator
+from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory
 from cygnus.reward.entry import RolloutReward, RewardEntry
-from cygnus.reward.model import (
-    MAX_REWARD_TAU,
-    ConfidenceSource,
-    RewardConfig,
-    RewardShapeKind,
-    RolloutRecord,
+from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from cygnus.reward.recorded import (
+    RecordedScorer,
+    RolloutScoreRecording,
 )
-from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import (
-    AnswerExtractor,
-    FormatRule,
-    OutcomeJudge,
-    RewardFormula,
-)
-from cygnus.reward.scorer import ReaskRequest, Scorer
-
-
-class AbsentScorer:
-    """Null scorer used when the confidence source needs no model call."""
-
-    def score(self, request: Any) -> str:
-        raise RuntimeError(
-            "the configured confidence source does not use a scoring segment"
-        )
-
-    def reask(self, request: ReaskRequest) -> str:
-        raise RuntimeError(
-            "the configured confidence source does not use a scoring segment"
-        )
-
-
-class RewardEntryFactory:
-    """Builds the kernel entry for one confidence source.
-
-    The reward shape follows the ``CYGNUS_CONFIDENCE_SOURCE`` convention:
-    ``CYGNUS_REWARD_SHAPE`` selects ``paper`` (default) or ``bimodal``, and
-    ``CYGNUS_REWARD_TAU`` sets the bimodal gate width (default ``0.2``). An
-    unreadable value raises instead of silently falling back, so a mistyped
-    experiment configuration cannot contaminate a run. Explicit arguments,
-    or constructor values, take precedence over the environment and exist for
-    tests and callers that know the shape.
-    """
-
-    DEFAULT_SHAPE = RewardShapeKind.PAPER.value
-    DEFAULT_TAU = "0.2"
-
-    def __init__(
-        self,
-        shape: RewardShapeKind | str | None = None,
-        tau: float | str | None = None,
-    ) -> None:
-        # Explicit constructor values let an offline tool (the health replay)
-        # name the shape and tau it audits without rewriting the environment.
-        self.default_shape = shape
-        self.default_tau = tau
-
-    def create(
-        self,
-        source: ConfidenceSource,
-        scorer: Scorer | None = None,
-        shape: RewardShapeKind | str | None = None,
-        tau: float | str | None = None,
-    ) -> RewardEntry:
-        confidence_parser = ConfidenceParser()
-        return RewardEntry(
-            scorer=scorer or AbsentScorer(),
-            config=RewardConfig(
-                source,
-                reward_shape=self._shape(shape),
-                reward_tau=self._tau(tau),
-            ),
-            rubric=Rubric(),
-            confidence_parser=confidence_parser,
-            format_rule=FormatRule(confidence_parser),
-            answer_extractor=AnswerExtractor(),
-            outcome_judge=OutcomeJudge(),
-            reward_formula=RewardFormula(),
-            calibrator=Calibrator(),
-        )
-
-    def configured_shape(self) -> RewardShapeKind:
-        """Return the shape an unparameterized ``create`` call would use."""
-        return self._shape(None)
-
-    def configured_tau(self) -> float:
-        """Return the tau an unparameterized ``create`` call would use."""
-        return self._tau(None)
-
-    def _shape(
-        self, explicit: RewardShapeKind | str | None
-    ) -> RewardShapeKind:
-        if explicit is not None:
-            raw = explicit
-        elif self.default_shape is not None:
-            raw = self.default_shape
-        else:
-            raw = os.environ.get("CYGNUS_REWARD_SHAPE", self.DEFAULT_SHAPE)
-        try:
-            return RewardShapeKind(raw)
-        except ValueError as error:
-            raise ValueError(
-                "CYGNUS_REWARD_SHAPE must be 'paper' or 'bimodal', "
-                f"got {raw!r}"
-            ) from error
-
-    def _tau(self, explicit: float | str | None) -> float:
-        if explicit is not None:
-            raw = explicit
-        elif self.default_tau is not None:
-            raw = self.default_tau
-        else:
-            raw = os.environ.get("CYGNUS_REWARD_TAU", self.DEFAULT_TAU)
-        try:
-            value = float(raw)
-        except (TypeError, ValueError) as error:
-            raise ValueError(
-                f"CYGNUS_REWARD_TAU must be a number, got {raw!r}"
-            ) from error
-        if not 0.0 < value <= MAX_REWARD_TAU:
-            raise ValueError(
-                "CYGNUS_REWARD_TAU must be a finite width in "
-                f"(0, {MAX_REWARD_TAU}], got {raw!r}"
-            )
-        return value
 
 
 class OverlongPenalty:
@@ -235,55 +115,6 @@ class OverlongPenalty:
         return min(
             -exceed_len / self.buffer_len * self.penalty_factor, 0.0
         )
-
-
-class RolloutScoreRecording:
-    """Scoring-segment facts recorded by the AgentLoop for one rollout.
-
-    This is a plain class, not a dataclass: verl loads this module through
-    ``importlib.util.module_from_spec`` without registering it in
-    ``sys.modules``, and Python's dataclass machinery fails in that case.
-    """
-
-    def __init__(
-        self,
-        score_text: str = "",
-        reask_text: str = "",
-        parse_status: str = "missing",
-        scoring_elapsed_s: float = 0.0,
-        solve_generate_s: float = 0.0,
-        scoring_generate_s: float = 0.0,
-        reask_generate_s: float = 0.0,
-        scoring_prompt_tokens: int = 0,
-        scoring_completion_tokens: int = 0,
-    ) -> None:
-        self.score_text = score_text
-        self.reask_text = reask_text
-        self.parse_status = parse_status
-        self.scoring_elapsed_s = scoring_elapsed_s
-        self.solve_generate_s = solve_generate_s
-        self.scoring_generate_s = scoring_generate_s
-        self.reask_generate_s = reask_generate_s
-        self.scoring_prompt_tokens = scoring_prompt_tokens
-        self.scoring_completion_tokens = scoring_completion_tokens
-
-
-class RecordedScorer:
-    """Kernel ``Scorer`` backed by the AgentLoop's recorded scoring texts."""
-
-    def __init__(
-        self, recordings: Mapping[str, RolloutScoreRecording]
-    ) -> None:
-        self.recordings = dict(recordings)
-
-    def score(self, request: Any) -> str:
-        return self._recording(request.record.rollout_id).score_text
-
-    def reask(self, request: ReaskRequest) -> str:
-        return self._recording(request.record.rollout_id).reask_text
-
-    def _recording(self, rollout_id: str) -> RolloutScoreRecording:
-        return self.recordings.get(rollout_id, RolloutScoreRecording())
 
 
 class VerlRolloutRow:
