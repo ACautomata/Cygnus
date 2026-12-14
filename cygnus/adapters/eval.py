@@ -49,7 +49,7 @@ from cygnus.adapters.metrics import (
 )
 from cygnus.adapters.prompts import EvalPrompt, PaperPromptCatalog
 from cygnus.reward.calibration import Calibrator
-from cygnus.reward.model import Diagnostic, ParseStatus, RolloutRecord
+from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import AnswerExtractor, RewardFormula
@@ -697,26 +697,10 @@ class PaperEvaluation:
         dataset_name: str,
         records: Sequence[ExampleEvaluation],
     ) -> EvaluationRow:
-        diagnostics = tuple(
-            Diagnostic(
-                rollout_id=record.example_id,
-                # Format is a reward concept. Evaluation reuses the kernel
-                # diagnostic only to aggregate confidence and outcome.
-                format=1,
-                outcome=record.outcome,
-                confidence=record.confidence,
-                parse_status=record.parse_status,
-                brier_term=(
-                    self.reward_formula.brier_term(
-                        record.outcome, record.confidence
-                    )
-                    if record.confidence is not None
-                    else 0.0
-                ),
-            )
-            for record in records
+        report = self.calibrator.report(
+            [record.confidence for record in records],
+            [record.outcome for record in records],
         )
-        report = self.calibrator.report(diagnostics)
         outcomes = [record.outcome for record in records]
         confidences = [
             record.confidence

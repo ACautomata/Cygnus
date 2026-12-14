@@ -63,3 +63,56 @@ def test_metrics_are_undefined_for_empty_input():
     assert CALIBRATOR.auroc([], []) is None
     assert CALIBRATOR.brier_score([], []) is None
     assert CALIBRATOR.expected_calibration_error([], []) is None
+
+
+def test_report_aggregates_confidences_and_outcomes():
+    confidences = [0.9, 0.8, 0.3, 0.1]
+    outcomes = [1, 1, 0, 0]
+    report = CALIBRATOR.report(confidences, outcomes)
+    assert report.n == 4
+    assert report.auroc == pytest.approx(1.0)
+    assert report.brier_score == pytest.approx(0.0375)
+    assert report.ece == pytest.approx(0.175)
+
+
+def test_report_skips_missing_confidences():
+    report = CALIBRATOR.report([0.9, None, 0.1], [1, 1, 0])
+    assert report.n == 2
+    assert report.auroc == pytest.approx(1.0)
+    assert report.brier_score == pytest.approx(0.01)
+    assert report.ece == pytest.approx(0.1)
+
+
+def test_report_is_undefined_for_empty_or_all_missing_input():
+    empty = CALIBRATOR.report([], [])
+    missing = CALIBRATOR.report([None, None], [1, 0])
+    for report in (empty, missing):
+        assert report.n == 0
+        assert report.auroc is None
+        assert report.brier_score is None
+        assert report.ece is None
+
+
+def test_report_matches_the_individual_metrics():
+    confidences = [0.7, 0.2, 0.9, None, 0.4]
+    outcomes = [1, 0, 1, 0, 0]
+    report = CALIBRATOR.report(confidences, outcomes)
+    present_confidences = [0.7, 0.2, 0.9, 0.4]
+    present_outcomes = [1, 0, 1, 0]
+    assert report.n == 4
+    assert report.auroc == CALIBRATOR.auroc(
+        present_confidences, present_outcomes
+    )
+    assert report.brier_score == CALIBRATOR.brier_score(
+        present_confidences, present_outcomes
+    )
+    assert report.ece == CALIBRATOR.expected_calibration_error(
+        present_confidences, present_outcomes
+    )
+
+
+def test_report_rejects_mismatched_lengths():
+    with pytest.raises(ValueError):
+        CALIBRATOR.report([0.5, 0.5], [1])
+    with pytest.raises(ValueError):
+        CALIBRATOR.report([0.5, None], [1])

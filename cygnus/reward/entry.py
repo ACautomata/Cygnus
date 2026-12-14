@@ -92,7 +92,8 @@ class RewardEntry:
         return BatchResult(
             entries=tuple(entries),
             calibration=self.calibrator.report(
-                entry.diagnostic for entry in entries
+                [entry.diagnostic.confidence for entry in entries],
+                [entry.diagnostic.outcome for entry in entries],
             ),
         )
 
