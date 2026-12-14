@@ -41,15 +41,13 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
 
-from cygnus.adapters.verl_reward import (
-    RecordedScorer,
-    RewardEntryFactory,
-)
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.health.attempts import (
     LEGACY_ATTEMPT_ID,
     HealthAttemptSelection,
 )
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from cygnus.reward.recorded import RecordedBatchScoring
 from cygnus.reward.rules import AnswerExtractor
 
 HEALTH_AUDIT_SCHEMA_VERSION = 2
@@ -400,13 +398,11 @@ class HealthAuditRecorder:
         recordings = {
             item.record.rollout_id: item.recording for item in scoring_records
         }
-        batch = (
-            RewardEntryFactory()
-            .create(
-                ConfidenceSource.SCORING_SEGMENT,
-                RecordedScorer(recordings),
-            )
-            .score_batch([item.record for item in scoring_records])
+        batch = RecordedBatchScoring(
+            RewardEntryFactory().config(ConfidenceSource.SCORING_SEGMENT)
+        ).score(
+            [item.record for item in scoring_records],
+            recordings,
         )
         for item, reward in zip(scoring_records, batch.entries):
             self.rewards[item.record.rollout_id] = reward

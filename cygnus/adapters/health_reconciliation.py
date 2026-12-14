@@ -20,11 +20,7 @@ from cygnus.adapters.health_audit import (
     HealthRolloutAudit,
     JsonlSnapshot,
 )
-from cygnus.adapters.verl_reward import (
-    RecordedScorer,
-    RewardEntryFactory,
-    RolloutScoreRecording,
-)
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.health.attempts import HealthAttemptSelection
 from cygnus.reward.model import (
     ConfidenceSource,
@@ -33,6 +29,10 @@ from cygnus.reward.model import (
     RewardShapeKind,
 )
 from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.recorded import (
+    RecordedBatchScoring,
+    RolloutScoreRecording,
+)
 
 
 class HealthEvidenceUnavailable(ValueError):
@@ -206,16 +206,12 @@ class HealthObservationReader:
             )
             for audit in audits
         }
-        batch = (
-            self.entry_factory
-            .create(
-                ConfidenceSource.SCORING_SEGMENT,
-                RecordedScorer(recordings),
-                shape=shape,
-                tau=tau,
-            )
-            .score_batch(records)
+        config = self.entry_factory.config(
+            ConfidenceSource.SCORING_SEGMENT,
+            shape=shape,
+            tau=tau,
         )
+        batch = RecordedBatchScoring(config).score(records, recordings)
         observations = []
         source_indices = set()
         for audit, reward in zip(audits, batch.entries):

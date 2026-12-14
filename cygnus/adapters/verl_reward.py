@@ -29,6 +29,7 @@ from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory
 from cygnus.reward.entry import RolloutReward, RewardEntry
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
 from cygnus.reward.recorded import (
+    RecordedBatchScoring,
     RecordedScorer,
     RolloutScoreRecording,
 )
@@ -414,11 +415,12 @@ class GroupScoreCoordinator:
         return slot.results[row.rollout_id]
 
     def _score_single(self, row: VerlRolloutRow) -> RolloutReward:
-        entry = self.entry_factory.create(
-            ConfidenceSource.SCORING_SEGMENT,
-            RecordedScorer({row.rollout_id: row.recording}),
+        result = RecordedBatchScoring(
+            self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+        ).score(
+            [row.record()],
+            {row.rollout_id: row.recording},
         )
-        result = entry.score_batch([row.record()])
         penalties = [self.overlong_penalty.adjust(row.response_length)]
         self.diagnostics.append([row], result.entries, penalties)
         return result.entries[0]
@@ -433,10 +435,9 @@ class GroupScoreCoordinator:
         records = [row.record() for row in rows]
         recordings = {row.rollout_id: row.recording for row in rows}
         try:
-            entry = self.entry_factory.create(
-                ConfidenceSource.SCORING_SEGMENT, RecordedScorer(recordings)
-            )
-            result = entry.score_batch(records)
+            result = RecordedBatchScoring(
+                self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+            ).score(records, recordings)
             penalties = [
                 self.overlong_penalty.adjust(row.response_length)
                 for row in rows
