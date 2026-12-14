@@ -238,6 +238,7 @@ grep -rnE 'sorry|admit|native_decide|^axiom' proofs --include='*.lean'
 | `Mechanism/NonImplication` | 3 | 全部 `[propext, Classical.choice, Quot.sound]` |
 | `Mechanism/BayesAct` | 4 | 全部 `[propext, Classical.choice, Quot.sound]` |
 | `Mechanism/Bimodal` | 33 | 32 条 `[propext, Classical.choice, Quot.sound]`；1 条 `[propext]`（`bimodal_premium_boundary_closed_form`） |
+| `Mechanism/BimodalBayesAct` | 31 | 全部 `[propext, Classical.choice, Quot.sound]` |
 | `Mechanism/RewardIdentityFailure` | 13 | 全部 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/BridgeGrid` | 6 | 3 条 `[propext]`；3 条 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/VarianceGrid` | 15 | 4 条无公理；3 条 `[propext]`；8 条 `[propext, Classical.choice, Quot.sound]` |
@@ -245,7 +246,7 @@ grep -rnE 'sorry|admit|native_decide|^axiom' proofs --include='*.lean'
 | `Grid/MechanismGrid` | 15 | 4 条无公理；3 条 `[propext]`；8 条 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/DirectGrid` | 4 | 2 条无公理；2 条 `[propext, Classical.choice, Quot.sound]` |
 
-合计：**135** 条依赖 `[propext, Classical.choice, Quot.sound]`，**2** 条依赖
+合计：**166** 条依赖 `[propext, Classical.choice, Quot.sound]`，**2** 条依赖
 `[propext, Quot.sound]`，**12** 条只依赖 `[propext]`，**11** 条不依赖任何公理。
 
 只在 `[propext]` 下的 12 条（网格整数恒等式/不等式与一条数值恒等式）：
