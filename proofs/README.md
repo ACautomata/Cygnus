@@ -12,7 +12,7 @@
 
 ## 模块表
 
-`Frontier.lean` 是汇总导入，import 全部 15 个叶子模块；`lakefile.toml` 的
+`Frontier.lean` 是汇总导入，import 全部 16 个叶子模块；`lakefile.toml` 的
 `globs = ["Frontier", "Frontier.+"]` 与 `defaultTargets = ["Frontier"]` 保证
 `lake build` 既编译汇总文件本身、也编译整个 glob（只写 `"Frontier.+"` 时 Lake 不编译
 根模块，`Frontier.lean` 的 import 错误会被漏掉；本票已修正）。
@@ -36,14 +36,15 @@ Mechanism/Reward`（把网格奖励界接到 M1、`impute` 与 `solveFits`）。
 | `Frontier/Estimator/Direct.lean` | E5：`∂R/∂q = c − q`、单位方格界、链式法则、局部常值、翻牌面支撑、两域拼接见证 | L2（解析侧 `ℝ`） | 9 |
 | `Frontier/Mechanism/Reward.lean` | M1–M3：格式有效下界/无效归零、重问填补、RLCR 缺标签归零、容量域与敏感性 | L2（协议/机制级） | 14 |
 | `Frontier/Mechanism/NonImplication.lean` | M4：不蕴含 Brier / 校准代理 / 准确率优势的三条数值反例 | L2（协议/机制级） | 3 |
+| `Frontier/Mechanism/Bimodal.lean` | L3/L4：置信门端点与严格递增、四角精确值及严格降序、分支象限单调、做对溢价闭式与危害区边界存在唯一；双峰低下界（`1/20`）单列；M4 双峰对照见证 | L2（解析侧 `ℝ`） | 33 |
 | `Frontier/Grid/Params.lean` | 网格参数（分母 20、`qNum`、`qOfNum`、`cNum`、`kOf`、标度 `rewardScale = 800`、`halfScale = 400`）与 `#eval` 基数 | agnostic（网格层） | 0 |
 | `Frontier/Grid/BridgeGrid.lean` | E2 网格：`grid_reward_bridge`、`grid_reward_ge_half`、`grid_reward_eq_half_at_witness` 及 `_rat` 桥接 | agnostic（网格层） | 6 |
 | `Frontier/Grid/VarianceGrid.lean` | E3 网格：两条方差见证的交叉相乘、`2×2` 全方差分解、条件方差严格序、闭式与边界/最大值 attainment 及 `_rat` 桥接 | agnostic（网格层） | 15 |
 | `Frontier/Grid/BaselineGrid.lean` | E4/E6 网格：`grid_baseline_factor`、`grid_loo_factor`、`grid_tis_truncation` 及 `_rat` 桥接 | agnostic（网格层） | 6 |
 | `Frontier/Grid/MechanismGrid.lean` | M1–M3 网格：奖励下界（`grid_mech_reward_ge_half` 为 `grid_reward_ge_half` 别名）、双侧间距 `grid_format_valid_invalid_gap`、无效归零、容量域/边界/敏感性、空组填补边界、两值填补及 `_rat` 桥接 | agnostic（网格层） | 15 |
 | `Frontier/Grid/DirectGrid.lean` | E5 网格：直接项界 `20c − n ∈ [−20,20]`、单翻牌步函数差商及 `_rat` 桥接 | agnostic（网格层） | 4 |
-| `Frontier.lean` | 汇总导入（15 个叶子模块，无新增断言） | — | 0 |
-| **合计** | | | **110** |
+| `Frontier.lean` | 汇总导入（16 个叶子模块，无新增断言） | — | 0 |
+| **合计** | | | **143** |
 
 每行定理声明数由下式核对（本 README 的数字即为该命令的实际输出）：
 
@@ -52,28 +53,28 @@ cd proofs
 for f in $(find Frontier -name '*.lean' | sort); do
   printf '%-40s %s\n' "$f" "$(grep -cE '^(@\[[^]]*\] )?theorem ' "$f")"
 done
-grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l   # 110
+grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l   # 143
 ```
 
 ## 定理计数
 
-定理声明共 **110** 条，分三类，**互不重叠**（合计 60 + 23 + 27 = 110）：
+定理声明共 **143** 条，分三类，**互不重叠**（合计 81 + 23 + 39 = 143）：
 
 | 类别 | 计数 | 判定方式 |
 | --- | ---: | --- |
-| 主陈述 | **60** | 下面显式名单之外、且不以 `_rat` 结尾的定理 |
+| 主陈述 | **81** | 下面显式名单之外、且不以 `_rat` 结尾的定理 |
 | `_rat` 桥接推论 | **23** | 名字以 `_rat` 结尾 |
-| 辅助引理 | **27** | 下面显式名单 |
+| 辅助引理 | **39** | 下面显式名单 |
 
 复算命令：
 
 ```bash
 cd proofs
-grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l                    # 110
+grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l                    # 143
 grep -rhE '^(@\[[^]]*\] )?theorem [A-Za-z0-9_]+_rat\b' Frontier --include='*.lean' | wc -l  # 23
 ```
 
-辅助引理 **27** 条的精确名单（按模块）：
+辅助引理 **39** 条的精确名单（按模块）：
 
 - `Layers/Prob`（7）：`E_add`、`E_sub`、`E_mul_left`、`E_const`、`E_congr`、`E_add3`、`var_eq`；
 - `Estimator/Baseline`（6）：`E_finset_sum`、`E_univ_sum`、`uniform22_diag`、`uniform22_score`、
@@ -83,16 +84,20 @@ grep -rhE '^(@\[[^]]*\] )?theorem [A-Za-z0-9_]+_rat\b' Frontier --include='*.lea
 - `Estimator/Variance`（7）：`est_var_eq`、`est_E_condMean_eq`、`est_slice_deviation_eq`、
   `est_E_cross_eq_zero`、`est_second_moment_decomp`、`est_E_cond_sq_eq_sum_sliceVar`、
   `est_Var_condMean_eq`；
-- `Estimator/Direct`（1）：`est_reward_hasDerivAt`。
+- `Estimator/Direct`（1）：`est_reward_hasDerivAt`；
+- `Mechanism/Bimodal`（12）：`sigma_eq_sigmoid`、`sigma_pos`、`sigma_lt_one`、`sigma_strictMono`、
+  `sigma_injective`、`continuous_sigma`、`gate_denom_pos`、`continuous_gate`、`gate_mem_unit`、
+  `bimodalRewardOf_correct`、`bimodalRewardOf_incorrect`、`bimodal_premium_boundary_closed_form`。
 
 `est_reward_hasDerivAt` **只**归入辅助引理这一类：它是 `est_reward_deriv_q` 的导数构造，
-不是主陈述（虽然它在 TeX 中有条目）。主陈述 60 条按 ticket 分布：
+不是主陈述（虽然它在 TeX 中有条目）。主陈述 81 条按 ticket 分布：
 
 - #58 六条：E2 两条 + 跨层见证一条 + E2 网格三条；
 - #59 十四条：E3 全称七条 + E3 网格七条；
 - #60 九条：E4 六条（含新增常数基线）+ E4/E6 网格三条；
 - #61 二十一条：机制层十三条 + 机制网格八条（含新增三条）；
 - #62 十条：E5 八条 + E5 网格两条；
+- #95 二十一条：L3 八条（门端点精确两条、严格递增一条、四角精确四条、严格降序一条）+ 分支象限单调两条 + L4 九条（溢价闭式两条、边界闭式一条、边界取值一条、边界负值一条、零点当且仅当一条、边界唯一一条、危害区 confidence 唯一一条）+ 低下界一条 + M4 对照两条；
 - #63/#64：零条 Lean。
 
 设计文档 D 节的编号把若干成对定理合并计数，故其「44 条」与这里的逐声明计数不同；
@@ -119,10 +124,10 @@ worktree 间用 `cp -al` 硬链接共享，避免重复下载/编译 Mathlib；`
 的 rev 必须一致。本机首次预热后全量构建约 2–3 分钟。禁止 `lake update`（会改 manifest
 rev）；禁止 `native_decide`。
 
-实际构建：**18282 jobs**（Lake 构建计划规模由 15 个叶子模块 + 根模块及其依赖闭包决定；
-本票没有新增模块，故 job 总数与之前相同），`lake build` 退出码 0；16 个 `.olean`
-（15 个叶子模块 + 汇总模块）均生成于 `.lake/build/lib/lean/` 下
-（`find .lake/build/lib/lean -name '*.olean' | wc -l` = 16）。构建日志中无
+实际构建：**18284 jobs**（Lake 构建计划规模由 16 个叶子模块 + 根模块及其依赖闭包决定；
+#95 新增 `Mechanism/Bimodal` 后 job 总数由 18282 增至 18284），`lake build` 退出码 0；
+17 个 `.olean`（16 个叶子模块 + 汇总模块）均生成于 `.lake/build/lib/lean/` 下
+（`find .lake/build/lib/lean -name '*.olean' | wc -l` = 17）。构建日志中无
 `unused variable` 警告（E4 的 `hK`/`hscore` 警告已由前提改写消除），只剩 6 条
 `imports Mathlib ... consider adding module` 的工具链提示（3 个直接 `import Mathlib`
 的文件各 2 次），属模块系统建议，不影响证明。
@@ -192,9 +197,9 @@ grep -rnE 'sorry|admit|native_decide|^axiom' proofs --include='*.lean'
 ### `#print axioms` 汇总（按模块）
 
 网格命题全部是同一 `ℚ` 空间上的可判定格点命题，证明项经 kernel 检查（`decide` 不
-使用 VM 信任）。临时文件 `proofs/_ax_review.lean` 对全部 110 条定理逐条执行
+使用 VM 信任）。临时文件 `proofs/_ax_review.lean` 对全部 143 条定理逐条执行
 `#print axioms`，经 `lake env lean` 运行（退出码 0）后删除（未入库）。完整输出按模块
-归纳如下；**全部 110 条的公理集合都是 `[propext, Classical.choice, Quot.sound]` 的子集，
+归纳如下；**全部 143 条的公理集合都是 `[propext, Classical.choice, Quot.sound]` 的子集，
 无 `sorryAx`，也无任何自定义公理**。
 
 | 模块 | 定理数 | 公理集合 |
@@ -208,21 +213,23 @@ grep -rnE 'sorry|admit|native_decide|^axiom' proofs --include='*.lean'
 | `Estimator/Direct` | 9 | 全部 `[propext, Classical.choice, Quot.sound]` |
 | `Mechanism/Reward` | 14 | 12 条 `[propext, Classical.choice, Quot.sound]`；2 条 `[propext, Quot.sound]`（`mech_capacity_nonempty`、`mech_capacity_sensitivity`） |
 | `Mechanism/NonImplication` | 3 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Mechanism/Bimodal` | 33 | 32 条 `[propext, Classical.choice, Quot.sound]`；1 条 `[propext]`（`bimodal_premium_boundary_closed_form`） |
 | `Grid/BridgeGrid` | 6 | 3 条 `[propext]`；3 条 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/VarianceGrid` | 15 | 4 条无公理；3 条 `[propext]`；8 条 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/BaselineGrid` | 6 | 1 条无公理；2 条 `[propext]`；3 条 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/MechanismGrid` | 15 | 4 条无公理；3 条 `[propext]`；8 条 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/DirectGrid` | 4 | 2 条无公理；2 条 `[propext, Classical.choice, Quot.sound]` |
 
-合计：**86** 条依赖 `[propext, Classical.choice, Quot.sound]`，**2** 条依赖
-`[propext, Quot.sound]`，**11** 条只依赖 `[propext]`，**11** 条不依赖任何公理。
+合计：**118** 条依赖 `[propext, Classical.choice, Quot.sound]`，**2** 条依赖
+`[propext, Quot.sound]`，**12** 条只依赖 `[propext]`，**11** 条不依赖任何公理。
 
-只在 `[propext]` 下的 11 条（网格整数恒等式/不等式）：
+只在 `[propext]` 下的 12 条（网格整数恒等式/不等式与一条数值恒等式）：
 
 `grid_reward_bridge`、`grid_reward_ge_half`、`grid_reward_eq_half_at_witness`、
 `grid_mech_reward_ge_half`（别名）、`grid_format_invalid_zero`、
 `grid_format_valid_invalid_gap`、`grid_total_variance_2x2`、`grid_cond_var_strict_order`、
-`grid_total_var_order_closed_form`、`grid_baseline_factor`、`grid_loo_factor`。
+`grid_total_var_order_closed_form`、`grid_baseline_factor`、`grid_loo_factor`、
+`bimodal_premium_boundary_closed_form`。
 
 不依赖任何公理的 11 条（`decide` 闭项判定）：
 

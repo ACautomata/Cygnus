@@ -7,6 +7,7 @@ import Frontier.Estimator.Baseline
 import Frontier.Estimator.Direct
 import Frontier.Mechanism.Reward
 import Frontier.Mechanism.NonImplication
+import Frontier.Mechanism.Bimodal
 import Frontier.Grid.Params
 import Frontier.Grid.BridgeGrid
 import Frontier.Grid.VarianceGrid
@@ -24,10 +25,10 @@ Proof package for the rubric-RLCR estimator and mechanism rows of spec #57.
 This umbrella file imports every leaf module of the package: the three layer modules
 (`Layers/Prob`, `Layers/LayerTags`, `Layers/Protocol`), the bridge module
 (`Bridge/RewardIdentity`), the three estimator modules (`Estimator/Variance`,
-`Estimator/Baseline`, `Estimator/Direct`), the two mechanism modules
-(`Mechanism/Reward`, `Mechanism/NonImplication`), and the six grid modules
+`Estimator/Baseline`, `Estimator/Direct`), the three mechanism modules
+(`Mechanism/Reward`, `Mechanism/NonImplication`, `Mechanism/Bimodal`), and the six grid modules
 (`Grid/Params`, `Grid/BridgeGrid`, `Grid/VarianceGrid`, `Grid/BaselineGrid`,
-`Grid/MechanismGrid`, `Grid/DirectGrid`) — fifteen leaf modules in total.
+`Grid/MechanismGrid`, `Grid/DirectGrid`) — sixteen leaf modules in total.
 
 `lakefile.toml` sets `globs = ["Frontier", "Frontier.+"]`, and `defaultTargets = ["Frontier"]`,
 so `lake build` compiles this file, its whole import closure, and every globbed module.
