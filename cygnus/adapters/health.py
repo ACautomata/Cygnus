@@ -39,6 +39,7 @@ from cygnus.adapters.health_audit import (
     HealthAuditWriter,
     HealthRolloutAudit,
 )
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.adapters.rubric_agent_loop import (
     RolloutServerGenerator,
     TokenizerChatTemplate,
@@ -49,11 +50,6 @@ from cygnus.adapters.scoring_segment import (
     ScoringSegmentRunner,
     TextGenerator,
 )
-from cygnus.adapters.verl_reward import (
-    RecordedScorer,
-    RewardEntryFactory,
-    RolloutScoreRecording,
-)
 from cygnus.reward.calibration import CalibrationReport, Calibrator
 from cygnus.reward.model import (
     ConfidenceSource,
@@ -61,6 +57,7 @@ from cygnus.reward.model import (
     RolloutRecord,
 )
 from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.recorded import RecordedBatchScoring, RolloutScoreRecording
 from cygnus.reward.rubric import Rubric
 
 LOGGER = logging.getLogger("cygnus.health")
@@ -855,14 +852,9 @@ class HealthCheckRunner:
         }
         recorder = self.audit_context.get()
         if recorder is None:
-            batch = (
-                RewardEntryFactory()
-                .create(
-                    ConfidenceSource.SCORING_SEGMENT,
-                    RecordedScorer(recordings),
-                )
-                .score_batch(records)
-            )
+            batch = RecordedBatchScoring(
+                RewardEntryFactory().config(ConfidenceSource.SCORING_SEGMENT)
+            ).score(records, recordings)
             rewards = list(batch.entries)
         else:
             # Audit scoring runs in group order. If it failed, recompute the
@@ -872,14 +864,11 @@ class HealthCheckRunner:
                 result.record.rollout_id not in recorder.rewards
                 for result in rollout_results
             ):
-                batch = (
-                    RewardEntryFactory()
-                    .create(
-                        ConfidenceSource.SCORING_SEGMENT,
-                        RecordedScorer(recordings),
+                batch = RecordedBatchScoring(
+                    RewardEntryFactory().config(
+                        ConfidenceSource.SCORING_SEGMENT
                     )
-                    .score_batch(records)
-                )
+                ).score(records, recordings)
                 for record, reward in zip(records, batch.entries):
                     recorder.rewards.setdefault(record.rollout_id, reward)
             recorder.flush()

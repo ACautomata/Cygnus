@@ -39,7 +39,7 @@ from cygnus.adapters.health_reconciliation import (
     HealthAuditReconciler,
     HealthObservationReader,
 )
-from cygnus.adapters.verl_reward import RewardEntryFactory
+from cygnus.adapters.reward_entry import RewardEntryFactory
 
 
 class HealthAuditCommand:
