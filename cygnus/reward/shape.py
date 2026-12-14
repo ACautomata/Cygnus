@@ -26,6 +26,12 @@ BIMODAL_DECISION_THRESHOLD = BIMODAL_WRONG_PENALTY / (
 BIMODAL_PREMIUM_ZERO_GATE = 0.6 / (
     BIMODAL_CORRECT_PREMIUM + BIMODAL_WRONG_PENALTY
 )
+# p* + s*, the sum the spec reports next to p* and s*. It equals 1 if and only
+# if the two peaks are equal; here they are 1.5 and 1.3, so it is the documented
+# 1.85 / 2.05 = 0.90244..., not an identity.
+BIMODAL_THRESHOLD_PLUS_PREMIUM_ZERO_GATE = (
+    BIMODAL_DECISION_THRESHOLD + BIMODAL_PREMIUM_ZERO_GATE
+)
 # The confidence at which the harm zone starts, i.e. where R(wrong) overtakes
 # R(correct). It is the q solving s(q) = s* for the default gate (theta = 0.5,
 # tau = 0.2). No closed form in elementary terms, so it was solved numerically:
@@ -206,10 +212,15 @@ class BimodalRewardShape:
         corners: BimodalCorners,
         gate: ConfidenceGate,
         formula: RewardFormula,
+        paper_brier_coefficient: float = PAPER_BRIER_COEFFICIENT,
     ) -> None:
         self.corners = corners
         self.gate = gate
         self.formula = formula
+        # The weight the paper reference uses for ``shape_term``. The selector
+        # injects the run's own Brier coefficient, so the comparison is against
+        # the paper arm actually in use rather than a fixed internal constant.
+        self.paper_brier_coefficient = paper_brier_coefficient
 
     def compose(
         self,
@@ -242,7 +253,7 @@ class BimodalRewardShape:
             )
         brier_term = self.formula.brier_term(outcome, confidence)
         paper_reward = self.formula.compose(
-            True, outcome, brier_term, PAPER_BRIER_COEFFICIENT
+            True, outcome, brier_term, self.paper_brier_coefficient
         )
         return ShapeComposition(
             reward=reward,
@@ -263,5 +274,6 @@ class RewardShapeSelector:
                 BimodalCorners(),
                 ConfidenceGate(tau=config.reward_tau),
                 formula,
+                paper_brier_coefficient=config.brier_coefficient,
             )
         return PaperRewardShape(config.brier_coefficient, formula)

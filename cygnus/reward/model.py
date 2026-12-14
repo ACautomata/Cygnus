@@ -69,6 +69,10 @@ class RewardConfig:
             )
         if not isinstance(self.reward_tau, float):
             object.__setattr__(self, "reward_tau", float(self.reward_tau))
+        if not self.reward_tau > 0.0:
+            raise ValueError(
+                f"reward_tau must be positive, got {self.reward_tau!r}"
+            )
         if (
             self.reward_shape is RewardShapeKind.BIMODAL
             and self.confidence_source is ConfidenceSource.NONE

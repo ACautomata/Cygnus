@@ -56,6 +56,7 @@ class RewardEntry:
         outcome_judge: OutcomeJudge,
         reward_formula: RewardFormula,
         calibrator: Calibrator,
+        shape_selector: RewardShapeSelector | None = None,
     ) -> None:
         self.scorer = scorer
         self.config = config
@@ -65,9 +66,8 @@ class RewardEntry:
         self.answer_extractor = answer_extractor
         self.outcome_judge = outcome_judge
         self.reward_formula = reward_formula
-        self.shape: RewardShape = RewardShapeSelector().select(
-            config, reward_formula
-        )
+        selector = shape_selector or RewardShapeSelector()
+        self.shape: RewardShape = selector.select(config, reward_formula)
         self.calibrator = calibrator
 
     def score_batch(self, records: Sequence[RolloutRecord]) -> BatchResult:
