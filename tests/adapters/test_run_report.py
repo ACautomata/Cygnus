@@ -752,3 +752,49 @@ def test_training_evidence_reports_all_health_points_and_drawdowns(tmp_path):
     assert "234/234" in training["evidence"]
     assert "24 个健康点的全部轨迹" in markdown
     assert "第 0 与第 230 步" not in markdown
+
+
+def test_training_criterion_is_incomplete_with_duplicate_health_steps(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows.append(dict(rows[12]))
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    training = next(
+        item for item in report["criteria"] if item["criterion_id"] == "training"
+    )
+    assert training["status"] == "INCOMPLETE"
+    assert "健康点" in training["evidence"]
+    assert "重复" in training["evidence"]
+    assert report["overall_status"] == "INCOMPLETE"
+
+
+def test_training_criterion_rejects_a_fractional_health_group_count(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[12]["data"]["health/groups"] = 500.5
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    training = next(
+        item for item in report["criteria"] if item["criterion_id"] == "training"
+    )
+    assert training["status"] == "INCOMPLETE"
+    assert "health/groups" in training["evidence"]

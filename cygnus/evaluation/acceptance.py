@@ -76,12 +76,17 @@ class MathRunAcceptance:
             evidence = "完整配方不匹配：" + "；".join(protocol_errors)
             return self._all("INCOMPLETE", evidence)
 
-        health = {
-            int(record["step"]): dict(record.get("data") or {})
-            for record in health_metrics
-            if record.get("step") is not None
-        }
-        health_problems = self._health_problems(health)
+        health: dict[int, dict[str, Any]] = {}
+        duplicate_health_steps: list[int] = []
+        for record in health_metrics:
+            if record.get("step") is None:
+                continue
+            step = int(record["step"])
+            if step in health:
+                duplicate_health_steps.append(step)
+                continue
+            health[step] = dict(record.get("data") or {})
+        health_problems = self._health_problems(health, duplicate_health_steps)
         health_complete = not health_problems
         health_errors = [
             f"step {step}: health/error_count={data.get('health/error_count')}"
@@ -111,9 +116,16 @@ class MathRunAcceptance:
         ]
 
     def _health_problems(
-        self, health: Mapping[int, Mapping[str, Any]]
+        self,
+        health: Mapping[int, Mapping[str, Any]],
+        duplicate_steps: Sequence[int] = (),
     ) -> list[str]:
         problems: list[str] = []
+        if duplicate_steps:
+            problems.append(
+                "健康点 step 重复出现："
+                + ", ".join(str(step) for step in sorted(set(duplicate_steps)))
+            )
         missing_steps = sorted(
             set(self.EXPECTED_HEALTH_STEPS) - set(health)
         )
@@ -137,7 +149,7 @@ class MathRunAcceptance:
                     f"step {step} 健康点字段缺失或非有限：" + ", ".join(fields)
                 )
                 continue
-            if int(data.get("health/groups")) != 500:
+            if float(data.get("health/groups")) != 500.0:
                 problems.append(
                     f"step {step} health/groups={data.get('health/groups')}，应为 500"
                 )

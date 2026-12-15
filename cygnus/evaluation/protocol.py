@@ -286,4 +286,3 @@ class EvaluationProtocol:
         )
         self.validate_judge(model_name, metadata)
         return legacy_evidence
-
