@@ -41,6 +41,18 @@ Afterwards compare ``summary.json`` files side by side::
         --result RLCR-math=<rlcr>/summary.json \
         --result RLVR-math=<rlvr>/summary.json \
         --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json
+
+For the final T11 cross-stack report and spec hypothesis verdict, pass the
+T10 run's ``report.json`` (written by ``scripts/report_rubric_rlcr_run.py``)::
+
+    uv run python scripts/compare_paper_eval.py \
+        --result RLCR-math=<rlcr>/summary.json \
+        --result RLVR-math=<rlvr>/summary.json \
+        --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json \
+        --t10-report <t10-run>/report.json \
+        --require-final \
+        --output t11-comparison.md \
+        --json-output t11-comparison.json
 """
 
 from __future__ import annotations
