@@ -8,6 +8,7 @@ from cygnus.adapters.comparison_report import (
     T10AcceptanceEvidence,
 )
 from cygnus.adapters.paper_comparison import EvaluationSummary, PaperReference
+from scripts.compare_paper_eval import PaperComparisonCommand
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -55,10 +56,12 @@ class CrossStackFixtures:
         model_entry = {
             "name": model_name,
             "model_id": f"/checkpoints/{model_name}",
-            "prompt_name": "gen",
-            "confidence_source": (
-                "rubric" if model_name == "rubric-rlcr" else "reask"
-            ),
+            "prompt_name": "tabc" if model_name == "RLCR-math" else "gen",
+            "confidence_source": {
+                "RLCR-math": "response",
+                "RLVR-math": "reask",
+                "rubric-rlcr": "rubric",
+            }[model_name],
         }
         metadata = {
             "models": [model_entry],
@@ -119,12 +122,18 @@ class CrossStackFixtures:
         tmp_path: Path,
         run_name: str = "rubric-rlcr-full-abc1234",
         statuses: dict[str, str] | None = None,
+        complete_evaluation: bool | None = None,
     ) -> T10AcceptanceEvidence:
         statuses = statuses or {
             "training": "PASS",
             "auroc": "PASS",
             "parse": "PASS",
         }
+        evaluation_complete = (
+            set(statuses.values()) == {"PASS"}
+            if complete_evaluation is None
+            else complete_evaluation
+        )
         titles = {
             "training": "训练不崩，准确率和奖励上升",
             "auroc": "第 0 步和训练中 AUROC 不低于 0.6",
@@ -134,7 +143,11 @@ class CrossStackFixtures:
             "run_name": run_name,
             "experiment_mode": "full",
             "overall_status": (
-                "PASS" if set(statuses.values()) == {"PASS"} else "FAIL"
+                "FAIL"
+                if "FAIL" in statuses.values()
+                else "PASS"
+                if set(statuses.values()) == {"PASS"} and evaluation_complete
+                else "INCOMPLETE"
             ),
             "criteria": [
                 {
@@ -145,7 +158,11 @@ class CrossStackFixtures:
                 }
                 for key, status in statuses.items()
             ],
-            "evaluation": {"complete": True, "results": [], "errors": []},
+            "evaluation": {
+                "complete": evaluation_complete,
+                "results": [],
+                "errors": [],
+            },
         }
         path = tmp_path / "report.json"
         path.write_text(json.dumps(payload), encoding="utf-8")
@@ -371,7 +388,6 @@ def test_cli_generates_t11_markdown_and_json_when_t10_report_is_provided(
     t10 = fixtures.write_t10_report(tmp_path)
     output = tmp_path / "t11.md"
     json_output = tmp_path / "t11.json"
-    from scripts.compare_paper_eval import PaperComparisonCommand
 
     exit_code = PaperComparisonCommand().run(
         [
@@ -406,7 +422,6 @@ def test_cli_require_final_fails_cleanly_without_t10_report(tmp_path, capsys):
         )
         for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
     }
-    from scripts.compare_paper_eval import PaperComparisonCommand
 
     exit_code = PaperComparisonCommand().run(
         [
@@ -457,7 +472,6 @@ def test_cli_t11_rejects_torn_t10_report_without_traceback(tmp_path, capsys):
     }
     torn = tmp_path / "torn-report.json"
     torn.write_text('{"run_name":', encoding="utf-8")
-    from scripts.compare_paper_eval import PaperComparisonCommand
 
     exit_code = PaperComparisonCommand().run(
         [
@@ -474,3 +488,150 @@ def test_cli_t11_rejects_torn_t10_report_without_traceback(tmp_path, capsys):
     assert exit_code == 2
     assert "torn-report.json" in captured.err
     assert "Traceback" not in captured.err
+
+
+def test_hypothesis_is_supported_not_refuted_when_calibration_ties_upstream_rlcr(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    results = fixtures.write_three_summaries(tmp_path)
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    audit = report.as_dict(results, t10_report)
+    markdown = report.render(results, t10_report)
+
+    assert audit["hypothesis_verdict"] == "SUPPORTED"
+    assert "**成立（SUPPORTED）**" in markdown
+    assert "持平" in " ".join(audit["hypothesis_reasons"])
+    assert audit["calibration_evidence"]["id"]["auroc"]["beats_upstream_rlcr"] is False
+    assert audit["calibration_evidence"]["id"]["auroc"]["worse_than_upstream_rlcr"] is False
+
+
+@pytest.mark.parametrize(
+    ("model_name", "field", "value", "match"),
+    [
+        ("RLCR-math", "prompt_name", "gen", "RLCR-math.*prompt_name"),
+        ("RLCR-math", "confidence_source", "rubric", "RLCR-math.*confidence_source"),
+        ("RLVR-math", "confidence_source", "response", "RLVR-math.*confidence_source"),
+        ("rubric-rlcr", "prompt_name", "tabc", "rubric-rlcr.*prompt_name"),
+    ],
+)
+def test_t11_report_rejects_upstream_or_method_prompt_and_confidence_mismatch(
+    tmp_path, model_name, field, value, match
+):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths[model_name].read_text(encoding="utf-8"))
+    payload["metadata"]["models"][0][field] = value
+    paths[model_name].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match=match):
+        report.render(results, t10_report)
+
+
+def test_t11_report_rejects_upstream_summary_with_local_training_run(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234"
+                if name in ("RLCR-math", "rubric-rlcr")
+                else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match="RLCR-math.*upstream checkpoint"):
+        report.render(results, t10_report)
+
+
+def test_t11_report_rejects_non_integer_max_model_len(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+    payload["metadata"]["generation"]["max_model_len"] = "not-an-int"
+    paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match="rubric-rlcr.*max_model_len"):
+        report.render(results, t10_report)
+
+
+def test_t10_evidence_rejects_overall_status_inconsistent_with_criteria(tmp_path):
+    broken = tmp_path / "report.json"
+    broken.write_text(
+        json.dumps(
+            {
+                "run_name": "rubric-rlcr-full-abc1234",
+                "experiment_mode": "full",
+                "overall_status": "PASS",
+                "criteria": [
+                    {"criterion_id": "training", "status": "PASS"},
+                    {"criterion_id": "auroc", "status": "FAIL"},
+                    {"criterion_id": "parse", "status": "PASS"},
+                ],
+                "evaluation": {"complete": True},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="overall_status.*disagrees"):
+        T10AcceptanceEvidence.load(broken)
+
+
+def test_t10_evidence_rejects_incomplete_evaluation_marked_pass(tmp_path):
+    broken = tmp_path / "report.json"
+    broken.write_text(
+        json.dumps(
+            {
+                "run_name": "rubric-rlcr-full-abc1234",
+                "experiment_mode": "full",
+                "overall_status": "PASS",
+                "criteria": [
+                    {"criterion_id": "training", "status": "PASS"},
+                    {"criterion_id": "auroc", "status": "PASS"},
+                    {"criterion_id": "parse", "status": "PASS"},
+                ],
+                "evaluation": {"complete": False},
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="overall_status.*disagrees"):
+        T10AcceptanceEvidence.load(broken)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, ClassVar, Mapping
 
 from cygnus.adapters.paper_comparison import (
     EvaluationSummary,
@@ -55,7 +55,10 @@ class T10AcceptanceEvidence:
     evaluation_complete: bool
     source_path: Path
 
-    REQUIRED_CRITERIA = ("training", "auroc", "parse")
+    REQUIRED_CRITERIA: ClassVar[tuple[str, ...]] = ("training", "auroc", "parse")
+    VALID_STATUSES: ClassVar[frozenset[str]] = frozenset(
+        {"PASS", "FAIL", "INCOMPLETE"}
+    )
 
     @classmethod
     def load(cls, path: Path) -> T10AcceptanceEvidence:
@@ -95,22 +98,52 @@ class T10AcceptanceEvidence:
             )
         evaluation = payload.get("evaluation")
         evaluation_complete = (
-            bool(evaluation.get("complete"))
+            evaluation.get("complete") is True
             if isinstance(evaluation, Mapping)
             else False
         )
+        ordered = tuple(by_id[key] for key in cls.REQUIRED_CRITERIA)
+        overall_status = str(payload.get("overall_status") or "INCOMPLETE")
+        if overall_status not in cls.VALID_STATUSES:
+            raise ValueError(
+                f"{source}: invalid T10 overall_status {overall_status!r}"
+            )
+        expected_overall = cls.expected_overall_status(ordered, evaluation_complete)
+        if overall_status != expected_overall:
+            raise ValueError(
+                f"{source}: T10 overall_status {overall_status!r} disagrees with "
+                f"criteria/evaluation (expected {expected_overall!r})"
+            )
         return cls(
             run_name=run_name,
             experiment_mode=str(payload.get("experiment_mode") or "unknown"),
-            overall_status=str(payload.get("overall_status") or "INCOMPLETE"),
-            criteria=tuple(by_id[key] for key in cls.REQUIRED_CRITERIA),
+            overall_status=overall_status,
+            criteria=ordered,
             evaluation_complete=evaluation_complete,
             source_path=source,
         )
 
+    @classmethod
+    def expected_overall_status(
+        cls,
+        criteria: tuple[T10CriterionEvidence, ...],
+        evaluation_complete: bool,
+    ) -> str:
+        statuses = {item.status for item in criteria}
+        if "FAIL" in statuses:
+            return "FAIL"
+        if statuses == {"PASS"} and evaluation_complete:
+            return "PASS"
+        return "INCOMPLETE"
+
 
 class CrossStackComparisonReport:
     """Renders the T11 comparison with explicit cross-stack attribution."""
+
+    UPSTREAM_PROTOCOLS: ClassVar[Mapping[str, tuple[str, str]]] = {
+        "RLCR-math": ("tabc", "response"),
+        "RLVR-math": ("gen", "reask"),
+    }
 
     def __init__(self, reference: PaperReference) -> None:
         self.comparison = PaperComparison(reference)
@@ -120,7 +153,25 @@ class CrossStackComparisonReport:
         results: Mapping[str, EvaluationSummary],
         t10_report: T10AcceptanceEvidence,
     ) -> None:
-        """Bind rubric-rlcr to the exact T10 run and paper eval protocol."""
+        """Bind all three arms to the paper eval protocol and T10 provenance."""
+        for model_name, (
+            prompt_name,
+            confidence_source,
+        ) in self.UPSTREAM_PROTOCOLS.items():
+            upstream = results.get(model_name)
+            if upstream is None:
+                raise ValueError(f"T11 report requires the {model_name} full summary")
+            upstream_metadata = upstream.metadata
+            if upstream_metadata.get("training_run_name") is not None:
+                raise ValueError(
+                    f"{model_name} must be an upstream checkpoint without a "
+                    f"local training_run_name, got "
+                    f"{upstream_metadata.get('training_run_name')!r}"
+                )
+            self.validate_model_protocol(
+                model_name, upstream_metadata, prompt_name, confidence_source
+            )
+
         rubric = results.get(RUBRIC_RLCR_MODEL)
         if rubric is None:
             raise ValueError("T11 report requires the rubric-rlcr full summary")
@@ -141,30 +192,54 @@ class CrossStackComparisonReport:
             raise ValueError(
                 f"rubric-rlcr checkpoint_step {step!r} is not the final T10 step 234"
             )
+        self.validate_model_protocol(
+            RUBRIC_RLCR_MODEL, metadata, "gen", "rubric"
+        )
+
+    @staticmethod
+    def validate_model_protocol(
+        model_name: str,
+        metadata: Mapping[str, object],
+        expected_prompt: str,
+        expected_confidence_source: str,
+    ) -> None:
+        """Check one model's prompt, confidence source, and greedy decoding."""
         model_entry = metadata["models"][0]
-        if model_entry.get("confidence_source") != "rubric":
+        if model_entry.get("prompt_name") != expected_prompt:
             raise ValueError(
-                "rubric-rlcr confidence_source must be 'rubric', got "
+                f"{model_name} prompt_name must be {expected_prompt!r}, got "
+                f"{model_entry.get('prompt_name')!r}"
+            )
+        if model_entry.get("confidence_source") != expected_confidence_source:
+            raise ValueError(
+                f"{model_name} confidence_source must be "
+                f"{expected_confidence_source!r}, got "
                 f"{model_entry.get('confidence_source')!r}"
             )
         if not str(model_entry.get("model_id") or "").strip():
-            raise ValueError("rubric-rlcr checkpoint path (model_id) is missing")
-        generation = metadata.get("generation") or {}
+            raise ValueError(f"{model_name} checkpoint path (model_id) is missing")
+        generation = metadata.get("generation")
         if not isinstance(generation, Mapping):
-            raise ValueError("rubric-rlcr generation metadata must be an object")
+            raise ValueError(f"{model_name} generation metadata must be an object")
         if (
             generation.get("temperature") != 0.0
             or generation.get("max_tokens") != 4096
         ):
             raise ValueError(
-                "rubric-rlcr evaluation requires greedy decoding (temperature=0.0) "
-                "and max_tokens=4096"
+                f"{model_name} evaluation requires greedy decoding "
+                "(temperature=0.0) and max_tokens=4096"
             )
         max_model_len = generation.get("max_model_len")
-        if max_model_len is not None and int(max_model_len) < 12288:
-            raise ValueError(
-                f"rubric-rlcr max_model_len {max_model_len} is below 12288"
-            )
+        if max_model_len is not None:
+            if isinstance(max_model_len, bool) or not isinstance(max_model_len, int):
+                raise ValueError(
+                    f"{model_name} max_model_len must be an integer, got "
+                    f"{max_model_len!r}"
+                )
+            if max_model_len < 12288:
+                raise ValueError(
+                    f"{model_name} max_model_len {max_model_len} is below 12288"
+                )
 
     def render(
         self,
@@ -193,22 +268,16 @@ class CrossStackComparisonReport:
         ]
         for model_name, summary in results.items():
             model_entry = summary.metadata["models"][0]
-            run_name = summary.metadata.get("training_run_name")
             if model_name == RUBRIC_RLCR_MODEL:
                 origin = "本框架训练"
+                run_name = str(t10_report.run_name)
                 step = summary.metadata.get("checkpoint_step", "n/a")
-                if run_name is None:
-                    run_name = t10_report.run_name
             else:
                 origin = "上游发布的 checkpoint"
+                run_name = "上游发布（无本框架运行名）"
                 step = "n/a"
-            rendered_run = (
-                str(run_name)
-                if run_name is not None
-                else "上游发布（无本框架运行名）"
-            )
             lines.append(
-                f"| {model_name} | {origin} | `{rendered_run}` | "
+                f"| {model_name} | {origin} | `{run_name}` | "
                 f"`{model_entry.get('model_id', 'n/a')}` | {step} | "
                 f"`{model_entry.get('confidence_source', 'n/a')}` |"
             )
@@ -229,19 +298,22 @@ class CrossStackComparisonReport:
         self.comparison.validate_counts(results)
         self.validate_binding(results, t10_report)
         evidence = self.calibration_evidence(results)
-        verdict, reasons = self.hypothesis_verdict(results, t10_report, evidence)
+        verdict, reasons = self.hypothesis_verdict(t10_report, evidence)
         models = {}
         for model_name, summary in results.items():
             model_entry = summary.metadata["models"][0]
+            is_rubric = model_name == RUBRIC_RLCR_MODEL
             models[model_name] = {
                 "origin": (
-                    "cygnus_trained"
-                    if model_name == RUBRIC_RLCR_MODEL
-                    else "upstream_checkpoint"
+                    "cygnus_trained" if is_rubric else "upstream_checkpoint"
                 ),
-                "training_run_name": summary.metadata.get("training_run_name"),
+                "training_run_name": (
+                    t10_report.run_name if is_rubric else None
+                ),
                 "checkpoint_path": model_entry.get("model_id"),
-                "checkpoint_step": summary.metadata.get("checkpoint_step"),
+                "checkpoint_step": (
+                    summary.metadata.get("checkpoint_step") if is_rubric else None
+                ),
                 "confidence_source": model_entry.get("confidence_source"),
                 "averages": {
                     partition: {
@@ -302,21 +374,23 @@ class CrossStackComparisonReport:
                         "upstream_rlcr": rlcr_value,
                         "delta": None,
                         "beats_upstream_rlcr": None,
+                        "worse_than_upstream_rlcr": None,
                     }
                     continue
                 delta = rubric_value - rlcr_value
                 better = delta > 0 if metric == "auroc" else delta < 0
+                worse = delta < 0 if metric == "auroc" else delta > 0
                 evidence[partition][metric] = {
                     "rubric_rlcr": rubric_value,
                     "upstream_rlcr": rlcr_value,
                     "delta": delta,
                     "beats_upstream_rlcr": better,
+                    "worse_than_upstream_rlcr": worse,
                 }
         return evidence
 
     def hypothesis_verdict(
         self,
-        results: Mapping[str, EvaluationSummary],
         t10_report: T10AcceptanceEvidence,
         evidence: Mapping[str, Any],
     ) -> tuple[str, list[str]]:
@@ -360,7 +434,7 @@ class CrossStackComparisonReport:
             f"{partition.upper()} {metric}"
             for partition, metrics in evidence.items()
             for metric, item in metrics.items()
-            if item["beats_upstream_rlcr"] is False
+            if item["worse_than_upstream_rlcr"] is True
         ]
         if worse:
             return "REFUTED", [
@@ -390,7 +464,7 @@ class CrossStackComparisonReport:
         t10_report: T10AcceptanceEvidence,
     ) -> list[str]:
         verdict, reasons = self.hypothesis_verdict(
-            results, t10_report, self.calibration_evidence(results)
+            t10_report, self.calibration_evidence(results)
         )
         label = {
             "SUPPORTED": "成立（SUPPORTED）",
