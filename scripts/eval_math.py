@@ -32,8 +32,9 @@ existing local checkpoint directory) and a numeric ``CARD_OFFSET``.
 Pass ``--training-run-dir <complete T10 run>`` to bind the final step-234
 checkpoint at ``global_step_234/actor/huggingface`` and write ``summary.json``
 into ``runs/evaluation/global_step_234/``; ``--limit``, ``--datasets`` and
-``--output`` are rejected there. The checkpoint needs its safetensors index and
-all referenced nonempty weight shards before evaluation can begin.
+``--output`` are rejected there. The checkpoint needs either a nonempty
+``model.safetensors`` or an index whose referenced weight shards are all
+nonempty before evaluation can begin.
 Afterwards compare ``summary.json`` files side by side::
 
     uv run python scripts/compare_paper_eval.py \
