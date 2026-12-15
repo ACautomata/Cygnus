@@ -5,10 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from cygnus.adapters.health_attempts import HealthAttemptSelectionService
 from cygnus.evaluation.acceptance import MathRunAcceptance
 from cygnus.evaluation.criteria import (
     CriterionResult,
@@ -23,7 +24,60 @@ from cygnus.evaluation.protocol import (
 )
 
 
-AcceptanceEvaluator = MathRunAcceptance
+class AcceptanceEvaluator:
+    """Adapter-facing acceptance evaluation with saved health selection."""
+
+    REPORT_ONLY = MathRunAcceptance.REPORT_ONLY
+    BIMODAL_SHAPE = MathRunAcceptance.BIMODAL_SHAPE
+    EXPECTED_HEALTH_STEPS = MathRunAcceptance.EXPECTED_HEALTH_STEPS
+    EXPECTED_ENVIRONMENT = MathRunAcceptance.EXPECTED_ENVIRONMENT
+    TITLES = MathRunAcceptance.TITLES
+
+    def __init__(self, acceptance: MathRunAcceptance | None = None) -> None:
+        self.acceptance = acceptance or MathRunAcceptance()
+
+    @staticmethod
+    def reward_shape(environment: Mapping[str, str]) -> str:
+        return MathRunAcceptance.reward_shape(environment)
+
+    def evaluate(
+        self,
+        environment: Mapping[str, str],
+        training_metrics: Sequence[Mapping[str, Any]],
+        health_metrics: Sequence[Mapping[str, Any]],
+        reward_summary: Mapping[str, Any],
+        exit_code: int | None,
+    ) -> tuple[CriterionResult, ...]:
+        return self.acceptance.evaluate(
+            environment,
+            training_metrics,
+            health_metrics,
+            reward_summary,
+            exit_code,
+        )
+
+    @staticmethod
+    def health_attempts(
+        records: Sequence[Mapping[str, Any]],
+        *,
+        allow_audit_errors: bool = False,
+    ) -> dict[int, Mapping[str, Any]]:
+        selected = HealthAttemptSelectionService().select_records(
+            records, allow_audit_errors=allow_audit_errors
+        )
+        return {
+            step: item.aggregate
+            for step, item in selected.items()
+            if item.aggregate is not None
+        }
+
+    @staticmethod
+    def health_issues(
+        records: Sequence[Mapping[str, Any]],
+    ) -> tuple[dict[str, Any], ...]:
+        service = HealthAttemptSelectionService()
+        selected = service.select_records(records, allow_audit_errors=True)
+        return service.report_issues(selected)
 
 
 @dataclass(frozen=True)
@@ -53,6 +107,10 @@ class RunReport:
     criteria: tuple[CriterionResult, ...]
     evaluation: EvaluationResult
     health: tuple[dict[str, Any], ...]
+    health_issues: tuple[dict[str, Any], ...] = ()
+    # The reward diagnostics summary the acceptance evaluator read, so the
+    # Markdown writer can show the pilot series without reading files again.
+    reward_summary: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -62,7 +120,17 @@ class RunReport:
             "overall_status": self.overall_status,
             "criteria": [item.as_dict() for item in self.criteria],
             "evaluation": self.evaluation.as_dict(),
-            "health": {"checks": list(self.health)},
+            "health": {
+                "checks": list(self.health),
+                "issues": list(self.health_issues),
+            },
+            # Only present when the run wrote a reward summary, so a paper run
+            # without one keeps its previous report shape.
+            **(
+                {"reward_summary": dict(self.reward_summary)}
+                if self.reward_summary
+                else {}
+            ),
         }
 
 
@@ -130,7 +198,11 @@ class RunArtifactReader:
     def _json(self, path: Path) -> dict[str, Any]:
         if not path.is_file():
             return {}
-        return json.loads(path.read_text(encoding="utf-8"))
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return {}
+        return payload if isinstance(payload, dict) else {}
 
 
 class PaperEvaluationProtocol:
@@ -308,23 +380,35 @@ class RunReportBuilder:
         reader: RunArtifactReader | None = None,
         evaluator: MathRunAcceptance | None = None,
         evaluation_evaluator: EvaluationEvaluator | None = None,
+        selection: HealthAttemptSelectionService | None = None,
     ) -> None:
         self.reader = reader or RunArtifactReader()
         self.evaluator = evaluator or MathRunAcceptance()
         self.status_policy = CriterionStatusPolicy()
         self.evaluation_evaluator = evaluation_evaluator or EvaluationEvaluator()
+        self.selection = selection or HealthAttemptSelectionService()
 
     def build(self, run_dir: Path) -> RunReport:
         environment = self.reader.environment(run_dir)
+        raw_health = self.reader.health_metrics(run_dir)
+        selected = self.selection.select_records(
+            raw_health, allow_audit_errors=True
+        )
         health_metrics = sorted(
-            self.reader.health_metrics(run_dir),
+            (
+                dict(item.aggregate)
+                for item in selected.values()
+                if item.aggregate is not None
+            ),
             key=lambda record: int(record.get("step") or 0),
         )
+        health_issues = self.selection.report_issues(selected)
+        reward_summary = self.reader.reward_summary(run_dir)
         criteria = self.evaluator.evaluate(
             environment=environment,
             training_metrics=self.reader.training_metrics(run_dir),
             health_metrics=health_metrics,
-            reward_summary=self.reader.reward_summary(run_dir),
+            reward_summary=reward_summary,
             exit_code=self.reader.exit_code(run_dir),
         )
         evaluation = self.evaluation_evaluator.evaluate(
@@ -343,6 +427,8 @@ class RunReportBuilder:
             criteria=criteria,
             evaluation=evaluation,
             health=tuple(health_metrics),
+            health_issues=health_issues,
+            reward_summary=dict(reward_summary),
         )
 
 
@@ -357,23 +443,59 @@ class HealthCurveWriter:
         ("health/accuracy", "accuracy"),
         ("health/reward_mean", "reward"),
     )
+    # The bimodal pilot criteria live in the reward diagnostics summary, one
+    # value per training step, not in the health-metrics stream. The curve
+    # writer draws them beside the health panels when the run is a bimodal arm.
+    PILOT_METRICS = (
+        ("pilot/gate_mean", "gate mean (bimodal pilot)"),
+        ("pilot/low_confidence_accuracy", "low-confidence accuracy (bimodal)"),
+    )
+    PANEL_WIDTH = 470
+    PANEL_HEIGHT = 215
 
     def write(
-        self, run_dir: Path, health: Sequence[Mapping[str, Any]]
+        self,
+        run_dir: Path,
+        health: Sequence[Mapping[str, Any]],
+        pilot: Sequence[Mapping[str, Any]] = (),
     ) -> None:
+        records = list(health) + list(pilot)
+        metrics = list(self.METRICS)
+        if pilot:
+            metrics.extend(self.PILOT_METRICS)
+        height = 65 + self.PANEL_HEIGHT * ((len(metrics) + 1) // 2) + 10
         lines = [
-            '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720" viewBox="0 0 960 720">',
-            '<rect width="960" height="720" fill="white"/>',
+            f'<svg xmlns="http://www.w3.org/2000/svg" width="960" '
+            f'height="{height}" viewBox="0 0 960 {height}">',
+            f'<rect width="960" height="{height}" fill="white"/>',
             '<text x="30" y="28" font-family="sans-serif" font-size="18">rubric-rlcr scorer health</text>',
         ]
-        for index, (key, label) in enumerate(self.METRICS):
-            x = 45 + (index % 2) * 470
-            y = 65 + (index // 2) * 215
-            lines.extend(self._panel(health, key, label, x, y))
+        for index, (key, label) in enumerate(metrics):
+            x = 45 + (index % 2) * self.PANEL_WIDTH
+            y = 65 + (index // 2) * self.PANEL_HEIGHT
+            lines.extend(self._panel(records, key, label, x, y))
         lines.append("</svg>")
         (Path(run_dir) / "health_curves.svg").write_text(
             "\n".join(lines) + "\n", encoding="utf-8"
         )
+
+    def pilot_records(
+        self, summary: Mapping[str, Any]
+    ) -> list[dict[str, Any]]:
+        """Turn the per-step reward summary into curve records."""
+        by_step = summary.get("by_step") or {}
+        return [
+            {
+                "step": int(step),
+                "data": {
+                    "pilot/gate_mean": values.get("gate_mean"),
+                    "pilot/low_confidence_accuracy": values.get(
+                        "low_confidence_accuracy"
+                    ),
+                },
+            }
+            for step, values in sorted(by_step.items(), key=lambda item: int(item[0]))
+        ]
 
     def _panel(
         self,
@@ -442,17 +564,36 @@ class RunReportWriter:
         (run_dir / "report.md").write_text(
             self._markdown(report), encoding="utf-8"
         )
-        self.curve_writer.write(run_dir, report.health)
+        pilot = (
+            self.curve_writer.pilot_records(report.reward_summary)
+            if AcceptanceEvaluator.reward_shape(report.environment)
+            == AcceptanceEvaluator.BIMODAL_SHAPE
+            else []
+        )
+        self.curve_writer.write(run_dir, report.health, pilot)
+
+    def _arm_label(self, report: RunReport) -> str:
+        arm = report.environment.get("REWARD_ARM") or ""
+        if not arm:
+            return ""
+        shape = AcceptanceEvaluator.reward_shape(report.environment)
+        return f"（{arm.upper()} 臂）"
 
     def _markdown(self, report: RunReport) -> str:
+        shape = AcceptanceEvaluator.reward_shape(report.environment)
+        arm = report.environment.get("REWARD_ARM") or ""
         lines = [
-            "# rubric-rlcr 主实验运行报告",
+            f"# rubric-rlcr 主实验运行报告{self._arm_label(report)}",
             "",
             f"- 运行名：`{report.run_name}`",
             f"- 模式：`{report.experiment_mode}`",
             f"- 总体状态：**{report.overall_status}**",
-            "",
         ]
+        if arm:
+            tau = report.environment.get("REWARD_TAU")
+            tau_text = f"，τ = {tau}" if tau else ""
+            lines.append(f"- 奖励臂：`{arm}`（形状 `{shape}`{tau_text}）")
+        lines.append("")
         if report.experiment_mode != "full":
             lines.extend(
                 [
@@ -476,7 +617,11 @@ class RunReportWriter:
                 "",
                 "判据 1 检查全部 234 步训练指标与 24 个健康点的全部轨迹，包括趋势与回撤；不把短期趋势外推为完整训练结论。",
                 "",
-                "## 三条成立判据",
+                (
+                    "## 成立判据（含只报告行）"
+                    if shape == AcceptanceEvaluator.BIMODAL_SHAPE
+                    else "## 三条成立判据"
+                ),
                 "",
                 "| 判据 | 状态 | 证据 |",
                 "|---|---|---|",
@@ -509,6 +654,38 @@ class RunReportWriter:
                 f"{MetricFormat.precise_metric(data.get('health/reward_mean'))} | "
                 f"{MetricFormat.precise_metric(data.get('health/parse_failure_rate_after'))} |"
             )
+        pilot_rows = self._pilot_rows(report)
+        if pilot_rows:
+            lines.extend(
+                [
+                    "",
+                    "## pilot 判据（双峰臂，只报告）",
+                    "",
+                    "| Step | gate mean | low-confidence mass | low-confidence accuracy |",
+                    "|---:|---:|---:|---:|",
+                ]
+            )
+            lines.extend(
+                f"| {row['step']} | {self._number(row.get('gate_mean'))} | "
+                f"{self._number(row.get('low_confidence_mass'))} | "
+                f"{self._number(row.get('low_confidence_accuracy'))} |"
+                for row in pilot_rows
+            )
+        if report.health_issues:
+            lines.extend(
+                [
+                    "",
+                    "## 健康记录问题",
+                    "",
+                    "| Step | Attempt | Kind | Detail |",
+                    "|---:|---|---|---|",
+                ]
+            )
+            lines.extend(
+                f"| {item['step']} | {item['attempt_id'] or 'n/a'} | "
+                f"{item['kind']} | {item['detail']} |"
+                for item in report.health_issues
+            )
         lines.extend(
             [
                 "",
@@ -540,6 +717,23 @@ class RunReportWriter:
             )
         lines.append("")
         return "\n".join(lines)
+
+    def _pilot_rows(self, report: RunReport) -> list[dict[str, Any]]:
+        if (
+            AcceptanceEvaluator.reward_shape(report.environment)
+            != AcceptanceEvaluator.BIMODAL_SHAPE
+        ):
+            return []
+        by_step = report.reward_summary.get("by_step") or {}
+        return [
+            {"step": int(step), **values}
+            for step, values in sorted(
+                by_step.items(), key=lambda item: int(item[0])
+            )
+        ]
+
+    def _number(self, value: Any) -> str:
+        return "n/a" if value is None else f"{float(value):.4f}"
 
 
 class RunReportGenerator:

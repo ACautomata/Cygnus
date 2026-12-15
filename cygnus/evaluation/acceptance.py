@@ -62,6 +62,19 @@ class MathRunAcceptance:
         ("auroc", "第 0 步和训练中 AUROC 不低于 0.6"),
         ("parse", "重问后解析失败不超过 1%"),
     )
+    REPORT_ONLY = "REPORT"
+    BIMODAL_SHAPE = "bimodal"
+    PILOT_TITLE = "pilot 判据：置信门与低置信分桶（只报告）"
+    AUROC_REPORT_TITLE = "AUROC（双峰臂只报告；ADR-0007）"
+
+    @staticmethod
+    def reward_shape(environment: Mapping[str, str]) -> str:
+        """The reward shape the launcher froze for this run.
+
+        Runs that predate the arms and the default single run record an empty
+        value; both scored with the paper shape.
+        """
+        return environment.get("REWARD_SHAPE") or "paper"
 
     def evaluate(
         self,
@@ -98,13 +111,17 @@ class MathRunAcceptance:
             return self._all(
                 "INCOMPLETE", "健康采样有失败 rollout：" + "；".join(health_errors)
             )
-        return (
+        bimodal = self.reward_shape(environment) == self.BIMODAL_SHAPE
+        criteria = [
             self._training(
                 training_metrics, health, health_problems, exit_code
             ),
-            self._auroc(health, health_complete),
-            self._parse(health, health_complete, reward_summary),
-        )
+            self._auroc(health, health_complete, report_only=bimodal),
+        ]
+        if bimodal:
+            criteria.append(self._pilot(reward_summary))
+        criteria.append(self._parse(health, health_complete, reward_summary))
+        return tuple(criteria)
 
     def _protocol_errors(
         self, environment: Mapping[str, str]
@@ -350,13 +367,22 @@ class MathRunAcceptance:
         self,
         health: Mapping[int, Mapping[str, Any]],
         health_complete: bool,
+        report_only: bool = False,
     ) -> CriterionResult:
-        title = self.TITLES[1][1]
+        title = self.AUROC_REPORT_TITLE if report_only else self.TITLES[1][1]
         values = [
             data.get("health/auroc")
             for _, data in sorted(health.items())
         ]
         defined = [float(value) for value in values if value is not None]
+        if report_only:
+            evidence = (
+                f"{len(defined)}/{len(self.EXPECTED_HEALTH_STEPS)} 个健康点；"
+                f"最低 AUROC {min(defined):.4f}；"
+                if defined
+                else "没有已定义的 AUROC；"
+            ) + "双峰臂只报告、不设门（ADR-0007）。"
+            return self._result("auroc", title, self.REPORT_ONLY, evidence)
         below = [value for value in defined if value < 0.6]
         if below:
             return self._result(
@@ -372,6 +398,40 @@ class MathRunAcceptance:
             "PASS",
             f"{len(defined)}/24 个健康点；最低 AUROC {min(defined):.4f}。",
         )
+
+    def _pilot(self, reward_summary: Mapping[str, Any]) -> CriterionResult:
+        """Report the pilot criteria of the bimodal arm.
+
+        The abort line that consumes these numbers is defined by the pilot
+        protocol, not by this report, so the criterion reports and never gates.
+        """
+        keys = (
+            "gate_mean",
+            "low_confidence_mass",
+            "low_confidence_accuracy",
+            "reward_tau",
+        )
+        missing = [key for key in keys if reward_summary.get(key) is None]
+        if missing:
+            return self._result(
+                "pilot",
+                self.PILOT_TITLE,
+                self.REPORT_ONLY,
+                "奖励诊断汇总缺少：" + "、".join(missing) + "。",
+            )
+        return self._result(
+            "pilot",
+            self.PILOT_TITLE,
+            self.REPORT_ONLY,
+            f"gate_mean {self._format(reward_summary['gate_mean'])}；"
+            f"low_confidence_mass {self._format(reward_summary['low_confidence_mass'])}；"
+            f"low_confidence_accuracy {self._format(reward_summary['low_confidence_accuracy'])}；"
+            f"τ {self._format(reward_summary['reward_tau'])}。",
+        )
+
+    @staticmethod
+    def _format(value: Any) -> str:
+        return f"{float(value):.4f}"
 
     def _parse(
         self,

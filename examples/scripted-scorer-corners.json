@@ -1,0 +1,18 @@
+{
+  "correct_sure": {
+    "score": "<analysis>The arithmetic is correct.</analysis>\n<confidence>1.0</confidence>",
+    "reask": "100"
+  },
+  "wrong_unsure": {
+    "score": "<analysis>The arithmetic may be wrong.</analysis>\n<confidence>0.0</confidence>",
+    "reask": "0"
+  },
+  "correct_unsure": {
+    "score": "<analysis>The arithmetic is correct but I am unsure.</analysis>\n<confidence>0.0</confidence>",
+    "reask": "0"
+  },
+  "wrong_sure": {
+    "score": "<analysis>The arithmetic is firmly right.</analysis>\n<confidence>1.0</confidence>",
+    "reask": "100"
+  }
+}

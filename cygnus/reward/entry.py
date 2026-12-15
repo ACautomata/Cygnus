@@ -11,6 +11,7 @@ from cygnus.reward.model import (
     Diagnostic,
     ParseStatus,
     RewardConfig,
+    RewardShapeKind,
     RolloutRecord,
 )
 from cygnus.reward.parse import ConfidenceParser
@@ -22,6 +23,7 @@ from cygnus.reward.rules import (
     RewardFormula,
 )
 from cygnus.reward.scorer import ReaskRequest, Scorer
+from cygnus.reward.shape import RewardShape, RewardShapeSelector
 
 
 @dataclass(frozen=True)
@@ -44,6 +46,22 @@ class RewardEntry:
     confidences in the same group (0.5 when the group has none).
     """
 
+    @classmethod
+    def create(cls, scorer: Scorer, config: RewardConfig) -> RewardEntry:
+        """Build an entry with the kernel's default collaborators."""
+        confidence_parser = ConfidenceParser()
+        return cls(
+            scorer=scorer,
+            config=config,
+            rubric=Rubric(),
+            confidence_parser=confidence_parser,
+            format_rule=FormatRule(confidence_parser),
+            answer_extractor=AnswerExtractor(),
+            outcome_judge=OutcomeJudge(),
+            reward_formula=RewardFormula(),
+            calibrator=Calibrator(),
+        )
+
     def __init__(
         self,
         scorer: Scorer,
@@ -55,6 +73,7 @@ class RewardEntry:
         outcome_judge: OutcomeJudge,
         reward_formula: RewardFormula,
         calibrator: Calibrator,
+        shape_selector: RewardShapeSelector | None = None,
     ) -> None:
         self.scorer = scorer
         self.config = config
@@ -64,6 +83,8 @@ class RewardEntry:
         self.answer_extractor = answer_extractor
         self.outcome_judge = outcome_judge
         self.reward_formula = reward_formula
+        selector = shape_selector or RewardShapeSelector()
+        self.shape: RewardShape = selector.select(config, reward_formula)
         self.calibrator = calibrator
 
     def score_batch(self, records: Sequence[RolloutRecord]) -> BatchResult:
@@ -87,7 +108,8 @@ class RewardEntry:
         return BatchResult(
             entries=tuple(entries),
             calibration=self.calibrator.report(
-                entry.diagnostic for entry in entries
+                [entry.diagnostic.confidence for entry in entries],
+                [entry.diagnostic.outcome for entry in entries],
             ),
         )
 
@@ -168,26 +190,26 @@ class RewardEntry:
                 answer is not None
                 and self.outcome_judge.is_correct(record.gold_answer, answer)
             )
-            if confidence is not None and self.config.brier_coefficient > 0.0:
-                brier = self.reward_formula.brier_term(outcome, confidence)
-            else:
-                brier = 0.0
         else:
             outcome = 0
-            brier = 0.0
 
-        reward = self.reward_formula.compose(
-            format_valid,
-            outcome,
-            brier,
-            self.config.brier_coefficient,
-        )
+        composition = self.shape.compose(format_valid, outcome, confidence)
         diagnostic = Diagnostic(
             rollout_id=record.rollout_id,
             format=int(format_valid),
             outcome=outcome,
             confidence=confidence,
             parse_status=status,
-            brier_term=brier,
+            brier_term=composition.brier_term,
+            reward_shape=self.shape.name,
+            gate=composition.gate,
+            shape_term=composition.shape_term,
+            # Read from this entry's own config, not the environment: an entry
+            # built with an explicit tau must record the tau it used.
+            reward_tau=(
+                self.config.reward_tau
+                if self.config.reward_shape is RewardShapeKind.BIMODAL
+                else None
+            ),
         )
-        return RolloutReward(reward=reward, diagnostic=diagnostic)
+        return RolloutReward(reward=composition.reward, diagnostic=diagnostic)

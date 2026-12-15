@@ -25,58 +25,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Sequence
 
-from cygnus.reward.calibration import Calibrator
+from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory
 from cygnus.reward.entry import RolloutReward, RewardEntry
-from cygnus.reward.model import (
-    ConfidenceSource,
-    RewardConfig,
-    RolloutRecord,
+from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from cygnus.reward.recorded import (
+    RecordedBatchScoring,
+    RecordedScorer,
+    RolloutScoreRecording,
 )
-from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import (
-    AnswerExtractor,
-    FormatRule,
-    OutcomeJudge,
-    RewardFormula,
-)
-from cygnus.reward.scorer import ReaskRequest, Scorer
-
-
-class AbsentScorer:
-    """Null scorer used when the confidence source needs no model call."""
-
-    def score(self, request: Any) -> str:
-        raise RuntimeError(
-            "the configured confidence source does not use a scoring segment"
-        )
-
-    def reask(self, request: ReaskRequest) -> str:
-        raise RuntimeError(
-            "the configured confidence source does not use a scoring segment"
-        )
-
-
-class RewardEntryFactory:
-    """Builds the kernel entry for one confidence source."""
-
-    def create(
-        self,
-        source: ConfidenceSource,
-        scorer: Scorer | None = None,
-    ) -> RewardEntry:
-        confidence_parser = ConfidenceParser()
-        return RewardEntry(
-            scorer=scorer or AbsentScorer(),
-            config=RewardConfig(source),
-            rubric=Rubric(),
-            confidence_parser=confidence_parser,
-            format_rule=FormatRule(confidence_parser),
-            answer_extractor=AnswerExtractor(),
-            outcome_judge=OutcomeJudge(),
-            reward_formula=RewardFormula(),
-            calibrator=Calibrator(),
-        )
 
 
 class OverlongPenalty:
@@ -160,55 +116,6 @@ class OverlongPenalty:
         return min(
             -exceed_len / self.buffer_len * self.penalty_factor, 0.0
         )
-
-
-class RolloutScoreRecording:
-    """Scoring-segment facts recorded by the AgentLoop for one rollout.
-
-    This is a plain class, not a dataclass: verl loads this module through
-    ``importlib.util.module_from_spec`` without registering it in
-    ``sys.modules``, and Python's dataclass machinery fails in that case.
-    """
-
-    def __init__(
-        self,
-        score_text: str = "",
-        reask_text: str = "",
-        parse_status: str = "missing",
-        scoring_elapsed_s: float = 0.0,
-        solve_generate_s: float = 0.0,
-        scoring_generate_s: float = 0.0,
-        reask_generate_s: float = 0.0,
-        scoring_prompt_tokens: int = 0,
-        scoring_completion_tokens: int = 0,
-    ) -> None:
-        self.score_text = score_text
-        self.reask_text = reask_text
-        self.parse_status = parse_status
-        self.scoring_elapsed_s = scoring_elapsed_s
-        self.solve_generate_s = solve_generate_s
-        self.scoring_generate_s = scoring_generate_s
-        self.reask_generate_s = reask_generate_s
-        self.scoring_prompt_tokens = scoring_prompt_tokens
-        self.scoring_completion_tokens = scoring_completion_tokens
-
-
-class RecordedScorer:
-    """Kernel ``Scorer`` backed by the AgentLoop's recorded scoring texts."""
-
-    def __init__(
-        self, recordings: Mapping[str, RolloutScoreRecording]
-    ) -> None:
-        self.recordings = dict(recordings)
-
-    def score(self, request: Any) -> str:
-        return self._recording(request.record.rollout_id).score_text
-
-    def reask(self, request: ReaskRequest) -> str:
-        return self._recording(request.record.rollout_id).reask_text
-
-    def _recording(self, rollout_id: str) -> RolloutScoreRecording:
-        return self.recordings.get(rollout_id, RolloutScoreRecording())
 
 
 class VerlRolloutRow:
@@ -428,6 +335,10 @@ class RewardDiagnosticsLog:
             "confidence": diagnostic.confidence,
             "parse_status": diagnostic.parse_status.value,
             "brier_term": diagnostic.brier_term,
+            "reward_shape": diagnostic.reward_shape,
+            "gate": diagnostic.gate,
+            "shape_term": diagnostic.shape_term,
+            "reward_tau": diagnostic.reward_tau,
             "reward": float(entry.reward) + penalty,
             "overlong_penalty": penalty,
             "gold_answer": row.gold_answer,
@@ -504,11 +415,12 @@ class GroupScoreCoordinator:
         return slot.results[row.rollout_id]
 
     def _score_single(self, row: VerlRolloutRow) -> RolloutReward:
-        entry = self.entry_factory.create(
-            ConfidenceSource.SCORING_SEGMENT,
-            RecordedScorer({row.rollout_id: row.recording}),
+        result = RecordedBatchScoring(
+            self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+        ).score(
+            [row.record()],
+            {row.rollout_id: row.recording},
         )
-        result = entry.score_batch([row.record()])
         penalties = [self.overlong_penalty.adjust(row.response_length)]
         self.diagnostics.append([row], result.entries, penalties)
         return result.entries[0]
@@ -523,10 +435,9 @@ class GroupScoreCoordinator:
         records = [row.record() for row in rows]
         recordings = {row.rollout_id: row.recording for row in rows}
         try:
-            entry = self.entry_factory.create(
-                ConfidenceSource.SCORING_SEGMENT, RecordedScorer(recordings)
-            )
-            result = entry.score_batch(records)
+            result = RecordedBatchScoring(
+                self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+            ).score(records, recordings)
             penalties = [
                 self.overlong_penalty.adjust(row.response_length)
                 for row in rows
@@ -548,6 +459,12 @@ class RewardDiagnosticsSummary:
         {"success", "reasked_success", "imputed", "failed"}
     )
     HISTOGRAM_EDGES = (0.0, 0.2, 0.4, 0.6, 0.8, 1.0)
+    # The low-confidence bucket of the bimodal pilot. It is the harm-zone
+    # boundary (about 0.353) rounded down for the default tau of 0.2; the
+    # boundary moves with tau (about 0.313 at 0.4 and 0.413 at 0.1), so a tau
+    # scan must read ``reward_tau`` from the summary instead of assuming that
+    # this fixed bucket is just below the harm zone.
+    LOW_CONFIDENCE_THRESHOLD = 0.35
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
@@ -556,8 +473,12 @@ class RewardDiagnosticsSummary:
         rows = self._rows()
         if not rows:
             return self._empty()
+        shape_counts, reward_tau = self._shape_provenance(rows)
         summary = {
             "n": len(rows),
+            "reward_shape": next(iter(shape_counts)),
+            "reward_shape_counts": shape_counts,
+            "reward_tau": reward_tau,
             "groups": len({row["group_id"] for row in rows}),
             "format_mean": self._mean(rows, "format"),
             "outcome_mean": self._mean(rows, "outcome"),
@@ -573,6 +494,7 @@ class RewardDiagnosticsSummary:
             ),
             "parse_status_counts": self._status_counts(rows),
         }
+        summary.update(self._shape_stats(rows))
         summary.update(self._parse_failure_rates(rows))
         summary.update(self._confidence_stats(rows))
         summary.update(self._scoring_stats(rows))
@@ -592,6 +514,9 @@ class RewardDiagnosticsSummary:
         return {
             "n": 0,
             "groups": 0,
+            "reward_shape": None,
+            "reward_shape_counts": {},
+            "reward_tau": None,
             "format_mean": None,
             "outcome_mean": None,
             "accuracy": None,
@@ -602,6 +527,9 @@ class RewardDiagnosticsSummary:
             "reask_parse_failure_rate_before": None,
             "reask_parse_failure_rate_after": None,
             "reask_recovery_rate": None,
+            "gate_mean": None,
+            "low_confidence_mass": None,
+            "low_confidence_accuracy": None,
             "confidence_mean": None,
             "confidence_std": None,
             "confidence_min": None,
@@ -615,6 +543,41 @@ class RewardDiagnosticsSummary:
             "scoring_share_of_generation": None,
             "by_step": {},
         }
+
+    def _shape_provenance(
+        self, rows: Sequence[Mapping[str, Any]]
+    ) -> tuple[dict[str, int], float | None]:
+        """Return the one reward shape and tau these rows were scored with.
+
+        One run directory holds one arm, so rows of two shapes (a resumed run
+        that switched arms, or two launches sharing a directory) are never
+        pooled: the means and pilot criteria would silently mix two reward
+        definitions. Rows written before the shape column existed read back as
+        the paper shape, which is what those runs used.
+        """
+        counts: dict[str, int] = {}
+        for row in rows:
+            shape = str(row.get("reward_shape") or "paper")
+            counts[shape] = counts.get(shape, 0) + 1
+        if len(counts) > 1:
+            described = ", ".join(
+                f"{shape} ({count} rows)" for shape, count in sorted(counts.items())
+            )
+            raise ValueError(
+                "reward diagnostics hold more than one reward shape: "
+                f"{described}; one run directory must hold one shape"
+            )
+        taus = {
+            float(row["reward_tau"])
+            for row in rows
+            if row.get("reward_tau") is not None
+        }
+        if len(taus) > 1:
+            raise ValueError(
+                "reward diagnostics hold more than one reward tau: "
+                f"{sorted(taus)}; one run directory must hold one tau"
+            )
+        return counts, next(iter(taus)) if taus else None
 
     def _rows(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
@@ -646,6 +609,44 @@ class RewardDiagnosticsSummary:
             status = str(row["parse_status"])
             counts[status] = counts.get(status, 0) + 1
         return counts
+
+    def _shape_stats(
+        self, rows: Sequence[Mapping[str, Any]]
+    ) -> dict[str, object]:
+        """Pilot criteria: the gate level and the low-confidence tail.
+
+        ``low_confidence_mass`` and ``low_confidence_accuracy`` divide by the
+        rows that carry a confidence value, the same population the confidence
+        statistics use. The bucket is ``confidence <= 0.35`` inclusive; for the
+        default tau of 0.2 that sits just below the bimodal harm-zone boundary
+        (about 0.353), so the pilot measures the low-confidence tail itself.
+        The boundary moves with tau, so compare the bucket against the
+        ``reward_tau`` the summary reports.
+        """
+        gates = [
+            float(row["gate"])
+            for row in rows
+            if row.get("gate") is not None
+        ]
+        scored = [
+            row for row in rows if row.get("confidence") is not None
+        ]
+        low = [
+            row
+            for row in scored
+            if float(row["confidence"]) <= self.LOW_CONFIDENCE_THRESHOLD
+        ]
+        return {
+            "gate_mean": sum(gates) / len(gates) if gates else None,
+            "low_confidence_mass": (
+                len(low) / len(scored) if scored else None
+            ),
+            "low_confidence_accuracy": (
+                sum(int(row["outcome"]) for row in low) / len(low)
+                if low
+                else None
+            ),
+        }
 
     def _parse_failure_rates(
         self, rows: Sequence[Mapping[str, Any]]
@@ -757,6 +758,7 @@ class RewardDiagnosticsSummary:
                 "brier_mean": self._mean(step_rows, "brier_term"),
                 "reward_mean": self._mean(step_rows, "reward"),
             }
+            payload.update(self._shape_stats(step_rows))
             payload.update(self._parse_failure_rates(step_rows))
             confidence = self._confidence_stats(step_rows)
             payload["confidence_mean"] = confidence["confidence_mean"]

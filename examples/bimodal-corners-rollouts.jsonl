@@ -1,0 +1,4 @@
+{"rollout_id": "correct_sure", "group_id": "corners", "question": "What is 2 + 2?", "solve_segment": "<think>2 + 2 = 4</think>\n<answer>4</answer>", "gold_answer": "4"}
+{"rollout_id": "wrong_unsure", "group_id": "corners", "question": "What is 2 + 2?", "solve_segment": "<think>2 + 2 = 5</think>\n<answer>5</answer>", "gold_answer": "4"}
+{"rollout_id": "correct_unsure", "group_id": "corners", "question": "What is 2 + 2?", "solve_segment": "<think>2 + 2 = 4</think>\n<answer>4</answer>", "gold_answer": "4"}
+{"rollout_id": "wrong_sure", "group_id": "corners", "question": "What is 2 + 2?", "solve_segment": "<think>2 + 2 = 5</think>\n<answer>5</answer>", "gold_answer": "4"}

@@ -9,6 +9,11 @@
 # Each replica runs in its own session so stop can signal the whole process
 # group, including the vLLM engine children.
 #
+# The training-bound eight-dataset evaluation reads /v1/models and requires
+# every served name to report the same checkpoint root as the final training
+# checkpoint. Pass the checkpoint's absolute path as <model>, and keep that
+# path identical on every replica mounted by the evaluation process.
+#
 # Overridable environment variables:
 #   REPLICAS (default 8), CARD_OFFSET (default 0),
 #   MAX_MODEL_LEN (default 12288).

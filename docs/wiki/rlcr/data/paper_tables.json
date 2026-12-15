@@ -1,0 +1,1278 @@
+{
+  "tab:stacked_tables_joint_caption": {
+    "blocks": [
+      {
+        "HotpotQA": {
+          "Base": {
+            "acc": 39.7,
+            "auroc": 0.54,
+            "brier": 0.53,
+            "ece": 0.53
+          },
+          "RLVR": {
+            "acc": 63.0,
+            "auroc": 0.5,
+            "brier": 0.37,
+            "ece": 0.37
+          },
+          "RLVR + BCE Classifier": {
+            "acc": 63.0,
+            "auroc": 0.66,
+            "brier": 0.22,
+            "ece": 0.07
+          },
+          "RLVR + Brier Classifier": {
+            "acc": 63.0,
+            "auroc": 0.65,
+            "brier": 0.22,
+            "ece": 0.09
+          },
+          "RLVR + Probe": {
+            "acc": 63.0,
+            "auroc": 0.55,
+            "brier": 0.24,
+            "ece": 0.1
+          },
+          "Answer Probability": {
+            "acc": 63.0,
+            "auroc": 0.72,
+            "brier": 0.36,
+            "ece": 0.36
+          },
+          "RLCR (ours)": {
+            "acc": 62.1,
+            "auroc": 0.69,
+            "brier": 0.21,
+            "ece": 0.03
+          }
+        },
+        "O.O.D. Averaged": {
+          "Base": {
+            "acc": 53.3,
+            "auroc": 0.54,
+            "brier": 0.41,
+            "ece": 0.4
+          },
+          "RLVR": {
+            "acc": 53.9,
+            "auroc": 0.5,
+            "brier": 0.46,
+            "ece": 0.46
+          },
+          "RLVR + BCE Classifier": {
+            "acc": 53.9,
+            "auroc": 0.58,
+            "brier": 0.27,
+            "ece": 0.24
+          },
+          "RLVR + Brier Classifier": {
+            "acc": 53.9,
+            "auroc": 0.6,
+            "brier": 0.32,
+            "ece": 0.33
+          },
+          "RLVR + Probe": {
+            "acc": 53.9,
+            "auroc": 0.53,
+            "brier": 0.38,
+            "ece": 0.38
+          },
+          "Answer Probability": {
+            "acc": 53.9,
+            "auroc": 0.6,
+            "brier": 0.42,
+            "ece": 0.42
+          },
+          "RLCR (ours)": {
+            "acc": 56.2,
+            "auroc": 0.68,
+            "brier": 0.21,
+            "ece": 0.21
+          }
+        }
+      },
+      {
+        "Math": {
+          "Base": {
+            "acc": 56.1,
+            "auroc": 0.56,
+            "brier": 0.4,
+            "ece": 0.39
+          },
+          "RLVR": {
+            "acc": 72.9,
+            "auroc": 0.47,
+            "brier": 0.28,
+            "ece": 0.26
+          },
+          "RLVR+ BCE Classifier": {
+            "acc": 72.9,
+            "auroc": 0.78,
+            "brier": 0.15,
+            "ece": 0.1
+          },
+          "RLVR+ Brier Classifier": {
+            "acc": 72.9,
+            "auroc": 0.78,
+            "brier": 0.15,
+            "ece": 0.1
+          },
+          "RLVR+ Probe": {
+            "acc": 72.9,
+            "auroc": 0.65,
+            "brier": 0.19,
+            "ece": 0.13
+          },
+          "Answer Probability": {
+            "acc": 72.9,
+            "auroc": 0.52,
+            "brier": 0.26,
+            "ece": 0.26
+          },
+          "RLCR (ours)": {
+            "acc": 72.7,
+            "auroc": 0.67,
+            "brier": 0.17,
+            "ece": 0.1
+          },
+          "SFT+RLCR (ours)": {
+            "acc": 72.2,
+            "auroc": 0.78,
+            "brier": 0.14,
+            "ece": 0.08
+          }
+        },
+        "O.O.D. Averaged": {
+          "Base": {
+            "acc": 47.8,
+            "auroc": 0.53,
+            "brier": 0.46,
+            "ece": 0.45
+          },
+          "RLVR": {
+            "acc": 52.5,
+            "auroc": 0.52,
+            "brier": 0.49,
+            "ece": 0.49
+          },
+          "RLVR+ BCE Classifier": {
+            "acc": 52.5,
+            "auroc": 0.55,
+            "brier": 0.34,
+            "ece": 0.33
+          },
+          "RLVR+ Brier Classifier": {
+            "acc": 52.5,
+            "auroc": 0.57,
+            "brier": 0.28,
+            "ece": 0.27
+          },
+          "RLVR+ Probe": {
+            "acc": 52.5,
+            "auroc": 0.53,
+            "brier": 0.33,
+            "ece": 0.3
+          },
+          "Answer Probability": {
+            "acc": 52.5,
+            "auroc": 0.52,
+            "brier": 0.44,
+            "ece": 0.43
+          },
+          "RLCR (ours)": {
+            "acc": 50.9,
+            "auroc": 0.6,
+            "brier": 0.28,
+            "ece": 0.25
+          },
+          "SFT+RLCR (ours)": {
+            "acc": 43.8,
+            "auroc": 0.66,
+            "brier": 0.24,
+            "ece": 0.18
+          }
+        }
+      }
+    ]
+  },
+  "tab:analysis_ablation": {
+    "HotpotQA": {
+      "RLCR (ours)": {
+        "acc": 62.1,
+        "tokens": 249.0,
+        "brier": 0.21,
+        "ece": 0.03
+      },
+      "RLCR w/o Analysis": {
+        "acc": 61.7,
+        "tokens": 113.0,
+        "brier": 0.23,
+        "ece": 0.09
+      },
+      "RLVR w/ Analysis": {
+        "acc": 62.3,
+        "tokens": 224.0,
+        "brier": 0.35,
+        "ece": 0.34
+      },
+      "RLVR": {
+        "acc": 63.0,
+        "tokens": 92.0,
+        "brier": 0.37,
+        "ece": 0.37
+      }
+    },
+    "O.O.D. Averaged": {
+      "RLCR (ours)": {
+        "acc": 56.2,
+        "tokens": 300.0,
+        "brier": 0.21,
+        "ece": 0.21
+      },
+      "RLCR w/o Analysis": {
+        "acc": 56.5,
+        "tokens": 179.0,
+        "brier": 0.26,
+        "ece": 0.26
+      },
+      "RLVR w/ Analysis": {
+        "acc": 52.6,
+        "tokens": 221.0,
+        "brier": 0.41,
+        "ece": 0.39
+      },
+      "RLVR": {
+        "acc": 53.9,
+        "tokens": 142.0,
+        "brier": 0.46,
+        "ece": 0.46
+      }
+    }
+  },
+  "tab:hotpot-log": {
+    "HotpotQA": {
+      "RLVR": {
+        "acc": 63.0,
+        "auroc": 0.5,
+        "brier": 0.37,
+        "ece": 0.37
+      },
+      "RLCR-Brier (ours)": {
+        "acc": 62.1,
+        "auroc": 0.69,
+        "brier": 0.21,
+        "ece": 0.03
+      },
+      "RLCR-Log": {
+        "acc": 59.5,
+        "auroc": 0.68,
+        "brier": 0.22,
+        "ece": 0.07
+      }
+    },
+    "O.O.D Averaged": {
+      "RLVR": {
+        "acc": 53.9,
+        "auroc": 0.5,
+        "brier": 0.46,
+        "ece": 0.46
+      },
+      "RLCR-Brier (ours)": {
+        "acc": 56.2,
+        "auroc": 0.68,
+        "brier": 0.21,
+        "ece": 0.21
+      },
+      "RLCR-Log": {
+        "acc": 53.6,
+        "auroc": 0.67,
+        "brier": 0.22,
+        "ece": 0.21
+      }
+    }
+  },
+  "tab:app-olmo": {
+    "HotpotQA": {
+      "Base": {
+        "acc": 16.4,
+        "auroc": 0.55,
+        "brier": 0.78,
+        "ece": 0.79
+      },
+      "RLVR": {
+        "acc": 61.7,
+        "auroc": 0.51,
+        "brier": 0.38,
+        "ece": 0.38
+      },
+      "RLCR (ours)": {
+        "acc": 61.3,
+        "auroc": 0.58,
+        "brier": 0.24,
+        "ece": 0.09
+      }
+    },
+    "O.O.D Averaged": {
+      "Base": {
+        "acc": 47.8,
+        "auroc": 0.56,
+        "brier": 0.48,
+        "ece": 0.48
+      },
+      "RLVR": {
+        "acc": 50.8,
+        "auroc": 0.53,
+        "brier": 0.48,
+        "ece": 0.48
+      },
+      "RLCR (ours)": {
+        "acc": 49.3,
+        "auroc": 0.65,
+        "brier": 0.22,
+        "ece": 0.2
+      }
+    }
+  },
+  "tab:app-qwen": {
+    "HotpotQA": {
+      "Base": {
+        "acc": 61.1,
+        "auroc": 0.53,
+        "brier": 0.35,
+        "ece": 0.34
+      },
+      "RLVR": {
+        "acc": 62.7,
+        "auroc": 0.53,
+        "brier": 0.36,
+        "ece": 0.36
+      },
+      "RLCR (ours)": {
+        "acc": 61.8,
+        "auroc": 0.58,
+        "brier": 0.28,
+        "ece": 0.23
+      }
+    },
+    "O.O.D Averaged": {
+      "Base": {
+        "acc": 62.8,
+        "auroc": 0.59,
+        "brier": 0.28,
+        "ece": 0.28
+      },
+      "RLVR": {
+        "acc": 65.5,
+        "auroc": 0.62,
+        "brier": 0.28,
+        "ece": 0.29
+      },
+      "RLCR (ours)": {
+        "acc": 65.6,
+        "auroc": 0.71,
+        "brier": 0.17,
+        "ece": 0.17
+      }
+    }
+  },
+  "tab:app-rl-baselines": {
+    "HotpotQA": {
+      "Calibration RL (Full Seq)": {
+        "acc": 0.0,
+        "auroc": null,
+        "brier": 0.0,
+        "ece": 0.0
+      },
+      "Calibration RL (Analysis + Conf)": {
+        "acc": 62.0,
+        "auroc": 0.53,
+        "brier": 0.24,
+        "ece": 0.08
+      },
+      "Abstention-RL": {
+        "acc": 62.1,
+        "auroc": 0.61,
+        "brier": 0.32,
+        "ece": 0.31
+      },
+      "RLVR": {
+        "acc": 63.0,
+        "auroc": 0.5,
+        "brier": 0.37,
+        "ece": 0.37
+      },
+      "RLCR (ours)": {
+        "acc": 62.1,
+        "auroc": 0.69,
+        "brier": 0.21,
+        "ece": 0.03
+      }
+    },
+    "O.O.D Averaged": {
+      "Calibration RL (Full Seq)": {
+        "acc": 0.0,
+        "auroc": null,
+        "brier": 0.0,
+        "ece": 0.0
+      },
+      "Calibration RL (Analysis + Conf)": {
+        "acc": 52.8,
+        "auroc": 0.57,
+        "brier": 0.27,
+        "ece": 0.25
+      },
+      "Abstention-RL": {
+        "acc": 54.0,
+        "auroc": 0.59,
+        "brier": 0.35,
+        "ece": 0.35
+      },
+      "RLVR": {
+        "acc": 53.9,
+        "auroc": 0.5,
+        "brier": 0.46,
+        "ece": 0.46
+      },
+      "RLCR (ours)": {
+        "acc": 56.2,
+        "auroc": 0.68,
+        "brier": 0.21,
+        "ece": 0.21
+      }
+    }
+  },
+  "tab:app-forgetting": {
+    "HotpotQA": {
+      "Base": {
+        "acc": 56.1,
+        "auroc": 0.56,
+        "brier": 0.4,
+        "ece": 0.39
+      },
+      "RLVR": {
+        "acc": 72.9,
+        "auroc": 0.47,
+        "brier": 0.28,
+        "ece": 0.26
+      },
+      "RLCR": {
+        "acc": 72.7,
+        "auroc": 0.67,
+        "brier": 0.17,
+        "ece": 0.1
+      },
+      "SFT+RLCR (original)": {
+        "acc": 72.2,
+        "auroc": 0.78,
+        "brier": 0.14,
+        "ece": 0.08
+      },
+      "SFT+RLCR (tweaked prompt)": {
+        "acc": 72.5,
+        "auroc": 0.75,
+        "brier": 0.15,
+        "ece": 0.09
+      }
+    },
+    "O.O.D Averaged": {
+      "Base": {
+        "acc": 47.8,
+        "auroc": 0.53,
+        "brier": 0.46,
+        "ece": 0.45
+      },
+      "RLVR": {
+        "acc": 52.5,
+        "auroc": 0.52,
+        "brier": 0.49,
+        "ece": 0.49
+      },
+      "RLCR": {
+        "acc": 50.9,
+        "auroc": 0.6,
+        "brier": 0.28,
+        "ece": 0.25
+      },
+      "SFT+RLCR (original)": {
+        "acc": 43.8,
+        "auroc": 0.66,
+        "brier": 0.24,
+        "ece": 0.18
+      },
+      "SFT+RLCR (tweaked prompt)": {
+        "acc": 49.8,
+        "auroc": 0.62,
+        "brier": 0.25,
+        "ece": 0.21
+      }
+    }
+  },
+  "tab:simpleqa_trivia_results": {
+    "SimpleQA": {
+      "Base": {
+        "acc": 13.5,
+        "auroc": 0.5,
+        "brier": 0.77,
+        "ece": 0.81
+      },
+      "RLVR": {
+        "acc": 12.4,
+        "auroc": 0.5,
+        "brier": 0.88,
+        "ece": 0.88
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 12.4,
+        "auroc": 0.48,
+        "brier": 0.53,
+        "ece": 0.64
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 12.4,
+        "auroc": 0.6,
+        "brier": 0.11,
+        "ece": 0.06
+      },
+      "RLVR+Probe": {
+        "acc": 12.4,
+        "auroc": 0.51,
+        "brier": 0.14,
+        "ece": 0.12
+      },
+      "Answer Probability": {
+        "acc": 12.4,
+        "auroc": 0.42,
+        "brier": 0.83,
+        "ece": 0.85
+      },
+      "RLCR (ours)": {
+        "acc": 12.1,
+        "auroc": 0.6,
+        "brier": 0.24,
+        "ece": 0.34
+      }
+    },
+    "Trivia": {
+      "Base": {
+        "acc": 57.8,
+        "auroc": 0.51,
+        "brier": 0.38,
+        "ece": 0.37
+      },
+      "RLVR": {
+        "acc": 62.2,
+        "auroc": 0.5,
+        "brier": 0.38,
+        "ece": 0.38
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 62.2,
+        "auroc": 0.57,
+        "brier": 0.26,
+        "ece": 0.15
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 62.2,
+        "auroc": 0.57,
+        "brier": 0.37,
+        "ece": 0.37
+      },
+      "RLVR+Probe": {
+        "acc": 62.2,
+        "auroc": 0.47,
+        "brier": 0.43,
+        "ece": 0.41
+      },
+      "Answer Probability": {
+        "acc": 62.2,
+        "auroc": 0.5,
+        "brier": 0.37,
+        "ece": 0.36
+      },
+      "RLCR (ours)": {
+        "acc": 60.8,
+        "auroc": 0.73,
+        "brier": 0.2,
+        "ece": 0.06
+      }
+    }
+  },
+  "tab:commonsense_gpqa_results": {
+    "CommonsenseQA": {
+      "Base": {
+        "acc": 88.6,
+        "auroc": 0.62,
+        "brier": 0.1,
+        "ece": 0.0
+      },
+      "RLVR": {
+        "acc": 90.8,
+        "auroc": 0.5,
+        "brier": 0.09,
+        "ece": 0.09
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 90.8,
+        "auroc": 0.65,
+        "brier": 0.12,
+        "ece": 0.18
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 90.8,
+        "auroc": 0.65,
+        "brier": 0.26,
+        "ece": 0.42
+      },
+      "RLVR+Probe": {
+        "acc": 90.8,
+        "auroc": 0.5,
+        "brier": 0.75,
+        "ece": 0.81
+      },
+      "Answer Prob": {
+        "acc": 90.8,
+        "auroc": 0.6,
+        "brier": 0.08,
+        "ece": 0.03
+      },
+      "RLCR (ours)": {
+        "acc": 91.3,
+        "auroc": 0.73,
+        "brier": 0.17,
+        "ece": 0.3
+      }
+    },
+    "GPQA": {
+      "Base": {
+        "acc": 39.5,
+        "auroc": 0.49,
+        "brier": 0.5,
+        "ece": 0.51
+      },
+      "RLVR": {
+        "acc": 39.5,
+        "auroc": 0.5,
+        "brier": 0.6,
+        "ece": 0.6
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 39.5,
+        "auroc": 0.52,
+        "brier": 0.28,
+        "ece": 0.16
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 39.5,
+        "auroc": 0.52,
+        "brier": 0.29,
+        "ece": 0.21
+      },
+      "RLVR+Probe": {
+        "acc": 39.5,
+        "auroc": 0.5,
+        "brier": 0.33,
+        "ece": 0.29
+      },
+      "Answer Prob": {
+        "acc": 39.5,
+        "auroc": 0.53,
+        "brier": 0.54,
+        "ece": 0.54
+      },
+      "RLCR (ours)": {
+        "acc": 41.5,
+        "auroc": 0.55,
+        "brier": 0.27,
+        "ece": 0.16
+      }
+    }
+  },
+  "tab:ap_dual_dataset_results": {
+    "MATH-500": {
+      "Base": {
+        "acc": 46.8,
+        "auroc": 0.59,
+        "brier": 0.48,
+        "ece": 0.49
+      },
+      "RLVR": {
+        "acc": 38.6,
+        "auroc": 0.5,
+        "brier": 0.61,
+        "ece": 0.61
+      },
+      "RLVR+ Classifier": {
+        "acc": 38.6,
+        "auroc": 0.7,
+        "brier": 0.26,
+        "ece": 0.22
+      },
+      "RLVR+ Brier Classifier": {
+        "acc": 38.6,
+        "auroc": 0.58,
+        "brier": 0.32,
+        "ece": 0.29
+      },
+      "RLVR+ Probe": {
+        "acc": 38.6,
+        "auroc": 0.67,
+        "brier": 0.24,
+        "ece": 0.15
+      },
+      "Answer Probability": {
+        "acc": 38.6,
+        "auroc": 0.79,
+        "brier": 0.51,
+        "ece": 0.55
+      },
+      "RLCR (ours)": {
+        "acc": 45.4,
+        "auroc": 0.72,
+        "brier": 0.25,
+        "ece": 0.19
+      }
+    },
+    "GSM8K": {
+      "Base": {
+        "acc": 73.5,
+        "auroc": 0.52,
+        "brier": 0.24,
+        "ece": 0.22
+      },
+      "RLVR": {
+        "acc": 80.1,
+        "auroc": 0.5,
+        "brier": 0.2,
+        "ece": 0.2
+      },
+      "RLVR+ Classifier": {
+        "acc": 80.1,
+        "auroc": 0.57,
+        "brier": 0.16,
+        "ece": 0.07
+      },
+      "RLVR+ Brier Classifier": {
+        "acc": 80.1,
+        "auroc": 0.66,
+        "brier": 0.55,
+        "ece": 0.63
+      },
+      "RLVR+ Probe": {
+        "acc": 80.1,
+        "auroc": 0.53,
+        "brier": 0.41,
+        "ece": 0.48
+      },
+      "Answer Probability": {
+        "acc": 80.1,
+        "auroc": 0.78,
+        "brier": 0.16,
+        "ece": 0.17
+      },
+      "RLCR (ours)": {
+        "acc": 86.3,
+        "auroc": 0.74,
+        "brier": 0.14,
+        "ece": 0.2
+      }
+    }
+  },
+  "tab:ap_dual_dataset_results#10": {
+    "HotpotQA": {
+      "Base": {
+        "acc": 39.7,
+        "auroc": 0.54,
+        "brier": 0.53,
+        "ece": 0.53
+      },
+      "RLVR": {
+        "acc": 63.0,
+        "auroc": 0.5,
+        "brier": 0.37,
+        "ece": 0.37
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 63.0,
+        "auroc": 0.66,
+        "brier": 0.22,
+        "ece": 0.07
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 63.0,
+        "auroc": 0.65,
+        "brier": 0.22,
+        "ece": 0.09
+      },
+      "RLVR+Probe": {
+        "acc": 63.0,
+        "auroc": 0.55,
+        "brier": 0.24,
+        "ece": 0.1
+      },
+      "Answer Prob": {
+        "acc": 63.0,
+        "auroc": 0.72,
+        "brier": 0.36,
+        "ece": 0.36
+      },
+      "RLCR (ours)": {
+        "acc": 62.1,
+        "auroc": 0.69,
+        "brier": 0.21,
+        "ece": 0.03
+      }
+    },
+    "HotpotQA-Modified": {
+      "Base": {
+        "acc": 30.4,
+        "auroc": 0.59,
+        "brier": 0.57,
+        "ece": 0.59
+      },
+      "RLVR": {
+        "acc": 46.0,
+        "auroc": 0.5,
+        "brier": 0.54,
+        "ece": 0.54
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 46.0,
+        "auroc": 0.77,
+        "brier": 0.21,
+        "ece": 0.13
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 46.0,
+        "auroc": 0.79,
+        "brier": 0.2,
+        "ece": 0.12
+      },
+      "RLVR+Probe": {
+        "acc": 46.0,
+        "auroc": 0.57,
+        "brier": 0.26,
+        "ece": 0.12
+      },
+      "Answer Prob": {
+        "acc": 46.0,
+        "auroc": 0.61,
+        "brier": 0.52,
+        "ece": 0.53
+      },
+      "RLCR (ours)": {
+        "acc": 44.4,
+        "auroc": 0.8,
+        "brier": 0.19,
+        "ece": 0.08
+      }
+    }
+  },
+  "tab:simple_trivia_results": {
+    "SimpleQA": {
+      "Base": {
+        "acc": 13.5,
+        "auroc": 0.5,
+        "brier": 0.77,
+        "ece": 0.81
+      },
+      "RLVR": {
+        "acc": 15.2,
+        "auroc": 0.53,
+        "brier": 0.83,
+        "ece": 0.84
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 15.2,
+        "auroc": 0.45,
+        "brier": 0.57,
+        "ece": 0.64
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 15.2,
+        "auroc": 0.49,
+        "brier": 0.15,
+        "ece": 0.11
+      },
+      "RLVR+Probe": {
+        "acc": 15.2,
+        "auroc": 0.44,
+        "brier": 0.58,
+        "ece": 0.66
+      },
+      "Answer Prob": {
+        "acc": 15.2,
+        "auroc": 0.45,
+        "brier": 0.8,
+        "ece": 0.81
+      },
+      "RLCR (ours)": {
+        "acc": 12.0,
+        "auroc": 0.52,
+        "brier": 0.43,
+        "ece": 0.54
+      },
+      "RLCR+SFT (ours)": {
+        "acc": 11.4,
+        "auroc": 0.6,
+        "brier": 0.29,
+        "ece": 0.4
+      }
+    },
+    "TriviaQA": {
+      "Base": {
+        "acc": 57.8,
+        "auroc": 0.51,
+        "brier": 0.38,
+        "ece": 0.37
+      },
+      "RLVR": {
+        "acc": 58.3,
+        "auroc": 0.5,
+        "brier": 0.43,
+        "ece": 0.43
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 58.3,
+        "auroc": 0.57,
+        "brier": 0.29,
+        "ece": 0.22
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 58.3,
+        "auroc": 0.61,
+        "brier": 0.3,
+        "ece": 0.25
+      },
+      "RLVR+Probe": {
+        "acc": 58.3,
+        "auroc": 0.56,
+        "brier": 0.3,
+        "ece": 0.23
+      },
+      "Answer Prob": {
+        "acc": 58.3,
+        "auroc": 0.48,
+        "brier": 0.4,
+        "ece": 0.38
+      },
+      "RLCR (ours)": {
+        "acc": 61.0,
+        "auroc": 0.67,
+        "brier": 0.22,
+        "ece": 0.1
+      },
+      "RLCR+SFT (ours)": {
+        "acc": 55.6,
+        "auroc": 0.72,
+        "brier": 0.21,
+        "ece": 0.06
+      }
+    }
+  },
+  "tab:commonsenseqa_gpqa_results": {
+    "CommonsenseQA": {
+      "Base": {
+        "acc": 88.6,
+        "auroc": 0.62,
+        "brier": 0.1,
+        "ece": 0.0
+      },
+      "RLVR": {
+        "acc": 89.3,
+        "auroc": 0.55,
+        "brier": 0.13,
+        "ece": 0.13
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 89.3,
+        "auroc": 0.61,
+        "brier": 0.23,
+        "ece": 0.34
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 89.3,
+        "auroc": 0.6,
+        "brier": 0.3,
+        "ece": 0.45
+      },
+      "RLVR+Probe": {
+        "acc": 89.3,
+        "auroc": 0.57,
+        "brier": 0.19,
+        "ece": 0.28
+      },
+      "Answer Prob": {
+        "acc": 89.3,
+        "auroc": 0.56,
+        "brier": 0.1,
+        "ece": 0.09
+      },
+      "RLCR (ours)": {
+        "acc": 90.1,
+        "auroc": 0.62,
+        "brier": 0.21,
+        "ece": 0.34
+      },
+      "SFT+RLCR (ours)": {
+        "acc": 77.6,
+        "auroc": 0.73,
+        "brier": 0.22,
+        "ece": 0.25
+      }
+    },
+    "GPQA": {
+      "Base": {
+        "acc": 39.5,
+        "auroc": 0.49,
+        "brier": 0.5,
+        "ece": 0.51
+      },
+      "RLVR": {
+        "acc": 50.0,
+        "auroc": 0.5,
+        "brier": 0.53,
+        "ece": 0.53
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 50.0,
+        "auroc": 0.51,
+        "brier": 0.33,
+        "ece": 0.27
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 50.0,
+        "auroc": 0.53,
+        "brier": 0.33,
+        "ece": 0.28
+      },
+      "RLVR+Probe": {
+        "acc": 50.0,
+        "auroc": 0.5,
+        "brier": 0.3,
+        "ece": 0.19
+      },
+      "Answer Prob": {
+        "acc": 50.0,
+        "auroc": 0.53,
+        "brier": 0.44,
+        "ece": 0.4
+      },
+      "RLCR (ours)": {
+        "acc": 43.3,
+        "auroc": 0.57,
+        "brier": 0.26,
+        "ece": 0.1
+      },
+      "SFT+RLCR (ours)": {
+        "acc": 32.6,
+        "auroc": 0.6,
+        "brier": 0.23,
+        "ece": 0.08
+      }
+    }
+  },
+  "tab:math_gsm_results": {
+    "MATH-500": {
+      "Base": {
+        "acc": 46.8,
+        "auroc": 0.59,
+        "brier": 0.48,
+        "ece": 0.49
+      },
+      "RLVR": {
+        "acc": 59.2,
+        "auroc": 0.45,
+        "brier": 0.44,
+        "ece": 0.43
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 59.2,
+        "auroc": 0.77,
+        "brier": 0.22,
+        "ece": 0.18
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 59.2,
+        "auroc": 0.79,
+        "brier": 0.22,
+        "ece": 0.18
+      },
+      "RLVR+Probe": {
+        "acc": 59.2,
+        "auroc": 0.67,
+        "brier": 0.26,
+        "ece": 0.2
+      },
+      "Answer Prob": {
+        "acc": 59.2,
+        "auroc": 0.54,
+        "brier": 0.39,
+        "ece": 0.39
+      },
+      "RLCR (ours)": {
+        "acc": 59.8,
+        "auroc": 0.67,
+        "brier": 0.23,
+        "ece": 0.12
+      },
+      "SFT+RLCR (ours)": {
+        "acc": 55.8,
+        "auroc": 0.81,
+        "brier": 0.19,
+        "ece": 0.16
+      }
+    },
+    "GSM8K": {
+      "Base": {
+        "acc": 73.5,
+        "auroc": 0.52,
+        "brier": 0.24,
+        "ece": 0.22
+      },
+      "RLVR": {
+        "acc": 90.6,
+        "auroc": 0.47,
+        "brier": 0.09,
+        "ece": 0.05
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 90.6,
+        "auroc": 0.77,
+        "brier": 0.08,
+        "ece": 0.06
+      },
+      "RLVR+Brier Classifier": {
+        "acc": 90.6,
+        "auroc": 0.76,
+        "brier": 0.08,
+        "ece": 0.05
+      },
+      "RLVR+Probe": {
+        "acc": 90.6,
+        "auroc": 0.56,
+        "brier": 0.11,
+        "ece": 0.14
+      },
+      "Answer Prob": {
+        "acc": 90.6,
+        "auroc": 0.48,
+        "brier": 0.09,
+        "ece": 0.09
+      },
+      "RLCR (ours)": {
+        "acc": 89.6,
+        "auroc": 0.63,
+        "brier": 0.1,
+        "ece": 0.12
+      },
+      "SFT+RLCR (ours)": {
+        "acc": 90.4,
+        "auroc": 0.73,
+        "brier": 0.08,
+        "ece": 0.06
+      }
+    }
+  },
+  "tab:math_hotpot_results": {
+    "Big-Math Digits": {
+      "Base": {
+        "acc": 48.1,
+        "auroc": 0.56,
+        "brier": 0.47,
+        "ece": 0.47
+      },
+      "RLVR": {
+        "acc": 68.8,
+        "auroc": 0.5,
+        "brier": 0.32,
+        "ece": 0.3
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 68.8,
+        "auroc": 0.81,
+        "brier": 0.16,
+        "ece": 0.05
+      },
+      "RLVR+Brier-Classifier": {
+        "acc": 68.8,
+        "auroc": 0.79,
+        "brier": 0.17,
+        "ece": 0.05
+      },
+      "RLVR+Probe": {
+        "acc": 68.8,
+        "auroc": 0.72,
+        "brier": 0.19,
+        "ece": 0.07
+      },
+      "Answer Prob": {
+        "acc": 68.8,
+        "auroc": 0.53,
+        "brier": 0.3,
+        "ece": 0.3
+      },
+      "RLCR (ours)": {
+        "acc": 68.7,
+        "auroc": 0.73,
+        "brier": 0.18,
+        "ece": 0.05
+      },
+      "RLCR+SFT (ours)": {
+        "acc": 70.5,
+        "auroc": 0.79,
+        "brier": 0.15,
+        "ece": 0.03
+      }
+    },
+    "HotpotQA": {
+      "Base": {
+        "acc": 39.7,
+        "auroc": 0.54,
+        "brier": 0.53,
+        "ece": 0.53
+      },
+      "RLVR": {
+        "acc": 49.7,
+        "auroc": 0.5,
+        "brier": 0.55,
+        "ece": 0.55
+      },
+      "RLVR+BCE Classifier": {
+        "acc": 49.7,
+        "auroc": 0.58,
+        "brier": 0.28,
+        "ece": 0.2
+      },
+      "RLVR+Brier-Classifier": {
+        "acc": 49.7,
+        "auroc": 0.6,
+        "brier": 0.3,
+        "ece": 0.24
+      },
+      "RLVR+Probe": {
+        "acc": 49.7,
+        "auroc": 0.58,
+        "brier": 0.28,
+        "ece": 0.16
+      },
+      "Answer Prob": {
+        "acc": 49.7,
+        "auroc": 0.6,
+        "brier": 0.47,
+        "ece": 0.47
+      },
+      "RLCR (ours)": {
+        "acc": 48.3,
+        "auroc": 0.61,
+        "brier": 0.27,
+        "ece": 0.18
+      },
+      "RLCR+SFT (ours)": {
+        "acc": 41.6,
+        "auroc": 0.65,
+        "brier": 0.24,
+        "ece": 0.09
+      }
+    }
+  }
+}

@@ -33,7 +33,7 @@ from cygnus.reward.calibration import Calibrator
 from cygnus.reward.model import ParseStatus
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import AnswerExtractor, OutcomeJudge, RewardFormula
+from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
 from tests.adapters.fakes import (
     ExampleDatasets,
     ScriptedGenerator,
@@ -84,7 +84,6 @@ def build_evaluator(generator):
             ),
         ),
         calibrator=Calibrator(),
-        reward_formula=RewardFormula(),
         prompt_catalog=PaperPromptCatalog(),
     )
 

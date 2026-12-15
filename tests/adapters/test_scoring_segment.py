@@ -155,6 +155,20 @@ def test_parsed_confidence_is_reported_without_a_reask(harness):
     assert len(generator.requests) == 1
 
 
+def test_initial_numeric_confidence_is_kept_when_reask_replaces_it(harness):
+    runner, _, _ = harness.make(
+        ["<confidence>200</confidence>", "60"]
+    )
+
+    import asyncio
+
+    result = asyncio.run(runner.score(MESSAGES, harness.record()))
+
+    assert result.confidence_initial is None
+    assert result.confidence == pytest.approx(0.6)
+    assert result.parse_status is ParseStatus.REASKED_SUCCESS
+
+
 def test_parse_failure_reasks_exactly_once_with_the_paper_sentence(harness):
     runner, tokenizer, generator = harness.make(
         [

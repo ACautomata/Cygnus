@@ -136,6 +136,11 @@ export PYTORCH_ALLOC_CONF=${PYTORCH_ALLOC_CONF:-expandable_segments:True}
 export TOKENIZERS_PARALLELISM=true
 export TRANSFORMERS_VERBOSITY=error
 export CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"
+# Pin the reward shape: these baselines use the paper reward, and an ambient
+# CYGNUS_REWARD_SHAPE / CYGNUS_REWARD_TAU (for example left over from a bimodal
+# arm launch) must not silently change their reward.
+export CYGNUS_REWARD_SHAPE=paper
+unset CYGNUS_REWARD_TAU
 export CYGNUS_ROLLOUT_N="${ROLLOUT_N}"
 export CYGNUS_REWARD_DIAGNOSTICS_DIR="${PLACEHOLDER_DIAG_DIR}"
 export CYGNUS_DEFERRED_SCORING="${DEFERRED_SCORING}"
@@ -144,6 +149,8 @@ export CYGNUS_DEFERRED_DIAGNOSTICS_DIR="${DIAG_DIR}"
 export CYGNUS_SCORING_MAX_TOKENS="${SCORING_MAX_TOKENS}"
 export CYGNUS_SCORING_REASK_MAX_TOKENS="${SCORING_REASK_MAX_TOKENS}"
 export CYGNUS_SCORING_CONCURRENCY="${SCORING_CONCURRENCY}"
+export CYGNUS_RUN_NAME="${RUN_NAME}"
+export CYGNUS_SOURCE_REVISION="${RUN_SHA}"
 export CYGNUS_HEALTH_ENABLED="${HEALTH_ENABLED}"
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
@@ -259,6 +266,8 @@ echo "EVIDENCE_DIR ${EVIDENCE_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_MAX_TOKENS=\"${SCORING_MAX_TOKENS}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_REASK_MAX_TOKENS=\"${SCORING_REASK_MAX_TOKENS}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_CONCURRENCY=\"${SCORING_CONCURRENCY}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_RUN_NAME=\"${RUN_NAME}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SOURCE_REVISION=\"${RUN_SHA}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ENABLED=\"${HEALTH_ENABLED}\" \
     hydra.run.dir="${RUN_DIR}/hydra"
 

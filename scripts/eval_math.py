@@ -81,6 +81,7 @@ from cygnus.adapters.eval import (
     RubricScoringStrategy,
 )
 from cygnus.adapters.generator import (
+    OpenAIModelCatalog,
     OpenAICompatibleGenerator,
     RoundRobinGenerator,
 )
@@ -110,7 +111,6 @@ from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import (
     AnswerExtractor,
     OutcomeJudge,
-    RewardFormula,
 )
 
 from scripts.report_rubric_rlcr_run import RunReportCommand
@@ -162,6 +162,17 @@ class PaperEvalCommand:
             if args.output is not None
             else Path(config.output_dir) / model.name
         )
+        if launch is not None:
+            try:
+                launch.binding.validate_launch(launch.output_dir)
+            except ValueError as error:
+                raise SystemExit(str(error)) from error
+            try:
+                OpenAIModelCatalog().verify_checkpoint(
+                    urls, served_model, launch.checkpoint_dir
+                )
+            except (OSError, ValueError, RuntimeError) as error:
+                raise SystemExit(str(error)) from error
 
         generator = self.build_generator(urls, served_model, args.timeout)
         needs_llm_judge = any(
@@ -177,7 +188,6 @@ class PaperEvalCommand:
                 config, model, generator
             ),
             calibrator=Calibrator(),
-            reward_formula=RewardFormula(),
             prompt_catalog=PaperPromptCatalog(),
             answer_fallback=PaperAnswerFallback(AnswerExtractor()),
         )

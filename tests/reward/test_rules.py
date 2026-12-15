@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor, TimeoutError
+from concurrent.futures.process import BrokenProcessPool
 
 import pytest
 
@@ -142,3 +143,86 @@ def test_math_verifier_keeps_executor_and_lock_state_per_instance():
     assert first._executor is None
     assert second._executor is None
     assert first._lock is not second._lock
+
+
+def test_math_verify_exceptions_are_graded_incorrect(monkeypatch):
+    from cygnus.reward import rules
+
+    def fail(*args):
+        raise TimeoutError("math verification timed out")
+
+    monkeypatch.setattr(rules, "parse", fail)
+    assert OUTCOME_JUDGE.is_correct("42", "42") is False
+
+
+def test_pool_verification_exceptions_are_graded_incorrect():
+    class RaisingPool:
+        def submit(self, *args):
+            return self
+
+        def result(self):
+            raise TimeoutError("worker timed out")
+
+    verifier = MainThreadMathVerifier()
+    verifier._pool = lambda: RaisingPool()
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(verifier.is_correct, "42", "42").result() is False
+
+
+def test_broken_process_pool_is_recreated_before_retry(monkeypatch):
+    class BrokenPool:
+        def submit(self, *args):
+            raise BrokenProcessPool("worker exited")
+
+    class HealthyPool:
+        def submit(self, *args):
+            return self
+
+        def result(self):
+            return True
+
+    pools = iter((BrokenPool(), HealthyPool()))
+    monkeypatch.setattr(
+        verifier := MainThreadMathVerifier(), "_pool", lambda: next(pools)
+    )
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(verifier.is_correct, "42", "42").result() is True
+
+
+def test_broken_process_pool_and_failed_retry_are_logged(monkeypatch, caplog):
+    class BrokenPool:
+        def submit(self, *args):
+            raise BrokenProcessPool("worker exited")
+
+    verifier = MainThreadMathVerifier()
+    monkeypatch.setattr(verifier, "_pool", lambda: BrokenPool())
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        assert executor.submit(verifier.is_correct, "42", "42").result() is False
+    messages = [record.getMessage() for record in caplog.records]
+    assert sum("BrokenProcessPool: worker exited" in message for message in messages) == 2
+    assert any("process pool retry" in message for message in messages)
+    assert "cumulative failures=" in messages[-1]
+
+
+def test_repeated_verifier_failures_are_rate_limited(monkeypatch, caplog):
+    from cygnus.reward import rules
+
+    def fail(*args):
+        raise TimeoutError("math verification timed out")
+
+    monkeypatch.setattr(rules, "parse", fail)
+    verifier = MainThreadMathVerifier()
+    previous = MainThreadMathVerifier._failure_count
+    MainThreadMathVerifier._failure_count = 0
+    caplog.set_level("WARNING", logger="cygnus.reward.verifier")
+    try:
+        for _ in range(1005):
+            assert verifier.is_correct("42", "42") is False
+    finally:
+        MainThreadMathVerifier._failure_count = previous
+
+    messages = [record.getMessage() for record in caplog.records]
+    assert len(messages) == 11
+    assert any("cumulative failures=10)" in message for message in messages)
+    assert any("cumulative failures=1000)" in message for message in messages)
+    assert not any("cumulative failures=11)" in message for message in messages)

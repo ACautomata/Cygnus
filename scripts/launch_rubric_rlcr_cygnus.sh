@@ -23,7 +23,13 @@
 #   OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY, REWARD_NUM_WORKERS,
 #   GROUP_TIMEOUT_S, HEALTH_ENABLED, HEALTH_SLICE_PATH, HEALTH_INTERVAL,
 #   HEALTH_SLICE_SIZE, HEALTH_ROLLOUTS_PER_QUESTION, HEALTH_CONCURRENCY,
-#   HEALTH_SOLVE_MAX_TOKENS, OVERLONG_BUFFER_LEN
+#   HEALTH_SOLVE_MAX_TOKENS, OVERLONG_BUFFER_LEN,
+#   REWARD_ARM (empty = the current run; a = paper shape, b = bimodal shape),
+#   REWARD_TAU (only for REWARD_ARM=b; defaults to 0.2),
+#   ARM_RECORD_DIR (required by REWARD_ARM: one shared persistent directory
+#     outside RUN_DIR where both arms record their deployment; give each
+#     experiment, including each tau of a scan, its own directory)
+# Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -38,6 +44,11 @@ AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_lo
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-1}
+# Empty keeps the current single-run behavior. ``a``/``b`` run one arm of the
+# spec #89 validation experiment; the only difference between them is the shape.
+REWARD_ARM=${REWARD_ARM:-}
+REWARD_TAU=${REWARD_TAU:-}
+ARM_RECORD_DIR=${ARM_RECORD_DIR:-}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S:-600}
 EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}
 PRECHECK_ONLY=${PRECHECK_ONLY:-0}
@@ -119,6 +130,53 @@ if [[ "${PRECHECK_ONLY}" != "0" && "${PRECHECK_ONLY}" != "1" ]]; then
     echo "ERROR: PRECHECK_ONLY must be 0 or 1" >&2
     exit 2
 fi
+case "${REWARD_ARM}" in
+    "")
+        if [[ -n "${REWARD_TAU}" ]]; then
+            echo "ERROR: REWARD_TAU requires REWARD_ARM=b" >&2
+            exit 2
+        fi
+        ;;
+    a)
+        if [[ -n "${REWARD_TAU}" ]]; then
+            echo "ERROR: REWARD_TAU only applies to REWARD_ARM=b" >&2
+            exit 2
+        fi
+        ;;
+    b) ;;
+    *)
+        echo "ERROR: REWARD_ARM must be a or b, got '${REWARD_ARM}'" >&2
+        exit 2
+        ;;
+esac
+REWARD_SHAPE=""
+if [[ "${REWARD_ARM}" == "a" ]]; then
+    REWARD_SHAPE=paper
+fi
+if [[ "${REWARD_ARM}" == "b" ]]; then
+    REWARD_SHAPE=bimodal
+    REWARD_TAU="${REWARD_TAU:-0.2}"
+fi
+# Arm runs compare their deployments across arm-specific run directories, so
+# the records need one shared directory that is neither arm's RUN_DIR.
+if [[ -n "${REWARD_ARM}" && -z "${ARM_RECORD_DIR}" ]]; then
+    echo "ERROR: REWARD_ARM requires ARM_RECORD_DIR, a shared persistent directory for both arms' deployment records" >&2
+    exit 2
+fi
+if [[ -z "${REWARD_ARM}" && -n "${ARM_RECORD_DIR}" ]]; then
+    echo "ERROR: ARM_RECORD_DIR only applies with REWARD_ARM=a or b" >&2
+    exit 2
+fi
+REWARD_ARGS=()
+ARM_RECORD_ARGS=()
+if [[ -n "${REWARD_ARM}" ]]; then
+    REWARD_ARGS+=(--arm "${REWARD_ARM}")
+    ARM_RECORD_ARGS+=(--reward-shape "${REWARD_SHAPE}")
+    if [[ "${REWARD_ARM}" == "b" ]]; then
+        REWARD_ARGS+=(--reward-tau "${REWARD_TAU}")
+        ARM_RECORD_ARGS+=(--reward-tau "${REWARD_TAU}")
+    fi
+fi
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
 if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
@@ -131,7 +189,11 @@ CKPT_DIR="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/checkpoints"
 HEALTH_OUTPUT_DIR="${RUN_DIR}"
 DIAG_DIR="${RUN_DIR}/reward_diagnostics"
 
-for SAFE_PATH in "${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${RUN_ROOT}" "${HEALTH_SLICE_PATH}" "${HEALTH_OUTPUT_DIR}"; do
+SAFE_PATHS=("${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${RUN_ROOT}" "${HEALTH_SLICE_PATH}" "${HEALTH_OUTPUT_DIR}")
+if [[ -n "${ARM_RECORD_DIR}" ]]; then
+    SAFE_PATHS+=("${ARM_RECORD_DIR}")
+fi
+for SAFE_PATH in "${SAFE_PATHS[@]}"; do
     case "${SAFE_PATH}" in
         ""|/|/root|/root/*|/tmp|/tmp/*)
             echo "ERROR: unsafe non-persistent path: ${SAFE_PATH}" >&2
@@ -168,6 +230,14 @@ case "${HEALTH_OUTPUT_DIR}/" in
     "${CKPT_ROOT%/}/"*) ;;
     *) echo "ERROR: HEALTH_OUTPUT_DIR must be inside CKPT_ROOT" >&2; exit 2 ;;
 esac
+if [[ -n "${ARM_RECORD_DIR}" ]]; then
+    case "${ARM_RECORD_DIR}/" in
+        "${CKPT_ROOT%/}/"*) ;;
+        *) echo "ERROR: ARM_RECORD_DIR must be inside CKPT_ROOT so both arms keep their records on the persistent volume" >&2; exit 2 ;;
+    esac
+fi
+# ARM_RECORD_DIR is a child of CKPT_ROOT, whose dedicated mount is checked
+# below; the record directory itself may not exist yet.
 for MOUNT_PATH in "${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${HEALTH_SLICE_PATH}"; do
     if ! MOUNT_TARGET=$(findmnt -T "${MOUNT_PATH}" -n -o TARGET); then
         echo "ERROR: cannot identify the filesystem mount for ${MOUNT_PATH}" >&2
@@ -191,7 +261,10 @@ if ! git -C "${REPO_ROOT}" rev-parse HEAD >/dev/null 2>&1; then
     echo "ERROR: source deployment has no Git revision: ${REPO_ROOT}" >&2
     exit 2
 fi
+source "${REPO_ROOT}/scripts/source_revision.sh"
 SOURCE_REVISION=$(git -C "${REPO_ROOT}" rev-parse --short HEAD)
+CYGNUS_SOURCE_REVISION=$(source_revision "${REPO_ROOT}")
+export CYGNUS_SOURCE_REVISION
 if [[ "${RUN_SHA}" != "${SOURCE_REVISION}" ]]; then
     if [[ -z "${RUN_SHA+x}" ]]; then
         RUN_SHA="${SOURCE_REVISION}"
@@ -222,7 +295,7 @@ if ! /usr/bin/python3 -c 'import torch; raise SystemExit(torch.cuda.device_count
     echo "ERROR: T10 requires all 8 GPUs" >&2
     exit 2
 fi
-if ! /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}"     --require-full-math >/dev/null; then
+if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3     "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}"     --require-full-math "${REWARD_ARGS[@]}" >/dev/null; then
     echo "ERROR: recipe does not match the complete Math contract" >&2
     exit 2
 fi
@@ -250,14 +323,20 @@ then
     echo "ERROR: cannot verify the built-in rollout platform and empty plugin selection" >&2
     exit 2
 fi
+export CYGNUS_HEALTH_ATTEMPT_ID="${RUN_SHA}-$(date +%Y%m%d-%H%M%S)-$$"
 if [[ "${PRECHECK_ONLY}" == "1" ]]; then
-    /usr/bin/python3 -c 'import os; from vllm.platforms import current_platform; print(f"PRECHECK PLATFORM: {type(current_platform).__module__}.{type(current_platform).__name__}; VLLM_PLUGINS={os.environ["VLLM_PLUGINS"]!r}")'
+    /usr/bin/python3 -c 'import os; from vllm.platforms import current_platform; print(f"PRECHECK PLATFORM: {type(current_platform).__module__}.{type(current_platform).__name__}; VLLM_PLUGINS={os.environ[\"VLLM_PLUGINS\"]!r}")'
     echo "PRECHECK OK: complete Math recipe, external paths, volumes, source revisions and 8 GPUs"
     echo "PRECHECK NOTE: GPU exclusivity must be confirmed by the run coordinator"
     exit 0
 fi
 
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}"
+if [[ -n "${ARM_RECORD_DIR}" ]]; then
+    mkdir -p "${ARM_RECORD_DIR}"
+fi
+# An old exit status belongs to the previous attempt, not this running launch.
+rm -f "${RUN_DIR}/exit_code"
 finish_run() {
     status=$?
     echo "${status}" > "${RUN_DIR}/exit_code"
@@ -274,10 +353,32 @@ if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" 
     cp "${SCRIPT_PATH}" "${RUN_DIR}/launch.sh"
     sed -i "s|^RUN_NAME=.*|RUN_NAME=\"${RUN_NAME}\"|" "${RUN_DIR}/launch.sh"
     sed -i "s|^REPO_ROOT=.*|REPO_ROOT=\"${REPO_ROOT}\"|" "${RUN_DIR}/launch.sh"
+    # Pin the arm too, so resuming through the frozen script cannot drop it.
+    if [[ -n "${REWARD_ARM}" ]]; then
+        sed -i "s|^REWARD_ARM=.*|REWARD_ARM=\"${REWARD_ARM}\"|" "${RUN_DIR}/launch.sh"
+        sed -i "s|^REWARD_TAU=.*|REWARD_TAU=\"${REWARD_TAU}\"|" "${RUN_DIR}/launch.sh"
+        sed -i "s|^ARM_RECORD_DIR=.*|ARM_RECORD_DIR=\"${ARM_RECORD_DIR}\"|" "${RUN_DIR}/launch.sh"
+    fi
     chmod +x "${RUN_DIR}/launch.sh"
 fi
 
-# Record the effective environment so the run can be replayed exactly.
+# A resume must keep the arm it was frozen with: the frozen environment, the
+# cached recipe overrides, and env.txt are never rewritten, so a launch that
+# switched arms or tau would leave the driver and the reward workers on two
+# different shapes.
+if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
+    for FROZEN_KEY in REWARD_ARM REWARD_SHAPE REWARD_TAU ARM_RECORD_DIR; do
+        FROZEN_VALUE=$(sed -n "s/^${FROZEN_KEY}=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+        if [[ "${FROZEN_VALUE}" != "${!FROZEN_KEY}" ]]; then
+            echo "ERROR: this run directory was frozen with ${FROZEN_KEY}='${FROZEN_VALUE}' but this launch sets '${!FROZEN_KEY}'; use a new RUN_NAME for another arm or tau" >&2
+            exit 2
+        fi
+    done
+fi
+
+# Record the effective environment once. A resume gets a new attempt id but
+# must not rewrite the frozen launch record or its original source revision.
+if [[ ! -f "${RUN_DIR}/launch_env.txt" ]]; then
 cat > "${RUN_DIR}/launch_env.txt" <<EOF
 EXPERIMENT_MODE=${EXPERIMENT_MODE}
 PRECHECK_ONLY=0
@@ -293,6 +394,7 @@ DATA_DIR=${DATA_DIR}
 CKPT_ROOT=${CKPT_ROOT}
 CYGNUS_CKPT_ROOT=${CYGNUS_CKPT_ROOT}
 RUN_ROOT=${RUN_ROOT}
+ARM_RECORD_DIR=${ARM_RECORD_DIR}
 RUN_DIR=${RUN_DIR}
 CKPT_DIR=${CKPT_DIR}
 DIAG_DIR=${DIAG_DIR}
@@ -300,6 +402,9 @@ RECIPE_PATH=${RECIPE_PATH}
 AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG}
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP}
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE}
+REWARD_ARM=${REWARD_ARM}
+REWARD_SHAPE=${REWARD_SHAPE}
+REWARD_TAU=${REWARD_TAU}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S}
 TOTAL_STEPS=${TOTAL_STEPS}
@@ -330,6 +435,7 @@ HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS}
 HEALTH_SEED=${HEALTH_SEED}
 HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE}
 EOF
+fi
 
 # Tee everything to the run log while keeping the exit code.
 if [[ "${RUBRIC_LOG_TEE:-1}" == "1" ]]; then
@@ -337,6 +443,9 @@ if [[ "${RUBRIC_LOG_TEE:-1}" == "1" ]]; then
     exec > >(tee -a "${RUN_DIR}/train.log") 2>&1
 fi
 
+export VLLM_PLUGINS=""
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
 # The optional vllm-hcu plugin is built against a different 0.21 snapshot.
@@ -353,6 +462,9 @@ export CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"
 export CYGNUS_ROLLOUT_N="${ROLLOUT_N}"
 export CYGNUS_GROUP_TIMEOUT_S="${GROUP_TIMEOUT_S}"
 export CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}"
+export CYGNUS_RUN_NAME="${RUN_NAME}"
+# Keep the dirty suffix computed during precheck; do not replace it with RUN_SHA.
+export CYGNUS_SOURCE_REVISION
 export CYGNUS_HEALTH_ENABLED="${HEALTH_ENABLED}"
 export CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}"
 export CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}"
@@ -365,10 +477,29 @@ export CYGNUS_HEALTH_SCORING_MAX_TOKENS="${HEALTH_SCORING_MAX_TOKENS}"
 export CYGNUS_HEALTH_REASK_MAX_TOKENS="${HEALTH_REASK_MAX_TOKENS}"
 export CYGNUS_HEALTH_SEED="${HEALTH_SEED}"
 export CYGNUS_HEALTH_TEMPERATURE="${HEALTH_TEMPERATURE}"
+# The shape (and, for the bimodal arm, its tau) must reach the reward workers.
+# The training process inherits these exports, and the rendered arm recipe also
+# carries them through ray_kwargs.ray_init.runtime_env.env_vars so remote actors
+# see the same values. Arm a must not carry a tau at all.
+if [[ -n "${REWARD_ARM}" ]]; then
+    export CYGNUS_REWARD_SHAPE="${REWARD_SHAPE}"
+    if [[ "${REWARD_ARM}" == "b" ]]; then
+        export CYGNUS_REWARD_TAU="${REWARD_TAU}"
+    else
+        unset CYGNUS_REWARD_TAU
+    fi
+else
+    # The default single run pins the paper shape. An ambient
+    # CYGNUS_REWARD_SHAPE would otherwise switch this run to the bimodal shape
+    # while env.txt and launch_env.txt record an empty value.
+    export CYGNUS_REWARD_SHAPE=paper
+    unset CYGNUS_REWARD_TAU
+fi
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
 # Do not export HIP_VISIBLE_DEVICES: Ray assigns one card per actor.
 
+if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
 {
     echo "run_name=${RUN_NAME}"
     echo "run_sha=${RUN_SHA}"
@@ -380,6 +511,9 @@ export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
     echo "agent_loop_config=${AGENT_LOOP_CONFIG}"
     echo "default_agent_loop=${DEFAULT_AGENT_LOOP}"
     echo "confidence_source=${CONFIDENCE_SOURCE} reward_num_workers=${REWARD_NUM_WORKERS} group_timeout_s=${GROUP_TIMEOUT_S}"
+    # The default single run pins the paper shape even though REWARD_SHAPE is
+    # empty, so env.txt records the effective shape.
+    echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE:-paper} reward_tau=${REWARD_TAU}"
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
     echo "health_solve_max_tokens=${HEALTH_SOLVE_MAX_TOKENS} health_scoring_max_tokens=${HEALTH_SCORING_MAX_TOKENS} health_reask_max_tokens=${HEALTH_REASK_MAX_TOKENS} health_seed=${HEALTH_SEED} health_temperature=${HEALTH_TEMPERATURE}"
@@ -407,6 +541,7 @@ PY
     git -C "${VERL_DAS_ROOT}" log -1 --oneline
     git -C "${VERL_DAS_ROOT}/third_party/verl" log -1 --oneline
 } > "${RUN_DIR}/env.txt" 2>&1 || true
+fi
 
 # Render the recipe before touching Ray, so a bad recipe aborts early.
 RECIPE_OVERRIDES="${RUN_DIR}/recipe_overrides.txt"
@@ -414,8 +549,46 @@ RECIPE_MODE_ARGS=()
 if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
     RECIPE_MODE_ARGS+=(--require-full-math)
 fi
-/usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" > "${RECIPE_OVERRIDES}"
+if [[ ! -f "${RECIPE_OVERRIDES}" || -n "${REWARD_ARM}" ]]; then
+    # An arm renders its shape override into the cached file, so a reused run
+    # directory must prove the cache belongs to this arm and tau; the render is
+    # deterministic for the same recipe and arm.
+    RECIPE_RENDER="${RUN_DIR}/recipe_overrides.rendered"
+    /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_RENDER}"
+    if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
+        mv "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"
+    elif [[ -n "${REWARD_ARM}" ]] && ! cmp -s "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"; then
+        rm -f "${RECIPE_RENDER}"
+        echo "ERROR: ${RECIPE_OVERRIDES} does not match this arm's render (REWARD_ARM=${REWARD_ARM}); the run directory belongs to another arm or tau, use a new RUN_NAME" >&2
+        exit 2
+    else
+        rm -f "${RECIPE_RENDER}"
+    fi
+fi
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
+
+# Before any cluster work, record this arm's deployment in the shared record
+# directory and, when the sibling arm has already recorded its own, prove the
+# two share every deployment quantity. The arms have distinct run directories,
+# so the records live in ARM_RECORD_DIR instead. On the first arm's launch the
+# sibling file does not exist yet: comparing against a guessed deployment
+# would prove nothing, so only this arm's record (recipe + launcher inputs) is
+# validated and the cross-arm comparison is deferred until the sibling writes
+# its file.
+if [[ -n "${REWARD_ARM}" ]]; then
+    if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 \
+        "${REPO_ROOT}/scripts/check_arm_symmetry.py" record \
+        --arm "${REWARD_ARM}" \
+        --recipe "${RECIPE_PATH}" \
+        --model-path "${MODEL_PATH}" \
+        --data-dir "${DATA_DIR}" \
+        --rollout-n "${ROLLOUT_N}" \
+        --record-dir "${ARM_RECORD_DIR}" \
+        "${ARM_RECORD_ARGS[@]}"; then
+        echo "ERROR: arm deployment precheck failed; refusing to launch" >&2
+        exit 2
+    fi
+fi
 
 if [[ "${PATCH_STATE_CHECKED}" == "1" ]]; then
     VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
@@ -502,6 +675,9 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_ROLLOUT_N=\"${ROLLOUT_N}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_GROUP_TIMEOUT_S=\"${GROUP_TIMEOUT_S}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_RUN_NAME=\"${RUN_NAME}\" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SOURCE_REVISION="${CYGNUS_SOURCE_REVISION}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ATTEMPT_ID="${CYGNUS_HEALTH_ATTEMPT_ID}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ENABLED=\"${HEALTH_ENABLED}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_SLICE_PATH="${HEALTH_SLICE_PATH}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_OUTPUT_DIR="${HEALTH_OUTPUT_DIR}" \

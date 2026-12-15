@@ -192,8 +192,9 @@ class TrainingEvaluationLaunch:
     ) -> None:
         if output is not None:
             raise SystemExit(
-                "--output is not allowed with --training-run-dir; output is "
-                f"fixed at {self.binding.output_dir}"
+                "--output is fixed by --training-run-dir; --output is not "
+                f"allowed with --training-run-dir; output is fixed at "
+                f"{self.binding.output_dir}"
             )
         if limit is not None or datasets is not None:
             raise SystemExit(

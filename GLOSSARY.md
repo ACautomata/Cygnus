@@ -18,6 +18,26 @@ _Avoid_: RLVR, RLVR 基线
 论文 arXiv:2507.16806 提出的方法。policy 在回答中同时输出不确定性分析和置信度。奖励由格式、答案正确性和 Brier 项组成。
 _Avoid_: confidence reward, 校准奖励法
 
+**续训 (Continued RL)**:
+在已经完成一轮 RL 训练的模型上，用同一个 RL 框架继续训练。
+_Avoid_: RL 后训练（它也指整个 RL 后训练阶段）, continual RL
+
+**格式习得 (Format Acquisition)**:
+模型通过训练学会输出协议要求的新标签。RLCR 要求模型学会 `<analysis>` 与 `<confidence>`；rubric-rlcr 的解题段格式与模型原有格式一致，不需要它。
+_Avoid_: format learning, 格式对齐
+
+**输出协议 (Output Protocol)**:
+模型对调用方承诺的输出结构：标签的种类、顺序与含义。训练奖励里的格式项定义并维持这个结构。
+_Avoid_: output format, 输出格式（与奖励里的格式项混用）
+
+**协议兼容 (Protocol Compatibility)**:
+训练后的模型在原有输出协议下仍能正常作答，且常规响应不新增字段。
+_Avoid_: 格式兼容（会与奖励里的格式项混淆）, backward compatibility
+
+**按需置信度 (On-demand Confidence)**:
+置信度只在调用方显式请求时，由单独一轮 rubric 打分产生；常规解题响应不含它。
+_Avoid_: 每轮置信度, always-on confidence
+
 **对比组 (Baseline Arm)**:
 和 rubric-rlcr 用同样数据、同样步数训练出来的另一个方法的结果。本项目有两个：标准 GRPO 和 RLCR。
 _Avoid_: baseline（不加说明时）
@@ -67,8 +87,48 @@ _Avoid_: batch
 ### 奖励
 
 **奖励 (Reward)**:
-训练时给每条 rollout 的一个数。它由格式、目标值和 Brier 项组成。
+训练时给每条 rollout 的一个数。它由格式、目标值和置信度按奖励形状组合而成。
 _Avoid_: score, 分数
+
+**奖励形状 (Reward Shape)**:
+奖励把格式、目标值与置信度组合成一个数的规则。本项目有两个：按论文代码的形状，和双峰奖励。形状由配置选择，默认按论文代码。
+_Avoid_: reward form, 奖励形式, 奖励函数
+
+**双峰奖励 (Bimodal Reward)**:
+一种奖励形状：在「做对且置信度高」与「做错且置信度低」两处取高值，在「做对但置信度低」与「做错但置信度高」两处取低值，四角之间由置信门平滑连接。
+_Avoid_: 双峰函数, bimodal reward
+
+**正确峰 (Correctness Peak)**:
+双峰奖励中「做对且置信度高」所在的角，是奖励的全局最大值。
+_Avoid_: 高置信正确角
+
+**自知峰 (Self-Awareness Peak)**:
+双峰奖励中「做错且置信度低」所在的角。它奖励的是对自身错误的自知，取值低于正确峰。
+_Avoid_: 诚实峰
+
+**低估谷 (Underconfidence Valley)**:
+双峰奖励中「做对但置信度低」所在的角，取中间的谷值。
+_Avoid_: 保守谷
+
+**高估谷 (Overconfidence Valley)**:
+双峰奖励中「做错且置信度高」所在的角，是奖励的全局最小值。它低于低估谷，所以同一个错误在报高置信度时受罚更重。
+_Avoid_: 自信错误角
+
+**置信门 (Confidence Gate)**:
+把置信度映射到 0 到 1、在两端精确取到 0 与 1、并在中间严格递增的平滑函数。双峰奖励用它连接四角。
+_Avoid_: 门函数, logistic 门
+
+**判定中心 (Decision Center)**:
+置信门的中点，表示「我认为我比一半更可能对」的那条置信度线。它固定为 0.5，不是可调参数。
+_Avoid_: 阈值, 分界线
+
+**过渡带宽度 (Transition Width)**:
+置信门的斜率参数。它决定置信度多快完成判定中心附近的过渡；它不改变最优置信度，只改变梯度带的位置与宽度。
+_Avoid_: 温度, 平滑度
+
+**做对溢价 (Correctness Premium)**:
+同一置信度下做对的奖励减去做错的奖励。它随置信度变化；在双峰奖励下，低置信度时它为负，即「做错但自知」优于「做对但低估」。
+_Avoid_: 正确性优势
 
 **格式 (Format)**:
 解题段的输出是否符合约定的标签顺序。符合为 1，不符合为 0。
@@ -77,6 +137,42 @@ _Avoid_: format reward, 格式奖励
 **目标值 (Outcome)**:
 解题段的答案是否正确。正确为 1，错误为 0。
 _Avoid_: 标签, label, ground truth, accuracy
+
+### 续训与保留
+
+**灾难性遗忘 (Catastrophic Forgetting)**:
+续训后模型丧失原有能力，表现为在原有任务上大幅、稳定的回退，而不是单次波动。它是能力层面的判断。
+_Avoid_: 掉点, 指标回退
+
+**指标回退 (Benchmark Regression)**:
+续训后模型在预先声明的原有 benchmark 上，分数相对 step 0 下降。是否构成回退由预先声明的容差与统计判据决定。
+_Avoid_: 掉点, 遗忘
+
+### Health 证据
+
+**health check**:
+训练过程中在固定健康切片上运行解题段和打分段，并保存原 health 聚合的检查。它不是严格 held-out test。
+
+**逐样本审计 (Health Audit)**:
+与每次 health rollout 关联的身份、原文引用、目标值、置信度、解析、截断和错误记录。审计是附加证据，不改变训练奖励或生成路径。
+
+**复算 (Reconciliation)**:
+从保存的逐样本审计重放原奖励和 Calibrator，并验证原 health 聚合来自同一批 rollout 的过程。
+
+**证据不足 (Insufficient Evidence)**:
+只有历史聚合、缺行或配对不完整到无法定义所请求统计时的显式状态。不能用均值重建分布，也不能回退到独立 rollout 区间冒充聚类区间。
+
+**train-overlap 去重视图 (Deduplicated View)**:
+按 question 内容哈希排除与训练题重合的 health rollout 后得到的补充视图。它保留全量结果，不表示执行了 held-out test。
+
+**question-cluster paired bootstrap**:
+以 question 为整簇有放回重采样，跨 checkpoint 按 question 与 rollout index 配对的区间估计。缺失配对单独计数，不记为错误。
+
+**ties**:
+不同目标值的 rollout 具有相同置信度时形成的排序同分对；每对对 AUROC 贡献半分。
+
+**gained / lost / missing**:
+同一 question/rollout 在两个 checkpoint 的目标值由错变对、由对变错，或一侧不存在。missing 不纳入 correctness 差值，单独报告。
 
 **Brier score**:
 评测用的指标。它是置信度与目标值之差的平方，在全部样本上取平均。越小越好。
@@ -91,6 +187,44 @@ _Avoid_: 默认值, fallback
 
 ### 评测
 
+**校准能力 (Calibration Ability)**:
+policy 借助 rubric 打分，把解题时已经形成的判断显式化为置信度，并使置信度与正确性保持一致的能力。rubric 打分激活这一判断，而不是从零产生它；Brier 项通过改变解题段间接训练它。它描述的是概率型置信度下的能力；判定型置信度的臂不追求它。
+_Avoid_: calibration 能力, 置信度能力, 自我校准
+
 **校准指标 (Calibration Metric)**:
-衡量置信度与实际正确率是否一致的指标。本项目用 AUROC、Brier score 和 ECE。
+衡量置信度与实际正确率是否一致的指标。本项目用 AUROC、Brier score 和 ECE。在判定型置信度的臂上它们是报告量，不是优化目标。
 _Avoid_: 置信度指标
+
+**概率型置信度 (Probabilistic Confidence)**:
+最优报告是实际正确率本身的置信度。按论文代码的奖励形状属于这一类：期望奖励在置信度等于实际正确率时最大。
+_Avoid_: 分级置信度
+
+**判定型置信度 (Decisive Confidence)**:
+最优报告是「比判定阈值更可能对」这一判定的置信度，取值集中在两端而不是分散在中间。双峰奖励属于这一类：它把置信度训练成对自身正确性的判定，而不是概率估计。
+_Avoid_: 二值置信度, 自验证置信度
+
+**置信度双峰 (Confidence Bimodality)**:
+置信度在样本上分成两簇，一簇接近 0、一簇接近 1，且两簇各自与目标值对齐。它才是衡量置信度是否仍有区分度的对象。
+_Avoid_: 误差双峰（误差平方分成两簇不需要任何区分度：模型全报 1.0 时也成立，不能作为判据）
+
+### 概率模型
+
+**信息状态 (Information State)**:
+置信机制给出置信度时能够获得的信息，形式化为条件 σ-代数 `𝓕`。它包含解题段和确定性计算，不包含潜在正确性。
+_Avoid_: 条件 y, 上下文
+
+**潜在正确性 (Latent Correctness)**:
+相对于信息状态未定的正确性指示变量 `C`。逐题正确率是 `p = P(C=1 | 𝓕)`。
+_Avoid_: 标签, ground truth
+
+**条件 Brier 风险 (Conditional Brier Risk)**:
+`E[(Q-C)^2 | 𝓕]`，即给定信息状态时置信度 `Q` 的期望平方误差。
+_Avoid_: Brier score（样本聚合指标）
+
+**确定性打分 (Deterministic Scoring)**:
+给定信息状态后置信度不再随机的打分方式；`Q` 是 `𝓕`-可测的。
+_Avoid_: greedy（解码配置）
+
+**严格优势域 (Strict Superiority Domain)**:
+一个非空的参数或 rollout 条件集合，在该集合上我们的方法相对 RLCR 的某个声明泛函满足严格不等式，并有显式见证。
+_Avoid_: 无条件全面更优

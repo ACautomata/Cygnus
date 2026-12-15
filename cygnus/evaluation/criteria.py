@@ -13,6 +13,7 @@ class CriterionStatus(StrEnum):
     PASS = "PASS"
     FAIL = "FAIL"
     INCOMPLETE = "INCOMPLETE"
+    REPORT = "REPORT"
 
 
 @dataclass(frozen=True)
@@ -74,7 +75,11 @@ class CriterionStatusPolicy:
         statuses: Sequence[CriterionStatus | str],
         evaluation_complete: bool,
     ) -> CriterionStatus:
-        parsed = {CriterionStatus(status) for status in statuses}
+        parsed = {
+            CriterionStatus(status)
+            for status in statuses
+            if CriterionStatus(status) != CriterionStatus.REPORT
+        }
         if CriterionStatus.FAIL in parsed:
             return CriterionStatus.FAIL
         if parsed == {CriterionStatus.PASS} and evaluation_complete:
