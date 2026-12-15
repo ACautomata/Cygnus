@@ -30,14 +30,16 @@ The external preset expands ``CYGNUS_EVAL_OUTPUT_ROOT``,
 existing local checkpoint directory) and a numeric ``CARD_OFFSET``.
 
 Pass ``--training-run-dir <complete T10 run>`` to bind the final step-234
-checkpoint and write ``summary.json`` into the run's ``runs/evaluation/``
-directory; ``--limit``, ``--datasets`` and ``--output`` are rejected there.
+checkpoint at ``global_step_234/actor/huggingface`` and write ``summary.json``
+into ``runs/evaluation/global_step_234/``; ``--limit``, ``--datasets`` and
+``--output`` are rejected there. The checkpoint needs its safetensors index and
+all referenced nonempty weight shards before evaluation can begin.
 Afterwards compare ``summary.json`` files side by side::
 
     uv run python scripts/compare_paper_eval.py \
         --result RLCR-math=<rlcr>/summary.json \
         --result RLVR-math=<rlvr>/summary.json \
-        --result rubric-rlcr=<t10-run>/runs/evaluation/summary.json
+        --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json
 """
 
 from __future__ import annotations
@@ -96,6 +98,8 @@ from cygnus.reward.rules import (
     RewardFormula,
 )
 
+from scripts.report_rubric_rlcr_run import RunReportCommand
+
 
 class PaperEvalCommand:
     """The command-line application for the paper evaluation flow."""
@@ -107,11 +111,14 @@ class PaperEvalCommand:
             environment=dict(os.environ)
         ).load(Path(args.config))
         model = self.select_models(config, args.model)[0]
-        binding = (
-            TrainingEvaluationBinding.load(Path(args.training_run_dir))
-            if args.training_run_dir is not None
-            else None
-        )
+        try:
+            binding = (
+                TrainingEvaluationBinding.load(Path(args.training_run_dir))
+                if args.training_run_dir is not None
+                else None
+            )
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
         if binding is not None:
             if model.name != "rubric-rlcr" or model.confidence_source != "rubric":
                 raise SystemExit(
@@ -172,6 +179,10 @@ class PaperEvalCommand:
             result_writer=JsonResultWriter(output_dir / "summary.json"),
         )
         if binding is not None:
+            try:
+                binding.validate_launch(output_dir)
+            except ValueError as error:
+                raise SystemExit(str(error)) from error
             output_dir.mkdir(parents=True, exist_ok=True)
             (output_dir / "launch.json").write_text(
                 json.dumps(
@@ -205,6 +216,8 @@ class PaperEvalCommand:
         )
         self.print_rows(rows)
         self.print_summary(PaperSummary.from_rows(rows, datasets))
+        if binding is not None:
+            RunReportCommand().run([str(Path(args.training_run_dir))])
         return 0
 
     def endpoint_urls(self, value: str) -> tuple[str, ...]:

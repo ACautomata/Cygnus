@@ -1,10 +1,12 @@
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 
 import pytest
 
 from cygnus.reward.rules import (
     AnswerExtractor,
     FormatRule,
+    MainThreadMathVerifier,
+    MathVerificationError,
     OutcomeJudge,
     RewardFormula,
 )
@@ -107,3 +109,25 @@ def test_reward_endpoints_from_the_research_note():
     assert REWARD_FORMULA.compose(
         True, 0, REWARD_FORMULA.brier_term(0, 1.0), 0.5
     ) == pytest.approx(0.5)
+
+
+def test_math_verifier_exception_is_an_explicit_judging_failure():
+    class BrokenVerifier:
+        def is_correct(self, gold_answer, answer):
+            raise RuntimeError("math-verify worker failed")
+
+    judge = OutcomeJudge(BrokenVerifier())
+
+    with pytest.raises(MathVerificationError, match="math-verify worker failed"):
+        judge.is_correct("42", "42")
+
+
+def test_math_verify_worker_timeout_is_an_explicit_failure():
+    verifier = MainThreadMathVerifier(timeout_seconds=0.000000001)
+
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        future = executor.submit(verifier.is_correct, "42", "42")
+        with pytest.raises(MathVerificationError, match="timed out") as caught:
+            future.result(timeout=30)
+
+    assert isinstance(caught.value.__cause__, TimeoutError)
