@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sys
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Sequence
@@ -74,26 +75,36 @@ from cygnus.reward.rules import (
     RewardFormula,
 )
 
+from scripts.report_rubric_rlcr_run import RunReportCommand
+
 
 class PaperEvalCommand:
     """The command-line application for the paper evaluation flow."""
 
     def run(self, argv: Sequence[str] | None = None) -> int:
-        argv = list(argv) if argv is not None else None
+        argv = list(argv) if argv is not None else sys.argv[1:]
         args = self.build_parser().parse_args(argv)
         config = EvaluationConfigLoader(
             environment=dict(os.environ)
         ).load(Path(args.config))
         model = self.select_models(config, args.model)[0]
-        binding = (
-            TrainingEvaluationBinding.load(Path(args.training_run_dir))
-            if args.training_run_dir is not None
-            else None
-        )
+        try:
+            binding = (
+                TrainingEvaluationBinding.load(Path(args.training_run_dir))
+                if args.training_run_dir is not None
+                else None
+            )
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
         if binding is not None:
             if model.name != "rubric-rlcr" or model.confidence_source != "rubric":
                 raise SystemExit(
                     "a T10 training run requires the rubric-rlcr model"
+                )
+            if args.output is not None:
+                raise SystemExit(
+                    "--output is not allowed with --training-run-dir; output is "
+                    f"fixed at {binding.output_dir}"
                 )
             if args.limit is not None or args.datasets is not None:
                 raise SystemExit(
@@ -145,6 +156,10 @@ class PaperEvalCommand:
             result_writer=JsonResultWriter(output_dir / "summary.json"),
         )
         if binding is not None:
+            try:
+                binding.validate_launch(output_dir)
+            except ValueError as error:
+                raise SystemExit(str(error)) from error
             output_dir.mkdir(parents=True, exist_ok=True)
             (output_dir / "launch.json").write_text(
                 json.dumps(
@@ -178,6 +193,8 @@ class PaperEvalCommand:
         )
         self.print_rows(rows)
         self.print_summary(PaperSummary.from_rows(rows, datasets))
+        if binding is not None:
+            RunReportCommand().run([str(Path(args.training_run_dir))])
         return 0
 
     def endpoint_urls(self, value: str) -> tuple[str, ...]:

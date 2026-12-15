@@ -30,6 +30,7 @@ SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 PROJECT_ROOT=${PROJECT_ROOT:-$(cd "${REPO_ROOT}/.." && pwd)}
 VERL_DAS_ROOT=${VERL_DAS_ROOT:-${PROJECT_ROOT}/src/third_party/verl-das}
+PATCH_STATE_CHECKED=0
 MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
 DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}
 RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}
@@ -79,6 +80,10 @@ CKPT_ROOT=${CKPT_ROOT:?"set CKPT_ROOT to the external rw checkpoint mount"}
 CYGNUS_CKPT_ROOT="${CKPT_ROOT}/cygnus"
 RUN_ROOT="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/runs"
 OVERLONG_BUFFER_LEN=${OVERLONG_BUFFER_LEN:-}
+CYGNUS_PYTHON_PACKAGES=${CYGNUS_PYTHON_PACKAGES:-${PROJECT_ROOT}/python-packages}
+export VLLM_PLUGINS=""
+export PYTHONDONTWRITEBYTECODE=1
+export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 
 if [[ "${EXPERIMENT_MODE}" != "full" ]]; then
     echo "ERROR: T10 accepts only EXPERIMENT_MODE=full; reduced runs are rejected" >&2
@@ -99,6 +104,10 @@ if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
     fi
     if [[ "${HEALTH_ENABLED}" != "1" || "${RESUME_MODE}" != "auto" ]]; then
         echo "ERROR: the full Math experiment requires HEALTH_ENABLED=1 and RESUME_MODE=auto" >&2
+        exit 2
+    fi
+    if [[ "${GPU_MEM_UTIL}" != "0.30" || "${TENSOR_PARALLEL}" != "1" || "${MICRO_BATCH}" != "1" ]]; then
+        echo "ERROR: the complete Math memory contract fixes GPU_MEM_UTIL=0.30, TENSOR_PARALLEL=1 and MICRO_BATCH=1" >&2
         exit 2
     fi
     if [[ "${OPTIMIZER_OFFLOAD}" != "false" || "${FSDP_OFFLOAD_POLICY}" != "true" ]]; then
@@ -201,23 +210,48 @@ if ! source /opt/dtk/env.sh 2>/dev/null; then
     echo "ERROR: cannot source /opt/dtk/env.sh" >&2
     exit 2
 fi
-if ! /usr/bin/python3 -c 'import torch, vllm, ray' >/dev/null 2>&1; then
-    echo "ERROR: isolated /usr/bin/python3 cannot import torch, vllm and ray" >&2
+if [[ ! -d "${CYGNUS_PYTHON_PACKAGES}" ]]; then
+    echo "ERROR: verified project Python package directory is missing: ${CYGNUS_PYTHON_PACKAGES}" >&2
+    exit 2
+fi
+if ! /usr/bin/python3 -c 'import torch, vllm, ray; import cygnus.adapters.verl_reward'; then
+    echo "ERROR: the frozen PYTHONPATH cannot import torch, vllm, ray and the Cygnus reward adapter" >&2
     exit 2
 fi
 if ! /usr/bin/python3 -c 'import torch; raise SystemExit(torch.cuda.device_count() != 8)' >/dev/null 2>&1; then
     echo "ERROR: T10 requires all 8 GPUs" >&2
     exit 2
 fi
-if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3     "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}"     --require-full-math >/dev/null; then
+if ! /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}"     --require-full-math >/dev/null; then
     echo "ERROR: recipe does not match the complete Math contract" >&2
     exit 2
 fi
-if ! git -C "${VERL_DAS_ROOT}" diff --quiet --ignore-submodules=none ||    ! git -C "${VERL_DAS_ROOT}/third_party/verl" diff --quiet; then
-    echo "ERROR: verl-das base has unreviewed changes; deploy the audited patches first" >&2
+if ! VERL_DAS_ROOT="${VERL_DAS_ROOT}" CHECK_ONLY=1 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"; then
+    echo "ERROR: verl-das must be pristine or contain exactly the audited patches" >&2
+    exit 2
+fi
+PATCH_STATE_CHECKED=1
+if ! /usr/bin/python3 - <<'PLATFORM_CHECK'
+import importlib.metadata as md
+from vllm.platforms import current_platform
+from vllm.plugins import load_plugins_by_group
+
+print(f"vllm_platform={type(current_platform).__module__}.{type(current_platform).__name__}")
+for group in ("vllm.platform_plugins", "vllm.general_plugins"):
+    entries = tuple(md.entry_points(group=group))
+    for entry in entries:
+        print(f"entry_point {group} {entry.name}={entry.value}")
+    selected = load_plugins_by_group(group)
+    print(f"selected_plugins {group}={sorted(selected)}")
+    if selected:
+        raise SystemExit(f"VLLM_PLUGINS must select no plugins; {group} selected {sorted(selected)}")
+PLATFORM_CHECK
+then
+    echo "ERROR: cannot verify the built-in rollout platform and empty plugin selection" >&2
     exit 2
 fi
 if [[ "${PRECHECK_ONLY}" == "1" ]]; then
+    /usr/bin/python3 -c 'import os; from vllm.platforms import current_platform; print(f"PRECHECK PLATFORM: {type(current_platform).__module__}.{type(current_platform).__name__}; VLLM_PLUGINS={os.environ["VLLM_PLUGINS"]!r}")'
     echo "PRECHECK OK: complete Math recipe, external paths, volumes, source revisions and 8 GPUs"
     echo "PRECHECK NOTE: GPU exclusivity must be confirmed by the run coordinator"
     exit 0
@@ -247,6 +281,8 @@ fi
 cat > "${RUN_DIR}/launch_env.txt" <<EOF
 EXPERIMENT_MODE=${EXPERIMENT_MODE}
 PRECHECK_ONLY=0
+CYGNUS_PYTHON_PACKAGES=${CYGNUS_PYTHON_PACKAGES}
+VLLM_PLUGINS=${VLLM_PLUGINS}
 REQUIRE_FULL_MATH=${REQUIRE_FULL_MATH}
 RUN_NAME=${RUN_NAME}
 RUN_SHA=${RUN_SHA}
@@ -301,19 +337,11 @@ if [[ "${RUBRIC_LOG_TEE:-1}" == "1" ]]; then
     exec > >(tee -a "${RUN_DIR}/train.log") 2>&1
 fi
 
-source /opt/dtk/env.sh
-CYGNUS_PYTHON_PACKAGES=${CYGNUS_PYTHON_PACKAGES:-${PROJECT_ROOT}/python-packages}
-if [[ ! -d "${CYGNUS_PYTHON_PACKAGES}" ]]; then
-    echo "ERROR: verified project Python package directory is missing: ${CYGNUS_PYTHON_PACKAGES}" >&2
-    exit 1
-fi
-export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
-export PYTHONDONTWRITEBYTECODE=1
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
 # The optional vllm-hcu plugin is built against a different 0.21 snapshot.
 # The base DAS vLLM supplies the verified HCU platform for this run.
-export VLLM_PLUGINS=${VLLM_PLUGINS-}
+# The precheck selected no external platform or general plugins.
 export TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang
 export TRITON_HIP_LLD_PATH=/opt/dtk/aillvm/bin/ld.lld
 export RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO=0
@@ -360,6 +388,7 @@ export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
     echo "total_steps=${TOTAL_STEPS} save_freq=${SAVE_FREQ}"
     echo "tensor_parallel=${TENSOR_PARALLEL} gpu_mem_util=${GPU_MEM_UTIL} optimizer_offload=${OPTIMIZER_OFFLOAD} fsdp_offload_policy=${FSDP_OFFLOAD_POLICY}"
     echo "pytorch_alloc_conf=${PYTORCH_ALLOC_CONF}"
+    echo "vllm_plugins=${VLLM_PLUGINS}"
 echo "run_time_overlong_args=max_resp_len=${MAX_RESPONSE_LEN},buffer_len=${OVERLONG_BUFFER_LEN:-0}"
     /usr/bin/python3 - <<'PY'
 import importlib.metadata as md
@@ -388,7 +417,9 @@ fi
 /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" > "${RECIPE_OVERRIDES}"
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 
-VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
+if [[ "${PATCH_STATE_CHECKED}" == "1" ]]; then
+    VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
+fi
 
 # DAPO's overlong penalty is defined for the paper's 4096-token response
 # limit. Smoke runs lower data.max_response_length, so scale the buffer and

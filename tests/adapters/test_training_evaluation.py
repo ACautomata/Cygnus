@@ -5,6 +5,7 @@ import pytest
 
 from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
 from scripts.eval_math import EvaluationRun, PaperEvalCommand
+from scripts.report_rubric_rlcr_run import RunReportCommand
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -36,7 +37,7 @@ def test_training_binding_comes_from_the_final_checkpoint_of_the_same_run(tmp_pa
         "checkpoint_dir": str(checkpoint),
         "checkpoint_step": 234,
     }
-    assert binding.output_dir == run_dir / "evaluation"
+    assert binding.output_dir == run_dir / "evaluation" / "global_step_234"
 
 
 def test_training_binding_rejects_a_smoke_run(tmp_path):
@@ -61,7 +62,7 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
         return []
 
     def capture_launch_before_run():
-        launch = json.loads((run_dir / "evaluation" / "launch.json").read_text())
+        launch = json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())
         captured["launch_before_run"] = launch
         assert "--training-run-dir" in launch["argv"]
 
@@ -82,4 +83,81 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
     assert captured["metadata"]["checkpoint_step"] == 234
     assert captured["metadata"]["judge_base_url"] == "http://127.0.0.1:8007/v1"
     assert all(dataset.limit is None for dataset in captured["datasets"])
-    assert json.loads((run_dir / "evaluation" / "launch.json").read_text())["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+    assert json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+
+
+def bound_arguments(run_dir, extra=()):
+    return [
+        "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
+        "--model", "rubric-rlcr",
+        "--training-run-dir", str(run_dir),
+        "--judge-base-url", "http://127.0.0.1:8007/v1",
+        "--judge-served-model", "llama-judge",
+        *extra,
+    ]
+
+
+def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generations(
+    tmp_path, monkeypatch
+):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    checkpoint = TrainingRunFixture().write(run_dir)
+    output = run_dir / "evaluation" / "global_step_234"
+    output.mkdir(parents=True)
+    (output / "generations.jsonl").write_text('{"model":"rubric-rlcr"}\n')
+    (output / "launch.json").write_text(json.dumps({
+        "training_run_name": "rubric-rlcr-20261208-abcdef1",
+        "checkpoint_dir": str(run_dir.parent / "checkpoints" / "global_step_230" / "huggingface"),
+        "checkpoint_step": 230,
+    }))
+    called = False
+
+    def unexpected_run(self, *args, **kwargs):
+        nonlocal called
+        called = True
+
+    monkeypatch.setattr(EvaluationRun, "run", unexpected_run)
+    with pytest.raises(SystemExit, match="different checkpoint"):
+        PaperEvalCommand().run(bound_arguments(run_dir))
+
+    assert called is False
+    assert str(checkpoint) not in json.loads((output / "launch.json").read_text())["checkpoint_dir"]
+
+
+def test_bound_evaluation_has_a_fixed_output_and_auditable_argv(tmp_path, monkeypatch):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    reports = []
+
+    def record_run(self, *args, **kwargs):
+        return []
+
+    monkeypatch.setattr(EvaluationRun, "run", record_run)
+    monkeypatch.setattr(RunReportCommand, "run", lambda self, argv: reports.append(argv) or 0)
+    argv = bound_arguments(run_dir)
+    assert PaperEvalCommand().run(argv) == 0
+
+    launch = json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())
+    assert launch["argv"] == argv
+    assert reports == [[str(run_dir)]]
+
+    with pytest.raises(SystemExit, match="--output"):
+        PaperEvalCommand().run(bound_arguments(run_dir, ["--output", str(tmp_path / "other")]))
+
+
+def test_bound_evaluation_reports_a_missing_run_without_a_traceback(tmp_path):
+    with pytest.raises(SystemExit) as caught:
+        PaperEvalCommand().run(bound_arguments(tmp_path / "missing"))
+
+    assert "launch_env.txt" in str(caught.value)
+
+
+def test_bound_evaluation_does_not_guess_the_source_of_an_unlabelled_journal(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    binding = TrainingEvaluationBinding.load(run_dir)
+    binding.output_dir.mkdir(parents=True)
+    (binding.output_dir / "generations.jsonl").write_text('{"model":"rubric-rlcr"}\n')
+
+    with pytest.raises(ValueError, match="provenance"):
+        binding.validate_launch(binding.output_dir)

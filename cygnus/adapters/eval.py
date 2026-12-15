@@ -400,7 +400,24 @@ class EvaluationConfigLoader:
 
     def expand_path(self, value: str) -> str:
         try:
-            return Template(value).substitute(self.environment)
+            template = Template(value)
+            for match in template.pattern.finditer(value):
+                variable = match.group("named") or match.group("braced")
+                if variable is None:
+                    continue
+                try:
+                    replacement = self.environment[variable]
+                except KeyError as error:
+                    raise ValueError(
+                        f"evaluation config requires environment variable "
+                        f"{variable!r}"
+                    ) from error
+                if not replacement.strip():
+                    raise ValueError(
+                        f"evaluation config requires a non-empty environment "
+                        f"variable {variable!r}"
+                    )
+            return template.substitute(self.environment)
         except KeyError as error:
             variable = error.args[0]
             raise ValueError(
