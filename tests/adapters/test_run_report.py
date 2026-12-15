@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from cygnus.adapters.run_report import EvaluationEvaluator
 from scripts.report_rubric_rlcr_run import RunReportCommand
 
 
@@ -118,7 +119,7 @@ class RunFixture:
         payload = {
             "metadata": {
                 "training_run_name": f"rubric-rlcr-{self.mode}-abcdef1",
-                "checkpoint_dir": f"/mnt/checkpoints/cygnus/rubric-rlcr-{self.mode}-abcdef1/checkpoints/global_step_{self.steps}/huggingface",
+                "checkpoint_dir": f"/mnt/checkpoints/cygnus/rubric-rlcr-{self.mode}-abcdef1/checkpoints/global_step_{self.steps}/actor/huggingface",
                 "checkpoint_step": self.steps,
                 "models": [
                     {"name": "rubric-rlcr", "confidence_source": "rubric"}
@@ -363,7 +364,7 @@ def test_smoke_artifacts_cannot_be_reported_as_a_complete_experiment(tmp_path):
     assert "不能作为完整训练结论" in markdown
 
 
-def test_evaluation_must_have_the_reference_question_count_for_every_dataset(tmp_path):
+def test_evaluation_with_a_partial_dataset_count_is_incomplete(tmp_path):
     fixture = RunFixture(tmp_path)
     fixture.write_launch_env()
     fixture.write_training()
@@ -437,3 +438,27 @@ def test_evaluation_rejects_duplicate_rows_with_the_right_question_count(tmp_pat
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["overall_status"] == "INCOMPLETE"
     assert any("重复" in error for error in report["evaluation"]["errors"])
+
+
+def test_known_initial_auroc_failure_cannot_be_overwritten_by_later_health(
+    tmp_path,
+):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["data"]["health/auroc"] = 0.549760
+    rows[1]["data"]["health/auroc"] = 0.589352
+    rows.append({"step": 0, "data": {"health/auroc": 0.99, "health/groups": 500}})
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text())
+    auroc = next(item for item in report["criteria"] if item["criterion_id"] == "auroc")
+    assert auroc["status"] == "FAIL"
+    assert report["overall_status"] == "FAIL"

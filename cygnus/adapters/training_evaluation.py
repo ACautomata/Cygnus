@@ -44,15 +44,47 @@ class TrainingEvaluationBinding:
         expected_root = run_dir.parent / "checkpoints"
         if checkpoint_root != expected_root:
             raise ValueError("checkpoint root does not belong to this training run")
-        checkpoint = checkpoint_root / f"global_step_{step}" / "huggingface"
-        if not (checkpoint / "config.json").is_file():
-            raise ValueError(f"final exported checkpoint is missing: {checkpoint}")
+        checkpoint = (
+            checkpoint_root / f"global_step_{step}" / "actor" / "huggingface"
+        )
+        config = checkpoint / "config.json"
+        index = checkpoint / "model.safetensors.index.json"
+        if not config.is_file() or not index.is_file():
+            raise ValueError(
+                "final exported checkpoint needs config.json and "
+                f"model.safetensors.index.json: {checkpoint}"
+            )
+        try:
+            weight_map = json.loads(
+                index.read_text(encoding="utf-8")
+            )["weight_map"]
+            shards = {str(name) for name in weight_map.values()}
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise ValueError(
+                f"invalid final checkpoint weight index: {index}: {error}"
+            ) from error
+        if not shards or any(
+            Path(name).name != name for name in shards
+        ):
+            raise ValueError(
+                f"final checkpoint weight index has invalid shard paths: {index}"
+            )
+        missing = [
+            name for name in sorted(shards)
+            if not (checkpoint / name).is_file()
+            or (checkpoint / name).stat().st_size == 0
+        ]
+        if missing:
+            raise ValueError(
+                "final exported checkpoint is missing model weights: "
+                + ", ".join(missing)
+            )
         return cls(environment["RUN_NAME"], checkpoint.resolve(), step)
 
     @property
     def output_dir(self) -> Path:
         """Place evaluation beside the training report, not in a T8 directory."""
-        run_root = self.checkpoint_dir.parent.parent.parent
+        run_root = self.checkpoint_dir.parent.parent.parent.parent
         return run_root / "runs" / "evaluation" / f"global_step_{self.checkpoint_step}"
 
     def as_dict(self) -> dict[str, object]:

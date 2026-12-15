@@ -400,29 +400,23 @@ class EvaluationConfigLoader:
 
     def expand_path(self, value: str) -> str:
         try:
-            template = Template(value)
-            for match in template.pattern.finditer(value):
-                variable = match.group("named") or match.group("braced")
-                if variable is None:
-                    continue
-                try:
-                    replacement = self.environment[variable]
-                except KeyError as error:
-                    raise ValueError(
-                        f"evaluation config requires environment variable "
-                        f"{variable!r}"
-                    ) from error
-                if not replacement.strip():
-                    raise ValueError(
-                        f"evaluation config requires a non-empty environment "
-                        f"variable {variable!r}"
-                    )
-            return template.substitute(self.environment)
+            resolved = Template(value).substitute(self.environment)
         except KeyError as error:
             variable = error.args[0]
             raise ValueError(
                 f"evaluation config requires environment variable {variable!r}"
             ) from error
+        for match in Template.pattern.finditer(value):
+            variable = match.group("named") or match.group("braced")
+            if (
+                variable is not None
+                and not self.environment.get(variable, "").strip()
+            ):
+                raise ValueError(
+                    f"evaluation config requires environment variable "
+                    f"{variable!r} to be non-empty"
+                )
+        return resolved
 
     def model_spec(
         self, entry: dict[str, object], catalog: PaperPromptCatalog

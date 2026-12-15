@@ -399,7 +399,7 @@ class EvaluationEvaluator:
         step = environment.get("TOTAL_STEPS", "0")
         expected_checkpoint = str(
             Path(environment.get("CKPT_DIR", ""))
-            / f"global_step_{step}" / "huggingface"
+            / f"global_step_{step}" / "actor" / "huggingface"
         )
         if (
             not environment.get("CKPT_DIR")

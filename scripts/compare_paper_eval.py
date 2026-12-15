@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 from typing import Sequence
 
@@ -28,7 +29,10 @@ class PaperComparisonCommand:
             action="append",
             required=True,
             metavar="MODEL=SUMMARY_JSON",
-            help="full one-model evaluation summary; repeat for both models",
+            help=(
+                "full one-model evaluation summary; repeat for RLCR-math, "
+                "RLVR-math, and optionally rubric-rlcr"
+            ),
         )
         parser.add_argument(
             "--reference",
@@ -44,15 +48,19 @@ class PaperComparisonCommand:
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         args = self.build_parser().parse_args(argv)
-        results = {}
-        for value in args.result:
-            model, path = self.parse_result(value)
-            if model in results:
-                raise SystemExit(f"duplicate --result for model {model!r}")
-            results[model] = EvaluationSummary.load(path)
-        table = PaperComparison(PaperReference.load(Path(args.reference))).render(
-            results
-        )
+        try:
+            results = {}
+            for value in args.result:
+                model, path = self.parse_result(value)
+                if model in results:
+                    raise ValueError(f"duplicate --result for model {model!r}")
+                results[model] = EvaluationSummary.load(path, expected_model=model)
+            table = PaperComparison(
+                PaperReference.load(Path(args.reference))
+            ).render(results)
+        except ValueError as error:
+            print(f"error: {error}", file=sys.stderr)
+            return 2
         if args.output is None:
             print(table, end="")
         else:
@@ -64,7 +72,7 @@ class PaperComparisonCommand:
     def parse_result(self, value: str) -> tuple[str, Path]:
         model, separator, path = value.partition("=")
         if not separator or not model or not path:
-            raise SystemExit("--result must have the form MODEL=SUMMARY_JSON")
+            raise ValueError("--result must have the form MODEL=SUMMARY_JSON")
         return model, Path(path)
 
 

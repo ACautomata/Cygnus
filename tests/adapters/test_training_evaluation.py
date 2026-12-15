@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -12,9 +13,17 @@ ROOT = Path(__file__).resolve().parents[2]
 
 class TrainingRunFixture:
     def write(self, run_dir: Path, mode: str = "full") -> Path:
-        checkpoint = run_dir.parent / "checkpoints" / "global_step_234" / "huggingface"
+        checkpoint = (
+            run_dir.parent / "checkpoints" / "global_step_234"
+            / "actor" / "huggingface"
+        )
         checkpoint.mkdir(parents=True)
         (checkpoint / "config.json").write_text("{}", encoding="utf-8")
+        (checkpoint / "model.safetensors.index.json").write_text(
+            json.dumps({"weight_map": {"model.weight": "model-00001-of-00001.safetensors"}}),
+            encoding="utf-8",
+        )
+        (checkpoint / "model-00001-of-00001.safetensors").write_bytes(b"weights")
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "launch_env.txt").write_text(
             "EXPERIMENT_MODE=" + mode + "\n"
@@ -86,6 +95,30 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
     assert json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
 
 
+def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tmp_path, monkeypatch):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    captured = {}
+
+    def record_run(self, models, datasets, settings, concurrency=1, run_metadata=None, resume=True):
+        captured["launch"] = json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())
+        return []
+
+    monkeypatch.setattr(EvaluationRun, "run", record_run)
+    real_argv = [
+        "scripts/eval_math.py",
+        "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
+        "--model", "rubric-rlcr",
+        "--training-run-dir", str(run_dir),
+        "--judge-base-url", "http://127.0.0.1:8007/v1",
+        "--judge-served-model", "llama-judge",
+    ]
+    monkeypatch.setattr(sys, "argv", real_argv)
+
+    assert PaperEvalCommand().run() == 0
+    assert captured["launch"]["argv"] == real_argv[1:]
+
+
 def bound_arguments(run_dir, extra=()):
     return [
         "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
@@ -107,7 +140,7 @@ def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generati
     (output / "generations.jsonl").write_text('{"model":"rubric-rlcr"}\n')
     (output / "launch.json").write_text(json.dumps({
         "training_run_name": "rubric-rlcr-20261208-abcdef1",
-        "checkpoint_dir": str(run_dir.parent / "checkpoints" / "global_step_230" / "huggingface"),
+        "checkpoint_dir": str(run_dir.parent / "checkpoints" / "global_step_230" / "actor" / "huggingface"),
         "checkpoint_step": 230,
     }))
     called = False
@@ -161,3 +194,12 @@ def test_bound_evaluation_does_not_guess_the_source_of_an_unlabelled_journal(tmp
 
     with pytest.raises(ValueError, match="provenance"):
         binding.validate_launch(binding.output_dir)
+
+
+def test_training_binding_rejects_an_export_without_actual_weights(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    checkpoint = TrainingRunFixture().write(run_dir)
+    (checkpoint / "model-00001-of-00001.safetensors").unlink()
+
+    with pytest.raises(ValueError, match="model-00001-of-00001.safetensors"):
+        TrainingEvaluationBinding.load(run_dir)

@@ -17,6 +17,27 @@ the Llama judge are separate endpoints::
 
 The T7 math-only flow is unchanged: the default config is
 ``configs/eval/math-paper.json`` and needs no judge endpoint.
+
+Full eight-dataset comparison runs (``configs/eval/paper-all.json`` or
+``configs/eval/paper-all-external.json``) serve one checkpoint with
+``scripts/serve_eval_replicas.sh`` and the Llama-3.1-8B-Instruct judge on a
+separate port, then pass ``--judge-base-url`` / ``--judge-served-model``.
+The external preset expands ``CYGNUS_EVAL_OUTPUT_ROOT``,
+``CYGNUS_RLCR_CHECKPOINT``, ``CYGNUS_RLVR_CHECKPOINT``,
+``CYGNUS_RUBRIC_RLCR_CHECKPOINT``, ``CYGNUS_LLAMA_JUDGE_MODEL`` and the eight
+``CYGNUS_EVAL_*`` dataset variables; unset or empty variables fail fast.
+``serve_eval_replicas.sh`` requires ``HF_HOME`` for Hub model IDs (or an
+existing local checkpoint directory) and a numeric ``CARD_OFFSET``.
+
+Pass ``--training-run-dir <complete T10 run>`` to bind the final step-234
+checkpoint and write ``summary.json`` into the run's ``runs/evaluation/``
+directory; ``--limit``, ``--datasets`` and ``--output`` are rejected there.
+Afterwards compare ``summary.json`` files side by side::
+
+    uv run python scripts/compare_paper_eval.py \
+        --result RLCR-math=<rlcr>/summary.json \
+        --result RLVR-math=<rlvr>/summary.json \
+        --result rubric-rlcr=<t10-run>/runs/evaluation/summary.json
 """
 
 from __future__ import annotations
@@ -108,7 +129,8 @@ class PaperEvalCommand:
                 )
             if args.limit is not None or args.datasets is not None:
                 raise SystemExit(
-                    "T10 evaluation requires all eight complete datasets"
+                    "T10 evaluation fixes --limit, --datasets and --output; "
+                    "results are written to the training run's evaluation dir"
                 )
             model = replace(model, model_id=str(binding.checkpoint_dir))
         datasets = self.select_datasets(config, args.datasets, args.limit)
@@ -163,7 +185,7 @@ class PaperEvalCommand:
             output_dir.mkdir(parents=True, exist_ok=True)
             (output_dir / "launch.json").write_text(
                 json.dumps(
-                    {**binding.as_dict(), "argv": list(argv or [])}, indent=2
+                    {**binding.as_dict(), "argv": list(argv)}, indent=2
                 )
                 + "\n",
                 encoding="utf-8",
