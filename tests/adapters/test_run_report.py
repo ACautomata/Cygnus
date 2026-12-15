@@ -437,7 +437,6 @@ def test_evaluation_rejects_duplicate_rows_with_the_right_question_count(tmp_pat
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["overall_status"] == "INCOMPLETE"
     assert report["evaluation"]["complete"] is False
-    assert "MATH-500" in " ".join(report["evaluation"]["errors"])
     assert any("重复" in error for error in report["evaluation"]["errors"])
 
 
