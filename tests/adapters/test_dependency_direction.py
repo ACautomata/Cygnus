@@ -44,3 +44,23 @@ def test_eval_entry_point_imports_no_framework_at_module_level():
             if module.split(".", 1)[0] in FORBIDDEN_ROOTS:
                 offenders.append((path.name, module))
     assert offenders == []
+
+
+REPORT_ADAPTERS = (
+    ("comparison_report.py", "cygnus.evaluation.criteria"),
+    ("comparison_report.py", "cygnus.evaluation.hypothesis"),
+    ("comparison_report.py", "cygnus.evaluation.formatting"),
+    ("paper_comparison.py", "cygnus.evaluation.formatting"),
+    ("run_report.py", "cygnus.evaluation.acceptance"),
+    ("run_report.py", "cygnus.evaluation.criteria"),
+    ("run_report.py", "cygnus.evaluation.formatting"),
+)
+
+
+def test_report_adapters_use_evaluation_kernel_policies_and_formatting():
+    offenders = []
+    for filename, module in REPORT_ADAPTERS:
+        imported = SCANNER.imported_modules(ADAPTER_DIR / filename)
+        if not any(item == module or item.startswith(module + ".") for item in imported):
+            offenders.append((filename, module))
+    assert offenders == []

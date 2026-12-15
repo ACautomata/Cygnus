@@ -92,7 +92,10 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
     assert captured["metadata"]["checkpoint_step"] == 234
     assert captured["metadata"]["judge_base_url"] == "http://127.0.0.1:8007/v1"
     assert all(dataset.limit is None for dataset in captured["datasets"])
-    assert json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+    launch_record = json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())
+    assert launch_record["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+    assert launch_record["max_model_len"] == 12288
+    assert captured["metadata"]["max_model_len"] == 12288
 
 
 def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tmp_path, monkeypatch):
@@ -226,3 +229,29 @@ def test_training_binding_rejects_an_empty_single_file_export(tmp_path):
 
     with pytest.raises(ValueError, match="model.safetensors"):
         TrainingEvaluationBinding.load(run_dir)
+
+
+def test_training_binding_keeps_output_beside_the_run_when_checkpoint_subpath_is_linked(
+    tmp_path,
+):
+    base = tmp_path / "rubric-rlcr-20261208-abcdef1"
+    run_dir = base / "runs"
+    run_dir.mkdir(parents=True)
+    external = tmp_path / "volume" / "global_step_234" / "actor" / "huggingface"
+    external.mkdir(parents=True)
+    (external / "config.json").write_text("{}", encoding="utf-8")
+    (external / "model.safetensors").write_bytes(b"weights")
+    checkpoints = base / "checkpoints"
+    checkpoints.mkdir()
+    (checkpoints / "global_step_234").symlink_to(external.parents[1], target_is_directory=True)
+    (run_dir / "launch_env.txt").write_text(
+        "EXPERIMENT_MODE=full\n"
+        "RUN_NAME=rubric-rlcr-20261208-abcdef1\n"
+        "TOTAL_STEPS=234\n"
+        f"CKPT_DIR={checkpoints}\n",
+        encoding="utf-8",
+    )
+
+    binding = TrainingEvaluationBinding.load(run_dir)
+
+    assert binding.output_dir == run_dir / "evaluation" / "global_step_234"

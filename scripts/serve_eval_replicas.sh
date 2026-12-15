@@ -59,6 +59,20 @@ validate_non_negative_int() {
   esac
 }
 
+validate_max_model_len() {
+  value=$1
+  case "$value" in
+    ''|*[!0-9]*)
+      echo "error: MAX_MODEL_LEN must be a positive integer of at least 12288, got '$value'" >&2
+      exit 2
+      ;;
+  esac
+  if [ "$value" -lt 12288 ]; then
+    echo "error: MAX_MODEL_LEN must be at least 12288, got '$value'" >&2
+    exit 2
+  fi
+}
+
 validate_model_source() {
   model=$1
   if [ ! -d "$model" ] && [ -z "${HF_HOME:-}" ]; then
@@ -79,6 +93,7 @@ start_replicas() {
   validate_positive_int "$CARDS" "REPLICAS"
   validate_non_negative_int "$CARD_OFFSET" "CARD_OFFSET"
   validate_positive_int "$first_port" "first-port"
+  validate_max_model_len "$MAX_MODEL_LEN"
   validate_model_source "$model"
   mkdir -p "$log_dir"
   index=0

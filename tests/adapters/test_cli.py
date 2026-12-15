@@ -286,3 +286,45 @@ def test_replica_server_rejects_an_empty_hf_home_for_a_hub_model(tmp_path):
     assert result.returncode != 0
     assert "HF_HOME" in result.stderr
     assert not log_dir.exists()
+
+
+def test_replica_server_rejects_a_max_model_len_below_the_eval_minimum(tmp_path):
+    local_model = tmp_path / "checkpoint"
+    local_model.mkdir()
+
+    result, log_dir, capture = run_replica_script(
+        tmp_path, str(local_model), extra_env={"MAX_MODEL_LEN": "6144"}
+    )
+
+    assert result.returncode != 0
+    assert "MAX_MODEL_LEN" in result.stderr
+    assert "12288" in result.stderr
+    assert not log_dir.exists()
+    assert not capture.exists()
+
+
+@pytest.mark.parametrize("value", ["zero", "-1", "12k"])
+def test_replica_server_rejects_a_non_numeric_max_model_len(tmp_path, value):
+    local_model = tmp_path / "checkpoint"
+    local_model.mkdir()
+
+    result, log_dir, capture = run_replica_script(
+        tmp_path, str(local_model), extra_env={"MAX_MODEL_LEN": value}
+    )
+
+    assert result.returncode != 0
+    assert "MAX_MODEL_LEN" in result.stderr
+    assert not log_dir.exists()
+    assert not capture.exists()
+
+
+def test_replica_server_passes_the_default_max_model_len_to_vllm(tmp_path):
+    local_model = tmp_path / "checkpoint"
+    local_model.mkdir()
+
+    result, _, capture = run_replica_script(tmp_path, str(local_model))
+
+    assert result.returncode == 0, result.stderr
+    arguments = capture.read_text(encoding="utf-8").splitlines()
+    index = arguments.index("--max-model-len")
+    assert arguments[index + 1] == "12288"

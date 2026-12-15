@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
+
+from cygnus.evaluation.formatting import MetricFormat
 
 RUBRIC_RLCR_MODEL = "rubric-rlcr"
 METRIC_NAMES = ("accuracy", "auroc", "brier_score", "ece")
@@ -142,6 +145,8 @@ class EvaluationSummary:
     rows: Mapping[str, EvaluationSummaryRow]
     averages: Mapping[str, EvaluationAverage]
     metadata: Mapping[str, object]
+    source_path: Path | None = None
+    source_sha256: str | None = None
 
     @classmethod
     def load(
@@ -149,7 +154,8 @@ class EvaluationSummary:
     ) -> EvaluationSummary:
         source = Path(path)
         try:
-            payload = json.loads(source.read_text(encoding="utf-8"))
+            raw = source.read_bytes()
+            payload = json.loads(raw.decode("utf-8"))
         except OSError as error:
             raise ValueError(
                 f"{source}: cannot read summary: {error.strerror or error}"
@@ -232,6 +238,8 @@ class EvaluationSummary:
             rows=rows,
             averages=averages,
             metadata=metadata,
+            source_path=source,
+            source_sha256=hashlib.sha256(raw).hexdigest(),
         )
 
     @classmethod
@@ -362,7 +370,8 @@ class PaperReference:
     def load(cls, path: Path) -> PaperReference:
         source = Path(path)
         try:
-            payload = json.loads(source.read_text(encoding="utf-8"))
+            raw = source.read_bytes()
+            payload = json.loads(raw.decode("utf-8"))
         except OSError as error:
             raise ValueError(
                 f"{source}: cannot read reference: {error.strerror or error}"
@@ -662,24 +671,12 @@ class PaperComparison:
     ) -> str:
         return (
             f"| {model} | {dataset} | {n} | "
-            f"{self.paper_accuracy(paper.accuracy if paper else None)} | "
-            f"{self.measured_accuracy(measured.accuracy)} | "
-            f"{self.paper_metric(paper.auroc if paper else None)} | "
-            f"{self.measured_metric(measured.auroc)} | "
-            f"{self.paper_metric(paper.brier_score if paper else None)} | "
-            f"{self.measured_metric(measured.brier_score)} | "
-            f"{self.paper_metric(paper.ece if paper else None)} | "
-            f"{self.measured_metric(measured.ece)} |"
+            f"{MetricFormat.percent(paper.accuracy if paper else None)} | "
+            f"{MetricFormat.percent(measured.accuracy)} | "
+            f"{MetricFormat.metric(paper.auroc if paper else None)} | "
+            f"{MetricFormat.precise_metric(measured.auroc)} | "
+            f"{MetricFormat.metric(paper.brier_score if paper else None)} | "
+            f"{MetricFormat.precise_metric(measured.brier_score)} | "
+            f"{MetricFormat.metric(paper.ece if paper else None)} | "
+            f"{MetricFormat.precise_metric(measured.ece)} |"
         )
-
-    def paper_accuracy(self, value: float | None) -> str:
-        return "n/a" if value is None else f"{100 * value:.2f}"
-
-    def measured_accuracy(self, value: float | None) -> str:
-        return "n/a" if value is None else f"{100 * value:.2f}"
-
-    def paper_metric(self, value: float | None) -> str:
-        return "n/a" if value is None else f"{value:.2f}"
-
-    def measured_metric(self, value: float | None) -> str:
-        return "n/a" if value is None else f"{value:.4f}"

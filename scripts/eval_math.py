@@ -58,7 +58,6 @@ T10 run's ``report.json`` (written by ``scripts/report_rubric_rlcr_run.py``)::
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 from dataclasses import asdict, replace
@@ -101,7 +100,10 @@ from cygnus.adapters.metrics import (
 )
 from cygnus.adapters.prompts import PaperPromptCatalog
 from cygnus.adapters.scorer import OpenAICompatibleScorer
-from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
+from cygnus.adapters.training_evaluation import (
+    TrainingEvaluationBinding,
+    TrainingEvaluationLaunch,
+)
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
@@ -132,22 +134,17 @@ class PaperEvalCommand:
             )
         except ValueError as error:
             raise SystemExit(str(error)) from error
-        if binding is not None:
-            if model.name != "rubric-rlcr" or model.confidence_source != "rubric":
-                raise SystemExit(
-                    "a T10 training run requires the rubric-rlcr model"
-                )
-            if args.output is not None:
-                raise SystemExit(
-                    "--output is not allowed with --training-run-dir; output is "
-                    f"fixed at {binding.output_dir}"
-                )
-            if args.limit is not None or args.datasets is not None:
-                raise SystemExit(
-                    "T10 evaluation fixes --limit, --datasets and --output; "
-                    "results are written to the training run's evaluation dir"
-                )
-            model = replace(model, model_id=str(binding.checkpoint_dir))
+        launch = (
+            TrainingEvaluationLaunch(binding, RunReportCommand())
+            if binding is not None
+            else None
+        )
+        if launch is not None:
+            launch.validate_model(model.name, model.confidence_source)
+            launch.validate_output_options(
+                args.output, args.limit, args.datasets
+            )
+            model = replace(model, model_id=str(launch.checkpoint_dir))
         datasets = self.select_datasets(config, args.datasets, args.limit)
         served_model = args.served_model or model.model_id
         urls = self.endpoint_urls(args.base_url)
@@ -159,8 +156,8 @@ class PaperEvalCommand:
         if concurrency < 1:
             raise SystemExit("concurrency must be at least 1")
         output_dir = (
-            binding.output_dir
-            if binding is not None
+            launch.output_dir
+            if launch is not None
             else Path(args.output)
             if args.output is not None
             else Path(config.output_dir) / model.name
@@ -192,19 +189,8 @@ class PaperEvalCommand:
             ),
             result_writer=JsonResultWriter(output_dir / "summary.json"),
         )
-        if binding is not None:
-            try:
-                binding.validate_launch(output_dir)
-            except ValueError as error:
-                raise SystemExit(str(error)) from error
-            output_dir.mkdir(parents=True, exist_ok=True)
-            (output_dir / "launch.json").write_text(
-                json.dumps(
-                    {**binding.as_dict(), "argv": list(argv)}, indent=2
-                )
-                + "\n",
-                encoding="utf-8",
-            )
+        if launch is not None:
+            launch.write_journal(argv, config.generation.max_model_len)
         rows = run.run(
             [model],
             datasets,
@@ -225,13 +211,18 @@ class PaperEvalCommand:
                     else None
                 ),
                 "judge": asdict(config.judge),
-                **(binding.as_dict() if binding is not None else {}),
+                "max_model_len": config.generation.max_model_len,
+                **(
+                    launch.binding_metadata()
+                    if launch is not None
+                    else {}
+                ),
             },
         )
         self.print_rows(rows)
         self.print_summary(PaperSummary.from_rows(rows, datasets))
-        if binding is not None:
-            RunReportCommand().run([str(Path(args.training_run_dir))])
+        if launch is not None:
+            launch.run_report()
         return 0
 
     def endpoint_urls(self, value: str) -> tuple[str, ...]:

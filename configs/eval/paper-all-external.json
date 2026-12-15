@@ -8,7 +8,8 @@
     "rubric_max_tokens": 512,
     "rubric_reask_max_tokens": 20,
     "answer_max_tokens": 50,
-    "seed": 42
+    "seed": 42,
+    "max_model_len": 12288
   },
   "judge": {
     "model_id": "${CYGNUS_LLAMA_JUDGE_MODEL}",
