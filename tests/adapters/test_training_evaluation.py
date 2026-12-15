@@ -203,3 +203,26 @@ def test_bound_evaluation_reports_a_missing_run_without_a_traceback(tmp_path):
         PaperEvalCommand().run(bound_arguments(tmp_path / "missing-run"))
 
     assert "Traceback" not in str(caught.value)
+
+
+def test_training_binding_accepts_a_nonempty_single_file_safetensors_export(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    checkpoint = TrainingRunFixture().write(run_dir)
+    (checkpoint / "model.safetensors.index.json").unlink()
+    (checkpoint / "model-00001-of-00001.safetensors").unlink()
+    (checkpoint / "model.safetensors").write_bytes(b"complete merged model")
+
+    binding = TrainingEvaluationBinding.load(run_dir)
+
+    assert binding.checkpoint_dir == checkpoint
+
+
+def test_training_binding_rejects_an_empty_single_file_export(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    checkpoint = TrainingRunFixture().write(run_dir)
+    (checkpoint / "model.safetensors.index.json").unlink()
+    (checkpoint / "model-00001-of-00001.safetensors").unlink()
+    (checkpoint / "model.safetensors").write_bytes(b"")
+
+    with pytest.raises(ValueError, match="model.safetensors"):
+        TrainingEvaluationBinding.load(run_dir)

@@ -50,12 +50,24 @@ class TrainingEvaluationBinding:
             checkpoint_root / f"global_step_{step}" / "actor" / "huggingface"
         )
         config = checkpoint / "config.json"
-        index = checkpoint / "model.safetensors.index.json"
-        if not config.is_file() or not index.is_file():
+        if not config.is_file():
             raise ValueError(
-                "final exported checkpoint needs config.json and "
-                f"model.safetensors.index.json: {checkpoint}"
+                f"final exported checkpoint needs config.json: {checkpoint}"
             )
+        index = checkpoint / "model.safetensors.index.json"
+        if index.is_file():
+            cls.validate_weight_index(checkpoint, index)
+        else:
+            weights = checkpoint / "model.safetensors"
+            if not weights.is_file() or weights.stat().st_size == 0:
+                raise ValueError(
+                    "final exported checkpoint needs a nonempty "
+                    f"model.safetensors or weight index: {checkpoint}"
+                )
+        return cls(environment["RUN_NAME"], checkpoint.resolve(), step)
+
+    @staticmethod
+    def validate_weight_index(checkpoint: Path, index: Path) -> None:
         try:
             weight_map = json.loads(
                 index.read_text(encoding="utf-8")
@@ -65,9 +77,7 @@ class TrainingEvaluationBinding:
             raise ValueError(
                 f"invalid final checkpoint weight index: {index}: {error}"
             ) from error
-        if not shards or any(
-            Path(name).name != name for name in shards
-        ):
+        if not shards or any(Path(name).name != name for name in shards):
             raise ValueError(
                 f"final checkpoint weight index has invalid shard paths: {index}"
             )
@@ -81,7 +91,6 @@ class TrainingEvaluationBinding:
                 "final exported checkpoint is missing model weights: "
                 + ", ".join(missing)
             )
-        return cls(environment["RUN_NAME"], checkpoint.resolve(), step)
 
     @property
     def output_dir(self) -> Path:
