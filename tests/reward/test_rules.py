@@ -131,3 +131,14 @@ def test_math_verify_worker_timeout_is_an_explicit_failure():
             future.result(timeout=30)
 
     assert isinstance(caught.value.__cause__, TimeoutError)
+
+
+def test_math_verifier_keeps_executor_and_lock_state_per_instance():
+    first = MainThreadMathVerifier()
+    second = MainThreadMathVerifier()
+
+    assert "_executor" not in vars(MainThreadMathVerifier)
+    assert "_lock" not in vars(MainThreadMathVerifier)
+    assert first._executor is None
+    assert second._executor is None
+    assert first._lock is not second._lock

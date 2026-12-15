@@ -367,3 +367,23 @@ def test_external_preset_matches_local_preset_protocol_when_expanded():
     assert external.generation == local.generation
     assert external.judge.temperature == local.judge.temperature == 0.0
     assert external.judge.max_tokens == local.judge.max_tokens == 20
+
+
+def test_eval_configs_record_the_minimum_max_model_len_protocol():
+    config = EvaluationConfigLoader().load(
+        ROOT / "configs" / "eval" / "paper-all.json"
+    )
+
+    assert config.generation.max_model_len == 12288
+
+
+def test_eval_config_rejects_max_model_len_below_the_server_minimum(tmp_path):
+    payload = json.loads(
+        (ROOT / "configs" / "eval" / "paper-all.json").read_text(encoding="utf-8")
+    )
+    payload["generation"]["max_model_len"] = 6144
+    path = tmp_path / "config.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="max_model_len"):
+        EvaluationConfigLoader().load(path)

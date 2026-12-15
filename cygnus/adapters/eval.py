@@ -312,6 +312,17 @@ class GenerationSettings:
     rubric_reask_max_tokens: int = 20
     answer_max_tokens: int = 50
     seed: int | None = 42
+    max_model_len: int = 12288
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.max_model_len, bool)
+            or not isinstance(self.max_model_len, int)
+            or self.max_model_len < 12288
+        ):
+            raise ValueError(
+                "generation.max_model_len must be an integer of at least 12288"
+            )
 
 
 @dataclass(frozen=True)

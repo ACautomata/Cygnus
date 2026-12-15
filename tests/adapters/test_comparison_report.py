@@ -1,3 +1,4 @@
+import hashlib
 import json
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from cygnus.adapters.comparison_report import (
     T10AcceptanceEvidence,
 )
 from cygnus.adapters.paper_comparison import EvaluationSummary, PaperReference
+from cygnus.evaluation.protocol import ProtocolEvidence
 from scripts.compare_paper_eval import PaperComparisonCommand
 
 
@@ -73,7 +75,18 @@ class CrossStackFixtures:
                 }
                 for dataset in self.reference["datasets"]
             ],
-            "generation": {"temperature": 0.0, "max_tokens": 4096, "seed": 42},
+            "generation": {
+                "temperature": 0.0,
+                "max_tokens": 4096,
+                "max_model_len": 12288,
+                "seed": 42,
+            },
+            "judge": {
+                "model_id": "meta-llama/Llama-3.1-8B-Instruct",
+                "temperature": 0.0,
+                "max_tokens": 20,
+                "seed": 42,
+            },
         }
         if run_name is not None:
             metadata["training_run_name"] = run_name
@@ -635,3 +648,692 @@ def test_t10_evidence_rejects_incomplete_evaluation_marked_pass(tmp_path):
     )
     with pytest.raises(ValueError, match="overall_status.*disagrees"):
         T10AcceptanceEvidence.load(broken)
+
+
+class ProtocolEvidenceFixture:
+    """Writes a legacy protocol evidence record bound to a summary's bytes."""
+
+    def __init__(self, tmp_path: Path):
+        self.tmp_path = tmp_path
+
+    def sha256(self, path: Path) -> str:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    def write(
+        self,
+        summary_path: Path,
+        max_model_len: int = 12288,
+        source_text: str | None = None,
+        source_path: Path | None = None,
+        name: str = "evidence.json",
+    ) -> Path:
+        if source_path is None:
+            source_path = self.tmp_path / f"{name}.source"
+            source_path.write_text(
+                source_text
+                if source_text is not None
+                else f"MAX_MODEL_LEN={max_model_len}\n",
+                encoding="utf-8",
+            )
+        payload = {
+            "schema_version": 1,
+            "summary_sha256": self.sha256(summary_path),
+            "max_model_len": max_model_len,
+            "source": str(source_path),
+            "source_sha256": self.sha256(source_path),
+        }
+        path = self.tmp_path / name
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+
+def write_three_without_protocol_field(tmp_path, fixtures, field):
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    for name, path in paths.items():
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if field == "max_model_len":
+            del payload["metadata"]["generation"]["max_model_len"]
+        elif field == "judge":
+            del payload["metadata"]["judge"]
+        path.write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    return paths, results
+
+
+@pytest.mark.parametrize("model_name", ["RLCR-math", "RLVR-math", "rubric-rlcr"])
+def test_t11_report_rejects_summary_missing_max_model_len(tmp_path, model_name):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths[model_name].read_text(encoding="utf-8"))
+    del payload["metadata"]["generation"]["max_model_len"]
+    paths[model_name].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match=f"{model_name}.*max_model_len.*missing"):
+        report.render(results, t10_report)
+
+
+def test_t11_report_rejects_max_model_len_below_12288(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+    payload["metadata"]["generation"]["max_model_len"] = 12287
+    paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match="rubric-rlcr.*max_model_len.*12287.*below 12288"):
+        report.render(results, t10_report)
+
+
+@pytest.mark.parametrize("model_name", ["RLCR-math", "RLVR-math", "rubric-rlcr"])
+def test_t11_report_rejects_summary_missing_judge_metadata(tmp_path, model_name):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths[model_name].read_text(encoding="utf-8"))
+    del payload["metadata"]["judge"]
+    paths[model_name].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match=f"{model_name}.*judge.*missing"):
+        report.render(results, t10_report)
+
+
+def test_t11_report_rejects_a_judge_that_is_not_llama_31_8b_instruct(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths["RLVR-math"].read_text(encoding="utf-8"))
+    payload["metadata"]["judge"]["model_id"] = "/input0/Qwen2.5-7B"
+    paths["RLVR-math"].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match="RLVR-math.*judge.*Llama-3.1-8B-Instruct"):
+        report.render(results, t10_report)
+
+
+def test_t11_report_rejects_a_nonzero_judge_temperature(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
+    payload["metadata"]["judge"]["temperature"] = 0.7
+    paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    with pytest.raises(ValueError, match="RLCR-math.*judge.*temperature"):
+        report.render(results, t10_report)
+
+
+def test_legacy_summary_missing_max_model_len_requires_explicit_verified_evidence(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    paths, _ = write_three_without_protocol_field(
+        tmp_path, fixtures, "max_model_len"
+    )
+    t10_report = fixtures.write_t10_report(tmp_path)
+    evidence_paths = []
+    for index, path in enumerate(paths.values()):
+        evidence_paths.append(
+            ProtocolEvidenceFixture(tmp_path).write(
+                path, name=f"evidence-{index}.json"
+            )
+        )
+    evidence = tuple(
+        ProtocolEvidence.load(path) for path in evidence_paths
+    )
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    report = CrossStackComparisonReport(
+        PaperReference.load(REFERENCE_PATH), evidence
+    )
+
+    audit = report.as_dict(results, t10_report)
+    markdown = report.render(results, t10_report)
+
+    assert audit["hypothesis_verdict"] == "SUPPORTED"
+    assert len(audit["protocol_evidence"]) == 3
+    assert all(
+        item["max_model_len"] == 12288
+        for item in audit["protocol_evidence"]
+    )
+    assert "protocol evidence" in markdown or "协议证据" in markdown
+
+
+def test_protocol_evidence_rejects_a_tampered_summary(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths, _ = write_three_without_protocol_field(
+        tmp_path, fixtures, "max_model_len"
+    )
+    evidence_path = ProtocolEvidenceFixture(tmp_path).write(paths["RLCR-math"])
+    payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
+    payload["metadata"]["concurrency"] = 999
+    paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
+    t10_report = fixtures.write_t10_report(tmp_path)
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    report = CrossStackComparisonReport(
+        PaperReference.load(REFERENCE_PATH),
+        (ProtocolEvidence.load(evidence_path),),
+    )
+
+    with pytest.raises(ValueError, match="protocol evidence.*summary_sha256|summary_sha256.*mismatch"):
+        report.render(results, t10_report)
+
+
+def test_protocol_evidence_rejects_a_tampered_source_file(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths, _ = write_three_without_protocol_field(
+        tmp_path, fixtures, "max_model_len"
+    )
+    fixture = ProtocolEvidenceFixture(tmp_path)
+    evidence_path = fixture.write(paths["RLCR-math"])
+    source = Path(json.loads(evidence_path.read_text())["source"])
+    source.write_text("MAX_MODEL_LEN=6144\n", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="protocol evidence.*source_sha256|source_sha256.*mismatch"):
+        ProtocolEvidence.load(evidence_path)
+
+
+def test_protocol_evidence_rejects_source_not_recording_the_declared_length(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    paths, _ = write_three_without_protocol_field(
+        tmp_path, fixtures, "max_model_len"
+    )
+    evidence_path = ProtocolEvidenceFixture(tmp_path).write(
+        paths["RLCR-math"], source_text="MAX_MODEL_LEN=6144\n"
+    )
+
+    with pytest.raises(ValueError, match="source.*12288|max_model_len"):
+        ProtocolEvidence.load(evidence_path)
+
+
+def test_cli_t11_requires_protocol_evidence_for_legacy_summary(tmp_path, capsys):
+    fixtures = CrossStackFixtures()
+    paths, _ = write_three_without_protocol_field(
+        tmp_path, fixtures, "max_model_len"
+    )
+    t10 = fixtures.write_t10_report(tmp_path)
+
+    exit_code = PaperComparisonCommand().run(
+        [
+            "--reference", str(REFERENCE_PATH),
+            "--result", f"RLCR-math={paths['RLCR-math']}",
+            "--result", f"RLVR-math={paths['RLVR-math']}",
+            "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+            "--t10-report", str(t10.source_path),
+            "--require-final",
+        ]
+    )
+
+    captured = capsys.readouterr()
+    assert exit_code == 2
+    assert "max_model_len" in captured.err
+    assert "Traceback" not in captured.err
+
+
+def test_cli_t11_accepts_verified_protocol_evidence_for_legacy_summaries(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    paths, _ = write_three_without_protocol_field(
+        tmp_path, fixtures, "max_model_len"
+    )
+    t10 = fixtures.write_t10_report(tmp_path)
+    evidence_paths = [
+        ProtocolEvidenceFixture(tmp_path).write(
+            path, name=f"evidence-{index}.json"
+        )
+        for index, path in enumerate(paths.values())
+    ]
+    output = tmp_path / "t11.md"
+    json_output = tmp_path / "t11.json"
+    arguments = [
+        "--reference", str(REFERENCE_PATH),
+        "--result", f"RLCR-math={paths['RLCR-math']}",
+        "--result", f"RLVR-math={paths['RLVR-math']}",
+        "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+        "--t10-report", str(t10.source_path),
+        "--require-final",
+        "--output", str(output),
+        "--json-output", str(json_output),
+    ]
+    for evidence_path in evidence_paths:
+        arguments.extend(["--protocol-evidence", str(evidence_path)])
+
+    exit_code = PaperComparisonCommand().run(arguments)
+
+    assert exit_code == 0
+    audit = json.loads(json_output.read_text(encoding="utf-8"))
+    assert audit["hypothesis_verdict"] == "SUPPORTED"
+    assert len(audit["protocol_evidence"]) == 3
+
+
+class Math500DiagnosticsFixture:
+    """Writes the frozen T8 MATH-500 audit artifacts for diagnosis tests."""
+
+    def write(
+        self,
+        directory: Path,
+        stored_accuracy: float = 0.6,
+        recomputed_accuracy: float = 0.6,
+        label_differences: int = 0,
+        cygnus_ge_20: int = 5,
+        cygnus_ge_8: int = 12,
+    ) -> Path:
+        directory.mkdir(parents=True, exist_ok=True)
+        for model in ("RLCR", "RLVR"):
+            payload = {
+                "summary": {
+                    "model": model,
+                    "n": 500,
+                    "stored_accuracy": stored_accuracy,
+                    "recomputed_accuracy": recomputed_accuracy,
+                    "label_differences": label_differences,
+                    "verification_errors": 0,
+                },
+                "differences": [],
+                "errors": [],
+            }
+            (directory / f"math500-{model}-cygnus-rejudge.json").write_text(
+                json.dumps(payload), encoding="utf-8"
+            )
+        degeneracy = {
+            "definition": "maximum consecutive identical regex word tokens",
+            "results": [
+                {
+                    "model": "upstream-RLCR",
+                    "n": 500,
+                    "consecutive_word_run_ge_8": 3,
+                    "consecutive_word_run_ge_20": 0,
+                    "max_consecutive_word_run": 13,
+                },
+                {
+                    "model": "cygnus-RLCR",
+                    "n": 500,
+                    "consecutive_word_run_ge_8": cygnus_ge_8,
+                    "consecutive_word_run_ge_20": cygnus_ge_20,
+                    "max_consecutive_word_run": 900,
+                },
+            ],
+        }
+        (directory / "math500-generation-degeneracy-audit.json").write_text(
+            json.dumps(degeneracy), encoding="utf-8"
+        )
+        return directory
+
+
+def test_t11_difference_diagnosis_derives_conclusions_from_audit_artifacts(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+            accuracy=0.4 if name == "RLCR-math" else 0.6,
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+    diagnostics_dir = Math500DiagnosticsFixture().write(
+        tmp_path / "diagnostics",
+        stored_accuracy=0.6,
+        recomputed_accuracy=0.6,
+        label_differences=0,
+        cygnus_ge_20=5,
+    )
+
+    report = CrossStackComparisonReport(
+        PaperReference.load(REFERENCE_PATH),
+        math500_diagnostics=diagnostics_dir,
+    )
+    audit = report.as_dict(results, t10_report)
+    markdown = report.render(results, t10_report)
+    diagnosis = audit["difference_diagnosis"]
+
+    assert diagnosis["status"] == "audit_artifacts_reviewed"
+    assert any(
+        item["model"] == "RLCR-math"
+        and item["partition"] == "id"
+        and item["metric"] == "accuracy"
+        and item["delta_pp"] == pytest.approx(-32.7)
+        for item in diagnosis["pipeline_violations"]
+    )
+    rejudge = {item["model"]: item for item in diagnosis["rejudge"]}
+    assert rejudge["RLCR"]["stored_accuracy"] == 0.6
+    assert rejudge["RLCR"]["label_differences"] == 0
+    degeneracy = {
+        item["model"]: item for item in diagnosis["degeneracy"]
+    }
+    assert degeneracy["cygnus-RLCR"]["consecutive_word_run_ge_20"] == 5
+    assert degeneracy["cygnus-RLCR"]["gap_share"] == pytest.approx(0.05)
+    assert degeneracy["cygnus-RLCR"]["share_classification"] == "minority"
+    conclusions = {item["id"]: item["finding"] for item in diagnosis["conclusions"]}
+    assert "判分" in conclusions["math_verifier"]
+    assert "重复" in conclusions["repetition_degeneracy"]
+    assert "生成路径" in conclusions["generation_path_boundary"]
+    assert "唯一归因" in conclusions["generation_path_boundary"]
+    assert "完整复现" in conclusions["generation_path_boundary"]
+    assert any(
+        source["path"].endswith("math500-RLCR-cygnus-rejudge.json")
+        and len(source["sha256"]) == 64
+        for source in diagnosis["sources"]
+    )
+    assert "## 差异排查结论" in markdown
+    assert "RLCR-math" in markdown
+    assert "生成路径" in markdown
+    assert "唯一归因" in markdown
+
+
+def test_difference_diagnosis_changes_when_real_audit_numbers_change(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+            accuracy=0.4 if name == "RLCR-math" else 0.6,
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+    diagnostics_dir = Math500DiagnosticsFixture().write(
+        tmp_path / "diagnostics",
+        stored_accuracy=0.5,
+        recomputed_accuracy=0.45,
+        label_differences=7,
+        cygnus_ge_20=40,
+    )
+    report = CrossStackComparisonReport(
+        PaperReference.load(REFERENCE_PATH),
+        math500_diagnostics=diagnostics_dir,
+    )
+    diagnosis = report.as_dict(results, t10_report)["difference_diagnosis"]
+    degeneracy = {
+        item["model"]: item for item in diagnosis["degeneracy"]
+    }
+    conclusions = {item["id"]: item["finding"] for item in diagnosis["conclusions"]}
+
+    assert degeneracy["cygnus-RLCR"]["gap_share"] == pytest.approx(0.8)
+    assert degeneracy["cygnus-RLCR"]["share_classification"] == "substantial"
+    assert "14" in conclusions["math_verifier"]
+    assert "标签差异" in conclusions["math_verifier"]
+    assert "重复" in conclusions["repetition_degeneracy"]
+
+
+def test_t11_without_audit_artifacts_still_states_diagnosis_boundary(tmp_path):
+    fixtures = CrossStackFixtures()
+    results = fixtures.write_three_summaries(tmp_path)
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    audit = report.as_dict(results, t10_report)
+    markdown = report.render(results, t10_report)
+    diagnosis = audit["difference_diagnosis"]
+
+    assert diagnosis["status"] == "rule_based_only"
+    assert "未提供" in " ".join(diagnosis["limitations"])
+    conclusions = {item["id"]: item["finding"] for item in diagnosis["conclusions"]}
+    assert "生成路径" in conclusions["generation_path_boundary"]
+    assert "唯一归因" in conclusions["generation_path_boundary"]
+    assert "## 差异排查结论" in markdown
+
+
+def test_cli_accepts_math500_diagnostics_and_preserves_refuted_verdict(tmp_path):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+            accuracy=0.4 if name == "RLCR-math" else 0.6,
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    t10 = fixtures.write_t10_report(
+        tmp_path,
+        statuses={"training": "PASS", "auroc": "FAIL", "parse": "PASS"},
+    )
+    diagnostics_dir = Math500DiagnosticsFixture().write(
+        tmp_path / "diagnostics"
+    )
+    json_output = tmp_path / "t11.json"
+    output = tmp_path / "t11.md"
+
+    exit_code = PaperComparisonCommand().run(
+        [
+            "--reference", str(REFERENCE_PATH),
+            "--result", f"RLCR-math={paths['RLCR-math']}",
+            "--result", f"RLVR-math={paths['RLVR-math']}",
+            "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+            "--t10-report", str(t10.source_path),
+            "--math500-diagnostics", str(diagnostics_dir),
+            "--require-final",
+            "--output", str(output),
+            "--json-output", str(json_output),
+        ]
+    )
+
+    assert exit_code == 0
+    audit = json.loads(json_output.read_text(encoding="utf-8"))
+    assert audit["hypothesis_verdict"] == "REFUTED"
+    assert audit["difference_diagnosis"]["status"] == "audit_artifacts_reviewed"
+    assert "## 差异排查结论" in output.read_text(encoding="utf-8")
+
+
+def test_hypothesis_is_refuted_when_only_accuracy_drops_below_upstream_rlcr(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+            accuracy=0.5 if name == "rubric-rlcr" else 0.6,
+            auroc=0.7,
+            brier_score=0.2,
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+
+    report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    audit = report.as_dict(results, t10_report)
+
+    assert audit["hypothesis_verdict"] == "REFUTED"
+    assert "accuracy" in " ".join(audit["hypothesis_reasons"])
+    assert audit["calibration_evidence"]["id"]["accuracy"]["delta"] == pytest.approx(-0.1)
+    assert audit["calibration_evidence"]["id"]["accuracy"]["worse_than_upstream_rlcr"] is True
+    assert audit["calibration_evidence"]["id"]["accuracy"]["beats_upstream_rlcr"] is False
+
+
+def test_hypothesis_accuracy_tie_is_supported_and_higher_accuracy_is_strictly_better(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    tie_paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+            accuracy=0.6,
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    tie_results = {
+        name: EvaluationSummary.load(path, name)
+        for name, path in tie_paths.items()
+    }
+    t10_report = fixtures.write_t10_report(tmp_path)
+    tie_report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    tie_audit = tie_report.as_dict(tie_results, t10_report)
+    assert tie_audit["hypothesis_verdict"] == "SUPPORTED"
+    assert tie_audit["calibration_evidence"]["id"]["accuracy"]["beats_upstream_rlcr"] is False
+    assert tie_audit["calibration_evidence"]["id"]["accuracy"]["worse_than_upstream_rlcr"] is False
+
+    better_dir = tmp_path / "better"
+    better_paths = {
+        name: fixtures.write_summary(
+            better_dir,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+            accuracy=0.7 if name == "rubric-rlcr" else 0.6,
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    better_results = {
+        name: EvaluationSummary.load(path, name)
+        for name, path in better_paths.items()
+    }
+    better_report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
+    better_audit = better_report.as_dict(better_results, t10_report)
+    assert better_audit["hypothesis_verdict"] == "SUPPORTED"
+    assert better_audit["calibration_evidence"]["id"]["accuracy"]["beats_upstream_rlcr"] is True
+    assert "ID accuracy" in " ".join(better_audit["hypothesis_reasons"])
+
+
+def test_hypothesis_accuracy_none_is_insufficient_data_but_t10_fail_stays_refuted(
+    tmp_path,
+):
+    fixtures = CrossStackFixtures()
+    paths = {
+        name: fixtures.write_summary(
+            tmp_path,
+            name,
+            run_name=(
+                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+            ),
+        )
+        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+    }
+    payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+    payload["summary"]["models"][0]["id_average"]["accuracy"] = None
+    for row in payload["results"]:
+        if row["dataset"] in ("MATH-500", "Big-Math-Digits", "GSM8K"):
+            row["accuracy"] = None
+    paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+    results = {
+        name: EvaluationSummary.load(path, name) for name, path in paths.items()
+    }
+
+    insufficient_report = CrossStackComparisonReport(
+        PaperReference.load(REFERENCE_PATH)
+    )
+    insufficient = insufficient_report.as_dict(
+        results, fixtures.write_t10_report(tmp_path)
+    )
+    assert insufficient["hypothesis_verdict"] == "INSUFFICIENT_DATA"
+    assert "accuracy" in " ".join(insufficient["hypothesis_reasons"])
+
+    fail_dir = tmp_path / "fail"
+    fail_dir.mkdir()
+    fail_fixtures = CrossStackFixtures()
+    fail_t10 = fail_fixtures.write_t10_report(
+        fail_dir,
+        statuses={"training": "PASS", "auroc": "FAIL", "parse": "PASS"},
+    )
+    failed = insufficient_report.as_dict(results, fail_t10)
+    assert failed["hypothesis_verdict"] == "REFUTED"
+    assert "auroc" in " ".join(failed["hypothesis_reasons"])

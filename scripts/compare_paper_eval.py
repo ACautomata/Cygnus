@@ -17,6 +17,7 @@ from cygnus.adapters.paper_comparison import (
     PaperComparison,
     PaperReference,
 )
+from cygnus.evaluation.protocol import ProtocolEvidence
 
 
 class PaperComparisonCommand:
@@ -60,6 +61,25 @@ class PaperComparisonCommand:
             help="fail unless --t10-report is supplied and the T11 report renders",
         )
         parser.add_argument(
+            "--math500-diagnostics",
+            default=None,
+            metavar="DIRECTORY",
+            help=(
+                "frozen T8 MATH-500 audit artifacts directory "
+                "(rejudge and degeneracy JSON files)"
+            ),
+        )
+        parser.add_argument(
+            "--protocol-evidence",
+            action="append",
+            default=[],
+            metavar="EVIDENCE_JSON",
+            help=(
+                "legacy evaluation protocol evidence bound by summary/source "
+                "SHA-256; repeat for each legacy summary without max_model_len"
+            ),
+        )
+        parser.add_argument(
             "--output",
             default=None,
             help="Markdown output path; default: stdout",
@@ -86,9 +106,21 @@ class PaperComparisonCommand:
                     raise ValueError(f"duplicate --result for model {model!r}")
                 results[model] = EvaluationSummary.load(path, expected_model=model)
             reference = PaperReference.load(Path(args.reference))
+            protocol_evidence = tuple(
+                ProtocolEvidence.load(Path(path))
+                for path in args.protocol_evidence
+            )
             if args.t10_report is not None:
                 t10_report = T10AcceptanceEvidence.load(Path(args.t10_report))
-                report = CrossStackComparisonReport(reference)
+                report = CrossStackComparisonReport(
+                    reference,
+                    protocol_evidence,
+                    math500_diagnostics=(
+                        Path(args.math500_diagnostics)
+                        if args.math500_diagnostics is not None
+                        else None
+                    ),
+                )
                 table = report.render(results, t10_report)
                 if args.json_output is not None:
                     audit = json.dumps(

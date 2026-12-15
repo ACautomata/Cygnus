@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, ClassVar, Mapping
+from typing import Any, ClassVar, Mapping, Sequence
 
 from cygnus.adapters.paper_comparison import (
     EvaluationSummary,
@@ -13,35 +13,23 @@ from cygnus.adapters.paper_comparison import (
     PaperReference,
     RUBRIC_RLCR_MODEL,
 )
+from cygnus.adapters.math500_diagnostics import Math500DiagnosticsLoader
+from cygnus.evaluation.criteria import (
+    CriterionResult,
+    CriterionStatus,
+    CriterionStatusPolicy,
+)
+from cygnus.evaluation.diagnosis import DifferenceDiagnosisPolicy, Math500Diagnostics
+from cygnus.evaluation.formatting import MetricFormat
+from cygnus.evaluation.hypothesis import HypothesisVerdictPolicy
+from cygnus.evaluation.protocol import (
+    EvaluationProtocol,
+    ProtocolEvidence,
+    ProtocolEvidenceCatalog,
+)
 
 
-@dataclass(frozen=True)
-class T10CriterionEvidence:
-    """One audited T10 acceptance criterion from report.json."""
-
-    criterion_id: str
-    title: str
-    status: str
-    evidence: str
-
-    @classmethod
-    def from_dict(
-        cls, payload: Mapping[str, object], context: str
-    ) -> T10CriterionEvidence:
-        criterion_id = payload.get("criterion_id")
-        status = payload.get("status")
-        if not isinstance(criterion_id, str) or not criterion_id:
-            raise ValueError(f"{context}: criterion_id must be a non-empty string")
-        if status not in {"PASS", "FAIL", "INCOMPLETE"}:
-            raise ValueError(
-                f"{context}: criterion {criterion_id} has invalid status {status!r}"
-            )
-        return cls(
-            criterion_id=criterion_id,
-            title=str(payload.get("title") or criterion_id),
-            status=status,
-            evidence=str(payload.get("evidence") or ""),
-        )
+T10CriterionEvidence = CriterionResult
 
 
 @dataclass(frozen=True)
@@ -51,14 +39,11 @@ class T10AcceptanceEvidence:
     run_name: str
     experiment_mode: str
     overall_status: str
-    criteria: tuple[T10CriterionEvidence, ...]
+    criteria: tuple[CriterionResult, ...]
     evaluation_complete: bool
     source_path: Path
 
     REQUIRED_CRITERIA: ClassVar[tuple[str, ...]] = ("training", "auroc", "parse")
-    VALID_STATUSES: ClassVar[frozenset[str]] = frozenset(
-        {"PASS", "FAIL", "INCOMPLETE"}
-    )
 
     @classmethod
     def load(cls, path: Path) -> T10AcceptanceEvidence:
@@ -82,7 +67,7 @@ class T10AcceptanceEvidence:
         if not isinstance(raw_criteria, list) or not raw_criteria:
             raise ValueError(f"{source}: T10 report criteria are missing")
         criteria = tuple(
-            T10CriterionEvidence.from_dict(item, f"{source}")
+            CriterionResult.from_dict(item, f"{source}")
             for item in raw_criteria
             if isinstance(item, Mapping)
         )
@@ -104,10 +89,12 @@ class T10AcceptanceEvidence:
         )
         ordered = tuple(by_id[key] for key in cls.REQUIRED_CRITERIA)
         overall_status = str(payload.get("overall_status") or "INCOMPLETE")
-        if overall_status not in cls.VALID_STATUSES:
+        try:
+            CriterionStatus(overall_status)
+        except (TypeError, ValueError) as error:
             raise ValueError(
                 f"{source}: invalid T10 overall_status {overall_status!r}"
-            )
+            ) from error
         expected_overall = cls.expected_overall_status(ordered, evaluation_complete)
         if overall_status != expected_overall:
             raise ValueError(
@@ -126,15 +113,12 @@ class T10AcceptanceEvidence:
     @classmethod
     def expected_overall_status(
         cls,
-        criteria: tuple[T10CriterionEvidence, ...],
+        criteria: tuple[CriterionResult, ...],
         evaluation_complete: bool,
     ) -> str:
-        statuses = {item.status for item in criteria}
-        if "FAIL" in statuses:
-            return "FAIL"
-        if statuses == {"PASS"} and evaluation_complete:
-            return "PASS"
-        return "INCOMPLETE"
+        return CriterionStatusPolicy().overall_status(
+            [item.status for item in criteria], evaluation_complete
+        ).value
 
 
 class CrossStackComparisonReport:
@@ -145,8 +129,24 @@ class CrossStackComparisonReport:
         "RLVR-math": ("gen", "reask"),
     }
 
-    def __init__(self, reference: PaperReference) -> None:
+    def __init__(
+        self,
+        reference: PaperReference,
+        protocol_evidence: Sequence[ProtocolEvidence] = (),
+        math500_diagnostics: Path | Math500Diagnostics | None = None,
+    ) -> None:
         self.comparison = PaperComparison(reference)
+        self.protocol = EvaluationProtocol()
+        self.protocol_evidence = ProtocolEvidenceCatalog(protocol_evidence)
+        self.diagnosis_policy = DifferenceDiagnosisPolicy()
+        self.verdict_policy = HypothesisVerdictPolicy()
+        self.status_policy = CriterionStatusPolicy()
+        if isinstance(math500_diagnostics, (str, Path)):
+            self.diagnostics = Math500DiagnosticsLoader().load(
+                Path(math500_diagnostics)
+            )
+        else:
+            self.diagnostics = math500_diagnostics
 
     def validate_binding(
         self,
@@ -169,7 +169,7 @@ class CrossStackComparisonReport:
                     f"{upstream_metadata.get('training_run_name')!r}"
                 )
             self.validate_model_protocol(
-                model_name, upstream_metadata, prompt_name, confidence_source
+                model_name, upstream, prompt_name, confidence_source
             )
 
         rubric = results.get(RUBRIC_RLCR_MODEL)
@@ -193,53 +193,83 @@ class CrossStackComparisonReport:
                 f"rubric-rlcr checkpoint_step {step!r} is not the final T10 step 234"
             )
         self.validate_model_protocol(
-            RUBRIC_RLCR_MODEL, metadata, "gen", "rubric"
+            RUBRIC_RLCR_MODEL, rubric, "gen", "rubric"
         )
 
-    @staticmethod
     def validate_model_protocol(
+        self,
         model_name: str,
-        metadata: Mapping[str, object],
+        summary: EvaluationSummary,
         expected_prompt: str,
         expected_confidence_source: str,
-    ) -> None:
-        """Check one model's prompt, confidence source, and greedy decoding."""
-        model_entry = metadata["models"][0]
-        if model_entry.get("prompt_name") != expected_prompt:
-            raise ValueError(
-                f"{model_name} prompt_name must be {expected_prompt!r}, got "
-                f"{model_entry.get('prompt_name')!r}"
+    ) -> ProtocolEvidence | None:
+        """Check one model's prompt, confidence source, and paper protocol."""
+        return self.protocol.validate_model_protocol(
+            model_name,
+            summary.metadata,
+            expected_prompt,
+            expected_confidence_source,
+            summary.source_sha256,
+            self.protocol_evidence,
+        )
+
+    def legacy_protocol_evidence(
+        self, results: Mapping[str, EvaluationSummary]
+    ) -> list[ProtocolEvidence]:
+        records = []
+        for model_name in (*self.UPSTREAM_PROTOCOLS, RUBRIC_RLCR_MODEL):
+            summary = results.get(model_name)
+            if summary is None:
+                continue
+            generation = summary.metadata.get("generation")
+            if isinstance(generation, Mapping) and "max_model_len" in generation:
+                continue
+            record = self.protocol_evidence.for_summary(summary.source_sha256)
+            if record is not None:
+                records.append(record)
+        return records
+
+    def measured_metrics(
+        self, results: Mapping[str, EvaluationSummary]
+    ) -> dict[str, dict[str, dict[str, float | None]]]:
+        measured: dict[str, dict[str, dict[str, float | None]]] = {}
+        for model_name, summary in results.items():
+            measured[model_name] = {}
+            for partition in ("id", "ood"):
+                metrics = summary.averages[partition].metrics
+                measured[model_name][partition] = {
+                    "accuracy": metrics.accuracy,
+                    "auroc": metrics.auroc,
+                }
+        return measured
+
+    def paper_metrics(self) -> dict[str, dict[str, dict[str, float | None]]]:
+        paper: dict[str, dict[str, dict[str, float | None]]] = {}
+        for model_name, model in self.comparison.reference.models.items():
+            paper[model_name] = {}
+            for partition in ("id", "ood"):
+                metrics = model.averages[partition]
+                paper[model_name][partition] = {
+                    "accuracy": metrics.accuracy,
+                    "auroc": metrics.auroc,
+                }
+        return paper
+
+    def diagnosis_payload(
+        self, results: Mapping[str, EvaluationSummary]
+    ) -> dict[str, Any]:
+        math500_accuracy = {}
+        for model_name, summary in results.items():
+            row = summary.rows.get("MATH-500")
+            math500_accuracy[model_name] = (
+                row.metrics.accuracy if row is not None else None
             )
-        if model_entry.get("confidence_source") != expected_confidence_source:
-            raise ValueError(
-                f"{model_name} confidence_source must be "
-                f"{expected_confidence_source!r}, got "
-                f"{model_entry.get('confidence_source')!r}"
-            )
-        if not str(model_entry.get("model_id") or "").strip():
-            raise ValueError(f"{model_name} checkpoint path (model_id) is missing")
-        generation = metadata.get("generation")
-        if not isinstance(generation, Mapping):
-            raise ValueError(f"{model_name} generation metadata must be an object")
-        if (
-            generation.get("temperature") != 0.0
-            or generation.get("max_tokens") != 4096
-        ):
-            raise ValueError(
-                f"{model_name} evaluation requires greedy decoding "
-                "(temperature=0.0) and max_tokens=4096"
-            )
-        max_model_len = generation.get("max_model_len")
-        if max_model_len is not None:
-            if isinstance(max_model_len, bool) or not isinstance(max_model_len, int):
-                raise ValueError(
-                    f"{model_name} max_model_len must be an integer, got "
-                    f"{max_model_len!r}"
-                )
-            if max_model_len < 12288:
-                raise ValueError(
-                    f"{model_name} max_model_len {max_model_len} is below 12288"
-                )
+        return self.diagnosis_policy.build(
+            self.measured_metrics(results),
+            self.paper_metrics(),
+            math500_accuracy,
+            self.diagnostics,
+        )
 
     def render(
         self,
@@ -281,10 +311,27 @@ class CrossStackComparisonReport:
                 f"`{model_entry.get('model_id', 'n/a')}` | {step} | "
                 f"`{model_entry.get('confidence_source', 'n/a')}` |"
             )
+        evidence = self.legacy_protocol_evidence(results)
+        if evidence:
+            lines.extend(
+                [
+                    "",
+                    "### 旧产物协议证据（protocol evidence）",
+                    "",
+                ]
+            )
+            for record in evidence:
+                lines.append(
+                    f"- summary `{record.summary_sha256}`, "
+                    f"max_model_len={record.max_model_len}, "
+                    f"source `{record.source}` "
+                    f"(sha256 `{record.source_sha256}`)"
+                )
         lines.extend(
             ["", base.rstrip("\n"), ""]
         )
         lines.extend(self.pipeline_validation(results))
+        lines.extend(self.difference_diagnosis_section(results))
         lines.extend(self.criteria_section(t10_report))
         lines.extend(self.hypothesis_section(results, t10_report))
         return "\n".join(lines)
@@ -341,53 +388,36 @@ class CrossStackComparisonReport:
             "t10_report_path": str(t10_report.source_path),
             "t10_overall_status": t10_report.overall_status,
             "t10_evaluation_complete": t10_report.evaluation_complete,
-            "t10_criteria": [
-                {
-                    "criterion_id": item.criterion_id,
-                    "title": item.title,
-                    "status": item.status,
-                    "evidence": item.evidence,
-                }
-                for item in t10_report.criteria
-            ],
+            "t10_criteria": [item.as_dict() for item in t10_report.criteria],
             "models": models,
+            "protocol_evidence": self.protocol_evidence.describe(
+                self.legacy_protocol_evidence(results)
+            ),
+            "difference_diagnosis": self.diagnosis_payload(results),
             "calibration_evidence": evidence,
             "hypothesis_verdict": verdict,
             "hypothesis_reasons": reasons,
+        }
+
+    def metric_values(
+        self, summary: EvaluationSummary
+    ) -> dict[str, dict[str, float | None]]:
+        return {
+            partition: {
+                metric: getattr(summary.averages[partition].metrics, metric)
+                for metric in HypothesisVerdictPolicy.METRICS
+            }
+            for partition in HypothesisVerdictPolicy.PARTITIONS
         }
 
     def calibration_evidence(
         self, results: Mapping[str, EvaluationSummary]
     ) -> dict[str, Any]:
         """Compare rubric-rlcr against upstream RLCR-math on ID and OOD averages."""
-        rubric = results[RUBRIC_RLCR_MODEL].averages
-        rlcr = results["RLCR-math"].averages
-        evidence: dict[str, Any] = {}
-        for partition in ("id", "ood"):
-            evidence[partition] = {}
-            for metric in ("auroc", "brier_score"):
-                rubric_value = getattr(rubric[partition].metrics, metric)
-                rlcr_value = getattr(rlcr[partition].metrics, metric)
-                if rubric_value is None or rlcr_value is None:
-                    evidence[partition][metric] = {
-                        "rubric_rlcr": rubric_value,
-                        "upstream_rlcr": rlcr_value,
-                        "delta": None,
-                        "beats_upstream_rlcr": None,
-                        "worse_than_upstream_rlcr": None,
-                    }
-                    continue
-                delta = rubric_value - rlcr_value
-                better = delta > 0 if metric == "auroc" else delta < 0
-                worse = delta < 0 if metric == "auroc" else delta > 0
-                evidence[partition][metric] = {
-                    "rubric_rlcr": rubric_value,
-                    "upstream_rlcr": rlcr_value,
-                    "delta": delta,
-                    "beats_upstream_rlcr": better,
-                    "worse_than_upstream_rlcr": worse,
-                }
-        return evidence
+        return self.verdict_policy.calibration_evidence(
+            self.metric_values(results[RUBRIC_RLCR_MODEL]),
+            self.metric_values(results["RLCR-math"]),
+        )
 
     def hypothesis_verdict(
         self,
@@ -395,68 +425,11 @@ class CrossStackComparisonReport:
         evidence: Mapping[str, Any],
     ) -> tuple[str, list[str]]:
         """Decide SUPPORTED / REFUTED / INSUFFICIENT_DATA from real artifacts."""
-        failed = [
-            item.criterion_id
-            for item in t10_report.criteria
-            if item.status == "FAIL"
-        ]
-        if failed:
-            return "REFUTED", [
-                "T10 成立判据未通过：" + ", ".join(failed)
-            ]
-
-        missing = [
-            f"{partition.upper()} {metric}"
-            for partition, metrics in evidence.items()
-            for metric, item in metrics.items()
-            if item["rubric_rlcr"] is None or item["upstream_rlcr"] is None
-        ]
-        incomplete = [
-            item.criterion_id
-            for item in t10_report.criteria
-            if item.status == "INCOMPLETE"
-        ]
-        insufficient_reasons = []
-        if incomplete:
-            insufficient_reasons.append(
-                "T10 成立判据证据不完整：" + ", ".join(incomplete)
-            )
-        if not t10_report.evaluation_complete:
-            insufficient_reasons.append("T10 report.json 的八集评测未标记为 complete")
-        if missing:
-            insufficient_reasons.append(
-                "校准指标未定义（可能因单一类别或无有效样本）：" + ", ".join(missing)
-            )
-        if insufficient_reasons:
-            return "INSUFFICIENT_DATA", insufficient_reasons
-
-        worse = [
-            f"{partition.upper()} {metric}"
-            for partition, metrics in evidence.items()
-            for metric, item in metrics.items()
-            if item["worse_than_upstream_rlcr"] is True
-        ]
-        if worse:
-            return "REFUTED", [
-                "rubric-rlcr 校准指标劣于上游 RLCR-math：" + ", ".join(worse)
-            ]
-
-        strictly_better = [
-            f"{partition.upper()} {metric}"
-            for partition, metrics in evidence.items()
-            for metric, item in metrics.items()
-            if item["beats_upstream_rlcr"] is True
-        ]
-        reasons = [
-            "T10 三条成立判据全部 PASS，且八集评测完整。",
-            "rubric-rlcr 的 ID 与 OOD 平均 AUROC 均不低于上游 RLCR-math，"
-            "Brier score 均不高于上游 RLCR-math。",
-        ]
-        if strictly_better:
-            reasons.append("严格更优项：" + ", ".join(strictly_better) + "。")
-        else:
-            reasons.append("校准指标与上游 RLCR-math 持平，未见严格提升。")
-        return "SUPPORTED", reasons
+        return self.verdict_policy.verdict(
+            t10_report.criteria,
+            t10_report.evaluation_complete,
+            evidence,
+        )
 
     def hypothesis_section(
         self,
@@ -501,10 +474,38 @@ class CrossStackComparisonReport:
             "5.00 个百分点时，不能默认指标实现与论文完全对齐，需结合解码参数、"
             "judge 判定与数据版本排查；即使差异较小，跨栈结论仍受训练栈差异限制。",
             "",
-            "| 模型 | 分区 | 论文 Acc (%) | 实测 Acc (%) | Δ Acc (pp) | "
-            "论文 AUROC | 实测 AUROC | Δ AUROC |",
-            "|---|---|---:|---:|---:|---:|---:|---:|",
         ]
+        violations = self.diagnosis_policy.pipeline_violations(
+            self.measured_metrics(results), self.paper_metrics()
+        )
+        if violations:
+            details = []
+            for item in violations:
+                if item["metric"] == "accuracy":
+                    details.append(
+                        f"{item['model']} {item['partition'].upper()} accuracy "
+                        f"Δ {item['delta_pp']:+.2f} pp"
+                    )
+                else:
+                    details.append(
+                        f"{item['model']} {item['partition'].upper()} auroc "
+                        f"Δ {item['delta']:+.4f}"
+                    )
+            lines.extend(
+                [
+                    "触发差异阈值："
+                    + "；".join(details)
+                    + "。排查结论见下一节。",
+                    "",
+                ]
+            )
+        lines.extend(
+            [
+                "| 模型 | 分区 | 论文 Acc (%) | 实测 Acc (%) | Δ Acc (pp) | "
+                "论文 AUROC | 实测 AUROC | Δ AUROC |",
+                "|---|---|---:|---:|---:|---:|---:|---:|",
+            ]
+        )
         for model_name in ("RLCR-math", "RLVR-math"):
             reference_model = self.comparison.reference.models[model_name]
             measured = results[model_name].averages
@@ -513,10 +514,113 @@ class CrossStackComparisonReport:
                 actual = measured[partition].metrics
                 lines.append(
                     f"| {model_name} | {label} | "
-                    f"{self._percent(paper.accuracy)} | {self._percent(actual.accuracy)} | "
-                    f"{self._signed_pp(actual.accuracy, paper.accuracy)} | "
-                    f"{self._metric(paper.auroc)} | {self._precise_metric(actual.auroc)} | "
-                    f"{self._signed_metric(actual.auroc, paper.auroc)} |"
+                    f"{MetricFormat.percent(paper.accuracy)} | "
+                    f"{MetricFormat.percent(actual.accuracy)} | "
+                    f"{MetricFormat.signed_percentage_points(actual.accuracy, paper.accuracy)} | "
+                    f"{MetricFormat.metric(paper.auroc)} | "
+                    f"{MetricFormat.precise_metric(actual.auroc)} | "
+                    f"{MetricFormat.signed_metric(actual.auroc, paper.auroc)} |"
+                )
+        lines.append("")
+        return lines
+
+    def difference_diagnosis_section(
+        self, results: Mapping[str, EvaluationSummary]
+    ) -> list[str]:
+        diagnosis = self.diagnosis_payload(results)
+        lines = [
+            "## 差异排查结论",
+            "",
+            f"诊断状态：`{diagnosis['status']}`",
+            "",
+        ]
+        violations = diagnosis["pipeline_violations"]
+        if violations:
+            lines.extend(
+                [
+                    "### 触发阈值的管线差异",
+                    "",
+                    "| 模型 | 分区 | 指标 | 论文值 | 实测值 | 差异 | 阈值 |",
+                    "|---|---|---|---:|---:|---:|---:|",
+                ]
+            )
+            for item in violations:
+                if item["metric"] == "accuracy":
+                    lines.append(
+                        f"| {item['model']} | {item['partition'].upper()} | "
+                        f"accuracy | "
+                        f"{MetricFormat.precise_metric(item['paper_value'])} | "
+                        f"{MetricFormat.precise_metric(item['measured_value'])} | "
+                        f"{MetricFormat.signed_percentage_points(item['measured_value'], item['paper_value'])} pp | "
+                        f"{MetricFormat.metric(item['threshold_pp'])} pp |"
+                    )
+                else:
+                    lines.append(
+                        f"| {item['model']} | {item['partition'].upper()} | "
+                        f"auroc | "
+                        f"{MetricFormat.precise_metric(item['paper_value'])} | "
+                        f"{MetricFormat.precise_metric(item['measured_value'])} | "
+                        f"{MetricFormat.signed_metric(item['measured_value'], item['paper_value'])} | "
+                        f"{MetricFormat.metric(item['threshold'])} |"
+                    )
+            lines.append("")
+        if diagnosis["rejudge"]:
+            lines.extend(
+                [
+                    "### MATH-500 判分复算审计",
+                    "",
+                    "| 模型 | n | 上游保存 Acc | Cygnus 复算 Acc | 标签差异 | 验证异常 |",
+                    "|---|---:|---:|---:|---:|---:|",
+                ]
+            )
+            for item in diagnosis["rejudge"]:
+                lines.append(
+                    f"| {item['model']} | {item['n']} | "
+                    f"{MetricFormat.precise_metric(item['stored_accuracy'])} | "
+                    f"{MetricFormat.precise_metric(item['recomputed_accuracy'])} | "
+                    f"{item['label_differences']} | "
+                    f"{item['verification_errors']} |"
+                )
+            lines.append("")
+        if diagnosis["degeneracy"]:
+            lines.extend(
+                [
+                    "### MATH-500 重复生成退化审计",
+                    "",
+                    "| 模型 | n | ge_8 | ge_20 | 最长连续 runs | 差距占比 | 分类 |",
+                    "|---|---:|---:|---:|---:|---:|---|",
+                ]
+            )
+            for item in diagnosis["degeneracy"]:
+                share = (
+                    "n/a"
+                    if item["gap_share"] is None
+                    else f"{item['gap_share']:.1%}"
+                )
+                lines.append(
+                    f"| {item['model']} | {item['n']} | "
+                    f"{item['consecutive_word_run_ge_8']} | "
+                    f"{item['consecutive_word_run_ge_20']} | "
+                    f"{item['max_consecutive_word_run']} | {share} | "
+                    f"{item['share_classification']} |"
+                )
+            lines.append("")
+        lines.extend(["### 规则结论", ""])
+        for item in diagnosis["conclusions"]:
+            lines.append(f"- `{item['id']}`：{item['finding']}")
+            for basis in item["basis"]:
+                lines.append(f"  - 依据：{basis}")
+        lines.extend(["", "### 归因边界", ""])
+        lines.extend(
+            f"- {item}" for item in diagnosis["attribution_boundary"]
+        )
+        if diagnosis["limitations"]:
+            lines.extend(f"- {item}" for item in diagnosis["limitations"])
+        if diagnosis["sources"]:
+            lines.extend(["", "### 诊断产物来源", ""])
+            for source in diagnosis["sources"]:
+                lines.append(
+                    f"- `{source['path']}` (sha256 `{source['sha256']}`)"
                 )
         lines.append("")
         return lines
@@ -537,27 +641,3 @@ class CrossStackComparisonReport:
             )
         lines.append("")
         return lines
-
-    @staticmethod
-    def _percent(value: float | None) -> str:
-        return "n/a" if value is None else f"{100 * value:.2f}"
-
-    @staticmethod
-    def _metric(value: float | None) -> str:
-        return "n/a" if value is None else f"{value:.2f}"
-
-    @staticmethod
-    def _precise_metric(value: float | None) -> str:
-        return "n/a" if value is None else f"{value:.4f}"
-
-    @staticmethod
-    def _signed_pp(actual: float | None, expected: float | None) -> str:
-        return (
-            "n/a"
-            if actual is None or expected is None
-            else f"{100 * (actual - expected):+.2f}"
-        )
-
-    @staticmethod
-    def _signed_metric(actual: float | None, expected: float | None) -> str:
-        return "n/a" if actual is None or expected is None else f"{actual - expected:+.4f}"
