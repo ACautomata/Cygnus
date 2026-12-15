@@ -323,6 +323,16 @@ class EvaluationEvaluator:
         "SimpleQA",
         "TriviaQA",
     )
+    DATASET_SIZES = {
+        "MATH-500": 500,
+        "Big-Math-Digits": 1000,
+        "GSM8K": 1319,
+        "GPQA": 448,
+        "CommonsenseQA": 1221,
+        "HotPotQA": 1000,
+        "SimpleQA": 4326,
+        "TriviaQA": 2000,
+    }
 
     def evaluate(
         self,
@@ -350,8 +360,16 @@ class EvaluationEvaluator:
         by_dataset = {str(row.get("dataset")): row for row in rows}
         if len(rows) != len(self.DATASETS) or set(by_dataset) != set(self.DATASETS):
             errors.append("八集结果不完整或含重复、未知数据集。")
-        if any(int(row.get("n") or 0) <= 0 for row in rows):
-            errors.append("至少一个评测集没有有效样本。")
+        partial = [
+            f"{name}={int(by_dataset[name].get('n') or 0)}，应为 {size}"
+            for name, size in self.DATASET_SIZES.items()
+            if name in by_dataset and int(by_dataset[name].get("n") or 0) != size
+        ]
+        if partial:
+            errors.append(
+                "评测集不是全量题数（拒绝 smoke 或截断结果）："
+                + "；".join(partial)
+            )
         metric_keys = ("accuracy", "auroc", "brier_score", "ece")
         incomplete_metrics = [
             str(row.get("dataset"))
