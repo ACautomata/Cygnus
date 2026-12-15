@@ -84,7 +84,11 @@ class RunArtifactReader:
         return self._json(Path(run_dir) / "reward_summary.json")
 
     def evaluation_summary(self, run_dir: Path) -> dict[str, Any]:
-        return self._json(Path(run_dir) / "evaluation" / "summary.json")
+        environment = self.environment(run_dir)
+        step = environment.get("TOTAL_STEPS")
+        return self._json(
+            Path(run_dir) / "evaluation" / f"global_step_{step}" / "summary.json"
+        )
 
     def exit_code(self, run_dir: Path) -> int | None:
         path = Path(run_dir) / "exit_code"
@@ -127,6 +131,9 @@ class AcceptanceEvaluator:
         "MINI_BATCH": "64",
         "MAX_PROMPT_LEN": "1024",
         "MAX_RESPONSE_LEN": "4096",
+        "MICRO_BATCH": "1",
+        "GPU_MEM_UTIL": "0.30",
+        "TENSOR_PARALLEL": "1",
         "HEALTH_ENABLED": "1",
         "HEALTH_INTERVAL": "10",
         "HEALTH_SLICE_SIZE": "500",
@@ -164,6 +171,15 @@ class AcceptanceEvaluator:
             if record.get("step") is not None
         }
         health_complete = self._health_complete(health)
+        health_errors = [
+            f"step {step}: health/error_count={data.get('health/error_count')}"
+            for step, data in sorted(health.items())
+            if float(data.get("health/error_count") or 0.0) != 0.0
+        ]
+        if health_errors:
+            return self._all(
+                "INCOMPLETE", "健康采样有失败 rollout：" + "；".join(health_errors)
+            )
         return (
             self._training(steps, health, health_complete, exit_code),
             self._auroc(health, health_complete),
@@ -310,6 +326,56 @@ class AcceptanceEvaluator:
         return CriterionResult(key, title, status, evidence)
 
 
+class PaperEvaluationProtocol:
+    """Reference question counts for the complete eight-dataset protocol."""
+
+    REFERENCE_PATH = (
+        Path(__file__).resolve().parents[2]
+        / "configs" / "eval" / "paper-reference.json"
+    )
+
+    def __init__(self, reference_path: Path | None = None) -> None:
+        path = Path(reference_path or self.REFERENCE_PATH)
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            counts = {
+                str(item["name"]): int(item["n"])
+                for item in payload["datasets"]
+            }
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise ValueError(
+                f"invalid paper evaluation reference: {path}: {error}"
+            ) from error
+        if len(counts) != 8 or len(counts) != len(payload["datasets"]):
+            raise ValueError(
+                "paper evaluation reference must name eight unique datasets"
+            )
+        if any(count <= 0 for count in counts.values()):
+            raise ValueError("paper evaluation reference counts must be positive")
+        self.expected_counts = counts
+
+    def errors(self, rows: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+        errors = []
+        if set(row.get("dataset") for row in rows) != set(self.expected_counts):
+            errors.append("八集结果不完整或含重复、未知数据集。")
+        if len(rows) != len(self.expected_counts):
+            errors.append("评测结果必须恰好包含八集各一行，不能有重复行。")
+        mismatched = [
+            f"{name}={sorted({row.get('n') for row in rows if row.get('dataset') == name})}"
+            f"，应为 {expected}"
+            for name, expected in self.expected_counts.items()
+            if any(
+                row.get("dataset") == name and row.get("n") != expected
+                for row in rows
+            )
+        ]
+        if mismatched:
+            errors.append(
+                "评测题数与 paper-reference.json 不一致：" + "；".join(mismatched)
+            )
+        return tuple(errors)
+
+
 class EvaluationEvaluator:
     """Checks the T8 summary seam for the complete paper evaluation protocol."""
 
@@ -323,16 +389,13 @@ class EvaluationEvaluator:
         "SimpleQA",
         "TriviaQA",
     )
-    DATASET_SIZES = {
-        "MATH-500": 500,
-        "Big-Math-Digits": 1000,
-        "GSM8K": 1319,
-        "GPQA": 448,
-        "CommonsenseQA": 1221,
-        "HotPotQA": 1000,
-        "SimpleQA": 4326,
-        "TriviaQA": 2000,
-    }
+    def __init__(self, protocol: PaperEvaluationProtocol | None = None) -> None:
+        self.protocol = protocol or PaperEvaluationProtocol()
+        self.DATASET_SIZES = self.protocol.expected_counts
+        if tuple(self.protocol.expected_counts) != self.DATASETS:
+            raise ValueError(
+                "paper evaluation reference does not match the eight required datasets"
+            )
 
     def evaluate(
         self,
@@ -340,17 +403,22 @@ class EvaluationEvaluator:
         environment: Mapping[str, str],
     ) -> EvaluationResult:
         if not payload:
-            return EvaluationResult(False, (), ("evaluation/summary.json 缺失。",))
+            step = environment.get("TOTAL_STEPS", "unknown")
+            return EvaluationResult(False, (), (f"evaluation/global_step_{step}/summary.json 缺失。",))
         metadata = dict(payload.get("metadata") or {})
         rows = [dict(row) for row in payload.get("results") or []]
         errors: list[str] = []
         if metadata.get("training_run_name") != environment.get("RUN_NAME"):
             errors.append("评测没有绑定本运行的 RUN_NAME。")
         checkpoint_dir = str(metadata.get("checkpoint_dir") or "")
-        expected_checkpoint_root = str(environment.get("CKPT_DIR") or "").rstrip("/")
+        expected_checkpoint = str(
+            Path(environment.get("CKPT_DIR", ""))
+            / f"global_step_{environment.get('TOTAL_STEPS', '0')}"
+            / "actor" / "huggingface"
+        )
         if (
-            not expected_checkpoint_root
-            or not checkpoint_dir.startswith(expected_checkpoint_root + "/")
+            not environment.get("CKPT_DIR")
+            or Path(checkpoint_dir).resolve() != Path(expected_checkpoint).resolve()
         ):
             errors.append("评测 checkpoint 不在本运行的 CKPT_DIR 下。")
         if metadata.get("checkpoint_step") != int(
@@ -358,18 +426,7 @@ class EvaluationEvaluator:
         ):
             errors.append("评测 checkpoint_step 不是本运行最终训练步。")
         by_dataset = {str(row.get("dataset")): row for row in rows}
-        if len(rows) != len(self.DATASETS) or set(by_dataset) != set(self.DATASETS):
-            errors.append("八集结果不完整或含重复、未知数据集。")
-        partial = [
-            f"{name}={int(by_dataset[name].get('n') or 0)}，应为 {size}"
-            for name, size in self.DATASET_SIZES.items()
-            if name in by_dataset and int(by_dataset[name].get("n") or 0) != size
-        ]
-        if partial:
-            errors.append(
-                "评测集不是全量题数（拒绝 smoke 或截断结果）："
-                + "；".join(partial)
-            )
+        errors.extend(self.protocol.errors(rows))
         metric_keys = ("accuracy", "auroc", "brier_score", "ece")
         incomplete_metrics = [
             str(row.get("dataset"))
@@ -588,7 +645,7 @@ class RunReportWriter:
                 "- [训练指标](metrics.jsonl)",
                 "- [健康原始指标](health_metrics.jsonl)",
                 "- [奖励诊断汇总](reward_summary.json)",
-                "- [八集评测原始结果](evaluation/summary.json)",
+                f"- [八集评测原始结果](evaluation/global_step_{report.environment.get('TOTAL_STEPS', '未记录')}/summary.json)",
                 f"- checkpoint 目录：`{report.environment.get('CKPT_DIR', '未记录')}`",
                 "",
                 "判据 1 比较固定 500 题切片的第 0 与第 230 步；不把短期趋势外推为完整训练结论。",
@@ -610,14 +667,15 @@ class RunReportWriter:
                 "",
                 "![打分器健康曲线](health_curves.svg)",
                 "",
-                "| Step | n | AUROC | Brier score | ECE | Acc | Reward | 重问后失败率 |",
-                "|---:|---:|---:|---:|---:|---:|---:|---:|",
+                "| Step | n | health/error_count | AUROC | Brier score | ECE | Acc | Reward | 重问后失败率 |",
+                "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
         for record in report.health:
             data = record.get("data") or {}
             lines.append(
                 f"| {record['step']} | {data.get('health/n', 'n/a')} | "
+                f"{data.get('health/error_count', 0)} | "
                 f"{self._number(data.get('health/auroc'))} | "
                 f"{self._number(data.get('health/brier_score'))} | "
                 f"{self._number(data.get('health/ece'))} | "
@@ -639,8 +697,8 @@ class RunReportWriter:
             lines.append("")
         lines.extend(
             [
-                "| Dataset | n | Acc | AUROC | Brier score | ECE |",
-                "|---|---:|---:|---:|---:|---:|",
+                "| Dataset | n | Acc | AUROC | Brier score | ECE | Parse failures | Reasks | Judge parse failures |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
         for row in report.evaluation.results:
@@ -649,7 +707,10 @@ class RunReportWriter:
                 f"{self._number(row.get('accuracy'))} | "
                 f"{self._number(row.get('auroc'))} | "
                 f"{self._number(row.get('brier_score'))} | "
-                f"{self._number(row.get('ece'))} |"
+                f"{self._number(row.get('ece'))} | "
+                f"{row.get('parse_failures', 0)} | "
+                f"{row.get('reask_count', 0)} | "
+                f"{row.get('judge_parse_failures', 0)} |"
             )
         lines.append("")
         return "\n".join(lines)

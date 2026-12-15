@@ -34,6 +34,9 @@ class RunFixture:
             "MINI_BATCH": "64" if self.mode == "full" else "2",
             "MAX_PROMPT_LEN": "1024",
             "MAX_RESPONSE_LEN": "4096" if self.mode == "full" else "768",
+            "MICRO_BATCH": "1",
+            "GPU_MEM_UTIL": "0.30",
+            "TENSOR_PARALLEL": "1",
             "HEALTH_ENABLED": "1",
             "HEALTH_INTERVAL": "10",
             "HEALTH_SLICE_SIZE": "500",
@@ -74,6 +77,7 @@ class RunFixture:
                     "data": {
                         "health/n": 2000,
                         "health/groups": 500,
+                        "health/error_count": 0,
                         "health/auroc": auroc,
                         "health/brier_score": 0.2,
                         "health/ece": 0.1,
@@ -107,11 +111,15 @@ class RunFixture:
         )
 
     def write_evaluation(self) -> None:
-        names = tuple(EvaluationEvaluator.DATASET_SIZES)
+        reference = json.loads(
+            (ROOT / "configs" / "eval" / "paper-reference.json").read_text()
+        )
+        counts = {item["name"]: item["n"] for item in reference["datasets"]}
+        names = tuple(counts)
         payload = {
             "metadata": {
                 "training_run_name": f"rubric-rlcr-{self.mode}-abcdef1",
-                "checkpoint_dir": f"/mnt/checkpoints/cygnus/rubric-rlcr-{self.mode}-abcdef1/checkpoints/global_step_{self.steps}/huggingface",
+                "checkpoint_dir": f"/mnt/checkpoints/cygnus/rubric-rlcr-{self.mode}-abcdef1/checkpoints/global_step_{self.steps}/actor/huggingface",
                 "checkpoint_step": self.steps,
                 "models": [
                     {"name": "rubric-rlcr", "confidence_source": "rubric"}
@@ -127,16 +135,19 @@ class RunFixture:
                 {
                     "model": "rubric-rlcr",
                     "dataset": name,
-                    "n": EvaluationEvaluator.DATASET_SIZES[name],
+                    "n": counts[name],
                     "accuracy": 0.5,
                     "auroc": 0.7,
                     "brier_score": 0.2,
                     "ece": 0.1,
+                    "parse_failures": 1,
+                    "reask_count": 2,
+                    "judge_parse_failures": 3,
                 }
                 for name in names
             ],
         }
-        output = self.run_dir / "evaluation" / "summary.json"
+        output = self.run_dir / "evaluation" / f"global_step_{self.steps}" / "summary.json"
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(payload), encoding="utf-8")
 
@@ -210,7 +221,7 @@ def test_evaluation_without_explicit_no_limit_metadata_is_not_full(tmp_path):
     fixture.write_health()
     fixture.write_reward_summary()
     fixture.write_evaluation()
-    path = tmp_path / "evaluation" / "summary.json"
+    path = tmp_path / "evaluation" / "global_step_234" / "summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     for dataset in payload["metadata"]["datasets"]:
         del dataset["limit"]
@@ -230,7 +241,7 @@ def test_evaluation_with_a_missing_metric_is_incomplete(tmp_path):
     fixture.write_health()
     fixture.write_reward_summary()
     fixture.write_evaluation()
-    path = tmp_path / "evaluation" / "summary.json"
+    path = tmp_path / "evaluation" / "global_step_234" / "summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["results"][0]["auroc"] = None
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -250,7 +261,7 @@ def test_evaluation_from_another_checkpoint_is_not_accepted(tmp_path):
     fixture.write_health()
     fixture.write_reward_summary()
     fixture.write_evaluation()
-    path = tmp_path / "evaluation" / "summary.json"
+    path = tmp_path / "evaluation" / "global_step_234" / "summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["metadata"]["training_run_name"] = "rubric-rlcr-smoke-other"
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -278,7 +289,7 @@ def test_full_eight_dataset_evaluation_completes_the_run_report(tmp_path):
     assert report["evaluation"]["complete"] is True
     assert len(report["evaluation"]["results"]) == 8
     markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
-    assert "| Dataset | n | Acc | AUROC | Brier score | ECE |" in markdown
+    assert "| Dataset | n | Acc | AUROC | Brier score | ECE | Parse failures | Reasks | Judge parse failures |" in markdown
     for name in (
         "MATH-500",
         "Big-Math-Digits",
@@ -313,7 +324,7 @@ def test_full_eight_dataset_evaluation_completes_the_run_report(tmp_path):
         "metrics.jsonl",
         "health_metrics.jsonl",
         "reward_summary.json",
-        "evaluation/summary.json",
+        "evaluation/global_step_234/summary.json",
     ):
         assert f"]({artifact})" in markdown
     assert report["environment"]["CKPT_DIR"] in markdown
@@ -360,7 +371,7 @@ def test_evaluation_with_a_partial_dataset_count_is_incomplete(tmp_path):
     fixture.write_health()
     fixture.write_reward_summary()
     fixture.write_evaluation()
-    path = tmp_path / "evaluation" / "summary.json"
+    path = tmp_path / "evaluation" / "global_step_234" / "summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
     payload["results"][0]["n"] = 20
     path.write_text(json.dumps(payload), encoding="utf-8")
@@ -371,3 +382,45 @@ def test_evaluation_with_a_partial_dataset_count_is_incomplete(tmp_path):
     assert report["overall_status"] == "INCOMPLETE"
     assert report["evaluation"]["complete"] is False
     assert "MATH-500" in " ".join(report["evaluation"]["errors"])
+
+
+def test_health_rollout_errors_make_acceptance_evidence_incomplete(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["data"]["health/error_count"] = 2
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["overall_status"] == "INCOMPLETE"
+    assert any(item["status"] == "INCOMPLETE" for item in report["criteria"])
+
+
+def test_known_initial_auroc_failure_cannot_be_overwritten_by_later_health(
+    tmp_path,
+):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["data"]["health/auroc"] = 0.549760
+    rows[1]["data"]["health/auroc"] = 0.589352
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows) + '{"step": 0, "data": {"health/auroc": 0.99, "health/groups": 500}}\n')
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text())
+    auroc = next(item for item in report["criteria"] if item["criterion_id"] == "auroc")
+    assert auroc["status"] == "FAIL"
+    assert report["overall_status"] == "FAIL"
