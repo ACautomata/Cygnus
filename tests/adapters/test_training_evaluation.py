@@ -6,6 +6,7 @@ import pytest
 
 from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
 from scripts.eval_math import EvaluationRun, PaperEvalCommand
+from scripts.report_rubric_rlcr_run import RunReportCommand
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -110,36 +111,23 @@ def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tm
         "--model", "rubric-rlcr",
         "--training-run-dir", str(run_dir),
         "--judge-base-url", "http://127.0.0.1:8007/v1",
+        "--judge-served-model", "llama-judge",
     ]
     monkeypatch.setattr(sys, "argv", real_argv)
 
-    exit_code = PaperEvalCommand().run()
-
-    assert exit_code == 0
+    assert PaperEvalCommand().run() == 0
     assert captured["launch"]["argv"] == real_argv[1:]
 
 
-def test_eval_command_rejects_an_output_override_with_a_training_run_dir(tmp_path):
-    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
-    TrainingRunFixture().write(run_dir)
-
-    with pytest.raises(SystemExit, match="--output"):
-        PaperEvalCommand().run([
-            "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-            "--model", "rubric-rlcr",
-            "--training-run-dir", str(run_dir),
-            "--output", str(tmp_path / "elsewhere"),
-            "--judge-base-url", "http://127.0.0.1:8007/v1",
-        ])
-
-
-def test_training_binding_rejects_an_export_without_actual_weights(tmp_path):
-    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
-    checkpoint = TrainingRunFixture().write(run_dir)
-    (checkpoint / "model-00001-of-00001.safetensors").unlink()
-
-    with pytest.raises(ValueError, match="model-00001-of-00001.safetensors"):
-        TrainingEvaluationBinding.load(run_dir)
+def bound_arguments(run_dir, extra=()):
+    return [
+        "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
+        "--model", "rubric-rlcr",
+        "--training-run-dir", str(run_dir),
+        "--judge-base-url", "http://127.0.0.1:8007/v1",
+        "--judge-served-model", "llama-judge",
+        *extra,
+    ]
 
 
 def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generations(
@@ -152,10 +140,7 @@ def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generati
     (output / "generations.jsonl").write_text('{"model":"rubric-rlcr"}\n')
     (output / "launch.json").write_text(json.dumps({
         "training_run_name": "rubric-rlcr-20261208-abcdef1",
-        "checkpoint_dir": str(
-            run_dir.parent / "checkpoints" / "global_step_230"
-            / "actor" / "huggingface"
-        ),
+        "checkpoint_dir": str(run_dir.parent / "checkpoints" / "global_step_230" / "actor" / "huggingface"),
         "checkpoint_step": 230,
     }))
     called = False
@@ -166,27 +151,55 @@ def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generati
 
     monkeypatch.setattr(EvaluationRun, "run", unexpected_run)
     with pytest.raises(SystemExit, match="different checkpoint"):
-        PaperEvalCommand().run([
-            "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-            "--model", "rubric-rlcr",
-            "--training-run-dir", str(run_dir),
-            "--judge-base-url", "http://127.0.0.1:8007/v1",
-        ])
+        PaperEvalCommand().run(bound_arguments(run_dir))
 
     assert called is False
-    launch = json.loads((output / "launch.json").read_text())
-    assert launch["checkpoint_step"] == 230
-    assert str(checkpoint) not in launch["checkpoint_dir"]
+    assert str(checkpoint) not in json.loads((output / "launch.json").read_text())["checkpoint_dir"]
 
 
-def test_bound_evaluation_reports_missing_launch_without_a_traceback(tmp_path):
-    missing = tmp_path / "missing-run"
+def test_bound_evaluation_has_a_fixed_output_and_auditable_argv(tmp_path, monkeypatch):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    reports = []
 
+    def record_run(self, *args, **kwargs):
+        return []
+
+    monkeypatch.setattr(EvaluationRun, "run", record_run)
+    monkeypatch.setattr(RunReportCommand, "run", lambda self, argv: reports.append(argv) or 0)
+    argv = bound_arguments(run_dir)
+    assert PaperEvalCommand().run(argv) == 0
+
+    launch = json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())
+    assert launch["argv"] == argv
+    assert reports == [[str(run_dir)]]
+
+    with pytest.raises(SystemExit, match="--output"):
+        PaperEvalCommand().run(bound_arguments(run_dir, ["--output", str(tmp_path / "other")]))
+
+
+def test_bound_evaluation_does_not_guess_the_source_of_an_unlabelled_journal(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    binding = TrainingEvaluationBinding.load(run_dir)
+    binding.output_dir.mkdir(parents=True)
+    (binding.output_dir / "generations.jsonl").write_text('{"model":"rubric-rlcr"}\n')
+
+    with pytest.raises(ValueError, match="provenance"):
+        binding.validate_launch(binding.output_dir)
+
+
+def test_training_binding_rejects_an_export_without_actual_weights(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    checkpoint = TrainingRunFixture().write(run_dir)
+    (checkpoint / "model-00001-of-00001.safetensors").unlink()
+
+    with pytest.raises(ValueError, match="model-00001-of-00001.safetensors"):
+        TrainingEvaluationBinding.load(run_dir)
+
+
+def test_bound_evaluation_reports_a_missing_run_without_a_traceback(tmp_path):
     with pytest.raises(SystemExit, match="launch_env.txt") as caught:
-        PaperEvalCommand().run([
-            "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-            "--model", "rubric-rlcr",
-            "--training-run-dir", str(missing),
-        ])
+        PaperEvalCommand().run(bound_arguments(tmp_path / "missing-run"))
 
     assert "Traceback" not in str(caught.value)

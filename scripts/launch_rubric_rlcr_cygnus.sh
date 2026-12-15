@@ -238,7 +238,8 @@ from vllm.plugins import load_plugins_by_group
 
 print(f"vllm_platform={type(current_platform).__module__}.{type(current_platform).__name__}")
 for group in ("vllm.platform_plugins", "vllm.general_plugins"):
-    for entry in tuple(md.entry_points(group=group)):
+    entries = tuple(md.entry_points(group=group))
+    for entry in entries:
         print(f"entry_point {group} {entry.name}={entry.value}")
     selected = load_plugins_by_group(group)
     print(f"selected_plugins {group}={sorted(selected)}")
@@ -340,7 +341,7 @@ export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
 # The optional vllm-hcu plugin is built against a different 0.21 snapshot.
 # The base DAS vLLM supplies the verified HCU platform for this run.
-# The precheck verified that no external platform or general plugins load.
+# The precheck selected no external platform or general plugins.
 export TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang
 export TRITON_HIP_LLD_PATH=/opt/dtk/aillvm/bin/ld.lld
 export RAY_ACCEL_ENV_VAR_OVERRIDE_ON_ZERO=0

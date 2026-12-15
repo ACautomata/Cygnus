@@ -124,11 +124,12 @@ class PaperEvalCommand:
                 raise SystemExit(
                     "a T10 training run requires the rubric-rlcr model"
                 )
-            if (
-                args.limit is not None
-                or args.datasets is not None
-                or args.output is not None
-            ):
+            if args.output is not None:
+                raise SystemExit(
+                    "--output is not allowed with --training-run-dir; output is "
+                    f"fixed at {binding.output_dir}"
+                )
+            if args.limit is not None or args.datasets is not None:
                 raise SystemExit(
                     "T10 evaluation fixes --limit, --datasets and --output; "
                     "results are written to the training run's evaluation dir"

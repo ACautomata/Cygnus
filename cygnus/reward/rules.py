@@ -135,7 +135,11 @@ class OutcomeJudge:
         self.verifier = verifier or MainThreadMathVerifier()
 
     def is_correct(self, gold_answer: str, answer: str) -> bool:
-        """Grade ``answer``; a verifier crash is not an incorrect answer."""
+        """Grade ``answer`` with math-verify, in the paper's argument order.
+
+        A verifier crash is a failed judgment, not evidence that the answer is
+        wrong. Its original exception remains available through ``__cause__``.
+        """
         try:
             return self.verifier.is_correct(gold_answer, answer)
         except MathVerificationError:

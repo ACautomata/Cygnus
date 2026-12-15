@@ -220,6 +220,32 @@ def test_rubric_launcher_rejects_reduced_steps_before_creating_a_run(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.parametrize(
+    "name,value",
+    [("GPU_MEM_UTIL", "0.35"), ("TENSOR_PARALLEL", "2"), ("MICRO_BATCH", "2")],
+)
+def test_complete_launcher_rejects_changed_memory_and_parallelism(
+    tmp_path, name, value
+):
+    env = {
+        **os.environ,
+        "MODEL_PATH": str(tmp_path / "model"),
+        "DATA_DIR": str(tmp_path / "data"),
+        "HEALTH_SLICE_PATH": str(tmp_path / "health.jsonl"),
+        "CKPT_ROOT": str(tmp_path / "checkpoints"),
+        "PRECHECK_ONLY": "1",
+        name: value,
+    }
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh")],
+        env=env, capture_output=True, text=True, check=False,
+    )
+
+    assert result.returncode == 2
+    assert not list(tmp_path.iterdir())
+
+
 def test_rubric_launcher_defaults_to_the_complete_math_recipe():
     text = (
         ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
@@ -335,6 +361,7 @@ def test_rubric_launcher_applies_the_audited_lr_and_truncation_patches():
         ROOT / "scripts" / "apply_dcu_patches.sh"
     ).read_text(encoding="utf-8")
 
+    assert 'CHECK_ONLY=1 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in launcher
     assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in launcher
     assert "0004-linear-lr-scheduler.patch" in patch_script
     assert "0005-truncated-rollout-mask.patch" in patch_script
@@ -355,6 +382,18 @@ def test_full_math_contract_rejects_a_custom_recipe_with_changed_values():
     assert "actor_rollout_ref.actor.strategy" in message
 
 
+def test_rubric_launcher_prechecks_the_shared_import_environment_before_creating_a_run():
+    text = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text()
+    precheck = text[:text.index('if [[ "${PRECHECK_ONLY}" == "1" ]]')]
+    assert 'if [[ ! -d "${CYGNUS_PYTHON_PACKAGES}" ]]' in precheck
+    assert 'export VLLM_PLUGINS=""' in precheck
+    assert 'export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}' in precheck
+    assert 'import cygnus.adapters.verl_reward' in precheck
+    assert 'vllm.platform_plugins' in precheck
+    assert 'vllm.general_plugins' in precheck
+    assert 'from vllm.platforms import current_platform' in precheck
+
+
 def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
     text = (
         ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
@@ -363,7 +402,8 @@ def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
     assert "REQUIRE_FULL_MATH=1" in text
     assert "CHECK_ONLY=1" in text
     assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in text
-    assert text.index("CHECK_ONLY=1") < text.index('if [[ "${PRECHECK_ONLY}" == "1" ]]')
+    assert 'CHECK_ONLY=1 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in text
+    assert text.index('CHECK_ONLY=1 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"') < text.index('if [[ "${PRECHECK_ONLY}" == "1" ]]')
     assert text.index('if [[ "${PRECHECK_ONLY}" == "1" ]]') < text.index("mkdir -p")
     assert "--require-full-math" in text
 

@@ -104,6 +104,13 @@ class TrainingEvaluationBinding:
                 "bound evaluation must use its checkpoint-specific output directory"
             )
         path = output_dir / "launch.json"
+        legacy = path.parent.parent / "launch.json"
+        if not path.is_file() and legacy.is_file():
+            if legacy.parent.joinpath("generations.jsonl").is_file():
+                raise ValueError(
+                    f"legacy evaluation journal has no checkpoint-specific binding: {legacy.parent}"
+                )
+            path = legacy
         if not path.is_file():
             if output_dir.joinpath("generations.jsonl").is_file():
                 raise ValueError(

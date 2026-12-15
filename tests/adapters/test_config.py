@@ -279,3 +279,91 @@ def test_external_volume_preset_uses_local_paths_for_every_input():
         name: environment[variable]
         for name, variable in dataset_variables.items()
     }
+
+
+def test_loader_rejects_an_empty_environment_variable_instead_of_a_root_path(tmp_path):
+    payload = {
+        "output_dir": "${CYGNUS_EVAL_OUTPUT_ROOT}/t8-eval",
+        "models": [
+            {"name": "RLCR-math", "model_id": "local/rlcr", "prompt_name": "tabc"}
+        ],
+        "datasets": [
+            {"name": "MATH-500", "dataset_id": "HuggingFaceH4/MATH-500"}
+        ],
+    }
+    path = tmp_path / "empty-env.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    for value in ("", "   "):
+        with pytest.raises(ValueError, match="CYGNUS_EVAL_OUTPUT_ROOT"):
+            EvaluationConfigLoader(
+                environment={"CYGNUS_EVAL_OUTPUT_ROOT": value}
+            ).load(path)
+
+
+def test_loader_rejects_an_empty_checkpoint_environment_variable(tmp_path):
+    payload = {
+        "models": [
+            {"name": "RLCR-math", "model_id": "${CYGNUS_RLCR_CHECKPOINT}", "prompt_name": "tabc"}
+        ],
+        "datasets": [
+            {"name": "MATH-500", "dataset_id": "HuggingFaceH4/MATH-500"}
+        ],
+    }
+    path = tmp_path / "empty-checkpoint.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="CYGNUS_RLCR_CHECKPOINT"):
+        EvaluationConfigLoader(
+            environment={"CYGNUS_RLCR_CHECKPOINT": ""}
+        ).load(path)
+
+
+def test_loader_rejects_an_unset_environment_variable(tmp_path):
+    payload = {
+        "output_dir": "${CYGNUS_EVAL_OUTPUT_ROOT}/t8-eval",
+        "models": [
+            {"name": "RLCR-math", "model_id": "local/rlcr", "prompt_name": "tabc"}
+        ],
+        "datasets": [
+            {"name": "MATH-500", "dataset_id": "HuggingFaceH4/MATH-500"}
+        ],
+    }
+    path = tmp_path / "unset-env.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="CYGNUS_EVAL_OUTPUT_ROOT"):
+        EvaluationConfigLoader(environment={}).load(path)
+
+
+def test_external_preset_matches_local_preset_protocol_when_expanded():
+    from cygnus.adapters.eval import EvaluationConfigLoader as Loader
+
+    local = Loader().load(ROOT / "configs" / "eval" / "paper-all.json")
+    external = Loader(
+        environment={
+            "CYGNUS_EVAL_OUTPUT_ROOT": "/openbayes/output",
+            "CYGNUS_RLCR_CHECKPOINT": "/openbayes/ckpt/rlcr",
+            "CYGNUS_RLVR_CHECKPOINT": "/openbayes/ckpt/rlvr",
+            "CYGNUS_RUBRIC_RLCR_CHECKPOINT": "/openbayes/ckpt/rubric-rlcr",
+            "CYGNUS_LLAMA_JUDGE_MODEL": "/openbayes/models/llama",
+            "CYGNUS_EVAL_MATH_500": "/openbayes/ds/math500",
+            "CYGNUS_EVAL_BIG_MATH_DIGITS": "/openbayes/ds/bigmath",
+            "CYGNUS_EVAL_GSM8K": "/openbayes/ds/gsm8k",
+            "CYGNUS_EVAL_GPQA": "/openbayes/ds/gpqa",
+            "CYGNUS_EVAL_COMMONSENSEQA": "/openbayes/ds/csq",
+            "CYGNUS_EVAL_HOTPOTQA": "/openbayes/ds/hotpot",
+            "CYGNUS_EVAL_SIMPLEQA": "/openbayes/ds/simpleqa",
+            "CYGNUS_EVAL_TRIVIAQA": "/openbayes/ds/trivia",
+        }
+    ).load(ROOT / "configs" / "eval" / "paper-all-external.json")
+
+    assert [(d.name, d.domain, d.correctness) for d in external.datasets] == [
+        (d.name, d.domain, d.correctness) for d in local.datasets
+    ]
+    assert [(m.name, m.prompt_name, m.confidence_source) for m in external.models] == [
+        (m.name, m.prompt_name, m.confidence_source) for m in local.models
+    ]
+    assert external.generation == local.generation
+    assert external.judge.temperature == local.judge.temperature == 0.0
+    assert external.judge.max_tokens == local.judge.max_tokens == 20

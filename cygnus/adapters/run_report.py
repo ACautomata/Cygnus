@@ -389,6 +389,7 @@ class EvaluationEvaluator:
         "SimpleQA",
         "TriviaQA",
     )
+
     def __init__(self, protocol: PaperEvaluationProtocol | None = None) -> None:
         self.protocol = protocol or PaperEvaluationProtocol()
         self.DATASET_SIZES = self.protocol.expected_counts

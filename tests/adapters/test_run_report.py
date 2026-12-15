@@ -115,7 +115,6 @@ class RunFixture:
             (ROOT / "configs" / "eval" / "paper-reference.json").read_text()
         )
         counts = {item["name"]: item["n"] for item in reference["datasets"]}
-        names = tuple(counts)
         payload = {
             "metadata": {
                 "training_run_name": f"rubric-rlcr-{self.mode}-abcdef1",
@@ -124,7 +123,7 @@ class RunFixture:
                 "models": [
                     {"name": "rubric-rlcr", "confidence_source": "rubric"}
                 ],
-                "datasets": [{"name": name, "limit": None} for name in names],
+                "datasets": [{"name": name, "limit": None} for name in counts],
                 "generation": {
                     "temperature": 0.0,
                     "max_tokens": 4096,
@@ -135,7 +134,7 @@ class RunFixture:
                 {
                     "model": "rubric-rlcr",
                     "dataset": name,
-                    "n": counts[name],
+                    "n": count,
                     "accuracy": 0.5,
                     "auroc": 0.7,
                     "brier_score": 0.2,
@@ -144,7 +143,7 @@ class RunFixture:
                     "reask_count": 2,
                     "judge_parse_failures": 3,
                 }
-                for name in names
+                for name, count in counts.items()
             ],
         }
         output = self.run_dir / "evaluation" / f"global_step_{self.steps}" / "summary.json"
@@ -373,15 +372,32 @@ def test_evaluation_with_a_partial_dataset_count_is_incomplete(tmp_path):
     fixture.write_evaluation()
     path = tmp_path / "evaluation" / "global_step_234" / "summary.json"
     payload = json.loads(path.read_text(encoding="utf-8"))
-    payload["results"][0]["n"] = 20
+    payload["results"][0]["n"] = 100
     path.write_text(json.dumps(payload), encoding="utf-8")
 
     RunReportCommand().run([str(tmp_path)])
 
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
-    assert report["overall_status"] == "INCOMPLETE"
     assert report["evaluation"]["complete"] is False
+    assert report["overall_status"] == "INCOMPLETE"
     assert "MATH-500" in " ".join(report["evaluation"]["errors"])
+
+
+def test_full_report_rejects_a_different_rollout_memory_contract(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "launch_env.txt"
+    path.write_text(path.read_text().replace("GPU_MEM_UTIL=0.30", "GPU_MEM_UTIL=0.35"))
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text())
+    assert report["overall_status"] == "INCOMPLETE"
+    assert "GPU_MEM_UTIL" in " ".join(item["evidence"] for item in report["criteria"])
 
 
 def test_health_rollout_errors_make_acceptance_evidence_incomplete(tmp_path):
@@ -398,8 +414,50 @@ def test_health_rollout_errors_make_acceptance_evidence_incomplete(tmp_path):
 
     RunReportCommand().run([str(tmp_path)])
 
-    report = json.loads((tmp_path / "report.json").read_text())
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
     assert report["overall_status"] == "INCOMPLETE"
+    assert "health/error_count" in (tmp_path / "report.md").read_text()
+    assert any(item["status"] == "INCOMPLETE" for item in report["criteria"])
+
+
+def test_evaluation_rejects_duplicate_rows_with_the_right_question_count(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "evaluation" / "global_step_234" / "summary.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["results"][-1] = payload["results"][0]
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert report["overall_status"] == "INCOMPLETE"
+    assert report["evaluation"]["complete"] is False
+    assert "MATH-500" in " ".join(report["evaluation"]["errors"])
+    assert any("重复" in error for error in report["evaluation"]["errors"])
+
+
+def test_health_rollout_errors_make_acceptance_evidence_incomplete(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "health_metrics.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    rows[0]["data"]["health/error_count"] = 2
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert report["overall_status"] == "INCOMPLETE"
+    assert "health/error_count" in (tmp_path / "report.md").read_text(encoding="utf-8")
     assert any(item["status"] == "INCOMPLETE" for item in report["criteria"])
 
 
@@ -416,7 +474,8 @@ def test_known_initial_auroc_failure_cannot_be_overwritten_by_later_health(
     rows = [json.loads(line) for line in path.read_text().splitlines()]
     rows[0]["data"]["health/auroc"] = 0.549760
     rows[1]["data"]["health/auroc"] = 0.589352
-    path.write_text("".join(json.dumps(row) + "\n" for row in rows) + '{"step": 0, "data": {"health/auroc": 0.99, "health/groups": 500}}\n')
+    rows.append({"step": 0, "data": {"health/auroc": 0.99, "health/groups": 500}})
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
 
     RunReportCommand().run([str(tmp_path)])
 
