@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from cygnus.adapters.run_report import EvaluationEvaluator
 from scripts.report_rubric_rlcr_run import RunReportCommand
 
 
@@ -106,16 +107,7 @@ class RunFixture:
         )
 
     def write_evaluation(self) -> None:
-        names = (
-            "MATH-500",
-            "Big-Math-Digits",
-            "GSM8K",
-            "GPQA",
-            "CommonsenseQA",
-            "HotPotQA",
-            "SimpleQA",
-            "TriviaQA",
-        )
+        names = tuple(EvaluationEvaluator.DATASET_SIZES)
         payload = {
             "metadata": {
                 "training_run_name": f"rubric-rlcr-{self.mode}-abcdef1",
@@ -135,13 +127,13 @@ class RunFixture:
                 {
                     "model": "rubric-rlcr",
                     "dataset": name,
-                    "n": 100 + index,
+                    "n": EvaluationEvaluator.DATASET_SIZES[name],
                     "accuracy": 0.5,
                     "auroc": 0.7,
                     "brier_score": 0.2,
                     "ece": 0.1,
                 }
-                for index, name in enumerate(names)
+                for name in names
             ],
         }
         output = self.run_dir / "evaluation" / "summary.json"
@@ -359,3 +351,23 @@ def test_smoke_artifacts_cannot_be_reported_as_a_complete_experiment(tmp_path):
     markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert "不是完整 234 步" in markdown
     assert "不能作为完整训练结论" in markdown
+
+
+def test_evaluation_with_a_partial_dataset_count_is_incomplete(tmp_path):
+    fixture = RunFixture(tmp_path)
+    fixture.write_launch_env()
+    fixture.write_training()
+    fixture.write_health()
+    fixture.write_reward_summary()
+    fixture.write_evaluation()
+    path = tmp_path / "evaluation" / "summary.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["results"][0]["n"] = 20
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    RunReportCommand().run([str(tmp_path)])
+
+    report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+    assert report["overall_status"] == "INCOMPLETE"
+    assert report["evaluation"]["complete"] is False
+    assert "MATH-500" in " ".join(report["evaluation"]["errors"])

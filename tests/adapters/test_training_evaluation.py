@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -83,3 +84,42 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
     assert captured["metadata"]["judge_base_url"] == "http://127.0.0.1:8007/v1"
     assert all(dataset.limit is None for dataset in captured["datasets"])
     assert json.loads((run_dir / "evaluation" / "launch.json").read_text())["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+
+
+def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tmp_path, monkeypatch):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+    captured = {}
+
+    def record_run(self, models, datasets, settings, concurrency=1, run_metadata=None, resume=True):
+        captured["launch"] = json.loads((run_dir / "evaluation" / "launch.json").read_text())
+        return []
+
+    monkeypatch.setattr(EvaluationRun, "run", record_run)
+    real_argv = [
+        "scripts/eval_math.py",
+        "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
+        "--model", "rubric-rlcr",
+        "--training-run-dir", str(run_dir),
+        "--judge-base-url", "http://127.0.0.1:8007/v1",
+    ]
+    monkeypatch.setattr(sys, "argv", real_argv)
+
+    exit_code = PaperEvalCommand().run()
+
+    assert exit_code == 0
+    assert captured["launch"]["argv"] == real_argv[1:]
+
+
+def test_eval_command_rejects_an_output_override_with_a_training_run_dir(tmp_path):
+    run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+    TrainingRunFixture().write(run_dir)
+
+    with pytest.raises(SystemExit, match="--output"):
+        PaperEvalCommand().run([
+            "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
+            "--model", "rubric-rlcr",
+            "--training-run-dir", str(run_dir),
+            "--output", str(tmp_path / "elsewhere"),
+            "--judge-base-url", "http://127.0.0.1:8007/v1",
+        ])
