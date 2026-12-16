@@ -15,12 +15,15 @@ from cygnus.reward.model import (
     RolloutRecord,
 )
 from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.policy import DomainPolicy, DomainPolicyCatalog
-from cygnus.reward.rubric import Rubric
+from cygnus.reward.policy import (
+    DomainPolicy,
+    DomainPolicyCatalog,
+    OutcomePolicy,
+    RubricPolicy,
+)
 from cygnus.reward.rules import (
     AnswerExtractor,
     FormatRule,
-    OutcomeJudge,
     RewardFormula,
 )
 from cygnus.reward.scorer import ReaskRequest, Scorer
@@ -73,11 +76,11 @@ class RewardEntry:
         self,
         scorer: Scorer,
         config: RewardConfig,
-        rubric: Rubric,
+        rubric: RubricPolicy,
         confidence_parser: ConfidenceParser,
         format_rule: FormatRule,
         answer_extractor: AnswerExtractor,
-        outcome_judge: OutcomeJudge,
+        outcome_judge: OutcomePolicy,
         reward_formula: RewardFormula,
         calibrator: Calibrator,
         shape_selector: RewardShapeSelector | None = None,

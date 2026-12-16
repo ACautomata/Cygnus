@@ -35,6 +35,7 @@ class RewardDomain(str, Enum):
     """Which domain supplies the rubric and outcome-judging policy."""
 
     MATH = "math"
+    QA = "qa"
 
 
 # The widest gate transition the bimodal shape accepts. Tau is a transition

@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from cygnus.reward.model import RewardDomain, RolloutRecord
-from cygnus.reward.rubric import Rubric, ScoringRequest
-from cygnus.reward.rules import OutcomeJudge
+from cygnus.reward.rubric import QaRubric, Rubric, ScoringRequest
+from cygnus.reward.rules import NormalizedExactMatchJudge, OutcomeJudge
 
 
 class RubricPolicy(Protocol):
@@ -47,5 +47,10 @@ class DomainPolicyCatalog:
             return DomainPolicy(
                 rubric=Rubric(),
                 outcome_judge=OutcomeJudge(),
+            )
+        if resolved is RewardDomain.QA:
+            return DomainPolicy(
+                rubric=QaRubric(),
+                outcome_judge=NormalizedExactMatchJudge(),
             )
         raise ValueError(f"unsupported reward domain: {resolved!r}")

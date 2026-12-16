@@ -51,7 +51,7 @@ from cygnus.adapters.prompts import EvalPrompt, PaperPromptCatalog
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
+from cygnus.reward.policy import RubricPolicy
 from cygnus.reward.rules import AnswerExtractor
 from cygnus.reward.scorer import ReaskRequest, Scorer
 
@@ -231,7 +231,7 @@ class RubricScoringStrategy:
         self,
         scorer: Scorer,
         confidence_parser: ConfidenceParser,
-        rubric: Rubric,
+        rubric: RubricPolicy,
     ) -> None:
         self.scorer = scorer
         self.confidence_parser = confidence_parser
