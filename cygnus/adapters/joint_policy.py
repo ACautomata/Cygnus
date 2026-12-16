@@ -17,6 +17,7 @@ from cygnus.audit.joint_policy import (
     TrajectoryAtom,
 )
 from cygnus.audit.model import AuditDeclarationError, EnvironmentKind
+from cygnus.audit.reward_study import RewardComparisonReport
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,8 @@ class JointPolicyDocument:
     environment: JointPolicyEnvironment
     marginal_information: str
     raw_bytes: bytes
+    reward_comparison: dict[str, Any] | None = None
+    source_path: Path | None = None
 
 
 class JointPolicyDocumentReader:
@@ -68,13 +71,13 @@ class JointPolicyDocumentReader:
                 payload.get("policy_space") == "deterministic_complete_joint_policies"
             ),
         )
-        return JointPolicyDocument(environment, payload["marginal_information"], raw)
+        return JointPolicyDocument(environment, payload["marginal_information"], raw, payload.get("reward_comparison"), path)
 
 
 class JointPolicyReport:
     """Builds the machine-readable evidence without a final T3 recommendation."""
 
-    def build(self, document: JointPolicyDocument) -> dict[str, Any]:
+    def build(self, document: JointPolicyDocument, include_rewards: bool = False) -> dict[str, Any]:
         evaluator = JointPolicyEvaluator()
         environment = document.environment
         document.environment.validate_bayes_grid(document.marginal_information)
@@ -93,7 +96,7 @@ class JointPolicyReport:
             bridge_three = "proved"
         elif inversion is not None and inversion["status"] == "explicit_counterexample":
             bridge_three = "explicit_counterexample"
-        return {
+        report = {
             "schema_version": 1,
             "status": "refuted" if counterexample else "ok",
             "environment_id": environment.environment_id,
@@ -179,6 +182,11 @@ class JointPolicyReport:
                 "随机反例只针对把后续信息状态混入 p_y 的跨策略外推，不声称定理 1 的逐点证明有误。",
             ],
         }
+        if include_rewards:
+            if document.reward_comparison is None or document.source_path is None:
+                raise AuditDeclarationError("--reward-comparison requires a reward_comparison declaration")
+            report["reward_comparison"] = RewardComparisonReport().build(document)
+        return report
 
     def _accuracy_inversion(
         self, evaluator: JointPolicyEvaluator, environment: JointPolicyEnvironment

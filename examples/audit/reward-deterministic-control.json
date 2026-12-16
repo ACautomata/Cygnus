@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "environment_id": "t3-deterministic-two-answer-control",
+  "environment": {
+    "kind": "deterministic_verifier",
+    "latent_correctness_symbol": "c_det(F)"
+  },
+  "information_states": {
+    "pre_answer": "G",
+    "reporting": "F"
+  },
+  "joint_distribution": [
+    {
+      "atom_id": "a-correct",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a-state",
+      "weight": "1/2",
+      "outcome": 1
+    },
+    {
+      "atom_id": "b-wrong",
+      "prompt": "x",
+      "solve_segment": "b",
+      "analysis": "b-state",
+      "weight": "1/2",
+      "outcome": 0
+    }
+  ],
+  "policy_space": "deterministic_complete_joint_policies",
+  "candidate_answers": [
+    "a",
+    "b"
+  ],
+  "marginal_information": "prompt",
+  "reporting_actions": [
+    "0",
+    "1/2",
+    "1"
+  ]
+}

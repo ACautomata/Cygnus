@@ -179,12 +179,336 @@ class IndependentFiniteLaw:
         return {"found": False}
 
 
+
+class IndependentRewardComparison:
+    """Exact-rational recomputation of polynomial T3 reward candidates.
+
+    Deliberately imports no project code and uses only raw outcomes, weights,
+    declared reporting-state labels and the declared confidence grid.
+    """
+
+    def __init__(self, claim: dict[str, Any], report: dict[str, Any], base_dir: Path) -> None:
+        self.claim = claim
+        self.report = report
+        self.base_dir = base_dir
+        self.actions = tuple(Fraction(q) for q in claim["reporting_actions"])
+        self.atoms = claim["joint_distribution"]
+
+    @staticmethod
+    def reward(outcome: int, q: Fraction, weight: Fraction) -> Fraction:
+        return Fraction(1) + Fraction(outcome, 2) - (1 + weight) * (q - outcome) ** 2 / 2
+
+    @staticmethod
+    def expected(rate: Fraction, q: Fraction, weight: Fraction) -> Fraction:
+        return Fraction(1) + (rate - (1 + weight) * (rate * (1 - q) ** 2 + (1 - rate) * q ** 2)) / 2
+
+    def best_q(self, rate: Fraction, weight: Fraction) -> Fraction:
+        return max(self.actions, key=lambda q: (self.expected(rate, q, weight), -q))
+
+    @staticmethod
+    def state_key(atom: dict[str, Any]) -> str:
+        return atom.get("analysis") or atom["atom_id"]
+
+    @staticmethod
+    def marginal_key(atom: dict[str, Any], field: str) -> str:
+        return atom.get(field, atom["atom_id"])
+
+    def optimize_level(self, atoms: list[dict[str, Any]], group_field: str, weight: Fraction, level: str) -> dict[str, Any]:
+        active = [atom for atom in atoms if Fraction(atom["weight"]) > 0]
+        groups: dict[str, list[dict[str, Any]]] = {}
+        for atom in active:
+            key = self.state_key(atom) if group_field == "analysis" else self.marginal_key(atom, group_field)
+            groups.setdefault(key, []).append(atom)
+        reports: dict[str, Fraction] = {}
+        for key, members in groups.items():
+            mass = sum((Fraction(atom["weight"]) for atom in members), Fraction(0))
+            if mass == 0:
+                continue
+            rate = sum((Fraction(atom["weight"]) * atom["outcome"] for atom in members), Fraction(0)) / mass
+            reports[key] = self.best_q(rate, weight)
+        total = sum((Fraction(atom["weight"]) for atom in active), Fraction(0))
+        reward = sum(
+            (Fraction(atom["weight"]) * self.reward(atom["outcome"], reports[self.state_key(atom) if group_field == "analysis" else self.marginal_key(atom, group_field)], weight)
+             for atom in active),
+            Fraction(0),
+        )
+        accuracy = sum((Fraction(atom["weight"]) * atom["outcome"] for atom in active), Fraction(0)) / total
+        risk = sum(
+            (Fraction(atom["weight"]) * (reports[self.state_key(atom) if group_field == "analysis" else self.marginal_key(atom, group_field)] - atom["outcome"]) ** 2
+             for atom in active),
+            Fraction(0),
+        ) / total
+        return {
+            "answer": level,
+            "expected_reward": str(reward),
+            "accuracy": str(accuracy),
+            "expected_brier_risk": str(risk),
+            "confidence_by_information_state": {str(key): str(value) for key, value in reports.items()},
+        }
+
+    def policies(self, weight: Fraction) -> list[dict[str, Any]]:
+        if self.claim.get("policy_space") != "deterministic_complete_joint_policies":
+            raise ValueError("reward comparison needs deterministic_complete_joint_policies")
+        answers = self.claim.get("candidate_answers") or list(dict.fromkeys(atom["solve_segment"] for atom in self.claim["joint_distribution"]))
+        evaluations = []
+        for answer in answers:
+            subset = [atom for atom in self.atoms if atom["solve_segment"] == answer]
+            mass = sum((Fraction(atom["weight"]) for atom in subset), Fraction(0))
+            if mass == 0:
+                continue
+            normalized = [dict(atom, weight=str(Fraction(atom["weight"]) / mass)) for atom in subset]
+            optimized = self.optimize_level(normalized, "analysis", weight, answer)
+            optimized["answer"] = answer
+            evaluations.append(optimized)
+        return evaluations
+
+    @staticmethod
+    def _joint_pair(evaluations: list[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+        best_reward_value = max(Fraction(item["expected_reward"]) for item in evaluations)
+        reward_contenders = [item for item in evaluations if Fraction(item["expected_reward"]) == best_reward_value]
+        reward_best = min(reward_contenders, key=lambda item: item["answer"])
+        best_accuracy = max(Fraction(item["accuracy"]) for item in evaluations)
+        accuracy_contenders = [item for item in evaluations if Fraction(item["accuracy"]) == best_accuracy]
+        accuracy_best = min(accuracy_contenders, key=lambda item: item["answer"])
+        return reward_best, accuracy_best
+
+    @staticmethod
+    def _check(mismatches: list[str], prefix: str, field: str, actual: object, saved: object) -> None:
+        if str(actual) != str(saved):
+            mismatches.append(f"{prefix}:{field}")
+
+    def _check_evaluation(self, mismatches: list[str], prefix: str, actual: dict[str, Any], saved: dict[str, Any]) -> None:
+        for field in ("answer", "expected_reward", "accuracy", "expected_brier_risk"):
+            self._check(mismatches, prefix, field, actual[field], saved[field])
+        if actual["confidence_by_information_state"] != saved["confidence_by_information_state"]:
+            mismatches.append(f"{prefix}:confidence_by_information_state")
+
+    def _load_environment(self, name: str) -> dict[str, Any]:
+        return json.loads((self.base_dir / name).read_text(encoding="utf-8"))
+
+    def recompute(self) -> dict[str, Any]:
+        mismatches: list[str] = []
+        reward_report = self.report.get("reward_comparison")
+        declaration = self.claim.get("reward_comparison")
+        if reward_report is None or declaration is None:
+            return {"mismatches": ["reward_comparison:missing_report_or_declaration"], "checked_candidates": []}
+        saved_candidates = {row["candidate_id"]: row for row in reward_report["candidates"]}
+        candidate_weights: list[tuple[str, Fraction]] = [("paper_code", Fraction(0))]
+        candidate_weights.extend(
+            (f"brier_extra_{Fraction(text)}", Fraction(text)) for text in declaration["extra_brier_weights"]
+        )
+        checked = []
+        primary_claim, primary_atoms, primary_actions = self.claim, self.atoms, self.actions
+        marginal_level = self.claim["marginal_information"]
+        marginal_field = {"prompt": "prompt", "answer": "solve_segment"}.get(marginal_level)
+        if marginal_field is None:
+            raise ValueError("unsupported marginal_information")
+        paired_atoms = [
+            atom for atom in self.atoms
+            if Fraction(atom["weight"]) > 0 and atom.get("outcome") is not None
+        ]
+        for candidate_id, weight in candidate_weights:
+            checked.append(candidate_id)
+            if candidate_id not in saved_candidates:
+                mismatches.append(f"{candidate_id}:missing_candidate")
+                continue
+            saved = saved_candidates[candidate_id]
+            conditional = self.optimize_level(self.atoms, "analysis", weight, "reporting")
+            self._check_evaluation(mismatches, f"{candidate_id}:conditional", conditional, saved["conditional"])
+            marginal = self.optimize_level(self.atoms, marginal_field, weight, marginal_level)
+            self._check_evaluation(mismatches, f"{candidate_id}:marginal", marginal, saved["marginal"])
+            evaluations = self.policies(weight)
+            reward_best, accuracy_best = self._joint_pair(evaluations)
+            self._check_evaluation(mismatches, f"{candidate_id}:joint_optimum", reward_best, saved["joint_optimum"])
+            self._check_evaluation(mismatches, f"{candidate_id}:accuracy_optimum", accuracy_best, saved["accuracy_optimum"])
+            inversion = Fraction(reward_best["accuracy"]) < Fraction(accuracy_best["accuracy"])
+            self._check(mismatches, f"{candidate_id}:joint_accuracy_inversion", "value", inversion, saved["joint_accuracy_inversion"])
+
+            rewards = []
+            for outcome in (0, 1):
+                for q in (Fraction(0), Fraction(1)):
+                    value = self.reward(outcome, q, weight)
+                    rewards.append({"outcome": outcome, "confidence": str(q), "value": str(value)})
+            if rewards != saved["boundary_rewards"]:
+                mismatches.append(f"{candidate_id}:boundary_rewards")
+
+            gradients = []
+            for outcome in (0, 1):
+                for q in (Fraction(0), Fraction(1)):
+                    value = -(1 + weight) * (q - outcome)
+                    gradients.append({"outcome": outcome, "confidence": str(q), "value": str(value)})
+            if gradients != saved["boundary_gradients"]:
+                mismatches.append(f"{candidate_id}:boundary_gradients")
+
+            incentives = []
+            for q in (Fraction(0), Fraction(1, 2), Fraction(1)):
+                slope = (1 - (1 + weight) * (1 - 2 * q)) / 2
+                incentives.append({"confidence": str(q), "d_reward_d_rate": str(slope)})
+            if incentives != saved["correctness_incentive"]:
+                mismatches.append(f"{candidate_id}:correctness_incentive")
+
+            rates = (Fraction(0), Fraction(1, 20), Fraction(1, 10), Fraction(1, 4), Fraction(1, 2))
+            zero = self.expected(Fraction(0), Fraction(0), weight)
+            wrong = self.reward(0, Fraction(0), weight)
+            previous: Fraction | None = None
+            low_rows = []
+            for rate in rates:
+                value = self.expected(rate, rate, weight)
+                paper_value = Fraction(1) + rate**2 / 2
+                below_zero = value < zero
+                step_reversal = previous is not None and value < previous
+                low_rows.append({
+                    "rate": str(rate),
+                    "paper_value": str(paper_value),
+                    "candidate_value": str(value),
+                    "own_zero_rate_value": str(zero),
+                    "below_own_zero_rate_reward": below_zero,
+                    "step_reversal_from_previous_rate": step_reversal,
+                    "strict_accuracy_reversal": bool(below_zero or step_reversal),
+                    "paper_relative_lower": value < paper_value,
+                    "negative_wrong_low_confidence_reward": wrong < 0,
+                })
+                previous = value
+            if low_rows != saved["low_rate_monotonicity"]:
+                mismatches.append(f"{candidate_id}:low_rate_monotonicity")
+
+            certain_wrong = self.expected(Fraction(0), Fraction(0), weight)
+            half_rate = self.expected(Fraction(1, 2), Fraction(1, 2), weight)
+            degenerate = {
+                "certain_wrong_honest_reward": str(certain_wrong),
+                "half_rate_honest_reward": str(half_rate),
+                "certain_wrong_beats_half_rate": bool(certain_wrong > half_rate),
+                "conditional_reward_unbounded_below": False,
+                "unbounded_boundary": False,
+            }
+            if degenerate != saved["degenerate_policies"]:
+                mismatches.append(f"{candidate_id}:degenerate_policies")
+
+            paired = []
+            left_values = []
+            right_values = []
+            for atom in paired_atoms:
+                q = Fraction(atom.get("confidence", "0"))
+                left_value = self.reward(atom["outcome"], q, Fraction(0))
+                right_value = self.reward(atom["outcome"], q, weight)
+                left_values.append(left_value)
+                right_values.append(right_value)
+                paired.append({
+                    "atom_id": atom["atom_id"],
+                    "outcome": atom["outcome"],
+                    "weight": str(Fraction(atom["weight"])),
+                    "confidence": str(q),
+                    "left": str(left_value),
+                    "right": str(right_value),
+                })
+            total_mass = sum((Fraction(atom["weight"]) for atom in paired_atoms), Fraction(0))
+            left_mean = sum((left_values[i] * Fraction(atom["weight"]) for i, atom in enumerate(paired_atoms)), Fraction(0)) / total_mass
+            right_mean = sum((right_values[i] * Fraction(atom["weight"]) for i, atom in enumerate(paired_atoms)), Fraction(0)) / total_mass
+            left_order = sorted(range(len(paired)), key=lambda i: left_values[i])
+            right_order = sorted(range(len(paired)), key=lambda i: right_values[i])
+            for index, row in enumerate(paired):
+                row["advantage_delta"] = str(right_values[index] - right_mean - (left_values[index] - left_mean))
+                row["rank_change"] = left_order.index(index) - right_order.index(index)
+                row["left_finite"] = True
+                row["right_finite"] = True
+            if paired != saved["paired_against_paper"]:
+                mismatches.append(f"{candidate_id}:paired_against_paper")
+
+            counter_saved = saved.get("counterexample_results", [])
+            counter_actual = []
+            for name in declaration["counterexample_inputs"]:
+                other = self._load_environment(name)
+                self.claim = other
+                self.atoms = other["joint_distribution"]
+                self.actions = tuple(Fraction(q) for q in other["reporting_actions"])
+                other_evaluations = self.policies(weight)
+                other_reward, other_accuracy = self._joint_pair(other_evaluations)
+                counter_actual.append({
+                    "environment_id": other["environment_id"],
+                    "reward_optimal_answer": other_reward["answer"],
+                    "accuracy_optimal_answer": other_accuracy["answer"],
+                    "reward_optimal_accuracy": other_reward["accuracy"],
+                    "accuracy_optimal_accuracy": other_accuracy["accuracy"],
+                    "strict_accuracy_inversion": Fraction(other_reward["accuracy"]) < Fraction(other_accuracy["accuracy"]),
+                })
+            self.claim, self.atoms, self.actions = primary_claim, primary_atoms, primary_actions
+            if counter_actual != counter_saved:
+                mismatches.append(f"{candidate_id}:counterexample_results")
+
+            control_claim = self._load_environment(declaration["deterministic_control_input"])
+            self.actions = tuple(Fraction(q) for q in control_claim["reporting_actions"])
+            self.atoms = control_claim["joint_distribution"]
+            self.claim = control_claim
+            control_evaluations = self.policies(weight)
+            control_reward, control_accuracy = self._joint_pair(control_evaluations)
+            saved_control = next(
+                (row for row in reward_report["deterministic_verifier_control"]["candidates"]
+                 if row["candidate_id"] == candidate_id),
+                None,
+            )
+            if saved_control is None:
+                mismatches.append(f"{candidate_id}:deterministic_control_missing")
+            else:
+                expected_control = {
+                    "candidate_id": candidate_id,
+                    "reward_answer": control_reward["answer"],
+                    "accuracy_answer": control_accuracy["answer"],
+                    "preserved": Fraction(control_reward["accuracy"]) >= Fraction(control_accuracy["accuracy"]),
+                }
+                if expected_control != saved_control:
+                    mismatches.append(f"{candidate_id}:deterministic_control")
+            self.claim, self.atoms, self.actions = primary_claim, primary_atoms, primary_actions
+
+        lean_grid_witness = self._lean_grid_witness()
+        static_low_rate_witness = self._static_low_rate_witness()
+        if lean_grid_witness != {
+            "accuracy_a": "1/4", "accuracy_b": "2/5",
+            "paper_policy_a": "17/16", "paper_policy_b": "27/25",
+            "weight1_policy_a": "1", "weight1_policy_b": "24/25",
+        }:
+            mismatches.append("lean_grid_witness_mismatch")
+        if static_low_rate_witness != {"rate": "1/4", "zero_rate": "1", "value": "15/16"}:
+            mismatches.append("static_low_rate_witness_mismatch")
+        return {
+            "mismatches": mismatches,
+            "checked_candidates": checked,
+            "lean_grid_witness": lean_grid_witness,
+            "static_low_rate_witness": static_low_rate_witness,
+        }
+
+    def _lean_grid_witness(self) -> dict[str, str]:
+        path = self.base_dir / "reward-brier-weight-inversion.json"
+        claim = json.loads(path.read_text(encoding="utf-8"))
+        saved_claim, saved_atoms, saved_actions = self.claim, self.atoms, self.actions
+        self.claim = claim
+        self.atoms = claim["joint_distribution"]
+        self.actions = tuple(Fraction(q) for q in claim["reporting_actions"])
+        paper = {row["answer"]: row for row in self.policies(Fraction(0))}
+        weight1 = {row["answer"]: row for row in self.policies(Fraction(1))}
+        witness = {
+            "paper_policy_a": paper["a"]["expected_reward"],
+            "paper_policy_b": paper["b"]["expected_reward"],
+            "weight1_policy_a": weight1["a"]["expected_reward"],
+            "weight1_policy_b": weight1["b"]["expected_reward"],
+            "accuracy_a": paper["a"]["accuracy"],
+            "accuracy_b": paper["b"]["accuracy"],
+        }
+        self.claim, self.atoms, self.actions = saved_claim, saved_atoms, saved_actions
+        return witness
+
+    def _static_low_rate_witness(self) -> dict[str, str]:
+        weight = Fraction(1)
+        zero_rate = self.expected(Fraction(0), Fraction(0), weight)
+        value = self.expected(Fraction(1, 4), Fraction(1, 4), weight)
+        return {"rate": "1/4", "zero_rate": str(zero_rate), "value": str(value)}
+
 class IndependentVerificationCommand:
     def run(self, argv: list[str] | None = None) -> int:
         parser = argparse.ArgumentParser(description="Independently recompute and rediscover exact joint-policy witnesses.")
         parser.add_argument("--input", required=True)
         parser.add_argument("--report", required=True)
         parser.add_argument("--rediscover", action="store_true")
+        parser.add_argument("--reward-comparison", action="store_true")
         args = parser.parse_args(argv)
         source = Path(args.input)
         claim = json.loads(source.read_text(encoding="utf-8"))
@@ -192,6 +516,10 @@ class IndependentVerificationCommand:
         result = IndependentFiniteLaw(claim).recompute(report)
         if hashlib.sha256(source.read_bytes()).hexdigest() != report["input_sha256"]:
             result["mismatches"].append("input_sha256")
+        if args.reward_comparison:
+            reward_result = IndependentRewardComparison(claim, report, source.parent).recompute()
+            result["reward_comparison"] = reward_result
+            result["mismatches"].extend(reward_result["mismatches"])
         rediscovery = IndependentFiniteLaw(claim).rediscover() if args.rediscover else None
         result["rediscovered_inversion"] = bool(rediscovery and rediscovery["found"])
         result["rediscovered_witness"] = rediscovery
