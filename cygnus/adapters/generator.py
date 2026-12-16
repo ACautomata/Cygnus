@@ -36,6 +36,7 @@ class GenerationRequest:
 @dataclass(frozen=True)
 class GenerationResponse:
     text: str
+    finish_reason: str | None = None
 
 
 class Generator(Protocol):
@@ -148,10 +149,12 @@ class OpenAICompatibleGenerator:
             response_payload = json.loads(response.read().decode("utf-8"))
 
         try:
+            choice = response_payload["choices"][0]
             return GenerationResponse(
-                text=response_payload["choices"][0]["message"]["content"]
+                text=choice["message"]["content"],
+                finish_reason=choice.get("finish_reason"),
             )
-        except (KeyError, IndexError, TypeError) as error:
+        except (KeyError, IndexError, TypeError, AttributeError) as error:
             raise RuntimeError(
                 f"unexpected generation response: {response_payload!r}"
             ) from error
