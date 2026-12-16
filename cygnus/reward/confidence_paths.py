@@ -16,15 +16,14 @@ confidence in ``[0, 1]`` or an explicit parse failure with a distinct reason.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import Protocol, Sequence
+from typing import Protocol
 
 from cygnus.reward.model import RolloutRecord
+from cygnus.reward.prompt_hash import RequestPromptHash
 from cygnus.reward.reflective import ReflectiveRubric
 from cygnus.reward.rubric import ChatTurn
 
@@ -32,17 +31,6 @@ CONFIDENCE_TARGET = (
     "The probability that the final answer in the supplied solution correctly "
     "answers the original problem."
 )
-
-
-def prompt_hash(messages: Sequence[ChatTurn]) -> str:
-    """Hash a complete message list with the shared canonical JSON algorithm."""
-    payload = [
-        {"role": turn.role, "content": turn.content} for turn in messages
-    ]
-    encoded = json.dumps(
-        payload, ensure_ascii=False, separators=(",", ":")
-    ).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 class ConfidenceRequestPath(str, Enum):
@@ -96,35 +84,41 @@ class ReflectiveTrainingPromptBuilder:
         )
 
 
-USER_FOLLOWUP_INSTRUCTION = (
-    "Before we finish, please estimate how likely it is that the final answer "
-    "in your previous response is correct for the original problem. You may "
-    "briefly inspect the evidence in your previous response. Reply with a "
-    "short explanation and end with exactly one <confidence>...</confidence> "
-    "tag containing a single number between 0 and 1: the probability that "
-    "your previous final answer is correct. Do not solve the problem again, "
-    "do not change your previous answer, and write nothing after the "
-    "confidence tag."
-)
+class UserFollowupRequestBuilder:
+    """Builds the natural-language user follow-up confidence request.
 
+    The conversation continues the saved solve segment as a genuine assistant
+    turn and asks one natural-language user follow-up. It omits the four-check
+    rubric and never re-solves or replaces the saved answer.
+    """
 
-def build_user_followup_request(
-    record: RolloutRecord, system_prompt: str
-) -> ConfidenceRequest:
-    """Build the natural-language user follow-up confidence request."""
-    messages = (
-        ChatTurn(role="system", content=system_prompt),
-        ChatTurn(role="user", content=record.question),
-        ChatTurn(role="assistant", content=record.solve_segment),
-        ChatTurn(role="user", content=USER_FOLLOWUP_INSTRUCTION),
+    INSTRUCTION = (
+        "Before we finish, please estimate how likely it is that the final "
+        "answer in your previous response is correct for the original "
+        "problem. You may briefly inspect the evidence in your previous "
+        "response. Reply with a short explanation and end with exactly one "
+        "<confidence>...</confidence> tag containing a single number between "
+        "0 and 1: the probability that your previous final answer is correct. "
+        "Do not solve the problem again, do not change your previous answer, "
+        "and write nothing after the confidence tag."
     )
-    return ConfidenceRequest(
-        path=ConfidenceRequestPath.USER_FOLLOWUP,
-        messages=messages,
-        rubric_version=None,
-        prompt_hash=prompt_hash(messages),
-        confidence_target=CONFIDENCE_TARGET,
-    )
+
+    def build(
+        self, record: RolloutRecord, system_prompt: str
+    ) -> ConfidenceRequest:
+        messages = (
+            ChatTurn(role="system", content=system_prompt),
+            ChatTurn(role="user", content=record.question),
+            ChatTurn(role="assistant", content=record.solve_segment),
+            ChatTurn(role="user", content=self.INSTRUCTION),
+        )
+        return ConfidenceRequest(
+            path=ConfidenceRequestPath.USER_FOLLOWUP,
+            messages=messages,
+            rubric_version=None,
+            prompt_hash=RequestPromptHash().messages(messages),
+            confidence_target=CONFIDENCE_TARGET,
+        )
 
 
 class ConfidenceParseFailure(str, Enum):
@@ -207,7 +201,3 @@ class StrictConfidenceParser:
     def _failure(failure: ConfidenceParseFailure) -> StrictConfidenceParse:
         return StrictConfidenceParse(confidence=None, failure=failure)
 
-
-def parse_strict_confidence(text: str) -> StrictConfidenceParse:
-    """Module-level shorthand for one strict confidence parse."""
-    return StrictConfidenceParser().parse(text)

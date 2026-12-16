@@ -505,6 +505,13 @@ class SegmentUpdatePlan:
 class SegmentUpdateAssembler:
     """Assemble the joint segment loss, token weights, and telemetry."""
 
+    INTEGRATION_STATUS = "pilot_validation_required"
+    INTEGRATION_EVIDENCE_GAP = (
+        "the joint segment loss is assembled for the shared actor update, but "
+        "its actor integration is validated by the training pilot; the loss "
+        "value is not a gradient measurement"
+    )
+
     def __init__(
         self,
         config: ScoringTrainingConfig | None = None,
@@ -542,6 +549,8 @@ class SegmentUpdateAssembler:
         )
         provenance = dict(self.config.provenance())
         provenance["loss_mode"] = "joint_token_mean"
+        provenance["actor_joint_loss_integration"] = self.INTEGRATION_STATUS
+        provenance["evidence_gap"] = self.INTEGRATION_EVIDENCE_GAP
         return SegmentUpdatePlan(
             solve=solve_loss,
             scoring=scoring_loss,

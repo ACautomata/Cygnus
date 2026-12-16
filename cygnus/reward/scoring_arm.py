@@ -15,8 +15,6 @@ the same question, source rollout, and behavior policy step.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 from dataclasses import dataclass
 from enum import Enum
@@ -33,28 +31,6 @@ class SegmentType(str, Enum):
 
     SOLVE = "solve"
     SCORING = "scoring"
-
-
-def rubric_prompt_template_hash() -> str:
-    """Hash the versioned rubric template without per-rollout content.
-
-    The per-request hash (``ReflectiveScoringRequest.prompt_hash``) covers the
-    question and solve segment too, so a run records this template hash as its
-    prompt provenance while each scoring trajectory records its request hash.
-    """
-    rubric = ReflectiveRubric()
-    payload = {
-        "version": rubric.VERSION,
-        "confidence_target": rubric.CONFIDENCE_TARGET,
-        "checks": list(rubric.CHECKS),
-        "output_format": rubric.OUTPUT_FORMAT,
-    }
-    canonical = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
-def _truthy(value: str | None) -> bool:
-    return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 @dataclass(frozen=True)
@@ -130,7 +106,7 @@ class ScoringTrainingConfig:
             raise ValueError("rubric_version must not be empty")
         if not self.prompt_hash:
             object.__setattr__(
-                self, "prompt_hash", rubric_prompt_template_hash()
+                self, "prompt_hash", ReflectiveRubric().template_hash()
             )
 
     def scoring_sampling_params(self, max_tokens: int = 512) -> dict[str, Any]:
@@ -161,6 +137,9 @@ class ScoringTrainingConfig:
         """Build the arm configuration from the launcher's environment."""
         arm = environ.get("CYGNUS_SCORING_ARM") or ARM_NAME
         trainer_mode = environ.get("CYGNUS_TRAINER_MODE", "sync")
+        deferred = str(
+            environ.get("CYGNUS_DEFERRED_SCORING") or ""
+        ).strip().lower()
         return cls(
             arm_name=arm,
             scoring_temperature=float(
@@ -174,18 +153,41 @@ class ScoringTrainingConfig:
                 "CYGNUS_RUBRIC_VERSION", ReflectiveRubric.VERSION
             ),
             prompt_hash=environ.get("CYGNUS_SCORING_PROMPT_HASH", ""),
-            reward_shape=RewardShapeKind(
-                environ.get("CYGNUS_REWARD_SHAPE", RewardShapeKind.PAPER.value)
-            ),
-            confidence_source=ConfidenceSource(
-                environ.get(
-                    "CYGNUS_CONFIDENCE_SOURCE",
-                    ConfidenceSource.SCORING_SEGMENT.value,
-                )
-            ),
+            reward_shape=cls._reward_shape(environ),
+            confidence_source=cls._confidence_source(environ),
             asynchronous=trainer_mode != "sync",
-            deferred_scoring=_truthy(environ.get("CYGNUS_DEFERRED_SCORING")),
+            deferred_scoring=deferred in {"1", "true", "yes", "on"},
         )
+
+    @staticmethod
+    def _reward_shape(environ: Mapping[str, str]) -> RewardShapeKind:
+        raw = environ.get("CYGNUS_REWARD_SHAPE")
+        if raw is None:
+            return RewardShapeKind.PAPER
+        try:
+            return RewardShapeKind(raw)
+        except ValueError:
+            allowed = ", ".join(kind.value for kind in RewardShapeKind)
+            raise ValueError(
+                "CYGNUS_REWARD_SHAPE must be one of "
+                f"{allowed}; got {raw!r}"
+            ) from None
+
+    @staticmethod
+    def _confidence_source(environ: Mapping[str, str]) -> ConfidenceSource:
+        raw = environ.get("CYGNUS_CONFIDENCE_SOURCE")
+        if raw is None:
+            return ConfidenceSource.SCORING_SEGMENT
+        try:
+            return ConfidenceSource(raw)
+        except ValueError:
+            allowed = ", ".join(
+                source.value for source in ConfidenceSource
+            )
+            raise ValueError(
+                "CYGNUS_CONFIDENCE_SOURCE must be one of "
+                f"{allowed}; got {raw!r}"
+            ) from None
 
 
 @dataclass(frozen=True)
@@ -314,10 +316,16 @@ class DualSegmentSample:
                 f"{self.solve.source_rollout_id!r}"
             )
         if (
-            self.solve.weight_step is not None
-            and self.scoring.weight_step is not None
-            and self.solve.weight_step != self.scoring.weight_step
+            self.solve.weight_step is None
+            or self.scoring.weight_step is None
         ):
+            raise ValueError(
+                "solve and scoring segments must both record the same "
+                "behavior policy step: "
+                f"{self.solve.weight_step!r} and "
+                f"{self.scoring.weight_step!r}"
+            )
+        if self.solve.weight_step != self.scoring.weight_step:
             raise ValueError(
                 "solve and scoring segments must come from the same behavior "
                 f"policy step: {self.solve.weight_step!r} != "
@@ -325,7 +333,5 @@ class DualSegmentSample:
             )
 
     @property
-    def weight_step(self) -> int | None:
-        if self.solve.weight_step is not None:
-            return self.solve.weight_step
-        return self.scoring.weight_step
+    def weight_step(self) -> int:
+        return self.solve.weight_step

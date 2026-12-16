@@ -1,10 +1,15 @@
 """Segment token-mean policy loss, joint update inputs, and telemetry."""
 
 import math
+from dataclasses import replace
 
 import pytest
 
-from cygnus.reward.scoring_arm import ScoringTrainingConfig, SegmentType
+from cygnus.reward.scoring_arm import (
+    ScoringTrainingConfig,
+    SegmentTrajectory,
+    SegmentType,
+)
 from cygnus.reward.segment_loss import (
     GradientEvidenceStatus,
     JointSegmentLossCombiner,
@@ -15,6 +20,18 @@ from cygnus.reward.segment_loss import (
     SegmentTokenMeanPolicyLoss,
     SegmentUpdateAssembler,
 )
+from cygnus.reward.segment_training import (
+    GrpoAdvantageEstimator,
+    SegmentSampleInput,
+    SegmentTrainingRowBuilder,
+)
+
+
+class FakeOutcomeJudge:
+    """Deterministic outcome judge comparing the extracted answer to gold."""
+
+    def is_correct(self, gold_answer, answer):
+        return str(answer) == str(gold_answer)
 
 
 def make_sample(segment_type=SegmentType.SOLVE, **overrides):
@@ -365,17 +382,6 @@ def test_empty_scoring_segment_contributes_zero_loss_and_is_visible():
 
 
 def make_rows():
-    from cygnus.reward.segment_training import (
-        GrpoAdvantageEstimator,
-        SegmentSampleInput,
-        SegmentTrainingRowBuilder,
-    )
-    from cygnus.reward.scoring_arm import SegmentTrajectory
-
-    class FakeOutcomeJudge:
-        def is_correct(self, gold_answer, answer):
-            return str(answer) == str(gold_answer)
-
     def trajectory(segment_type, rollout_id, response_ids, old_logprobs):
         return SegmentTrajectory(
             segment_type=segment_type,
@@ -494,12 +500,6 @@ def test_joint_plan_updates_both_segments_from_their_own_advantages():
 
 
 def test_invalid_scoring_row_has_no_token_loss_but_stays_in_telemetry():
-    from cygnus.reward.segment_training import (
-        SegmentSampleInput,
-        SegmentTrainingRowBuilder,
-    )
-    from cygnus.reward.scoring_arm import SegmentTrajectory
-
     solve = SegmentTrajectory(
         segment_type=SegmentType.SOLVE,
         question_group="q-1",
@@ -533,8 +533,6 @@ def test_invalid_scoring_row_has_no_token_loss_but_stays_in_telemetry():
             )
         ]
     )
-    from cygnus.reward.segment_training import GrpoAdvantageEstimator
-
     rows = GrpoAdvantageEstimator().compute(
         batch.solve_rows + batch.scoring_rows
     ).rows
@@ -558,8 +556,6 @@ def test_invalid_scoring_row_has_no_token_loss_but_stays_in_telemetry():
 
 
 def test_sample_builder_rejects_missing_old_logprobs_or_advantage():
-    from dataclasses import replace
-
     solve_row, _, _, _ = make_rows()
 
     with pytest.raises(ValueError, match="old logprobs"):

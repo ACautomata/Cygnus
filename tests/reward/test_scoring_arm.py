@@ -10,7 +10,6 @@ from cygnus.reward.scoring_arm import (
     ScoringTrainingConfig,
     SegmentTrajectory,
     SegmentType,
-    rubric_prompt_template_hash,
 )
 
 
@@ -23,7 +22,7 @@ def test_config_defaults_match_the_rubric_rlcr_st_arm():
     assert config.scoring_top_p == 1.0
     assert config.scoring_loss_weight == 1.0
     assert config.rubric_version == ReflectiveRubric.VERSION
-    assert config.prompt_hash == rubric_prompt_template_hash()
+    assert config.prompt_hash == ReflectiveRubric().template_hash()
     assert config.reward_shape is RewardShapeKind.PAPER
     assert config.confidence_source is ConfidenceSource.SCORING_SEGMENT
 
@@ -34,7 +33,7 @@ def test_provenance_records_arm_rubric_hash_sampling_and_weight():
     assert config.provenance() == {
         "arm": "rubric-rlcr-st",
         "rubric_version": ReflectiveRubric.VERSION,
-        "prompt_hash": rubric_prompt_template_hash(),
+        "prompt_hash": ReflectiveRubric().template_hash(),
         "scoring_temperature": 0.7,
         "scoring_top_p": 1.0,
         "scoring_loss_weight": 1.0,
@@ -111,6 +110,18 @@ def test_from_environment_rejects_bimodal_and_deferred_scoring():
         ScoringTrainingConfig.from_environment({"CYGNUS_DEFERRED_SCORING": "1"})
     with pytest.raises(ValueError, match="synchronous"):
         ScoringTrainingConfig.from_environment({"CYGNUS_TRAINER_MODE": "colocate_async"})
+
+
+def test_from_environment_rejects_an_empty_reward_shape_with_a_clear_error():
+    with pytest.raises(ValueError, match="CYGNUS_REWARD_SHAPE"):
+        ScoringTrainingConfig.from_environment({"CYGNUS_REWARD_SHAPE": ""})
+    with pytest.raises(ValueError, match="CYGNUS_REWARD_SHAPE"):
+        ScoringTrainingConfig.from_environment({"CYGNUS_REWARD_SHAPE": "paperish"})
+
+
+def test_from_environment_rejects_an_unknown_confidence_source_clearly():
+    with pytest.raises(ValueError, match="CYGNUS_CONFIDENCE_SOURCE"):
+        ScoringTrainingConfig.from_environment({"CYGNUS_CONFIDENCE_SOURCE": ""})
 
 
 def make_trajectory(**overrides):
@@ -199,3 +210,30 @@ def test_dual_segment_sample_rejects_mixed_group_source_or_step():
         )
     with pytest.raises(ValueError):
         DualSegmentSample(solve=scoring, scoring=solve)
+
+
+def test_dual_segment_sample_requires_both_behavior_policy_weight_steps():
+    scoring = make_trajectory(
+        segment_type=SegmentType.SCORING,
+        prompt_ids=(10, 11),
+        response_ids=(12, 13),
+        response_mask=(1, 1),
+        old_logprobs=(-0.4, -0.5),
+    )
+
+    with pytest.raises(ValueError, match="behavior policy"):
+        DualSegmentSample(
+            solve=make_trajectory(weight_step=None), scoring=scoring
+        )
+    with pytest.raises(ValueError, match="behavior policy"):
+        DualSegmentSample(
+            solve=make_trajectory(),
+            scoring=make_trajectory(
+                segment_type=SegmentType.SCORING,
+                prompt_ids=(10, 11),
+                response_ids=(12, 13),
+                response_mask=(1, 1),
+                old_logprobs=(-0.4, -0.5),
+                weight_step=None,
+            ),
+        )

@@ -8,11 +8,11 @@ import pytest
 
 from cygnus.adapters.datasets import DatasetSpec
 from cygnus.adapters.eval import GenerationSettings, ModelSpec
-from cygnus.adapters.paired_eval import (
+from cygnus.adapters.paired_eval import PairedSummaryAssembler
+from cygnus.adapters.paired_records import (
+    ConfidencePairing,
     ConfidenceRecord,
-    PairedSummaryAssembler,
     SolveSegmentRecord,
-    pair_confidence_records,
 )
 from cygnus.adapters.paired_report import PairedSummaryReport
 from cygnus.reward.confidence_paths import ConfidenceRequestPath
@@ -57,7 +57,7 @@ def test_summary_assembler_counts_missing_pairs_without_fabricating(tmp_path):
             and record.request_path is ConfidenceRequestPath.USER_FOLLOWUP
         )
     ]
-    pairs = pair_confidence_records(solves, confidences)
+    pairs = ConfidencePairing().pair(solves, confidences)
 
     payload = PairedSummaryAssembler().build(
         pairs,

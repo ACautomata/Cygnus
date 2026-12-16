@@ -5,12 +5,22 @@ from dataclasses import dataclass, field, replace
 
 import pytest
 
+from cygnus.adapters import health
 from cygnus.adapters.dual_segment_training import (
+    DualSegmentAgentLoopManager,
     DualSegmentBatchExpander,
     DualSegmentRewardRouter,
     DualSegmentRollout,
+    DualSegmentRolloutReader,
     DualSegmentRowConverter,
+    ExpandedBatchWriter,
+    VerlTokenizerFactory,
 )
+from cygnus.adapters.segment_loss_update import (
+    SegmentLossUpdateSeam,
+    SegmentUpdateTelemetryLog,
+)
+from cygnus.adapters.verl_reward import VerlRolloutReader
 from cygnus.adapters.scoring_segment import TextGeneration
 from cygnus.adapters.scoring_training_loop import ScoringTrainingAgentLoop
 from cygnus.adapters.verl_reward import VerlRewardManager
@@ -25,6 +35,7 @@ from cygnus.reward.segment_training import (
 )
 from tests.adapters.fakes import (
     FakeDataProto,
+    FakeDataProtoItem,
     FakeTensor,
     TokenTableTokenizer,
 )
@@ -88,7 +99,8 @@ class FakeTokenizer:
         self.template_requests = []
 
     def decode(self, token_ids, skip_special_tokens=True):
-        return "".join(self.table.get(int(token), "") for token in token_ids)
+        values = token_ids.tolist() if hasattr(token_ids, "tolist") else token_ids
+        return "".join(self.table.get(int(token), "") for token in values)
 
     def apply_chat_template(
         self, messages, add_generation_prompt, tokenize, **kwargs
@@ -113,6 +125,13 @@ class FakeScoringGenerator:
     async def generate(self, prompt_ids, sampling_params):
         self.requests.append((list(prompt_ids), dict(sampling_params)))
         return self.generations.pop(0)
+
+
+class FailingScoringGenerator:
+    """Scoring generator double that fails the scoring generation."""
+
+    async def generate(self, prompt_ids, sampling_params):
+        raise RuntimeError("server unavailable")
 
 
 def solve_output(response_ids):
@@ -492,6 +511,33 @@ def test_reward_manager_without_cached_segment_fields_recomputes_the_row():
     assert result["reward_extra_info"]["segment_type"] == "solve"
 
 
+def test_scoring_generation_failure_becomes_a_missing_pair_without_a_scoring_row():
+    loop, tokenizer = RolloutHarness().make(
+        [solve_output([2, 3, 4])], [None]
+    )
+    loop.scoring_generator = FailingScoringGenerator()
+    output = asyncio.run(loop.run({}, **make_kwargs(0)))
+    data = make_data_proto([output.extra_fields], [[2, 3, 4]])
+
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+
+    assert expanded.missing_pairs == ("group-1:0",)
+    assert expanded.non_tensor_batch["uid"] == ["group-1:solve"]
+    assert expanded.non_tensor_batch["segment_type"] == ["solve"]
+    assert len(expanded.rows) == 1
+    assert expanded.rows[0].segment_type is SegmentType.SOLVE
+    # No scoring pair means no confidence, so the solve row keeps the format
+    # and outcome terms only; nothing is imputed.
+    assert expanded.rows[0].reward == pytest.approx(1.0)
+    assert expanded.rows[0].diagnostics.confidence is None
+    manager = segment_manager(tokenizer)
+    result = asyncio.run(manager.run_single(single_row(expanded, 0)))
+    assert result["reward_score"] == pytest.approx(1.0)
+    assert result["reward_extra_info"]["segment_type"] == "solve"
+
+
 def test_segment_reward_manager_rejects_a_row_without_segment_type():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
         [solve_output([2, 3, 4])], [generation(0.8)]
@@ -501,3 +547,240 @@ def test_segment_reward_manager_rejects_a_row_without_segment_type():
 
     with pytest.raises(ValueError, match="segment_type"):
         asyncio.run(manager.run_single(data))
+
+
+class FakeRolloutManager:
+    """Inner AgentLoopManager double that fills solve rollouts in place."""
+
+    def __init__(self, extra_fields_list, solve_tokens_list):
+        self.extra_fields_list = list(extra_fields_list)
+        self.solve_tokens_list = [list(tokens) for tokens in solve_tokens_list]
+        self.batches = []
+
+    def generate_sequences(self, prompts):
+        self.batches.append(prompts)
+        prompts.batch["responses"] = FakeTensor(
+            [list(tokens) for tokens in self.solve_tokens_list]
+        )
+        prompts.batch["attention_mask"] = FakeTensor(
+            [[1] * (2 + len(tokens)) for tokens in self.solve_tokens_list]
+        )
+        prompts.non_tensor_batch["tool_extra_fields"] = list(
+            self.extra_fields_list
+        )
+
+
+def rollout_data():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+    data = FakeDataProto(
+        batch={"prompts": FakeTensor([[1, 2], [1, 2]])},
+        non_tensor_batch={
+            "uid": ["group-1", "group-1"],
+            "session_id": [0, 1],
+            "global_steps": [1, 1],
+            "reward_model": [
+                {"style": "rule", "ground_truth": GOLD_ANSWER},
+                {"style": "rule", "ground_truth": GOLD_ANSWER},
+            ],
+            "extra_info": [
+                {"question": QUESTION},
+                {"question": QUESTION},
+            ],
+            "raw_prompt": [
+                [dict(message) for message in RAW_PROMPT],
+                [dict(message) for message in RAW_PROMPT],
+            ],
+        },
+    )
+    return data, extra_fields_list, tokenizer
+
+
+def test_agent_loop_manager_expands_the_generated_batch_into_two_rows_per_rollout():
+    data, extra_fields_list, tokenizer = rollout_data()
+    inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    manager = DualSegmentAgentLoopManager(
+        inner=inner,
+        expander=DualSegmentBatchExpander(
+            tokenizer, converter=converter(tokenizer)
+        ),
+        writer=ExpandedBatchWriter(),
+    )
+
+    manager.generate_sequences(data)
+
+    assert inner.batches == [data]
+    assert len(data.batch["prompts"].data) == 4
+    assert data.non_tensor_batch["uid"] == [
+        "group-1:solve",
+        "group-1:scoring",
+        "group-1:solve",
+        "group-1:scoring",
+    ]
+    assert data.non_tensor_batch["segment_type"] == [
+        "solve",
+        "scoring",
+        "solve",
+        "scoring",
+    ]
+    assert data.non_tensor_batch["question_group"] == [
+        "group-1",
+        "group-1",
+        "group-1",
+        "group-1",
+    ]
+    assert data.non_tensor_batch["source_rollout_id"] == [
+        "group-1:0",
+        "group-1:0",
+        "group-1:1",
+        "group-1:1",
+    ]
+    assert data.non_tensor_batch["session_id"] == [0, 0, 1, 1]
+    assert data.batch["responses"].data == [
+        [2, 3, 4],
+        [20, 21, 0],
+        [5, 3, 6],
+        [20, 21, 0],
+    ]
+    assert [item["segment_type"] for item in data.non_tensor_batch["segment_fields"]] == [
+        "solve",
+        "scoring",
+        "solve",
+        "scoring",
+    ]
+
+
+def test_agent_loop_manager_keeps_the_health_hook_before_expanding(monkeypatch):
+    data, extra_fields_list, tokenizer = rollout_data()
+    inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    steps = []
+    hook = health.HealthCheckHook.__new__(health.HealthCheckHook)
+    hook.run = lambda step: steps.append(step)
+    health_proxy = health.HealthAgentLoopManager(
+        inner=inner,
+        hook=hook,
+        schedule=health.HealthSchedule(interval=10),
+        step_reader=health.TensorDictStepReader(),
+        logger=health.LOGGER,
+    )
+    manager = DualSegmentAgentLoopManager(
+        inner=health_proxy,
+        expander=DualSegmentBatchExpander(
+            tokenizer, converter=converter(tokenizer)
+        ),
+        writer=ExpandedBatchWriter(),
+    )
+
+    manager.generate_sequences(data)
+
+    assert steps == [0]
+    assert len(data.batch["prompts"].data) == 4
+
+
+def test_agent_loop_manager_create_composes_the_health_proxy_and_expander(
+    monkeypatch,
+):
+    data, extra_fields_list, tokenizer = rollout_data()
+    inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    proxy = health.HealthAgentLoopManager(
+        inner=inner,
+        hook=None,
+        schedule=health.HealthSchedule(interval=10),
+        step_reader=health.TensorDictStepReader(),
+        logger=health.LOGGER,
+    )
+    monkeypatch.setattr(
+        health.HealthAgentLoopManager,
+        "create",
+        classmethod(lambda cls, *args, **kwargs: proxy),
+    )
+    monkeypatch.setattr(
+        VerlTokenizerFactory,
+        "create",
+        lambda self, config: tokenizer,
+    )
+    monkeypatch.setenv("CYGNUS_SCORING_ARM", "rubric-rlcr-st")
+
+    manager = DualSegmentAgentLoopManager.create(config="verl-config")
+
+    manager.generate_sequences(data)
+
+    assert len(data.batch["prompts"].data) == 4
+    assert data.non_tensor_batch["uid"][0] == "group-1:solve"
+
+
+def test_agent_loop_manager_records_the_segment_update_seam_evidence_gap(tmp_path):
+    data, extra_fields_list, tokenizer = rollout_data()
+    inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
+    manager = DualSegmentAgentLoopManager(
+        inner=inner,
+        expander=DualSegmentBatchExpander(
+            tokenizer, converter=converter(tokenizer)
+        ),
+        writer=ExpandedBatchWriter(),
+        update_seam=SegmentLossUpdateSeam(telemetry_log=log),
+    )
+
+    manager.generate_sequences(data)
+
+    rows = log.load()
+    assert len(rows) == 1
+    assert rows[0]["event"] == "expanded_batch"
+    assert rows[0]["actor_joint_loss_integration"] == "pilot_validation_required"
+    assert rows[0]["evidence_gap"]
+    assert rows[0]["rows"] == 4
+    assert rows[0]["segments"] == {"solve": 2, "scoring": 2}
+
+
+def test_verl_rollout_row_models_segment_type_and_keeps_ten_attributes(tmp_path):
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    row = VerlRolloutReader(tokenizer).row(single_row(expanded, 1)[0], 0)
+
+    assert row.segment_type is SegmentType.SCORING
+    assert row.segment_fields["segment_type"] == "scoring"
+    assert len(vars(row)) <= 10
+    manager = segment_manager(tokenizer)
+    assert len(vars(manager)) <= 10
+
+
+class SingleRowArray:
+    """A one-row numpy-array-like non-tensor value."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def item(self):
+        return self.value
+
+
+def test_rollout_reader_unwraps_one_row_array_fields():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    item = FakeDataProtoItem(
+        batch={},
+        non_tensor_batch={
+            "uid": SingleRowArray("group-1"),
+            "session_id": SingleRowArray(0),
+            "global_steps": SingleRowArray(7),
+            "extra_info": SingleRowArray({"question": QUESTION}),
+            "reward_model": SingleRowArray({"ground_truth": GOLD_ANSWER}),
+            "raw_prompt": SingleRowArray([dict(m) for m in RAW_PROMPT]),
+            "tool_extra_fields": SingleRowArray(extra_fields_list[0]),
+        },
+    )
+
+    rollout = DualSegmentRolloutReader().read(item)
+
+    assert rollout.question == QUESTION
+    assert rollout.gold_answer == GOLD_ANSWER
+    assert rollout.extra_fields["scoring_text"]

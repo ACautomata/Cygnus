@@ -46,17 +46,12 @@ class DualSegmentTrajectoryFactory:
     ) -> None:
         self.records = records or AgentLoopRolloutRecordFactory()
 
-    def create(
-        self,
-        *,
-        kwargs: Mapping[str, Any],
-        solve_output: Any,
-        scoring_prompt_ids: Sequence[int],
-        scoring_generation: TextGeneration,
-        prompt_hash: str,
-    ) -> DualSegmentSample:
+    def solve(
+        self, *, kwargs: Mapping[str, Any], solve_output: Any
+    ) -> SegmentTrajectory:
+        """Build the solve trajectory of one rollout."""
         record = self.records.create(kwargs, "")
-        solve = SegmentTrajectory(
+        return SegmentTrajectory(
             segment_type=SegmentType.SOLVE,
             question_group=record.group_id,
             source_rollout_id=record.rollout_id,
@@ -67,6 +62,16 @@ class DualSegmentTrajectoryFactory:
             weight_step=self._solve_weight_step(kwargs, solve_output),
             truncated=self._solve_truncated(solve_output),
         )
+
+    def scoring(
+        self,
+        *,
+        solve: SegmentTrajectory,
+        scoring_prompt_ids: Sequence[int],
+        scoring_generation: TextGeneration,
+        prompt_hash: str,
+    ) -> SegmentTrajectory:
+        """Build the scoring trajectory paired with one solve trajectory."""
         scoring_truncated = scoring_generation.stop_reason == "length"
         response_ids = tuple(scoring_generation.token_ids)
         response_mask = (
@@ -74,10 +79,10 @@ class DualSegmentTrajectoryFactory:
             if scoring_truncated
             else tuple(1 for _ in response_ids)
         )
-        scoring = SegmentTrajectory(
+        return SegmentTrajectory(
             segment_type=SegmentType.SCORING,
-            question_group=record.group_id,
-            source_rollout_id=record.rollout_id,
+            question_group=solve.question_group,
+            source_rollout_id=solve.source_rollout_id,
             prompt_ids=tuple(scoring_prompt_ids),
             response_ids=response_ids,
             response_mask=response_mask,
@@ -85,6 +90,23 @@ class DualSegmentTrajectoryFactory:
             weight_step=scoring_generation.weight_step,
             prompt_hash=prompt_hash,
             truncated=scoring_truncated,
+        )
+
+    def create(
+        self,
+        *,
+        kwargs: Mapping[str, Any],
+        solve_output: Any,
+        scoring_prompt_ids: Sequence[int],
+        scoring_generation: TextGeneration,
+        prompt_hash: str,
+    ) -> DualSegmentSample:
+        solve = self.solve(kwargs=kwargs, solve_output=solve_output)
+        scoring = self.scoring(
+            solve=solve,
+            scoring_prompt_ids=scoring_prompt_ids,
+            scoring_generation=scoring_generation,
+            prompt_hash=prompt_hash,
         )
         return DualSegmentSample(solve=solve, scoring=scoring)
 
@@ -170,6 +192,7 @@ class ScoringTrainingAgentLoop:
             output.response_ids, skip_special_tokens=True
         )
         record = self.records.create(kwargs, solve_text)
+        solve = self.trajectories.solve(kwargs=kwargs, solve_output=output)
         request = self.rubric.request(record, self._system_prompt(kwargs))
         scoring_prompt_ids = self.template.tokenize(
             [
@@ -183,17 +206,36 @@ class ScoringTrainingAgentLoop:
                 self.config.scoring_sampling_params(self.scoring_max_tokens),
             )
         except Exception as error:
-            extra_fields["scoring_error"] = f"{type(error).__name__}: {error}"
+            extra_fields.update(
+                self._failure_fields(solve, request, error)
+            )
             return output
-        sample = self.trajectories.create(
-            kwargs=kwargs,
-            solve_output=output,
+        scoring = self.trajectories.scoring(
+            solve=solve,
             scoring_prompt_ids=scoring_prompt_ids,
             scoring_generation=generation,
             prompt_hash=request.prompt_hash,
         )
+        sample = DualSegmentSample(solve=solve, scoring=scoring)
         extra_fields.update(self._fields(sample, request, generation))
         return output
+
+    def _failure_fields(
+        self,
+        solve: SegmentTrajectory,
+        request: ReflectiveScoringRequest,
+        error: Exception,
+    ) -> dict[str, Any]:
+        """Keep the solve trajectory and mark the scoring pair as missing."""
+        return {
+            "scoring_arm": self.config.arm_name,
+            "rubric_version": request.version,
+            "scoring_prompt_hash": request.prompt_hash,
+            "scoring_loss_weight": self.config.scoring_loss_weight,
+            "solve_trajectory": solve.to_dict(),
+            "scoring_error": f"{type(error).__name__}: {error}",
+            "scoring_failure": "generation_error",
+        }
 
     def _fields(
         self,

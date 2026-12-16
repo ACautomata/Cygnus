@@ -23,7 +23,7 @@ import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
 
 from cygnus.adapters.dual_segment_training import (
     DualSegmentRewardRouter,
@@ -127,6 +127,30 @@ class OverlongPenalty:
         )
 
 
+class RolloutRowIdentity:
+    """Stable identity of one verl rollout row."""
+
+    def __init__(
+        self,
+        rollout_id: str,
+        group_id: str,
+        index: int,
+        session_id: int | None,
+    ) -> None:
+        self.rollout_id = rollout_id
+        self.group_id = group_id
+        self.index = index
+        self.session_id = session_id
+
+
+class SegmentRowFields(NamedTuple):
+    """The rubric-rlcr-st segment facts carried by one expanded row."""
+
+    tool_extra_fields: Mapping[str, Any]
+    segment_type: SegmentType | None = None
+    fields: Mapping[str, Any] | None = None
+
+
 class VerlRolloutRow:
     """Decoded text and metadata for one verl batch row."""
 
@@ -143,24 +167,60 @@ class VerlRolloutRow:
         recording: RolloutScoreRecording,
         response_length: int = 0,
         tool_extra_fields: Mapping[str, Any] | None = None,
-        segment_type: str | None = None,
+        segment_type: SegmentType | str | None = None,
         segment_fields: Mapping[str, Any] | None = None,
     ) -> None:
-        self.rollout_id = rollout_id
+        self.identity = RolloutRowIdentity(
+            rollout_id=rollout_id,
+            group_id=group_id,
+            index=index,
+            session_id=session_id,
+        )
         self.solve_segment = solve_segment
         self.question = question
         self.gold_answer = gold_answer
-        self.group_id = group_id
-        self.index = index
-        self.session_id = session_id
         self.global_steps = global_steps
         self.recording = recording
         self.response_length = int(response_length)
-        self.tool_extra_fields = (
-            {} if tool_extra_fields is None else tool_extra_fields
+        self.segment = SegmentRowFields(
+            tool_extra_fields=(
+                {} if tool_extra_fields is None else tool_extra_fields
+            ),
+            segment_type=(
+                None
+                if segment_type is None
+                else SegmentType(segment_type)
+            ),
+            fields=segment_fields,
         )
-        self.segment_type = segment_type
-        self.segment_fields = segment_fields
+
+    @property
+    def rollout_id(self) -> str:
+        return self.identity.rollout_id
+
+    @property
+    def group_id(self) -> str:
+        return self.identity.group_id
+
+    @property
+    def index(self) -> int:
+        return self.identity.index
+
+    @property
+    def session_id(self) -> int | None:
+        return self.identity.session_id
+
+    @property
+    def tool_extra_fields(self) -> Mapping[str, Any]:
+        return self.segment.tool_extra_fields
+
+    @property
+    def segment_type(self) -> SegmentType | None:
+        return self.segment.segment_type
+
+    @property
+    def segment_fields(self) -> Mapping[str, Any] | None:
+        return self.segment.fields
 
     def record(self) -> RolloutRecord:
         return RolloutRecord(
@@ -289,30 +349,38 @@ class VerlRolloutReader:
             ),
         )
 
-    def _segment_type(self, item: Any) -> str | None:
-        value = item.non_tensor_batch.get("segment_type")
-        return None if value is None else str(value)
+    def _segment_type(self, item: Any) -> SegmentType | None:
+        value = self._first(item.non_tensor_batch.get("segment_type"))
+        if value is None:
+            return None
+        try:
+            return SegmentType(str(value))
+        except ValueError:
+            raise ValueError(
+                f"unknown segment_type {value!r} on the rollout row"
+            ) from None
 
     def _segment_fields(self, item: Any) -> Mapping[str, Any] | None:
-        value = item.non_tensor_batch.get("segment_fields")
+        value = self._first(item.non_tensor_batch.get("segment_fields"))
         return value if isinstance(value, Mapping) else None
 
     def _tool_extra_fields(self, item: Any) -> Mapping[str, Any]:
-        value = item.non_tensor_batch.get("tool_extra_fields")
-        if isinstance(value, Mapping):
-            return value
-        if hasattr(value, "item") and not isinstance(value, (list, tuple)):
+        value = self._first(item.non_tensor_batch.get("tool_extra_fields"))
+        return value if isinstance(value, Mapping) else {}
+
+    def _first(self, value: Any) -> Any:
+        if value is None:
+            return None
+        if hasattr(value, "item") and not isinstance(
+            value, (str, bytes, list, tuple)
+        ):
             try:
-                candidate = value.item()
+                return value.item()
             except (TypeError, ValueError):
-                return {}
-            if isinstance(candidate, Mapping):
-                return candidate
+                return value
         if isinstance(value, (list, tuple)) and value:
-            first = value[0]
-            if isinstance(first, Mapping):
-                return first
-        return {}
+            return value[0]
+        return value
 
 
 class RewardDiagnosticsLog:
@@ -803,49 +871,137 @@ class RewardExtraInfo:
     ) -> dict[str, object]:
         """Map one kernel reward to verl's reward-extra-info contract."""
         diagnostic = entry.diagnostic
-        return {
-            "reward": float(entry.reward) + overlong_penalty,
-            "format": int(diagnostic.format),
-            "outcome": int(diagnostic.outcome),
-            "acc": int(diagnostic.outcome),
-            "brier_term": float(diagnostic.brier_term),
-            "overlong_penalty": float(overlong_penalty),
-            "confidence": (
-                -1.0
-                if diagnostic.confidence is None
-                else float(diagnostic.confidence)
-            ),
-            "parse_status": diagnostic.parse_status.value,
-        }
+        return self._contract(
+            reward=float(entry.reward),
+            format_flag=diagnostic.format,
+            outcome=diagnostic.outcome,
+            brier_term=diagnostic.brier_term,
+            confidence=diagnostic.confidence,
+            parse_status=diagnostic.parse_status.value,
+            overlong_penalty=overlong_penalty,
+        )
 
     def segment_fields(
         self, routed: RoutedSegmentReward, overlong_penalty: float = 0.0
     ) -> dict[str, object]:
         """Map one rubric-rlcr-st segment reward to the same contract."""
-        return {
-            "reward": float(routed.reward) + overlong_penalty,
-            "format": int(routed.accepted),
-            "outcome": int(routed.outcome),
-            "acc": int(routed.outcome),
-            "brier_term": float(routed.brier_term),
+        return self._contract(
+            reward=float(routed.reward),
+            format_flag=routed.accepted,
+            outcome=routed.outcome,
+            brier_term=routed.brier_term,
+            confidence=routed.confidence,
+            parse_status=routed.parse_status.value,
+            overlong_penalty=overlong_penalty,
+            extra={
+                "segment_type": routed.segment_type.value,
+                "effective_tokens": int(routed.effective_tokens),
+                "truncated": bool(routed.truncated),
+                "failure_reason": (
+                    None
+                    if routed.failure_reason is None
+                    else routed.failure_reason.value
+                ),
+                "advantage": (
+                    None
+                    if routed.advantage is None
+                    else float(routed.advantage)
+                ),
+            },
+        )
+
+    def _contract(
+        self,
+        *,
+        reward: float,
+        format_flag: object,
+        outcome: int,
+        brier_term: float,
+        confidence: float | None,
+        parse_status: str,
+        overlong_penalty: float,
+        extra: Mapping[str, object] | None = None,
+    ) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "reward": reward + overlong_penalty,
+            "format": int(bool(format_flag)),
+            "outcome": int(outcome),
+            "acc": int(outcome),
+            "brier_term": float(brier_term),
             "overlong_penalty": float(overlong_penalty),
             "confidence": (
-                -1.0
-                if routed.confidence is None
-                else float(routed.confidence)
+                -1.0 if confidence is None else float(confidence)
             ),
-            "parse_status": routed.parse_status.value,
-            "segment_type": routed.segment_type.value,
-            "effective_tokens": int(routed.effective_tokens),
-            "truncated": bool(routed.truncated),
-            "failure_reason": (
-                None
-                if routed.failure_reason is None
-                else routed.failure_reason.value
+            "parse_status": parse_status,
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+
+
+class SegmentRewardHandler:
+    """Routes one expanded rubric-rlcr-st row to its segment reward contract."""
+
+    def __init__(
+        self,
+        config: ScoringTrainingConfig,
+        router: DualSegmentRewardRouter,
+        overlong_penalty: OverlongPenalty,
+        reward_info: RewardExtraInfo | None = None,
+    ) -> None:
+        self.config = config
+        self.router = router
+        self.overlong_penalty = overlong_penalty
+        self.reward_info = reward_info or RewardExtraInfo()
+
+    def score(self, row: VerlRolloutRow) -> dict[str, Any]:
+        routed = self.router.route(row)
+        penalty = (
+            self.overlong_penalty.adjust(row.response_length)
+            if routed.segment_type is SegmentType.SOLVE
+            else 0.0
+        )
+        return {
+            "reward_score": float(routed.reward) + penalty,
+            "reward_extra_info": self.reward_info.segment_fields(
+                routed, penalty
             ),
-            "advantage": (
-                None if routed.advantage is None else float(routed.advantage)
-            ),
+        }
+
+
+class LegacyRolloutRewardScorer:
+    """Scores one legacy rollout row directly or through the group coordinator."""
+
+    def __init__(
+        self,
+        entry: RewardEntry | None,
+        coordinator: GroupScoreCoordinator | None,
+        overlong_penalty: OverlongPenalty,
+        diagnostics: RewardDiagnosticsLog,
+        reward_info: RewardExtraInfo | None = None,
+    ) -> None:
+        self.entry = entry
+        self.coordinator = coordinator
+        self.overlong_penalty = overlong_penalty
+        self.diagnostics = diagnostics
+        self.reward_info = reward_info or RewardExtraInfo()
+
+    async def score(self, row: VerlRolloutRow) -> dict[str, Any]:
+        if self.coordinator is not None:
+            entry = await self.coordinator.score(row)
+            return self._result(entry, row)
+        result = self.entry.score_batch([row.record()])
+        penalties = [self.overlong_penalty.adjust(row.response_length)]
+        self.diagnostics.append([row], result.entries, penalties)
+        return self._result(result.entries[0], row)
+
+    def _result(
+        self, entry: RolloutReward, row: VerlRolloutRow
+    ) -> dict[str, Any]:
+        penalty = self.overlong_penalty.adjust(row.response_length)
+        return {
+            "reward_score": float(entry.reward) + penalty,
+            "reward_extra_info": self.reward_info.fields(entry, penalty),
         }
 
 
@@ -888,71 +1044,71 @@ class VerlRewardManager:
             if scoring_arm is not None
             else os.environ.get("CYGNUS_SCORING_ARM", "")
         )
-        self.scoring_arm = arm
-        self.scoring_config: ScoringTrainingConfig | None = None
-        self.segment_router: DualSegmentRewardRouter | None = None
-        self.reward_entry: RewardEntry | None = None
-        self.coordinator: GroupScoreCoordinator | None = None
+        self.segment_handler: SegmentRewardHandler | None = None
+        self.legacy_scorer: LegacyRolloutRewardScorer | None = None
         if arm == ARM_NAME:
-            self.scoring_config = scoring_config or (
-                ScoringTrainingConfig.from_environment(os.environ)
-            )
-            self.segment_router = segment_router or DualSegmentRewardRouter(
-                tokenizer
+            self.segment_handler = SegmentRewardHandler(
+                config=scoring_config
+                or ScoringTrainingConfig.from_environment(os.environ),
+                router=segment_router or DualSegmentRewardRouter(tokenizer),
+                overlong_penalty=self.overlong_penalty,
             )
             return
         source = self._source(confidence_source)
+        coordinator = None
         if reward_entry is not None:
-            self.reward_entry = reward_entry
+            entry = reward_entry
         elif source is ConfidenceSource.SCORING_SEGMENT:
             coordinator_group_size = self._group_size(group_size)
             self._require_single_reward_worker(coordinator_group_size)
-            self.coordinator = GroupScoreCoordinator(
+            coordinator = GroupScoreCoordinator(
                 entry_factory=RewardEntryFactory(),
                 group_size=coordinator_group_size,
                 timeout_s=self._group_timeout(group_timeout_s),
                 diagnostics=self.diagnostics,
                 overlong_penalty=self.overlong_penalty,
             )
+            entry = None
         else:
-            self.reward_entry = RewardEntryFactory().create(source)
+            entry = RewardEntryFactory().create(source)
+        self.legacy_scorer = LegacyRolloutRewardScorer(
+            entry=entry,
+            coordinator=coordinator,
+            overlong_penalty=self.overlong_penalty,
+            diagnostics=self.diagnostics,
+        )
+
+    @property
+    def reward_entry(self) -> RewardEntry | None:
+        if self.legacy_scorer is None:
+            return None
+        return self.legacy_scorer.entry
+
+    @property
+    def coordinator(self) -> GroupScoreCoordinator | None:
+        if self.legacy_scorer is None:
+            return None
+        return self.legacy_scorer.coordinator
+
+    @property
+    def scoring_config(self) -> ScoringTrainingConfig | None:
+        if self.segment_handler is None:
+            return None
+        return self.segment_handler.config
+
+    @property
+    def segment_router(self) -> DualSegmentRewardRouter | None:
+        if self.segment_handler is None:
+            return None
+        return self.segment_handler.router
 
     async def run_single(self, data: Any) -> dict[str, Any]:
         if len(data) == 0:
             return {"reward_score": 0.0, "reward_extra_info": {}}
         row = self.reader.row(data[0], 0)
-        if self.segment_router is not None:
-            return self._segment_result(row)
-        if self.coordinator is not None:
-            entry = await self.coordinator.score(row)
-            return self._result(entry, row)
-        result = self.reward_entry.score_batch([row.record()])
-        penalties = [self.overlong_penalty.adjust(row.response_length)]
-        self.diagnostics.append([row], result.entries, penalties)
-        return self._result(result.entries[0], row)
-
-    def _segment_result(self, row: VerlRolloutRow) -> dict[str, Any]:
-        routed = self.segment_router.route(row)
-        penalty = (
-            self.overlong_penalty.adjust(row.response_length)
-            if routed.segment_type is SegmentType.SOLVE
-            else 0.0
-        )
-        return {
-            "reward_score": float(routed.reward) + penalty,
-            "reward_extra_info": RewardExtraInfo().segment_fields(
-                routed, penalty
-            ),
-        }
-
-    def _result(
-        self, entry: RolloutReward, row: VerlRolloutRow
-    ) -> dict[str, Any]:
-        penalty = self.overlong_penalty.adjust(row.response_length)
-        return {
-            "reward_score": float(entry.reward) + penalty,
-            "reward_extra_info": RewardExtraInfo().fields(entry, penalty),
-        }
+        if self.segment_handler is not None:
+            return self.segment_handler.score(row)
+        return await self.legacy_scorer.score(row)
 
     def _source(
         self, explicit: ConfidenceSource | str | None

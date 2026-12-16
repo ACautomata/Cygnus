@@ -14,19 +14,19 @@ from cygnus.adapters.judge import (
     JudgeStatus,
     Judgement,
 )
-from cygnus.adapters.paired_eval import (
+from cygnus.adapters.paired_eval import PairedEvaluationRun
+from cygnus.adapters.paired_records import (
+    ConfidencePairing,
     ConfidenceRecord,
     JsonlRecordLog,
-    PairedEvaluationRun,
     SolveSegmentRecord,
-    pair_confidence_records,
 )
 from cygnus.adapters.prompts import GEN_PROMPT, PaperPromptCatalog
 from cygnus.reward.confidence_paths import (
     ConfidenceRequest,
     ConfidenceRequestPath,
     ReflectiveTrainingPromptBuilder,
-    build_user_followup_request,
+    UserFollowupRequestBuilder,
 )
 from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.reward.reflective import ReflectiveRubric
@@ -87,6 +87,23 @@ class AnswerJudge:
             correct=answer == gold_answer,
             status=JudgeStatus.SUCCESS,
             candidate_answer=answer,
+        )
+
+
+class OtherPromptVersionBuilder:
+    """Builder double that changes only the recorded rubric version."""
+
+    def __init__(self):
+        self.inner = ReflectiveTrainingPromptBuilder()
+
+    def build(self, record, system_prompt):
+        request = self.inner.build(record, system_prompt)
+        return ConfidenceRequest(
+            path=request.path,
+            messages=request.messages,
+            rubric_version="training-prompt-other-v1",
+            prompt_hash=request.prompt_hash,
+            confidence_target=request.confidence_target,
         )
 
 
@@ -188,7 +205,7 @@ def test_one_solve_feeds_both_confidence_paths_with_shared_outcome(tmp_path):
             gold_answer=example.gold_answer,
         )
         expected_training = harness.builder.build(record, GEN_PROMPT)
-        expected_followup = build_user_followup_request(record, GEN_PROMPT)
+        expected_followup = UserFollowupRequestBuilder().build(record, GEN_PROMPT)
         assert [
             (turn.role, turn.content) for turn in training_requests[index].messages
         ] == [(turn.role, turn.content) for turn in expected_training.messages]
@@ -341,23 +358,9 @@ def test_resume_refuses_a_different_prompt_version(tmp_path):
     harness = PairedHarness(tmp_path)
     harness.run(ScriptedResponseGenerator(full_script()))
 
-    class OtherBuilder:
-        def __init__(self):
-            self.inner = ReflectiveTrainingPromptBuilder()
-
-        def build(self, record, system_prompt):
-            request = self.inner.build(record, system_prompt)
-            return ConfidenceRequest(
-                path=request.path,
-                messages=request.messages,
-                rubric_version="training-prompt-other-v1",
-                prompt_hash=request.prompt_hash,
-                confidence_target=request.confidence_target,
-            )
-
     generator = RefusingGenerator()
     with pytest.raises(ValueError, match="prompt"):
-        harness.run(generator, builder=OtherBuilder())
+        harness.run(generator, builder=OtherPromptVersionBuilder())
 
     assert generator.requests == []
 
@@ -491,7 +494,7 @@ def test_pairing_preserves_missing_paths_instead_of_dropping_or_faking(
     assert len(solves) == 1
     assert len(confidences) == 1
 
-    pairs = pair_confidence_records(solves, confidences)
+    pairs = ConfidencePairing().pair(solves, confidences)
 
     assert len(pairs) == 1
     assert pairs[0].complete is False
@@ -621,3 +624,53 @@ def test_summary_reports_both_paths_aggregates_pairs_and_bootstrap(tmp_path):
     assert bootstrap["metrics"]["brier"]["observed"] == pytest.approx(0.12)
     assert bootstrap["metrics"]["auroc"]["observed"] == pytest.approx(0.0)
     assert bootstrap["metrics"]["ece"]["observed"] == pytest.approx(0.2)
+
+
+def test_runner_defaults_to_the_reflective_training_prompt_builder(tmp_path):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 3 + 4?",
+                gold_answer="7",
+            )
+        ],
+    )
+    generator = ScriptedResponseGenerator(
+        [
+            "Let me add. 3 + 4 = 7. <answer>7</answer>",
+            "Checked. <confidence>0.8</confidence>",
+            "Checked again. <confidence>0.6</confidence>",
+        ]
+    )
+    runner = PairedEvaluationRun(
+        generator=generator,
+        judge_catalog=harness.judge_catalog,
+        prompt_catalog=CATALOG,
+        output_dir=harness.output_dir,
+    )
+
+    runner.run(
+        models=[MODEL],
+        datasets=[DATASET],
+        dataset_loader=harness.loader,
+        settings=SETTINGS,
+    )
+
+    solve = harness.solve_records()[0]
+    record = RolloutRecord(
+        rollout_id=solve.example_id,
+        group_id=solve.dataset,
+        question=solve.question,
+        solve_segment=solve.solve_segment,
+        gold_answer=solve.gold_answer,
+    )
+    expected = ReflectiveRubric().request(record, GEN_PROMPT)
+    sent = generator.requests[1]
+    assert [(message.role, message.content) for message in sent.messages] == [
+        (turn.role, turn.content) for turn in expected.turns
+    ]
+    confidence = harness.confidence_records()[0]
+    assert confidence.rubric_version == expected.version
+    assert confidence.prompt_hash == expected.prompt_hash

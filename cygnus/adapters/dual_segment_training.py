@@ -16,13 +16,17 @@ tensor is present. The inner reward and advantage policy stays in
 from __future__ import annotations
 
 import importlib
+import logging
+import os
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
+from cygnus.adapters.health import HealthAgentLoopManager
 from cygnus.adapters.rubric_agent_loop import AgentLoopRolloutRecordFactory
+from cygnus.adapters.segment_loss_update import SegmentLossUpdateSeam
 from cygnus.reward.model import ParseStatus
 from cygnus.reward.reflective import ScoringGateFailure
-from cygnus.reward.rules import RewardFormula
+from cygnus.reward.formula import RewardFormula
 from cygnus.reward.scoring_arm import SegmentTrajectory, SegmentType
 from cygnus.reward.segment_training import (
     GrpoAdvantageEstimator,
@@ -32,6 +36,8 @@ from cygnus.reward.segment_training import (
     SegmentTrainingRow,
     SegmentTrainingRowBuilder,
 )
+
+LOGGER = logging.getLogger("cygnus.dual_segment")
 
 
 @dataclass(frozen=True)
@@ -46,6 +52,18 @@ class DualSegmentRollout:
 class DualSegmentRolloutReader:
     """Reads a DataProto row's question, gold answer, and extra fields."""
 
+    SCALAR_KEYS = frozenset(
+        {
+            "uid",
+            "session_id",
+            "global_steps",
+            "index",
+            "extra_info",
+            "reward_model",
+            "tool_extra_fields",
+        }
+    )
+
     def __init__(
         self, records: AgentLoopRolloutRecordFactory | None = None
     ) -> None:
@@ -53,14 +71,34 @@ class DualSegmentRolloutReader:
 
     def read(self, item: Any) -> DualSegmentRollout:
         non_tensor = item.non_tensor_batch
-        record = self.records.create(dict(non_tensor), "")
+        values = {
+            key: self._row_value(key, value)
+            for key, value in non_tensor.items()
+        }
+        record = self.records.create(values, "")
         return DualSegmentRollout(
             question=record.question,
             gold_answer=record.gold_answer,
             extra_fields=self._tool_extra_fields(
-                non_tensor.get("tool_extra_fields")
+                values.get("tool_extra_fields")
             ),
         )
+
+    def _row_value(self, key: str, value: Any) -> Any:
+        """Unwrap a one-row DataProto field to its scalar value."""
+        if value is None:
+            return None
+        if hasattr(value, "item") and not isinstance(
+            value, (str, bytes, list, tuple, Mapping)
+        ):
+            try:
+                return value.item()
+            except (TypeError, ValueError):
+                return value
+        if key in self.SCALAR_KEYS and isinstance(value, (list, tuple)):
+            if len(value) == 1:
+                return value[0]
+        return value
 
     def _tool_extra_fields(self, value: Any) -> Mapping[str, Any]:
         if isinstance(value, Mapping):
@@ -446,3 +484,123 @@ class DualSegmentRewardRouter:
         if not accepted or confidence is None:
             return 0.0
         return self.reward_formula.brier_term(outcome, confidence)
+
+
+class VerlTokenizerFactory:
+    """Loads the tokenizer named by a verl config, lazily importing transformers."""
+
+    def create(self, verl_config: Any) -> Any:
+        model = getattr(verl_config, "actor_rollout_ref", None)
+        model = getattr(model, "model", None) if model is not None else None
+        path = self._value(model, "tokenizer_path") or self._value(
+            model, "path"
+        )
+        transformers = importlib.import_module("transformers")
+        return transformers.AutoTokenizer.from_pretrained(
+            path,
+            trust_remote_code=bool(
+                self._value(model, "trust_remote_code", False)
+            ),
+        )
+
+    def _value(self, model: Any, key: str, default: Any = None) -> Any:
+        if model is None:
+            return default
+        if hasattr(model, "get"):
+            return model.get(key, default)
+        return getattr(model, key, default)
+
+
+class ExpandedBatchWriter:
+    """Writes the expanded rows back into the rollout batch in place.
+
+    The batch container is duck-typed: a plain mapping is updated per key, and
+    a TensorDict-shaped container is rebuilt with the expanded batch size so
+    the doubled row count stays consistent.
+    """
+
+    def write(self, data: Any, expanded: ExpandedSegmentBatch) -> None:
+        count = self._row_count(expanded)
+        batch = getattr(data, "batch", None)
+        if batch is not None:
+            data.batch = self._batch(batch, expanded.batch, count)
+        non_tensor = getattr(data, "non_tensor_batch", None)
+        if non_tensor is not None:
+            for key, values in expanded.non_tensor_batch.items():
+                non_tensor[key] = self._values(non_tensor.get(key), values)
+
+    def _values(self, original: Any, values: Sequence[Any]) -> Any:
+        """Keep an array-typed non-tensor field in its original array type."""
+        if original is None or not hasattr(original, "dtype"):
+            return values
+        module = importlib.import_module(
+            type(original).__module__.split(".", 1)[0]
+        )
+        return module.array(values, dtype=original.dtype)
+
+    def _row_count(self, expanded: ExpandedSegmentBatch) -> int:
+        if expanded.non_tensor_batch:
+            return len(next(iter(expanded.non_tensor_batch.values())))
+        return len(expanded.rows)
+
+    def _batch(self, batch: Any, tensors: Mapping[str, Any], count: int) -> Any:
+        if hasattr(batch, "batch_size") and type(batch).__module__.startswith(
+            "tensordict"
+        ):
+            try:
+                return type(batch)(dict(tensors), batch_size=[count])
+            except (TypeError, ValueError):
+                LOGGER.warning(
+                    "could not rebuild the TensorDict with %s rows; "
+                    "updating fields in place",
+                    count,
+                )
+        for key, value in tensors.items():
+            batch[key] = value
+        return batch
+
+
+class DualSegmentAgentLoopManager:
+    """Proxy around verl's AgentLoopManagerTQ that expands dual-segment rows.
+
+    It composes the health proxy so the scheduled health check still runs on
+    the solve batch unchanged. After generation, each rollout row is expanded
+    into one solve row and one scoring row with their own uid, prompt,
+    response, mask, old logprob, and segment fields, so the reward manager and
+    GRPO grouping see two independent training rows per rollout.
+    """
+
+    def __init__(
+        self,
+        inner: Any,
+        expander: DualSegmentBatchExpander,
+        writer: ExpandedBatchWriter | None = None,
+        update_seam: Any = None,
+        logger: Any = LOGGER,
+    ) -> None:
+        self.inner = inner
+        self.expander = expander
+        self.writer = writer or ExpandedBatchWriter()
+        self.update_seam = update_seam
+        self.logger = logger
+
+    @classmethod
+    def create(cls, *args: Any, **kwargs: Any) -> DualSegmentAgentLoopManager:
+        """Build the proxy; verl calls this classmethod from main_ppo."""
+        inner = HealthAgentLoopManager.create(*args, **kwargs)
+        tokenizer = VerlTokenizerFactory().create(kwargs.get("config"))
+        return cls(
+            inner=inner,
+            expander=DualSegmentBatchExpander(tokenizer),
+            writer=ExpandedBatchWriter(),
+            update_seam=SegmentLossUpdateSeam.from_environment(os.environ),
+            logger=LOGGER,
+        )
+
+    def generate_sequences(self, prompts: Any) -> None:
+        """Delegate generation, then expand the batch into solve/scoring rows."""
+        self.inner.generate_sequences(prompts)
+        expanded = self.expander.expand(prompts)
+        self.writer.write(prompts, expanded)
+        if self.update_seam is not None:
+            self.update_seam.record_expanded_batch(expanded)

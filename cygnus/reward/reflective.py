@@ -14,19 +14,15 @@ re-asks and never imputes.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import math
 import re
 from dataclasses import dataclass
 from enum import Enum
-from typing import TYPE_CHECKING
 
 from cygnus.reward.model import RolloutRecord
+from cygnus.reward.prompt_hash import RequestPromptHash
 from cygnus.reward.rubric import ChatTurn
-
-if TYPE_CHECKING:
-    from cygnus.reward.rules import RewardFormula
+from cygnus.reward.formula import RewardFormula
 
 
 @dataclass(frozen=True)
@@ -108,12 +104,23 @@ class ReflectiveRubric:
     @staticmethod
     def prompt_hash(turns: tuple[ChatTurn, ...]) -> str:
         """Hash the complete request, including the system context."""
-        canonical = json.dumps(
-            [{"role": turn.role, "content": turn.content} for turn in turns],
-            ensure_ascii=False,
-            separators=(",", ":"),
+        return RequestPromptHash().messages(turns)
+
+    def template_hash(self) -> str:
+        """Hash the versioned rubric template without per-rollout content.
+
+        The per-request hash covers the question and solve segment too, so a
+        run records this template hash as its prompt provenance while each
+        scoring trajectory records its request hash.
+        """
+        return RequestPromptHash().payload(
+            {
+                "version": self.VERSION,
+                "confidence_target": self.CONFIDENCE_TARGET,
+                "checks": list(self.CHECKS),
+                "output_format": self.OUTPUT_FORMAT,
+            }
         )
-        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ScoringGateFailure(str, Enum):
@@ -173,11 +180,7 @@ class ScoringTrainingGate:
     NUMBERED_ITEM_PATTERN = re.compile(r"(?m)^\s*(\d+)\.\s")
 
     def __init__(self, reward_formula: RewardFormula | None = None) -> None:
-        if reward_formula is None:
-            from cygnus.reward.rules import RewardFormula
-
-            reward_formula = RewardFormula()
-        self.reward_formula = reward_formula
+        self.reward_formula = reward_formula or RewardFormula()
 
     def judge(
         self, response_text: str, *, truncated: bool

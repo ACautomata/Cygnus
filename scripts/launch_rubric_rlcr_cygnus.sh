@@ -49,10 +49,12 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
     SEGMENT_LOSS_MODE="joint_token_mean"
     AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml}
     DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-scoring_training_agent}
+    AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager}
 else
     RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}
     AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml}
     DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
+    AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-cygnus.adapters.health.HealthAgentLoopManager}
 fi
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-1}
@@ -515,6 +517,7 @@ SCORING_TEMPERATURE=${SCORING_TEMPERATURE}
 SCORING_TOP_P=${SCORING_TOP_P}
 SCORING_LOSS_WEIGHT=${SCORING_LOSS_WEIGHT}
 SEGMENT_LOSS_MODE=${SEGMENT_LOSS_MODE}
+SEGMENT_LOSS_INTEGRATION=pilot_validation_required
 EOF
 fi
 fi
@@ -569,6 +572,7 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
     export CYGNUS_SCORING_TOP_P="${SCORING_TOP_P}"
     export CYGNUS_SCORING_LOSS_WEIGHT="${SCORING_LOSS_WEIGHT}"
     export CYGNUS_SEGMENT_LOSS_MODE="${SEGMENT_LOSS_MODE}"
+    export CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR="${DIAG_DIR}"
 fi
 # The shape (and, for the bimodal arm, its tau) must reach the reward workers.
 # The training process inherits these exports, and the rendered arm recipe also
@@ -608,7 +612,7 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
     # empty, so env.txt records the effective shape.
     echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE:-paper} reward_tau=${REWARD_TAU}"
     if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
-        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT} segment_loss_mode=${SEGMENT_LOSS_MODE}"
+        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT} segment_loss_mode=${SEGMENT_LOSS_MODE} segment_loss_integration=pilot_validation_required agent_loop_manager=${AGENT_LOOP_MANAGER_CLASS}"
     fi
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
@@ -713,6 +717,7 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
         "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_TOP_P=\"${SCORING_TOP_P}\""
         "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_LOSS_WEIGHT=\"${SCORING_LOSS_WEIGHT}\""
         "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SEGMENT_LOSS_MODE=\"${SEGMENT_LOSS_MODE}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR=\"${DIAG_DIR}\""
     )
 fi
 
@@ -755,7 +760,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     actor_rollout_ref.rollout.enforce_eager=True \
     actor_rollout_ref.rollout.agent.default_agent_loop="${DEFAULT_AGENT_LOOP}" \
     actor_rollout_ref.rollout.agent.agent_loop_config_path="${AGENT_LOOP_CONFIG}" \
-    +actor_rollout_ref.rollout.agent.agent_loop_manager_class="cygnus.adapters.health.HealthAgentLoopManager" \
+    +actor_rollout_ref.rollout.agent.agent_loop_manager_class="${AGENT_LOOP_MANAGER_CLASS}" \
     reward.num_workers="${REWARD_NUM_WORKERS}" \
     reward.reward_manager.source=importlib \
     reward.reward_manager.name=VerlRewardManager \
