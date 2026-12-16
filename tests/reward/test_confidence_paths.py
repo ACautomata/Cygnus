@@ -9,12 +9,13 @@ from cygnus.reward.confidence_paths import (
     CONFIDENCE_TARGET,
     ConfidenceParseFailure,
     ConfidenceRequestPath,
-    PlaceholderTrainingPromptBuilder,
+    ReflectiveTrainingPromptBuilder,
     StrictConfidenceParser,
     build_user_followup_request,
     prompt_hash,
 )
 from cygnus.reward.model import RolloutRecord
+from cygnus.reward.reflective import ReflectiveRubric
 from cygnus.reward.rubric import Rubric
 
 RECORD = RolloutRecord(
@@ -63,6 +64,8 @@ def test_user_followup_request_omits_the_four_check_rubric_and_gold_answer():
     assert RECORD.gold_answer not in text
     for check in Rubric.CHECKS:
         assert check not in text
+    for check in ReflectiveRubric.CHECKS:
+        assert check not in text
     assert "<analysis>" not in text
 
 
@@ -73,13 +76,18 @@ def test_user_followup_request_hashes_the_complete_message_list():
     assert request.prompt_hash == prompt_hash(request.messages)
 
 
-def test_placeholder_training_prompt_is_one_user_request_without_gold():
-    builder = PlaceholderTrainingPromptBuilder()
+def test_reflective_training_prompt_reuses_the_training_request_verbatim():
+    builder = ReflectiveTrainingPromptBuilder()
     request = builder.build(RECORD, "SYSTEM PROMPT")
+    training = ReflectiveRubric().request(RECORD, "SYSTEM PROMPT")
 
     assert request.path is ConfidenceRequestPath.TRAINING_PROMPT
-    assert request.rubric_version == builder.VERSION
-    assert request.confidence_target == CONFIDENCE_TARGET
+    assert request.rubric_version == ReflectiveRubric.VERSION
+    assert request.rubric_version == training.version
+    assert request.confidence_target == ReflectiveRubric.CONFIDENCE_TARGET
+    assert request.messages == training.turns
+    assert request.prompt_hash == training.prompt_hash
+    assert request.prompt_hash == expected_hash(request.messages)
     assert [turn.role for turn in request.messages] == ["system", "user"]
     assert request.messages[0].content == "SYSTEM PROMPT"
     user = request.messages[1].content
@@ -87,7 +95,6 @@ def test_placeholder_training_prompt_is_one_user_request_without_gold():
     assert user.count(RECORD.solve_segment) == 1
     assert RECORD.gold_answer not in user
     assert "<confidence>" in user
-    assert request.prompt_hash == expected_hash(request.messages)
 
 
 def test_prompt_hash_is_sensitive_to_role_and_content():

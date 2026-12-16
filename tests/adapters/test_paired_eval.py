@@ -23,11 +23,13 @@ from cygnus.adapters.paired_eval import (
 )
 from cygnus.adapters.prompts import GEN_PROMPT, PaperPromptCatalog
 from cygnus.reward.confidence_paths import (
+    ConfidenceRequest,
     ConfidenceRequestPath,
-    PlaceholderTrainingPromptBuilder,
+    ReflectiveTrainingPromptBuilder,
     build_user_followup_request,
 )
 from cygnus.reward.model import ParseStatus, RolloutRecord
+from cygnus.reward.reflective import ReflectiveRubric
 from tests.adapters.fakes import StaticDatasetLoader
 
 SETTINGS = GenerationSettings()
@@ -102,7 +104,7 @@ class PairedHarness:
             math_judge=AnswerJudge(),
             exact_judge=AnswerJudge(),
         )
-        self.builder = PlaceholderTrainingPromptBuilder()
+        self.builder = ReflectiveTrainingPromptBuilder()
 
     def run(
         self,
@@ -218,7 +220,7 @@ def test_one_solve_feeds_both_confidence_paths_with_shared_outcome(tmp_path):
     assert all(record.parse_status is ParseStatus.SUCCESS for record in confidences)
     assert all(record.truncated is False for record in confidences)
     assert all(record.temperature == 0.0 and record.seed == 42 for record in confidences)
-    assert confidences[0].rubric_version == PlaceholderTrainingPromptBuilder.VERSION
+    assert confidences[0].rubric_version == ReflectiveRubric.VERSION
     assert confidences[1].rubric_version is None
     assert confidences[0].prompt_hash == harness.builder.build(
         RolloutRecord(
@@ -339,8 +341,19 @@ def test_resume_refuses_a_different_prompt_version(tmp_path):
     harness = PairedHarness(tmp_path)
     harness.run(ScriptedResponseGenerator(full_script()))
 
-    class OtherBuilder(PlaceholderTrainingPromptBuilder):
-        VERSION = "training-prompt-other-v1"
+    class OtherBuilder:
+        def __init__(self):
+            self.inner = ReflectiveTrainingPromptBuilder()
+
+        def build(self, record, system_prompt):
+            request = self.inner.build(record, system_prompt)
+            return ConfidenceRequest(
+                path=request.path,
+                messages=request.messages,
+                rubric_version="training-prompt-other-v1",
+                prompt_hash=request.prompt_hash,
+                confidence_target=request.confidence_target,
+            )
 
     generator = RefusingGenerator()
     with pytest.raises(ValueError, match="prompt"):
@@ -486,3 +499,125 @@ def test_pairing_preserves_missing_paths_instead_of_dropping_or_faking(
     assert pairs[0].user_followup is None
     assert pairs[0].missing_paths == (ConfidenceRequestPath.USER_FOLLOWUP,)
     assert pairs[0].outcome == 1
+
+
+def test_mode_one_request_is_byte_identical_to_the_reflective_training_request(
+    tmp_path,
+):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 3 + 4?",
+                gold_answer="7",
+            )
+        ],
+    )
+    generator = ScriptedResponseGenerator(
+        [
+            "Let me add. <answer>7</answer>",
+            "Checked. <confidence>0.8</confidence>",
+            "Checked again. <confidence>0.6</confidence>",
+        ]
+    )
+
+    harness.run(generator)
+
+    solve = harness.solve_records()[0]
+    record = RolloutRecord(
+        rollout_id=solve.example_id,
+        group_id=solve.dataset,
+        question=solve.question,
+        solve_segment=solve.solve_segment,
+        gold_answer=solve.gold_answer,
+    )
+    expected = ReflectiveRubric().request(record, GEN_PROMPT)
+    sent = generator.requests[1]
+    assert [(message.role, message.content) for message in sent.messages] == [
+        (turn.role, turn.content) for turn in expected.turns
+    ]
+    confidence = harness.confidence_records()[0]
+    assert confidence.rubric_version == expected.version
+    assert confidence.prompt_hash == expected.prompt_hash
+
+
+def test_summary_reports_both_paths_aggregates_pairs_and_bootstrap(tmp_path):
+    harness = PairedHarness(tmp_path)
+    harness.run(ScriptedResponseGenerator(full_script()))
+
+    summary = harness.summary()
+    metadata = summary["metadata"]
+    assert metadata["models"][0]["model_id"] == "org/checkpoint-234"
+    assert metadata["datasets"][0]["name"] == "MATH-500"
+    assert metadata["generation"]["temperature"] == 0.0
+    assert metadata["generation"]["seed"] == 42
+
+    provenance = {
+        entry["request_path"]: entry
+        for entry in metadata["request_path_provenance"]
+    }
+    assert provenance["training_prompt"]["rubric_version"] == ReflectiveRubric.VERSION
+    assert provenance["user_followup"]["rubric_version"] is None
+    confidences = harness.confidence_records()
+    expected_training_hashes = sorted(
+        {
+            record.prompt_hash
+            for record in confidences
+            if record.request_path is ConfidenceRequestPath.TRAINING_PROMPT
+        }
+    )
+    assert (
+        provenance["training_prompt"]["prompt_hashes"]
+        == expected_training_hashes
+    )
+    assert provenance["training_prompt"]["prompt_hash_count"] == 2
+
+    report = summary["report"]
+    rows = {
+        (row["request_path"], row["dataset"]): row
+        for row in report["path_rows"]
+    }
+    assert set(rows) == {
+        ("training_prompt", "MATH-500"),
+        ("user_followup", "MATH-500"),
+    }
+    training = rows[("training_prompt", "MATH-500")]
+    assert training["n"] == 2
+    assert training["valid_calibration_n"] == 2
+    assert training["accuracy"] == pytest.approx(0.5)
+    assert training["brier_score"] == pytest.approx(0.04)
+    assert training["auroc"] == pytest.approx(1.0)
+    assert training["ece"] == pytest.approx(0.2)
+    assert training["mean_confidence"] == pytest.approx(0.5)
+    assert training["parse_failures"] == 0
+    assert training["truncated_count"] == 0
+    followup = rows[("user_followup", "MATH-500")]
+    assert followup["brier_score"] == pytest.approx(0.16)
+    assert followup["ece"] == pytest.approx(0.4)
+
+    averages = {
+        (row["request_path"], row["domain"]): row
+        for row in report["partition_averages"]
+    }
+    assert set(averages) == {
+        ("training_prompt", "id"),
+        ("user_followup", "id"),
+    }
+    assert averages[("training_prompt", "id")]["datasets"] == 1
+
+    paired = {
+        example["example_id"]: example
+        for example in report["paired_examples"]
+    }
+    assert paired["MATH-500:0"]["delta_confidence"] == pytest.approx(-0.2)
+    assert paired["MATH-500:1"]["delta_confidence"] == pytest.approx(0.2)
+    assert paired["MATH-500:0"]["delta_brier"] == pytest.approx(0.12)
+    assert report["pairing"]["complete_pairs"] == 2
+
+    bootstrap = report["bootstraps"][0]
+    assert bootstrap["model"] == "rubric-rlcr-st"
+    assert bootstrap["status"] == "complete"
+    assert bootstrap["metrics"]["brier"]["observed"] == pytest.approx(0.12)
+    assert bootstrap["metrics"]["auroc"]["observed"] == pytest.approx(0.0)
+    assert bootstrap["metrics"]["ece"]["observed"] == pytest.approx(0.2)
