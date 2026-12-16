@@ -51,6 +51,7 @@ REPORT_ADAPTERS = (
     ("comparison_report.py", "cygnus.evaluation.hypothesis"),
     ("comparison_report.py", "cygnus.evaluation.formatting"),
     ("paper_comparison.py", "cygnus.evaluation.formatting"),
+    ("hotpotqa_report.py", "cygnus.evaluation.criteria"),
     ("run_report.py", "cygnus.evaluation.acceptance"),
     ("run_report.py", "cygnus.evaluation.criteria"),
     ("run_report.py", "cygnus.evaluation.formatting"),
