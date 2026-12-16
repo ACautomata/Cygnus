@@ -43,8 +43,10 @@ PATCH_STATE_CHECKED=0
 MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
 DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}
 SCORING_ARM=${SCORING_ARM:-}
+SEGMENT_LOSS_MODE=${SEGMENT_LOSS_MODE:-}
 if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
     RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr-st.yaml}
+    SEGMENT_LOSS_MODE="joint_token_mean"
     AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml}
     DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-scoring_training_agent}
 else
@@ -210,6 +212,10 @@ case "${SCORING_ARM}" in
         fi
         if [[ -n "${CYGNUS_DEFERRED_SCORING:-}" && "${CYGNUS_DEFERRED_SCORING}" != "0" ]]; then
             echo "ERROR: rubric-rlcr-st requires synchronous scoring training; deferred scoring is not supported" >&2
+            exit 2
+        fi
+        if [[ "${SEGMENT_LOSS_MODE}" != "joint_token_mean" ]]; then
+            echo "ERROR: rubric-rlcr-st fixes the segment loss mode at joint_token_mean, got '${SEGMENT_LOSS_MODE}'" >&2
             exit 2
         fi
         ;;
@@ -508,6 +514,7 @@ SCORING_PROMPT_HASH=${SCORING_PROMPT_HASH}
 SCORING_TEMPERATURE=${SCORING_TEMPERATURE}
 SCORING_TOP_P=${SCORING_TOP_P}
 SCORING_LOSS_WEIGHT=${SCORING_LOSS_WEIGHT}
+SEGMENT_LOSS_MODE=${SEGMENT_LOSS_MODE}
 EOF
 fi
 fi
@@ -561,6 +568,7 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
     export CYGNUS_SCORING_TEMPERATURE="${SCORING_TEMPERATURE}"
     export CYGNUS_SCORING_TOP_P="${SCORING_TOP_P}"
     export CYGNUS_SCORING_LOSS_WEIGHT="${SCORING_LOSS_WEIGHT}"
+    export CYGNUS_SEGMENT_LOSS_MODE="${SEGMENT_LOSS_MODE}"
 fi
 # The shape (and, for the bimodal arm, its tau) must reach the reward workers.
 # The training process inherits these exports, and the rendered arm recipe also
@@ -600,7 +608,7 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
     # empty, so env.txt records the effective shape.
     echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE:-paper} reward_tau=${REWARD_TAU}"
     if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
-        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT}"
+        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT} segment_loss_mode=${SEGMENT_LOSS_MODE}"
     fi
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
@@ -704,6 +712,7 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
         "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_TEMPERATURE=\"${SCORING_TEMPERATURE}\""
         "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_TOP_P=\"${SCORING_TOP_P}\""
         "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_LOSS_WEIGHT=\"${SCORING_LOSS_WEIGHT}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SEGMENT_LOSS_MODE=\"${SEGMENT_LOSS_MODE}\""
     )
 fi
 
