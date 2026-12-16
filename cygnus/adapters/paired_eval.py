@@ -40,6 +40,12 @@ from cygnus.adapters.judge import (
     JudgeStatus,
 )
 from cygnus.adapters.prompts import PaperPromptCatalog
+from cygnus.evaluation.paired_confidence import (
+    PairedConfidenceReporter,
+    PathObservation,
+    SolveIdentity,
+)
+from cygnus.health.bootstrap import BootstrapConfig
 from cygnus.reward.confidence_paths import (
     ConfidenceRequest,
     ConfidenceRequestPath,
@@ -371,6 +377,126 @@ def pair_confidence_records(
     return pairs
 
 
+class PairedSummaryAssembler:
+    """Builds the paired-confidence summary payload from saved records.
+
+    The payload keeps the compact ``pairs`` view for compatibility and adds a
+    ``report`` section produced by the inner paired-confidence reporter, plus
+    per-path prompt provenance in ``metadata``.
+    """
+
+    def __init__(
+        self, bootstrap_config: BootstrapConfig | None = None
+    ) -> None:
+        self.reporter = PairedConfidenceReporter()
+        self.bootstrap_config = bootstrap_config or BootstrapConfig()
+
+    def build(
+        self,
+        pairs: Sequence[PairedExample],
+        models: Sequence[ModelSpec],
+        datasets: Sequence[DatasetSpec],
+        settings: GenerationSettings,
+        resume: bool,
+        run_metadata: Mapping[str, object] | None = None,
+    ) -> dict[str, object]:
+        solves, observations = self._inner_inputs(pairs, datasets)
+        report = self.reporter.report(
+            solves, observations, self.bootstrap_config
+        )
+        metadata: dict[str, object] = {
+            "models": [asdict(model) for model in models],
+            "datasets": [asdict(dataset) for dataset in datasets],
+            "generation": asdict(settings),
+            "request_paths": [path.value for path in REQUEST_PATH_ORDER],
+            "resume": resume,
+            "request_path_provenance": self._request_path_provenance(pairs),
+        }
+        if run_metadata is not None:
+            metadata.update(run_metadata)
+        return {
+            "metadata": metadata,
+            "pairing": {
+                "total_pairs": len(pairs),
+                "complete_pairs": sum(1 for pair in pairs if pair.complete),
+                "missing_training_prompt": sum(
+                    1 for pair in pairs if pair.training_prompt is None
+                ),
+                "missing_user_followup": sum(
+                    1 for pair in pairs if pair.user_followup is None
+                ),
+            },
+            "pairs": [pair.summary_dict() for pair in pairs],
+            "report": report.as_dict(),
+        }
+
+    def _inner_inputs(
+        self,
+        pairs: Sequence[PairedExample],
+        datasets: Sequence[DatasetSpec],
+    ) -> tuple[list[SolveIdentity], list[PathObservation]]:
+        domains = {dataset.name: dataset.domain for dataset in datasets}
+        solves: list[SolveIdentity] = []
+        observations: list[PathObservation] = []
+        for pair in pairs:
+            identity = SolveIdentity(
+                model=pair.model,
+                dataset=pair.dataset,
+                domain=domains.get(pair.dataset, "unknown"),
+                example_id=pair.example_id,
+                question_hash=pair.question_hash,
+                outcome=pair.outcome,
+            )
+            solves.append(identity)
+            for record in (pair.training_prompt, pair.user_followup):
+                if record is None:
+                    continue
+                observations.append(
+                    PathObservation(
+                        identity=identity,
+                        path=record.request_path,
+                        confidence=record.confidence,
+                        parse_failed=record.parse_status is ParseStatus.FAILED,
+                        truncated=record.truncated,
+                    )
+                )
+        return solves, observations
+
+    def _request_path_provenance(
+        self, pairs: Sequence[PairedExample]
+    ) -> list[dict[str, object]]:
+        provenance: list[dict[str, object]] = []
+        for path in REQUEST_PATH_ORDER:
+            records = [
+                record
+                for record in (pair.record(path) for pair in pairs)
+                if record is not None
+            ]
+            versions = sorted(
+                {record.rubric_version for record in records},
+                key=lambda version: "" if version is None else version,
+            )
+            if not records:
+                rubric_version: object = None
+            elif len(versions) == 1:
+                rubric_version = versions[0]
+            else:
+                rubric_version = versions
+            prompt_hashes = sorted({record.prompt_hash for record in records})
+            provenance.append(
+                {
+                    "request_path": path.value,
+                    "rubric_version": rubric_version,
+                    "prompt_hashes": prompt_hashes,
+                    "prompt_hash_count": len(prompt_hashes),
+                    "confidence_targets": sorted(
+                        {record.confidence_target for record in records}
+                    ),
+                }
+            )
+        return provenance
+
+
 class PairedEvaluationRun:
     """Generates saved solves once, then runs both confidence paths."""
 
@@ -382,6 +508,7 @@ class PairedEvaluationRun:
         training_prompt_builder: TrainingPromptRequestBuilder,
         output_dir: str | Path,
         confidence_parser: StrictConfidenceParser | None = None,
+        bootstrap_config: BootstrapConfig | None = None,
     ) -> None:
         self.generator = generator
         self.judge_catalog = judge_catalog
@@ -396,6 +523,7 @@ class PairedEvaluationRun:
             self.output_dir / "confidence_records.jsonl"
         )
         self.summary_path = self.output_dir / "summary.json"
+        self.bootstrap_config = bootstrap_config or BootstrapConfig()
 
     def run(
         self,
@@ -774,29 +902,14 @@ class PairedEvaluationRun:
         resume: bool,
         run_metadata: Mapping[str, object] | None,
     ) -> None:
-        metadata: dict[str, object] = {
-            "models": [asdict(model) for model in models],
-            "datasets": [asdict(dataset) for dataset in datasets],
-            "generation": asdict(settings),
-            "request_paths": [path.value for path in REQUEST_PATH_ORDER],
-            "resume": resume,
-        }
-        if run_metadata is not None:
-            metadata.update(run_metadata)
-        payload = {
-            "metadata": metadata,
-            "pairing": {
-                "total_pairs": len(pairs),
-                "complete_pairs": sum(1 for pair in pairs if pair.complete),
-                "missing_training_prompt": sum(
-                    1 for pair in pairs if pair.training_prompt is None
-                ),
-                "missing_user_followup": sum(
-                    1 for pair in pairs if pair.user_followup is None
-                ),
-            },
-            "pairs": [pair.summary_dict() for pair in pairs],
-        }
+        payload = PairedSummaryAssembler(self.bootstrap_config).build(
+            pairs,
+            models,
+            datasets,
+            settings,
+            resume,
+            run_metadata,
+        )
         self.summary_path.parent.mkdir(parents=True, exist_ok=True)
         with self.summary_path.open("w", encoding="utf-8") as handle:
             json.dump(payload, handle, ensure_ascii=False, indent=2)

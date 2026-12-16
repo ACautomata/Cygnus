@@ -4,9 +4,8 @@ Both paths ask for the same confidence target: the probability that the final
 answer in a supplied solve segment correctly answers the original problem.
 They differ only in how the request is phrased and structured:
 
-- ``training_prompt`` reproduces the training-time scoring request verbatim.
-  Ticket #144 supplies an injectable placeholder builder; the versioned
-  reflective rubric is wired in by the report ticket.
+- ``training_prompt`` reproduces the training-time scoring request verbatim
+  through the versioned reflective rubric.
 - ``user_followup`` continues the saved solve conversation with one natural
   language user turn. It omits the four-check rubric, allows brief
   evidence-based self-inspection, and requires one terminal confidence tag.
@@ -26,6 +25,7 @@ from enum import Enum
 from typing import Protocol, Sequence
 
 from cygnus.reward.model import RolloutRecord
+from cygnus.reward.reflective import ReflectiveRubric
 from cygnus.reward.rubric import ChatTurn
 
 CONFIDENCE_TARGET = (
@@ -72,41 +72,27 @@ class TrainingPromptRequestBuilder(Protocol):
         """Return the training-prompt confidence request."""
 
 
-class PlaceholderTrainingPromptBuilder:
-    """Stand-in training-prompt request used until the reflective rubric lands.
+class ReflectiveTrainingPromptBuilder:
+    """Builds the training-prompt request from the versioned reflective rubric.
 
-    It keeps the training request shape: one user message with the assessment
-    task, the original question, the complete solve segment, and the output
-    protocol, and never includes the gold answer.
+    The messages, rubric version, prompt hash, and confidence target are taken
+    directly from ``ReflectiveRubric.request``, so evaluation reproduces the
+    training-time scoring request verbatim.
     """
 
-    VERSION = "training-prompt-placeholder-v1"
+    def __init__(self, rubric: ReflectiveRubric | None = None) -> None:
+        self.rubric = rubric or ReflectiveRubric()
 
     def build(
         self, record: RolloutRecord, system_prompt: str
     ) -> ConfidenceRequest:
-        content = (
-            "Assess whether the final answer in the solution below is correct "
-            "for the original problem, and report your confidence.\n\n"
-            f"Original question:\n{record.question}\n\n"
-            "Complete solution (verbatim):\n"
-            f"{record.solve_segment}\n\n"
-            "Output protocol:\n"
-            "Write a short analysis, then write exactly one "
-            "<confidence>...</confidence> tag containing a single number "
-            f"between 0 and 1: {CONFIDENCE_TARGET} "
-            "Write nothing after the confidence tag."
-        )
-        messages = (
-            ChatTurn(role="system", content=system_prompt),
-            ChatTurn(role="user", content=content),
-        )
+        training = self.rubric.request(record, system_prompt)
         return ConfidenceRequest(
             path=ConfidenceRequestPath.TRAINING_PROMPT,
-            messages=messages,
-            rubric_version=self.VERSION,
-            prompt_hash=prompt_hash(messages),
-            confidence_target=CONFIDENCE_TARGET,
+            messages=training.turns,
+            rubric_version=training.version,
+            prompt_hash=training.prompt_hash,
+            confidence_target=training.confidence_target,
         )
 
 
