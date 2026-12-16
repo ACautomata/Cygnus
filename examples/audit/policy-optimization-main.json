@@ -1,0 +1,270 @@
+{
+  "schema_version": 1,
+  "witness_id": "t5-policy-optimization-main",
+  "information_state": {
+    "id": "F_solve",
+    "sigma_algebra": "sigma(solve_segment)",
+    "contains": [
+      "solve_segment"
+    ],
+    "excludes": [
+      "latent_correctness"
+    ]
+  },
+  "environment": {
+    "kind": "deterministic_verifier",
+    "latent_correctness_symbol": "c_det(F_solve)",
+    "verifier": {
+      "kind": "deterministic_exact_match",
+      "mapping": {
+        "y_ok": 1,
+        "y_ok2": 1,
+        "y_bad": 0
+      }
+    }
+  },
+  "joint_distribution": [
+    {
+      "solve_segment": "y_ok",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "1"
+      },
+      "weight": "1/3"
+    },
+    {
+      "solve_segment": "y_ok2",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "1"
+      },
+      "weight": "1/3"
+    },
+    {
+      "solve_segment": "y_bad",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "0"
+      },
+      "weight": "1/3"
+    }
+  ],
+  "reward": {
+    "kind": "paper_code",
+    "format_valid": true
+  },
+  "claims": [],
+  "policy_optimization": {
+    "study_id": "t5-policy-optimization-main",
+    "group_size": 2,
+    "steps": 3,
+    "step_size": "10",
+    "thresholds": {
+      "low_confidence_max": "1/10",
+      "saturation_min": "9/10"
+    },
+    "monte_carlo": {
+      "seed": 7,
+      "groups_per_step": 4
+    },
+    "actions": [
+      {
+        "action_id": "correct_high",
+        "solve_segment": "y_ok",
+        "confidence_law": [
+          {
+            "value": "1",
+            "weight": "1"
+          }
+        ]
+      },
+      {
+        "action_id": "correct_noisy",
+        "solve_segment": "y_ok2",
+        "confidence_law": [
+          {
+            "value": "1",
+            "weight": "1/2"
+          },
+          {
+            "value": "1/2",
+            "weight": "1/2"
+          }
+        ]
+      },
+      {
+        "action_id": "wrong_confident",
+        "solve_segment": "y_bad",
+        "confidence_law": [
+          {
+            "value": "0",
+            "weight": "1"
+          }
+        ]
+      }
+    ],
+    "initial_weights": {
+      "correct_high": "1/3",
+      "correct_noisy": "1/3",
+      "wrong_confident": "1/3"
+    },
+    "arms": [
+      {
+        "arm_id": "paper_self_inclusive_sampled",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "paper_self_inclusive_exact_expectation",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "paper_scale_compensated_sampled",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "scale_compensated",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "paper_scale_compensated_exact_expectation",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "scale_compensated",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "paper_leave_one_out_sampled",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "paper_leave_one_out_exact_expectation",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "brier1_self_inclusive_sampled",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "brier1_self_inclusive_exact_expectation",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "brier1_scale_compensated_sampled",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1"
+        },
+        "baseline": "scale_compensated",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "brier1_scale_compensated_exact_expectation",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1"
+        },
+        "baseline": "scale_compensated",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "brier1_leave_one_out_sampled",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "brier1_leave_one_out_exact_expectation",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "brier_1_5_self_inclusive_sampled",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1/5"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "brier_1_5_self_inclusive_exact_expectation",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1/5"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "brier_1_5_scale_compensated_sampled",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1/5"
+        },
+        "baseline": "scale_compensated",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "brier_1_5_scale_compensated_exact_expectation",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1/5"
+        },
+        "baseline": "scale_compensated",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "brier_1_5_leave_one_out_sampled",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1/5"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "brier_1_5_leave_one_out_exact_expectation",
+        "reward": {
+          "kind": "brier_extra",
+          "extra_weight": "1/5"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "exact_expectation"
+      }
+    ]
+  }
+}

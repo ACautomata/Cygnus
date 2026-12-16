@@ -23,6 +23,14 @@ runs the T4 estimator arms (self-inclusive, ``K/(K-1)`` scale compensation,
 leave-one-out, declared weighted baselines, and exact confidence expectation)
 on one frozen sample and reports expected gradient, bias, gradient second
 moment, variance and SNR together with a single recommendation.
+
+When the declaration carries a ``policy_optimization`` block (T5), the command
+runs a finite-policy gradient optimization study: an exact reference path that
+enumerates every K-rollout group, and a common-random-number Monte Carlo path
+over the same initialisation, action space, steps and step size.  Each step
+records the objective, expected gradient, bias, variance, accuracy, conditional
+and marginal calibration, confidence distribution and degeneration flags; the
+report distinguishes the static optimum from the iteratively reachable endpoint.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ if str(SOURCE_ROOT) not in sys.path:
 
 from cygnus.adapters.information_audit import AuditReportSerializer, ClaimDocumentReader
 from cygnus.audit.evaluation import JointExpectationEvaluator
+from cygnus.audit.policy_optimization import PolicyOptimizationRunner
 from cygnus.audit.service import InformationStateAuditor
 from cygnus.audit.study import EstimatorStudyRunner
 
@@ -62,8 +71,17 @@ class InformationAuditCommand:
                 if loaded.estimator_study is not None
                 else None
             )
+            optimization = (
+                PolicyOptimizationRunner(
+                    loaded.policy_optimization, loaded.witness
+                ).run()
+                if loaded.policy_optimization is not None
+                else None
+            )
             serializer = AuditReportSerializer(SOURCE_ROOT)
-            report = serializer.build_report(loaded, outcome, study)
+            report = serializer.build_report(
+                loaded, outcome, study, optimization
+            )
         except (OSError, KeyError, TypeError, ValueError) as exc:
             message = str(exc) or type(exc).__name__
             print(f"error: {message}", file=sys.stderr)
