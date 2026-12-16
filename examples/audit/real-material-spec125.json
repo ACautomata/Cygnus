@@ -1,0 +1,83 @@
+{
+  "schema_version": 1,
+  "declaration_kind": "real_material_audit",
+  "study_id": "spec125-real-material-audit",
+  "trajectory_inputs": [],
+  "sources": [
+    {
+      "source_id": "github-rlcr-repo",
+      "kind": "github_repository",
+      "locator": "https://github.com/damanimehul/RLCR/tree/be2624b1753d738b9552df4dd6d50ac33b3668ee",
+      "revision": "be2624b1753d738b9552df4dd6d50ac33b3668ee",
+      "observed_artifacts": [
+        "data/big-math-digits/{train,test}/data-00000-of-00001.arrow: problem/answer/source/domain/llama8b_solve_rate 输入列，train 30,000 条、test 1,000 条",
+        "eval_outputs/Math-models/*: 测试集 temperature=0 n=1 的 output_0/evals/c_lengths/confidence_levels/conf_format_adherence",
+        "GRPO_Trainer.py:630-741,859-870: token/logprob/mask/advantage 只在内存中计算，日志仅记录批均值标量与 wandb 前 3 条文本/分项奖励"
+      ],
+      "available_fields": ["question"],
+      "unaggregated_training_rollout": false,
+      "why_not_rollout": "data/big-math-digits 只有题目输入列，无模型生成、置信度、奖励或 logprob；训练代码不落盘全量 token/logprob/mask/advantage。"
+    },
+    {
+      "source_id": "github-rlcr-repo-eval-outputs",
+      "kind": "github_repository_eval_outputs",
+      "locator": "https://github.com/damanimehul/RLCR/tree/be2624b1753d738b9552df4dd6d50ac33b3668ee/eval_outputs/Math-models",
+      "revision": "be2624b1753d738b9552df4dd6d50ac33b3668ee",
+      "observed_artifacts": [
+        "eval_outputs/Math-models/{big-math-digits,gsm8k,math-500,...}: test split, temperature=0, n=1 的 output_0 字符串、0/1 evals、confidence_levels、c_lengths、conf_format_adherence"
+      ],
+      "available_fields": ["question", "confidence", "outcome"],
+      "unaggregated_training_rollout": false,
+      "why_not_rollout": "这是测试集评估输出而非训练时 on-policy rollout：temperature=0 且每题 n=1，无训练时的同题 32 样本组、无独立解题段字段、无 token/logprob/mask、无分项奖励与 step/checkpoint 维度。"
+    },
+    {
+      "source_id": "hf-dataset-big-math-digits",
+      "kind": "huggingface_dataset",
+      "locator": "https://huggingface.co/datasets/mehuldamani/big-math-digits",
+      "revision": null,
+      "observed_artifacts": [
+        "data/train-00000-of-00001.parquet, data/test-00000-of-00001.parquet: 与仓库相同的 5 列输入题目集"
+      ],
+      "available_fields": ["question"],
+      "unaggregated_training_rollout": false,
+      "why_not_rollout": "仅 problem/answer/source/domain/llama8b_solve_rate 输入列，无任何 rollout。"
+    },
+    {
+      "source_id": "hf-collection-rlcr",
+      "kind": "huggingface_collection",
+      "locator": "https://huggingface.co/collections/mehuldamani/rlcr-68912f9731b0bce30e4cc8c0",
+      "revision": null,
+      "observed_artifacts": [
+        "10 项：big-math-digits、hotpot_qa 两个数据集与 8 个模型（correctness/brier/router-verifier 等）"
+      ],
+      "available_fields": [],
+      "unaggregated_training_rollout": false,
+      "why_not_rollout": "Collection 中没有训练 rollout 数据集。"
+    },
+    {
+      "source_id": "hf-model-big-math-digits-v2-brier-base-tabc",
+      "kind": "huggingface_model",
+      "locator": "https://huggingface.co/mehuldamani/big-math-digits-v2-brier-base-tabc",
+      "revision": null,
+      "observed_artifacts": [
+        "trainer_state.json: 46 条每 5 步日志，含 rewards/accuracy_reward、rewards/brier_reward、rewards/format_reward、rewards/mean_confidence_reward、reward、reward_std、loss、grad_norm、completions/mean_length 等批均值标量",
+        "文件树只有权重、tokenizer、training_args.bin、trainer_state.json、README.md"
+      ],
+      "available_fields": [],
+      "unaggregated_training_rollout": false,
+      "why_not_rollout": "trainer_state.json 只含批均值标量，无逐题/逐 rollout 记录；模型仓库无生成样本或 token/logprob/mask 文件。"
+    },
+    {
+      "source_id": "wandb-run-table-unverified",
+      "kind": "wandb_run",
+      "locator": "https://wandb.ai/mehuldamani/grpo/runs/k7235xfk",
+      "revision": null,
+      "observed_artifacts": [
+        "匿名 GraphQL 返回 {\"data\":{\"project\":null}}，历史 completions 表格未核实"
+      ],
+      "available_fields": [],
+      "unaggregated_training_rollout": false,
+      "why_not_rollout": "匿名不可核实；按 GRPO_Trainer.py 逻辑即便可访问也只有每步前 3 条 prompt/completion 文本与分项奖励，无 token/logprob/mask。"
+    }
+  ]
+}
