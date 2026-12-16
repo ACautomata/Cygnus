@@ -18,9 +18,11 @@ update path and its loss stay unchanged.
 
 from __future__ import annotations
 
-from typing import Any, Callable, Mapping, Sequence
+import json
+import logging
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
-from cygnus.adapters.dual_segment_training import ExpandedSegmentBatch
 from cygnus.reward.scoring_arm import (
     ARM_NAME,
     ScoringTrainingConfig,
@@ -36,7 +38,11 @@ from cygnus.reward.segment_loss import (
     SegmentUpdatePlan,
 )
 
+if TYPE_CHECKING:
+    from cygnus.adapters.dual_segment_training import ExpandedSegmentBatch
+
 JOINT_TOKEN_MEAN_LOSS_MODE = "joint_token_mean"
+LOGGER = logging.getLogger("cygnus.segment_loss")
 
 
 class SegmentGradientEvidenceCollector:
@@ -223,3 +229,129 @@ class SegmentUpdateTelemetryFormatter:
     ) -> None:
         if value is not None:
             metrics[key] = value
+
+
+class SegmentUpdateTelemetryLog:
+    """Append-only JSONL log of the segment update seam's runtime records."""
+
+    FILE_NAME = "segment_update_telemetry.jsonl"
+
+    def __init__(
+        self, path: Path | None = None, logger: Any = LOGGER
+    ) -> None:
+        self.path = None if path is None else Path(path)
+        self.logger = logger
+
+    @classmethod
+    def from_environment(
+        cls, environ: Mapping[str, str]
+    ) -> SegmentUpdateTelemetryLog:
+        directory = environ.get(
+            "CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR"
+        ) or environ.get("CYGNUS_REWARD_DIAGNOSTICS_DIR")
+        if not directory:
+            return cls(None)
+        return cls(Path(directory) / cls.FILE_NAME)
+
+    def append(self, payload: Mapping[str, Any]) -> None:
+        if self.path is None:
+            self.logger.info(
+                "segment update telemetry: %s",
+                json.dumps(dict(payload), ensure_ascii=False),
+            )
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(dict(payload), ensure_ascii=False) + "\n"
+            )
+            handle.flush()
+
+    def load(self) -> list[dict[str, Any]]:
+        if self.path is None or not self.path.exists():
+            return []
+        return [
+            json.loads(line)
+            for line in self.path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+
+
+class SegmentLossUpdateSeam:
+    """Runtime seam exposing the joint segment loss to the shared actor update.
+
+    verl 0.9 exposes no custom actor loss hook, so the st arm's runtime path
+    constructs this seam, records the expanded segment rows, and exposes the
+    update-plan assembly for the actor update. Every record carries the
+    explicit ``pilot_validation_required`` integration status and evidence gap
+    so a loss value is never mistaken for a measured shared-weight gradient.
+    """
+
+    INTEGRATION_STATUS = "pilot_validation_required"
+    EVIDENCE_GAP = (
+        "verl 0.9 exposes no custom actor loss hook; the joint segment loss "
+        "assembly is exposed here and its actor integration is validated by "
+        "the training pilot"
+    )
+
+    def __init__(
+        self,
+        adapter: SegmentLossUpdateAdapter | None = None,
+        formatter: SegmentUpdateTelemetryFormatter | None = None,
+        telemetry_log: SegmentUpdateTelemetryLog | None = None,
+        logger: Any = LOGGER,
+    ) -> None:
+        self.adapter = adapter or SegmentLossUpdateAdapter()
+        self.formatter = formatter or SegmentUpdateTelemetryFormatter()
+        self.telemetry_log = telemetry_log or SegmentUpdateTelemetryLog()
+        self.logger = logger
+
+    @classmethod
+    def from_environment(
+        cls, environ: Mapping[str, str]
+    ) -> SegmentLossUpdateSeam:
+        """Build the seam only for the explicit rubric-rlcr-st arm."""
+        return cls(
+            adapter=SegmentLossUpdateAdapter.from_environment(environ),
+            telemetry_log=SegmentUpdateTelemetryLog.from_environment(environ),
+        )
+
+    def record_expanded_batch(
+        self, expanded: ExpandedSegmentBatch
+    ) -> dict[str, Any]:
+        """Record the expanded solve/scoring rows and the integration gap."""
+        segments = {segment.value: 0 for segment in SegmentType}
+        for row in expanded.rows:
+            segments[row.segment_type.value] += 1
+        payload = {
+            "event": "expanded_batch",
+            "actor_joint_loss_integration": self.INTEGRATION_STATUS,
+            "evidence_gap": self.EVIDENCE_GAP,
+            "loss_mode": JOINT_TOKEN_MEAN_LOSS_MODE,
+            "rows": len(expanded.rows),
+            "missing_pairs": list(expanded.missing_pairs),
+            "segments": segments,
+        }
+        self.telemetry_log.append(payload)
+        return payload
+
+    def assemble_update_plan(
+        self,
+        expanded: ExpandedSegmentBatch,
+        new_logprobs: Sequence[Sequence[float]],
+        gradient_evidence: Sequence[SegmentGradientEvidence] | None = None,
+    ) -> SegmentUpdatePlan:
+        """Assemble the joint update plan and record its per-segment metrics."""
+        plan = self.adapter.assemble(
+            expanded, new_logprobs, gradient_evidence
+        )
+        self.telemetry_log.append(
+            {
+                "event": "update_plan",
+                "actor_joint_loss_integration": self.INTEGRATION_STATUS,
+                "evidence_gap": self.EVIDENCE_GAP,
+                "loss_mode": JOINT_TOKEN_MEAN_LOSS_MODE,
+                "metrics": self.formatter.format(plan),
+            }
+        )
+        return plan

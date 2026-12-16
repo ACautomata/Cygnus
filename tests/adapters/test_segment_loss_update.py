@@ -11,7 +11,9 @@ from cygnus.adapters.dual_segment_training import (
 from cygnus.adapters.segment_loss_update import (
     SegmentGradientEvidenceCollector,
     SegmentLossUpdateAdapter,
+    SegmentLossUpdateSeam,
     SegmentUpdateTelemetryFormatter,
+    SegmentUpdateTelemetryLog,
 )
 from cygnus.reward.scoring_arm import ScoringTrainingConfig, SegmentType
 from cygnus.reward.segment_loss import GradientEvidenceStatus
@@ -188,3 +190,59 @@ def test_launcher_configures_the_joint_segment_loss_only_for_the_st_arm():
     assert "segment_loss_mode=${SEGMENT_LOSS_MODE}" in text
     # The old arm never sets the segment loss mode.
     assert text.count('SEGMENT_LOSS_MODE="joint_token_mean"') == 1
+
+
+def test_seam_records_the_expanded_batch_with_the_integration_evidence_gap(
+    tmp_path,
+):
+    expanded = expanded_batch()
+    log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
+    seam = SegmentLossUpdateSeam(telemetry_log=log)
+
+    payload = seam.record_expanded_batch(expanded)
+
+    assert payload["actor_joint_loss_integration"] == "pilot_validation_required"
+    assert payload["evidence_gap"]
+    assert payload["rows"] == 4
+    assert payload["segments"] == {"solve": 2, "scoring": 2}
+    assert log.load() == [payload]
+
+
+def test_seam_assembles_the_update_plan_and_logs_its_metrics(tmp_path):
+    expanded = expanded_batch()
+    log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
+    seam = SegmentLossUpdateSeam(telemetry_log=log)
+
+    plan = seam.assemble_update_plan(expanded, new_logprobs_for(expanded))
+
+    assert plan.provenance["actor_joint_loss_integration"] == (
+        "pilot_validation_required"
+    )
+    assert plan.provenance["evidence_gap"]
+    records = log.load()
+    assert len(records) == 1
+    assert records[0]["event"] == "update_plan"
+    assert records[0]["metrics"]["segment/joint/loss"] == pytest.approx(
+        plan.joint.total
+    )
+    assert records[0]["metrics"]["segment/solve/gradient_norm_status"] == (
+        "unavailable"
+    )
+
+
+def test_seam_from_environment_only_activates_for_the_st_arm(tmp_path):
+    with pytest.raises(ValueError, match="rubric-rlcr-st"):
+        SegmentLossUpdateSeam.from_environment({})
+
+    seam = SegmentLossUpdateSeam.from_environment(
+        {
+            "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
+            "CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean",
+            "CYGNUS_REWARD_SHAPE": "paper",
+            "CYGNUS_CONFIDENCE_SOURCE": "scoring_segment",
+            "CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(tmp_path),
+        }
+    )
+
+    assert seam.adapter.config.arm_name == "rubric-rlcr-st"
+    assert seam.telemetry_log.path == tmp_path / "segment_update_telemetry.jsonl"

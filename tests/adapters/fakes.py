@@ -136,6 +136,8 @@ class FakeDataProto:
         return len(next(iter(self.batch.values())).data)
 
     def __getitem__(self, index):
+        if isinstance(index, str):
+            return self.non_tensor_batch[index]
         batch = {}
         for key, value in self.batch.items():
             row = value.data[index]

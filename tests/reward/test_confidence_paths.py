@@ -11,12 +11,12 @@ from cygnus.reward.confidence_paths import (
     ConfidenceRequestPath,
     ReflectiveTrainingPromptBuilder,
     StrictConfidenceParser,
-    build_user_followup_request,
-    prompt_hash,
+    UserFollowupRequestBuilder,
 )
 from cygnus.reward.model import RolloutRecord
+from cygnus.reward.prompt_hash import RequestPromptHash
 from cygnus.reward.reflective import ReflectiveRubric
-from cygnus.reward.rubric import Rubric
+from cygnus.reward.rubric import ChatTurn, Rubric
 
 RECORD = RolloutRecord(
     rollout_id="MATH-500:0",
@@ -37,7 +37,7 @@ def expected_hash(messages):
 
 
 def test_user_followup_request_continues_the_saved_solve_conversation():
-    request = build_user_followup_request(RECORD, "SYSTEM PROMPT")
+    request = UserFollowupRequestBuilder().build(RECORD, "SYSTEM PROMPT")
 
     assert request.path is ConfidenceRequestPath.USER_FOLLOWUP
     assert request.rubric_version is None
@@ -58,7 +58,7 @@ def test_user_followup_request_continues_the_saved_solve_conversation():
 
 
 def test_user_followup_request_omits_the_four_check_rubric_and_gold_answer():
-    request = build_user_followup_request(RECORD, "SYSTEM PROMPT")
+    request = UserFollowupRequestBuilder().build(RECORD, "SYSTEM PROMPT")
     text = "\n".join(turn.content for turn in request.messages)
 
     assert RECORD.gold_answer not in text
@@ -70,10 +70,10 @@ def test_user_followup_request_omits_the_four_check_rubric_and_gold_answer():
 
 
 def test_user_followup_request_hashes_the_complete_message_list():
-    request = build_user_followup_request(RECORD, "SYSTEM PROMPT")
+    request = UserFollowupRequestBuilder().build(RECORD, "SYSTEM PROMPT")
 
     assert request.prompt_hash == expected_hash(request.messages)
-    assert request.prompt_hash == prompt_hash(request.messages)
+    assert request.prompt_hash == RequestPromptHash().messages(request.messages)
 
 
 def test_reflective_training_prompt_reuses_the_training_request_verbatim():
@@ -98,10 +98,9 @@ def test_reflective_training_prompt_reuses_the_training_request_verbatim():
 
 
 def test_prompt_hash_is_sensitive_to_role_and_content():
-    from cygnus.reward.rubric import ChatTurn
-
-    first = prompt_hash((ChatTurn("user", "a"), ChatTurn("assistant", "b")))
-    second = prompt_hash((ChatTurn("assistant", "a"), ChatTurn("user", "b")))
+    hasher = RequestPromptHash()
+    first = hasher.messages((ChatTurn("user", "a"), ChatTurn("assistant", "b")))
+    second = hasher.messages((ChatTurn("assistant", "a"), ChatTurn("user", "b")))
 
     assert first != second
 

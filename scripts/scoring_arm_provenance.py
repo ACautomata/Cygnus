@@ -26,6 +26,7 @@ class ScoringArmProvenanceCommand:
             return 2
         for key, value in config.provenance().items():
             print(f"{key}={value}")
+        print("segment_loss_integration=pilot_validation_required")
         return 0
 
 

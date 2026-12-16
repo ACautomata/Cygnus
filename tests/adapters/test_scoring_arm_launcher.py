@@ -10,7 +10,6 @@ import yaml
 
 from cygnus.adapters.verl_config import GrpoRecipe, PaperMathRecipe
 from cygnus.reward.reflective import ReflectiveRubric
-from cygnus.reward.scoring_arm import rubric_prompt_template_hash
 
 ROOT = Path(__file__).resolve().parents[2]
 SYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
@@ -67,7 +66,7 @@ def test_provenance_command_prints_arm_rubric_hash_sampling_and_weight():
     )
     assert values["arm"] == "rubric-rlcr-st"
     assert values["rubric_version"] == ReflectiveRubric.VERSION
-    assert values["prompt_hash"] == rubric_prompt_template_hash()
+    assert values["prompt_hash"] == ReflectiveRubric().template_hash()
     assert values["scoring_temperature"] == "0.7"
     assert values["scoring_top_p"] == "1.0"
     assert values["scoring_loss_weight"] == "1.0"
@@ -193,6 +192,29 @@ def test_the_sync_launcher_records_the_st_arm_provenance():
     assert "env_vars.CYGNUS_RUBRIC_VERSION=" in text
     assert "env_vars.CYGNUS_SCORING_PROMPT_HASH=" in text
     assert "env_vars.CYGNUS_SCORING_LOSS_WEIGHT=" in text
+    assert "env_vars.CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR=" in text
+    assert 'export CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR="${DIAG_DIR}"' in text
+    assert "SEGMENT_LOSS_INTEGRATION=pilot_validation_required" in text
+    assert "segment_loss_integration=pilot_validation_required" in text
+
+
+def test_the_sync_launcher_uses_the_dual_segment_manager_only_for_the_st_arm():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    assert (
+        "AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-"
+        "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager}"
+        in text
+    )
+    assert (
+        "AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-"
+        "cygnus.adapters.health.HealthAgentLoopManager}"
+        in text
+    )
+    assert (
+        '+actor_rollout_ref.rollout.agent.agent_loop_manager_class='
+        '"${AGENT_LOOP_MANAGER_CLASS}"' in text
+    )
 
 
 def test_the_sync_launcher_keeps_the_old_arm_defaults():

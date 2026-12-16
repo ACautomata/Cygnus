@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from cygnus.reward.model import MAX_REWARD_TAU, RewardConfig, RewardShapeKind
-from cygnus.reward.rules import RewardFormula
+from cygnus.reward.formula import RewardFormula
 
 # Bimodal corner geometry (spec #89). The four corners, in descending order,
 # are fixed; these are the quantities derived from them.

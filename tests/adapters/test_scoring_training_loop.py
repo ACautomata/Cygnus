@@ -276,11 +276,14 @@ def test_solve_and_scoring_weight_steps_must_match():
         run_rollouts(loop)
 
 
-def test_scoring_generation_failure_is_recorded_without_a_scoring_trajectory():
-    class FailingGenerator:
-        async def generate(self, prompt_ids, sampling_params):
-            raise RuntimeError("server unavailable")
+class FailingGenerator:
+    """Scoring generator double that fails the scoring generation."""
 
+    async def generate(self, prompt_ids, sampling_params):
+        raise RuntimeError("server unavailable")
+
+
+def test_scoring_generation_failure_keeps_the_solve_trajectory_and_a_missing_marker():
     tokenizer = FakeTokenizer({2: "3 + 4 = 7", 3: ", so ", 4: "the answer is 7."})
     loop = ScoringTrainingAgentLoop(
         solve_loop=FakeSolveLoop([make_solve_output()]),
@@ -292,8 +295,18 @@ def test_scoring_generation_failure_is_recorded_without_a_scoring_trajectory():
     output = run_rollouts(loop)[0]
 
     assert "scoring_error" in output.extra_fields
+    assert output.extra_fields["scoring_failure"] == "generation_error"
     assert "scoring_trajectory" not in output.extra_fields
-    assert "solve_trajectory" not in output.extra_fields
+    solve = SegmentTrajectory.from_dict(
+        output.extra_fields["solve_trajectory"]
+    )
+    assert solve.segment_type is SegmentType.SOLVE
+    assert solve.question_group == "group-1"
+    assert solve.source_rollout_id == "group-1:0"
+    assert solve.response_ids == (2, 3, 4)
+    assert solve.old_logprobs == (-0.1, -0.2, -0.3)
+    assert output.extra_fields["rubric_version"] == ReflectiveRubric.VERSION
+    assert output.extra_fields["scoring_arm"] == "rubric-rlcr-st"
 
 
 def test_construction_rejects_bimodal_and_deferred_scoring_environment(
