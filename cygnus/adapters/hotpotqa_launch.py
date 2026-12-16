@@ -25,6 +25,12 @@ from cygnus.adapters.hotpot_qa_data import (
     ParquetRowReader,
     ParquetRowReaderPort,
 )
+from cygnus.adapters.hotpotqa_resume import (
+    HotpotQaCheckpointRecovery,
+    HotpotQaCheckpointResolution,
+    HotpotQaFrozenArtifactManifest,
+    HotpotQaLaunchHistoryRecorder,
+)
 from cygnus.adapters.verl_config import (
     GrpoRecipe,
     HotpotQaFullRecipe,
@@ -281,6 +287,8 @@ class HotpotQaRunLayout:
         self.launch_env = self.run_dir / "launch_env.txt"
         self.recipe_overrides = self.run_dir / "recipe_overrides.txt"
         self.launch_script = self.run_dir / "launch.sh"
+        self.frozen_manifest = self.run_dir / "frozen_artifacts.json"
+        self.launch_history = self.run_dir / "launch_history.jsonl"
 
     def required_directories(self) -> tuple[Path, ...]:
         return (
@@ -1051,7 +1059,11 @@ class HotpotQaRunPreparer:
         if layout.launch_record.exists():
             frozen = self.store.read(layout.launch_record)
             self.store.validate_match(frozen, record)
+            HotpotQaFrozenArtifactManifest().validate(layout.run_dir)
             self._validate_frozen_overrides(layout, overrides)
+            self._validate_frozen_environment(layout)
+            resolution = self._resolve_checkpoint(layout)
+            self._record_history(layout, "resumed", True, resolution)
             return HotpotQaPreparedRun(layout, overrides, frozen, resumed=True)
 
         for directory in layout.required_directories():
@@ -1067,7 +1079,78 @@ class HotpotQaRunPreparer:
             encoding="utf-8",
         )
         HotpotQaFrozenScriptWriter(self.settings, layout).write_once()
+        HotpotQaFrozenArtifactManifest().write(layout.run_dir)
+        resolution = self._resolve_checkpoint(layout)
+        self._record_history(layout, "prepared", False, resolution)
         return HotpotQaPreparedRun(layout, overrides, record, resumed=False)
+
+    def _validate_frozen_environment(
+        self, layout: HotpotQaRunLayout
+    ) -> None:
+        if not layout.launch_env.is_file():
+            raise ValueError(
+                f"frozen launch environment is missing: {layout.launch_env}"
+            )
+        expected = HotpotQaLaunchEnvironment(
+            self.settings, layout
+        ).lines()
+        actual = layout.launch_env.read_text(encoding="utf-8")
+        if actual != expected:
+            raise ValueError(
+                "frozen launch environment does not match the current "
+                f"configuration: {layout.launch_env}"
+            )
+
+    def _resolve_checkpoint(
+        self, layout: HotpotQaRunLayout
+    ) -> HotpotQaCheckpointResolution:
+        if self.settings.resume_mode != "auto":
+            return HotpotQaCheckpointResolution(
+                complete_steps=(),
+                marker_value=None,
+                resume_from_step=None,
+                action="resume_disabled",
+                marker_rewritten=False,
+                marker_removed=False,
+            )
+        return HotpotQaCheckpointRecovery().resolve(
+            layout.ckpt_dir, self.settings.total_steps
+        )
+
+    def _record_history(
+        self,
+        layout: HotpotQaRunLayout,
+        event: str,
+        resumed: bool,
+        resolution: HotpotQaCheckpointResolution,
+    ) -> None:
+        HotpotQaLaunchHistoryRecorder().append(
+            layout.run_dir,
+            {
+                "event": event,
+                "resumed": resumed,
+                "instance": self.settings.instance_name,
+                "run_name": self.settings.run_name,
+                "experiment_mode": self.settings.experiment_mode,
+                "source_revision": {
+                    "run_sha": self.settings.run_sha,
+                    "source_revision": self.settings.source_revision,
+                },
+                "previous_exit_code": self._read_exit_code(layout),
+                "resume_from_step": resolution.resume_from_step,
+                "checkpoint_action": resolution.action,
+                "checkpoint_marker_rewritten": resolution.marker_rewritten,
+            },
+        )
+
+    def _read_exit_code(self, layout: HotpotQaRunLayout) -> int | None:
+        path = layout.run_dir / "exit_code"
+        if not path.is_file():
+            return None
+        try:
+            return int(path.read_text(encoding="utf-8").strip())
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
 
     def _validate_frozen_overrides(
         self, layout: HotpotQaRunLayout, overrides: list[str]

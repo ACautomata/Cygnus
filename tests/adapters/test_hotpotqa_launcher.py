@@ -230,10 +230,7 @@ def test_launcher_checks_checkpoint_completeness_and_writes_summaries():
     text = LAUNCHER.read_text(encoding="utf-8")
 
     assert "global_step_${TOTAL_STEPS}" in text
-    assert "summarize_reward_diagnostics.py" in text
-    assert "summarize_scoring_costs.py" in text
-    assert "summarize_deferred_scoring.py" in text
-    assert "report_hotpotqa_run.py" in text
+    assert "finalize_hotpotqa_run.py" in text
     assert "trap finish_run EXIT" in text
     assert 'echo "${status}" > "${RUN_DIR}/exit_code"' in text
     assert "rm -f \"${RUN_DIR}/exit_code\"" in text
@@ -241,6 +238,8 @@ def test_launcher_checks_checkpoint_completeness_and_writes_summaries():
     assert "recipe_overrides.txt" in text
     assert "launch_env.txt" in text
     assert "launch.sh" in text
+    assert "frozen_artifacts.json" in text
+    assert "launch_history.jsonl" in text
 
 
 def test_launcher_never_mutates_the_existing_math_launchers_defaults():
@@ -254,3 +253,65 @@ def test_launcher_never_mutates_the_existing_math_launchers_defaults():
     assert "TOTAL_STEPS=${TOTAL_STEPS:-12}" in math_async
     assert "REWARD_DOMAIN" not in math
     assert "REWARD_DOMAIN" not in math_async
+
+
+def _launcher_noncomment_code() -> str:
+    text = LAUNCHER.read_text(encoding="utf-8")
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+
+def test_finish_run_finalizes_without_swallowing_summary_or_report_failures():
+    code = _launcher_noncomment_code()
+
+    assert "finalize_hotpotqa_run.py" in code
+    assert '--training-exit-code "${status}"' in code
+    assert "postprocess_status.json" in code
+    finish = code.split("finish_run()", 1)[1]
+    assert "summarize_reward_diagnostics.py" not in finish
+    assert "summarize_scoring_costs.py" not in finish
+    assert "summarize_deferred_scoring.py" not in finish
+    assert "report_hotpotqa_run.py" not in finish
+    for line in finish.splitlines():
+        assert not line.rstrip().endswith("|| true")
+    assert "if (( status == 0 ))" in finish
+    assert 'echo "1" > "${RUN_DIR}/exit_code"' in finish
+    assert 'exit "${status}"' in finish
+
+
+def test_launcher_samples_device_utilization_to_the_persistent_run_dir():
+    code = _launcher_noncomment_code()
+
+    assert 'HY_SMI_LOG="${RUN_DIR}/hy_smi.log"' in code
+    assert "HY_SMI_INTERVAL=${HY_SMI_INTERVAL:-10}" in code
+    assert "sample_hotpotqa_devices.py" in code
+    assert '--log "${HY_SMI_LOG}"' in code
+    assert '--interval "${HY_SMI_INTERVAL}"' in code
+    assert code.index("sample_hotpotqa_devices.py") < code.index("main_ppo")
+    assert code.index("prepare_hotpotqa_run.py") < code.index(
+        "sample_hotpotqa_devices.py"
+    )
+    assert "HY_SMI_SAMPLER_PID" in code
+    assert 'kill -TERM "${HY_SMI_SAMPLER_PID}"' in code
+    assert "pkill" not in code
+    assert "killall" not in code
+    assert "wait \"${HY_SMI_SAMPLER_PID}\"" in code
+    finish = code.split("finish_run()", 1)[1]
+    assert "stop_device_sampler" in finish
+    assert "hy_smi.log" in code
+    assert "hy-smi" in code
+
+
+def test_launcher_device_sampler_does_not_block_or_fail_training():
+    code = _launcher_noncomment_code()
+    start_lines = []
+    for line in code.split("start_device_sampler()", 1)[1].splitlines():
+        if line == "}":
+            break
+        start_lines.append(line)
+    start = "\n".join(start_lines)
+
+    assert "&" in start
+    assert "exit" not in start
+    assert "set -e" not in start
