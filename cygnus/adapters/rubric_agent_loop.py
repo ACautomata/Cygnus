@@ -138,7 +138,29 @@ class RolloutServerGenerator:
             weight_step=(
                 int(weight_step) if weight_step is not None else None
             ),
+            logprobs=self._logprobs(output, extra_fields),
         )
+
+    @staticmethod
+    def _logprobs(
+        output: Any, extra_fields: Mapping[str, Any]
+    ) -> tuple[float, ...] | None:
+        """Keep generation-side token logprobs when the server returns them."""
+        raw = getattr(output, "logprobs", None)
+        if raw is None:
+            raw = extra_fields.get("logprobs")
+        if raw is None:
+            return None
+        if hasattr(raw, "tolist"):
+            raw = raw.tolist()
+        values: list[float] = []
+        for item in raw:
+            if isinstance(item, Mapping):
+                item = item.get("logprob")
+            if item is None:
+                return None
+            values.append(float(item))
+        return tuple(values)
 
     @staticmethod
     def _stop_reason(output: Any, extra_fields: Mapping[str, Any]) -> Any:
