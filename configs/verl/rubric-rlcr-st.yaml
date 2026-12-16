@@ -1,0 +1,54 @@
+# rubric-rlcr-st preset: the paper's Math recipe plus the trainable scoring segment.
+#
+# The training recipe is identical to configs/verl/grpo.yaml. The difference is
+# in the launcher: SCORING_ARM=rubric-rlcr-st selects the synchronous
+# dual-segment AgentLoop (configs/verl/scoring_training_agent_loop.yaml), which
+# generates one solve segment and one sampled reflective scoring segment per
+# rollout. Both segments keep their own tokens, mask, old logprobs, and GRPO
+# group identity.
+#
+# This file contains the paper recipe only. Runtime paths and run directories
+# are appended by scripts/launch_rubric_rlcr_cygnus.sh. The launcher defaults to
+# this complete recipe and rejects reduced settings. PRECHECK_ONLY=1 validates
+# the complete experiment without starting training. In full mode it also
+# validates every paper value, not just keys.
+#
+# One step: 64 prompts x 32 rollouts = 2048 rollouts.
+# 0.5 epoch over the 30,000-problem train split = 15,000 problems ~= 234 steps.
+
+trainer.total_epochs: 0.5
+trainer.total_training_steps: 234
+
+data.train_batch_size: 64
+data.max_prompt_length: 1024
+data.max_response_length: 4096
+data.filter_overlong_prompts: true
+data.truncation: error
+data.shuffle: true
+data.seed: 43
+
+actor_rollout_ref.rollout.n: 32
+actor_rollout_ref.rollout.temperature: 0.7
+actor_rollout_ref.rollout.seed: 43
+
+actor_rollout_ref.actor.optim.lr: 5.0e-6
+actor_rollout_ref.actor.optim.lr_scheduler_type: linear
+actor_rollout_ref.actor.optim.lr_warmup_steps_ratio: 0.20
+actor_rollout_ref.actor.use_kl_loss: false
+actor_rollout_ref.actor.kl_loss_coef: 0.0
+actor_rollout_ref.actor.entropy_coeff: 0
+actor_rollout_ref.actor.loss_agg_mode: token-mean
+actor_rollout_ref.actor.clip_ratio: 0.2
+actor_rollout_ref.actor.ppo_mini_batch_size: 64
+actor_rollout_ref.actor.ppo_epochs: 1
+actor_rollout_ref.actor.data_loader_seed: 43
+actor_rollout_ref.actor.fsdp_config.seed: 43
+actor_rollout_ref.actor.strategy: fsdp2
+
+algorithm.adv_estimator: grpo
+algorithm.norm_adv_by_std_in_grpo: false
+algorithm.use_kl_in_reward: false
+algorithm.kl_ctrl.kl_coef: 0.0
+
+# Added to the base config at run time; the base config has no such key.
+"+actor_rollout_ref.rollout.enable_sleep_mode": false

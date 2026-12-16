@@ -20,10 +20,13 @@ import math
 import re
 from dataclasses import dataclass
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from cygnus.reward.model import RolloutRecord
 from cygnus.reward.rubric import ChatTurn
-from cygnus.reward.rules import RewardFormula
+
+if TYPE_CHECKING:
+    from cygnus.reward.rules import RewardFormula
 
 
 @dataclass(frozen=True)
@@ -160,7 +163,11 @@ class ScoringTrainingGate:
     NUMBERED_ITEM_PATTERN = re.compile(r"(?m)^\s*(\d+)\.\s")
 
     def __init__(self, reward_formula: RewardFormula | None = None) -> None:
-        self.reward_formula = reward_formula or RewardFormula()
+        if reward_formula is None:
+            from cygnus.reward.rules import RewardFormula
+
+            reward_formula = RewardFormula()
+        self.reward_formula = reward_formula
 
     def evaluate(
         self, response_text: str, *, outcome: int, truncated: bool

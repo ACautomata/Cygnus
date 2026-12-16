@@ -1,0 +1,252 @@
+"""Synchronous dual-segment rollout for the rubric-rlcr-st arm.
+
+One rollout produces one solve segment and one scoring segment from the same
+behavior-policy step. The scoring request is the versioned reflective request
+(``ReflectiveRubric.request``) sent verbatim as the system context plus one
+user message; the scoring generation samples at temperature 0.7 and top_p 1.0
+and never re-asks.
+
+Both segments are returned as ``SegmentTrajectory`` value objects in
+``extra_fields`` (``solve_trajectory`` and ``scoring_trajectory``): each keeps
+its prompt tokens, response tokens, response mask, old logprobs, weight step,
+segment type, question group, and source rollout identity. The reward and
+training-row expansion stages consume those fields; this module only produces
+the trajectories.
+
+verl is imported lazily inside the constructor so this module stays importable
+on a development machine without the training stack.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+from typing import Any, Mapping, Sequence
+
+from cygnus.adapters.rubric_agent_loop import (
+    AgentLoopRolloutRecordFactory,
+    RolloutServerGenerator,
+    TokenizerChatTemplate,
+)
+from cygnus.adapters.scoring_segment import TextGeneration
+from cygnus.reward.reflective import ReflectiveRubric, ReflectiveScoringRequest
+from cygnus.reward.scoring_arm import (
+    DualSegmentSample,
+    ScoringTrainingConfig,
+    SegmentTrajectory,
+    SegmentType,
+)
+
+
+class DualSegmentTrajectoryFactory:
+    """Builds the solve and scoring trajectories of one rollout."""
+
+    def __init__(
+        self, records: AgentLoopRolloutRecordFactory | None = None
+    ) -> None:
+        self.records = records or AgentLoopRolloutRecordFactory()
+
+    def create(
+        self,
+        *,
+        kwargs: Mapping[str, Any],
+        solve_output: Any,
+        scoring_prompt_ids: Sequence[int],
+        scoring_generation: TextGeneration,
+        prompt_hash: str,
+    ) -> DualSegmentSample:
+        record = self.records.create(kwargs, "")
+        solve = SegmentTrajectory(
+            segment_type=SegmentType.SOLVE,
+            question_group=record.group_id,
+            source_rollout_id=record.rollout_id,
+            prompt_ids=tuple(solve_output.prompt_ids),
+            response_ids=tuple(solve_output.response_ids),
+            response_mask=tuple(solve_output.response_mask),
+            old_logprobs=self._solve_logprobs(solve_output),
+            weight_step=self._solve_weight_step(kwargs, solve_output),
+            truncated=self._solve_truncated(solve_output),
+        )
+        scoring_truncated = scoring_generation.stop_reason == "length"
+        response_ids = tuple(scoring_generation.token_ids)
+        response_mask = (
+            tuple(0 for _ in response_ids)
+            if scoring_truncated
+            else tuple(1 for _ in response_ids)
+        )
+        scoring = SegmentTrajectory(
+            segment_type=SegmentType.SCORING,
+            question_group=record.group_id,
+            source_rollout_id=record.rollout_id,
+            prompt_ids=tuple(scoring_prompt_ids),
+            response_ids=response_ids,
+            response_mask=response_mask,
+            old_logprobs=scoring_generation.logprobs,
+            weight_step=scoring_generation.weight_step,
+            prompt_hash=prompt_hash,
+            truncated=scoring_truncated,
+        )
+        return DualSegmentSample(solve=solve, scoring=scoring)
+
+    @staticmethod
+    def _solve_logprobs(solve_output: Any) -> tuple[float, ...] | None:
+        raw = getattr(solve_output, "response_logprobs", None)
+        if raw is None:
+            return None
+        return tuple(float(value) for value in raw)
+
+    @staticmethod
+    def _solve_weight_step(
+        kwargs: Mapping[str, Any], solve_output: Any
+    ) -> int | None:
+        extra_fields = getattr(solve_output, "extra_fields", None) or {}
+        step = extra_fields.get("global_steps")
+        if step is None:
+            step = kwargs.get("global_steps")
+        return int(step) if step is not None else None
+
+    @staticmethod
+    def _solve_truncated(solve_output: Any) -> bool:
+        extra_fields = getattr(solve_output, "extra_fields", None) or {}
+        if extra_fields.get("truncated"):
+            return True
+        return getattr(solve_output, "stop_reason", None) == "length"
+
+
+class ScoringTrainingAgentLoop:
+    """Run the single-turn solve loop and one sampled reflective scoring turn."""
+
+    def __init__(
+        self,
+        trainer_config: Any = None,
+        server_manager: Any = None,
+        tokenizer: Any = None,
+        processor: Any = None,
+        dataset_cls: Any = None,
+        data_config: Any = None,
+        scoring_max_tokens: int = 512,
+        solve_loop: Any = None,
+        scoring_generator: Any = None,
+        config: ScoringTrainingConfig | None = None,
+        rubric: ReflectiveRubric | None = None,
+        trajectories: DualSegmentTrajectoryFactory | None = None,
+        **kwargs: Any,
+    ) -> None:
+        self.config = config or ScoringTrainingConfig.from_environment(os.environ)
+        self.tokenizer = tokenizer
+        self.scoring_max_tokens = int(scoring_max_tokens)
+        self.rubric = rubric or ReflectiveRubric()
+        self.records = AgentLoopRolloutRecordFactory()
+        self.trajectories = trajectories or DualSegmentTrajectoryFactory(
+            self.records
+        )
+        template_kwargs: Mapping[str, Any] = {}
+        if data_config is not None:
+            template_kwargs = (
+                data_config.config.get("apply_chat_template_kwargs", {}) or {}
+            )
+        self.template = TokenizerChatTemplate(tokenizer, template_kwargs)
+        self.solve_loop = solve_loop or self._create_solve_loop(
+            trainer_config,
+            server_manager,
+            tokenizer,
+            processor,
+            dataset_cls,
+            data_config,
+            kwargs,
+        )
+        self.scoring_generator = scoring_generator or RolloutServerGenerator(
+            server_manager, tokenizer
+        )
+
+    async def run(self, sampling_params: dict[str, Any], **kwargs: Any) -> Any:
+        """Run the solve segment and its one sampled scoring segment."""
+        output = await self.solve_loop.run(sampling_params, **kwargs)
+        extra_fields = getattr(output, "extra_fields", None)
+        if extra_fields is None:
+            extra_fields = {}
+            output.extra_fields = extra_fields
+        solve_text = self.tokenizer.decode(
+            output.response_ids, skip_special_tokens=True
+        )
+        record = self.records.create(kwargs, solve_text)
+        request = self.rubric.request(record, self._system_prompt(kwargs))
+        scoring_prompt_ids = self.template.tokenize(
+            [
+                {"role": turn.role, "content": turn.content}
+                for turn in request.turns
+            ]
+        )
+        try:
+            generation = await self.scoring_generator.generate(
+                scoring_prompt_ids,
+                self.config.scoring_sampling_params(self.scoring_max_tokens),
+            )
+        except Exception as error:
+            extra_fields["scoring_error"] = f"{type(error).__name__}: {error}"
+            return output
+        sample = self.trajectories.create(
+            kwargs=kwargs,
+            solve_output=output,
+            scoring_prompt_ids=scoring_prompt_ids,
+            scoring_generation=generation,
+            prompt_hash=request.prompt_hash,
+        )
+        extra_fields.update(self._fields(sample, request, generation))
+        return output
+
+    def _fields(
+        self,
+        sample: DualSegmentSample,
+        request: ReflectiveScoringRequest,
+        generation: TextGeneration,
+    ) -> dict[str, Any]:
+        return {
+            "scoring_arm": self.config.arm_name,
+            "rubric_version": request.version,
+            "scoring_prompt_hash": request.prompt_hash,
+            "scoring_text": generation.text,
+            "scoring_stop_reason": (
+                None
+                if generation.stop_reason is None
+                else str(generation.stop_reason)
+            ),
+            "scoring_weight_step": generation.weight_step,
+            "scoring_loss_weight": self.config.scoring_loss_weight,
+            "solve_trajectory": sample.solve.to_dict(),
+            "scoring_trajectory": sample.scoring.to_dict(),
+        }
+
+    @staticmethod
+    def _system_prompt(kwargs: Mapping[str, Any]) -> str:
+        for message in kwargs.get("raw_prompt") or ():
+            if (
+                isinstance(message, Mapping)
+                and message.get("role") == "system"
+            ):
+                return str(message.get("content", ""))
+        return ""
+
+    def _create_solve_loop(
+        self,
+        trainer_config: Any,
+        server_manager: Any,
+        tokenizer: Any,
+        processor: Any,
+        dataset_cls: Any,
+        data_config: Any,
+        extra_kwargs: Mapping[str, Any],
+    ) -> Any:
+        module = importlib.import_module(
+            "verl.experimental.agent_loop.single_turn_agent_loop"
+        )
+        solve_loop_class = getattr(module, "SingleTurnAgentLoop")
+        return solve_loop_class(
+            trainer_config=trainer_config,
+            server_manager=server_manager,
+            tokenizer=tokenizer,
+            processor=processor,
+            dataset_cls=dataset_cls,
+            data_config=data_config,
+            **dict(extra_kwargs),
+        )

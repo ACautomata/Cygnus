@@ -23,7 +23,8 @@
 #   MINI_BATCH, MICRO_BATCH, MAX_PROMPT_LEN, MAX_RESPONSE_LEN, MAX_MODEL_LEN,
 #   GPU_MEM_UTIL, TENSOR_PARALLEL, OPTIMIZER_OFFLOAD, FSDP_OFFLOAD_POLICY,
 #   REWARD_NUM_WORKERS, CONFIDENCE_SOURCE, DEFERRED_SCORING,
-#   SCORING_MAX_TOKENS, SCORING_REASK_MAX_TOKENS, SCORING_CONCURRENCY
+#   SCORING_MAX_TOKENS, SCORING_REASK_MAX_TOKENS, SCORING_CONCURRENCY,
+#   SCORING_ARM (must be empty: rubric-rlcr-st is synchronous only)
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -61,6 +62,14 @@ SCORING_MAX_TOKENS=${SCORING_MAX_TOKENS:-512}
 SCORING_REASK_MAX_TOKENS=${SCORING_REASK_MAX_TOKENS:-20}
 SCORING_CONCURRENCY=${SCORING_CONCURRENCY:-64}
 HEALTH_ENABLED=${HEALTH_ENABLED:-0}
+SCORING_ARM=${SCORING_ARM:-}
+
+# rubric-rlcr-st needs both segments' old logprobs from the same training-step
+# behavior policy; the asynchronous deferred-scoring timing cannot provide it.
+if [[ -n "${SCORING_ARM}" ]]; then
+    echo "ERROR: rubric-rlcr-st requires synchronous scoring training; asynchronous deferred scoring is not supported (SCORING_ARM=${SCORING_ARM})" >&2
+    exit 2
+fi
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
 if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
