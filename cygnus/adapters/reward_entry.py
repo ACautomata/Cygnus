@@ -14,7 +14,7 @@ from cygnus.reward.model import (
     RewardShapeKind,
 )
 from cygnus.reward.policy import DomainPolicy, DomainPolicyCatalog, OutcomePolicy
-from cygnus.reward.rules import OutcomeJudge
+from cygnus.reward.rules import NormalizedExactMatchJudge, OutcomeJudge
 from cygnus.reward.scorer import ReaskRequest, Scorer
 
 
@@ -66,6 +66,7 @@ class RewardEntryFactory:
     DEFAULT_TAU = "0.2"
     DEFAULT_DOMAIN = RewardDomain.MATH.value
     MATH_OUTCOME_JUDGE = "math-verify"
+    EXACT_OUTCOME_JUDGE = "normalized_exact_match"
 
     def __init__(
         self,
@@ -175,9 +176,11 @@ class RewardEntryFactory:
             return explicit
         if explicit == self.MATH_OUTCOME_JUDGE:
             return OutcomeJudge()
+        if explicit == self.EXACT_OUTCOME_JUDGE:
+            return NormalizedExactMatchJudge()
         raise ValueError(
-            f"unknown outcome judge type {explicit!r}; "
-            f"expected {self.MATH_OUTCOME_JUDGE!r}"
+            f"unknown outcome judge type {explicit!r}; expected one of "
+            f"{self.MATH_OUTCOME_JUDGE!r}, {self.EXACT_OUTCOME_JUDGE!r}"
         )
 
     def _shape(
