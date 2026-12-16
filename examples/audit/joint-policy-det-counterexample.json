@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "environment_id": "shared-answer-deterministic",
+  "environment": {
+    "kind": "deterministic_verifier",
+    "verifier": "exact_match(prompt, answer, standard_answer)",
+    "latent_correctness_symbol": "c_det(prompt, answer)",
+    "note": "outcome 是完整解题段和标准答案的确定性函数；同一答案文本在两个 prompt 下分别为 1 与 0。"
+  },
+  "information_states": {
+    "pre_answer": "G_prompt = sigma(prompt)",
+    "reporting": "F_trajectory = sigma(prompt, answer, analysis)"
+  },
+  "joint_distribution": [
+    {"atom_id": "x1-shared", "prompt": "x1", "solve_segment": "shared", "weight": "1/2", "outcome": 1},
+    {"atom_id": "x2-shared", "prompt": "x2", "solve_segment": "shared", "weight": "1/2", "outcome": 0}
+  ],
+  "marginal_information": "answer",
+  "reporting_actions": ["0", "1/4", "1/2", "3/4", "1"]
+}

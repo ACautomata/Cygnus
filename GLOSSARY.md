@@ -228,3 +228,65 @@ _Avoid_: greedy（解码配置）
 **严格优势域 (Strict Superiority Domain)**:
 一个非空的参数或 rollout 条件集合，在该集合上我们的方法相对 RLCR 的某个声明泛函满足严格不等式，并有显式见证。
 _Avoid_: 无条件全面更优
+
+### 冻结 rollout 估计器对照（研究审计）
+
+**冻结 rollout (Frozen Rollout)**:
+研究审计中固定策略点、固定样本的一组 rollout。估计器对照只在这批样本上比较，不做端到端训练，也不改变 rollout 分布。
+_Avoid_: 重采样训练, 在线 rollout
+
+**self-inclusive 组均值 (Self-inclusive Group Mean)**:
+把被分析的那条 rollout 也算进去的组内奖励均值基线。它把一阶梯度项缩放为 `(K-1)/K`，因此有偏。
+_Avoid_: 组均值（不加说明时）
+
+**leave-one-out (LOO)**:
+把被分析的那条 rollout 排除在外的组内均值基线。在组内独立、score 零均值条件下无偏。
+_Avoid_: 留一法交叉验证
+
+**尺度补偿 (Scale Compensation)**:
+把 self-inclusive 组均值直接乘以 `K/(K-1)` 的基线。它不是 self-inclusive 估计器的偏差修正，可能摧毁梯度信号。
+_Avoid_: 无偏化
+
+**加权 baseline (Weighted Baseline)**:
+`b = Σ_j w_j R_j / Σ_j w_j` 形式的基线。无偏条件是 `E[b·D̄] = 0`，必须显式核验，不能从 LOO 定理继承。
+_Avoid_: 重要性采样
+
+**Rao–Blackwell 化 (Rao-Blackwellisation)**:
+置信度可枚举时，用条件期望替代采样置信度的估计器。它不增大梯度方差，消除的部分称为条件方差占比。
+_Avoid_: 置信度平均（不加口径时）
+
+**零信号 (Zero Signal)**:
+冻结组期望梯度为零的状态。零方差或低方差在此时不构成改进证据。
+_Avoid_: 收敛, 稳定
+
+### 研究审计术语与证据边界
+
+**统一研究审计命令 (Unified Research Audit Command)**:
+`scripts/audit_information_state.py`，按输入声明分派 T1 信息状态声明、T2 联合策略桥梁、T3 奖励形状对照、T4 估计器对照、T5 有限策略优化与 T6 真实材料审计。退出码 `0` 表示未反驳或证据门报告，`1` 表示声明被反驳（含 T2/T3），`2` 表示非法或不相容声明。
+
+**确定性精确枚举 (Deterministic Exact Enumeration)**:
+T3 候选奖励对照在冻结有限原子上逐项精确计算，不使用随机抽样、重采样或共同随机数。
+
+**候选推导 (Candidate Derivation)**:
+T3 的评估候选不是预先固定的形状列表，而是由同一冻结有限定律上已确认的 T2 缺陷（联合正确率倒置、边际到条件桥梁失效）加上声明中的扩展（额外 Brier 权重、双峰宽度、附加候选）和排除项推导得出；每个候选记录来源、针对缺陷、决定与理由。
+
+**精确有理数路径 (Exact Rational Path)**:
+审计输入中的所有有理数、权重、置信度与概率一律以字符串或整数解析为 `Fraction`，显式拒绝 Python `float` 与布尔值；人类可读长分数只做整数截断显示，不经过浮点。超越候选（如 logistic 门）用有理区间与余项界包络，不冒充精确有理值。
+
+**显式轨迹输入 (Explicit Trajectory Input)**:
+T6 允许在声明中列出显式轨迹输入文件，逐条记录 `question/group/solve_segment/confidence/outcome/reward_components/token/logprob/mask`。仓库内 witness 夹具只验证完整与降级路径，`trajectory_input_kind` 标明类别，不能冒充论文官方 rollout；没有输入时仍输出 `insufficient_evidence`。
+
+**字段能力降级 (Field Capability Downgrade)**:
+轨迹材料缺少某字段时，依赖该字段的测量单独降级为 `insufficient_evidence` 并列出缺失字段；其余可测量项仍按现有字段精确计算，不生成替代数值。
+
+**倒置频率 (Counterexample Frequency)**:
+T6 在含至少两个不同解题段的 `group` 内，比较平均总奖励最高的段与平均正确率最高的段；若前者平均正确率严格更低，该组记为严格正确率倒置。频率 = 倒置组数 / 可判定组数。
+
+**冻结 actor score 代理梯度 (Frozen Actor Score Surrogate Gradient)**:
+T6 在 token/logprob/mask 齐全时，用组内奖励均值基线计算优势，并按 mask 对行为 log-prob 加权求和得到的精确 score 加权统计；它不含模型参数 Jacobian，也不是训练更新或真实策略梯度实测。
+
+**捆绑改动 (Bundled Estimator Change)**:
+T5 中同时改变基线与置信度处理（如 LOO 与 Rao–Blackwell 精确置信度期望）的候选臂。报告显式标注其改动组件，并保留同奖励下的单组件对照臂与统一排名规则，避免把捆绑收益归因于单一组件。
+
+**单组件对照臂 (Single-component Estimator Arm)**:
+T5 中相对论文原始估计器只改动一个组件（基线或置信度处理）的臂；它们与捆绑臂在同一排名池中比较，但单列展示。

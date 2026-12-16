@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "witness_id": "t5-policy-optimization-zero-gradient",
+  "information_state": {
+    "id": "F_solve",
+    "sigma_algebra": "sigma(solve_segment)",
+    "contains": [
+      "solve_segment"
+    ],
+    "excludes": [
+      "latent_correctness"
+    ]
+  },
+  "environment": {
+    "kind": "deterministic_verifier",
+    "latent_correctness_symbol": "c_det(F_solve)",
+    "verifier": {
+      "kind": "deterministic_exact_match",
+      "mapping": {
+        "y_ok": 1,
+        "y_bad": 0
+      }
+    }
+  },
+  "joint_distribution": [
+    {
+      "solve_segment": "y_ok",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "0"
+      },
+      "weight": "1/2"
+    },
+    {
+      "solve_segment": "y_bad",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "0"
+      },
+      "weight": "1/2"
+    }
+  ],
+  "reward": {
+    "kind": "paper_code",
+    "format_valid": true
+  },
+  "claims": [],
+  "policy_optimization": {
+    "study_id": "t5-policy-optimization-zero-gradient",
+    "group_size": 2,
+    "steps": 3,
+    "step_size": "1",
+    "thresholds": {
+      "low_confidence_max": "1/10",
+      "saturation_min": "9/10"
+    },
+    "monte_carlo": {
+      "seed": 13,
+      "groups_per_step": 4
+    },
+    "actions": [
+      {
+        "action_id": "correct_zero",
+        "solve_segment": "y_ok",
+        "confidence_law": [
+          {
+            "value": "0",
+            "weight": "1"
+          }
+        ]
+      },
+      {
+        "action_id": "wrong_zero",
+        "solve_segment": "y_bad",
+        "confidence_law": [
+          {
+            "value": "0",
+            "weight": "1"
+          }
+        ]
+      }
+    ],
+    "initial_weights": {
+      "correct_zero": "1/2",
+      "wrong_zero": "1/2"
+    },
+    "arms": [
+      {
+        "arm_id": "paper_self_inclusive_sampled",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "paper_self_inclusive_exact_expectation",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "self_inclusive",
+        "confidence_mode": "exact_expectation"
+      },
+      {
+        "arm_id": "paper_leave_one_out_sampled",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "sampled"
+      },
+      {
+        "arm_id": "paper_leave_one_out_exact_expectation",
+        "reward": {
+          "kind": "paper_code"
+        },
+        "baseline": "leave_one_out",
+        "confidence_mode": "exact_expectation"
+      }
+    ]
+  }
+}

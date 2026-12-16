@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "provenance": "repository finite witness fixture; not paper rollout data",
+  "records": [
+    {
+      "question": "q1",
+      "group": "g1",
+      "solve_segment": "reward_high_wrong",
+      "confidence": "1/4",
+      "outcome": 0,
+      "reward_components": {
+        "format": "1/2",
+        "accuracy_part": "0",
+        "brier_part": "1"
+      },
+      "token": [
+        "a",
+        "b"
+      ],
+      "logprob": [
+        "-1/2",
+        "-1/4"
+      ],
+      "mask": [
+        1,
+        0
+      ]
+    },
+    {
+      "question": "q1",
+      "group": "g1",
+      "solve_segment": "accuracy_high_right",
+      "confidence": "3/4",
+      "outcome": 1,
+      "reward_components": {
+        "format": "1/2",
+        "accuracy_part": "1/2",
+        "brier_part": "0"
+      },
+      "token": [
+        "b",
+        "a"
+      ],
+      "logprob": [
+        "-1/2",
+        "-1/2"
+      ],
+      "mask": [
+        1,
+        1
+      ]
+    },
+    {
+      "question": "q2",
+      "group": "g2",
+      "solve_segment": "right_high_reward",
+      "confidence": "1",
+      "outcome": 1,
+      "reward_components": {
+        "format": "1/2",
+        "accuracy_part": "1/2",
+        "brier_part": "1/2"
+      },
+      "token": [
+        "a",
+        "b"
+      ],
+      "logprob": [
+        "0",
+        "-1"
+      ],
+      "mask": [
+        1,
+        0
+      ]
+    },
+    {
+      "question": "q2",
+      "group": "g2",
+      "solve_segment": "wrong_low_reward",
+      "confidence": "0",
+      "outcome": 0,
+      "reward_components": {
+        "format": "1/2",
+        "accuracy_part": "0",
+        "brier_part": "0"
+      },
+      "token": [
+        "b",
+        "b"
+      ],
+      "logprob": [
+        "-1",
+        "-1/2"
+      ],
+      "mask": [
+        0,
+        1
+      ]
+    }
+  ]
+}

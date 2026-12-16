@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "witness_id": "stochastic-latent-properness",
+  "information_state": {
+    "id": "F_solve",
+    "sigma_algebra": "sigma(solve_segment)",
+    "contains": ["solve_segment"],
+    "excludes": ["latent_correctness"]
+  },
+  "environment": {
+    "kind": "stochastic_latent_correctness",
+    "latent_correctness_symbol": "C | F_solve",
+    "conditional_laws": {
+      "y_half": {"kind": "bernoulli", "p_cond": "1/2"},
+      "y_third": {"kind": "bernoulli", "p_cond": "1/3"}
+    }
+  },
+  "joint_distribution": [
+    {
+      "solve_segment": "y_half",
+      "confidence": {"kind": "deterministic_scoring", "value": "1/2"},
+      "weight": "1/2"
+    },
+    {
+      "solve_segment": "y_third",
+      "confidence": {"kind": "deterministic_scoring", "value": "1/3"},
+      "weight": "1/2"
+    }
+  ],
+  "reward": {"kind": "paper_code", "format_valid": true},
+  "claims": [
+    {
+      "id": "properness_control",
+      "kind": "conditional_brier_optimal",
+      "information_state": "F_solve",
+      "expected": "17/72"
+    }
+  ]
+}

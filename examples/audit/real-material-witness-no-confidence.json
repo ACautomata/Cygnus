@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "declaration_kind": "real_material_audit",
+  "study_id": "spec125-real-material-witness-no-confidence",
+  "trajectory_input_kind": "witness",
+  "trajectory_inputs": [
+    "witness-trajectories-no-confidence.json"
+  ],
+  "sources": [
+    {
+      "source_id": "repository-witness-fixture",
+      "kind": "repository_fixture",
+      "locator": "examples/audit/witness-trajectories-no-confidence.json",
+      "revision": null,
+      "observed_artifacts": [
+        "小型有限见证轨迹记录，用于验证 T6 完整路径与字段降级路径，不是论文官方 rollout"
+      ],
+      "available_fields": [],
+      "unaggregated_training_rollout": false,
+      "why_not_rollout": "仓库内合成有限见证，仅用于测试字段校验与精确复算；不得作为论文官方真实训练 rollout 证据。"
+    }
+  ]
+}
