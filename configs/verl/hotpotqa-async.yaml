@@ -1,0 +1,65 @@
+# hotpotqa-async preset: the fixed HotPotQA-Modified rubric-rlcr full recipe.
+#
+# One epoch over the 20,000-row training split with drop_last gives
+# 20,000 // 64 = 312 optimizer steps. The solve prompt is 3072 tokens and the
+# solve response 1536 tokens; the scoring segment carries two copies of the
+# solve response plus the rubric and a 1024-token margin, so max_model_len is
+# fixed at 3072 + 2 * 1536 + 1024 = 7168.
+#
+# Prompts are left-truncated without filtering source rows. The audited
+# truncated-rollout mask keeps length-truncated solve rollouts out of the
+# loss. Training uses GRPO without KL, token-mean loss, constant-with-warmup
+# LR 1e-6, token-level truncated IS (threshold 2.0, no batch normalize) and
+# colocate_async with one warmup batch and max off-policy 8.
+#
+# Scoring and reward wiring is deferred: rollout uses confidence source none
+# and the placeholder reward is overwritten by the custom replay buffer with
+# the QA rubric and normalized exact match at the trainer step's weights.
+# Runtime values (paths, run directories, smoke-run scale overrides) are
+# appended by scripts/launch_hotpotqa_async_cygnus.sh.
+
+trainer.total_epochs: 1
+trainer.total_training_steps: 312
+
+data.train_batch_size: 64
+data.max_prompt_length: 3072
+data.max_response_length: 1536
+data.filter_overlong_prompts: false
+data.truncation: left
+data.shuffle: true
+data.seed: 43
+
+actor_rollout_ref.rollout.n: 32
+actor_rollout_ref.rollout.temperature: 0.7
+actor_rollout_ref.rollout.seed: 43
+actor_rollout_ref.rollout.calculate_log_probs: true
+actor_rollout_ref.rollout.max_model_len: 7168
+
+actor_rollout_ref.actor.optim.lr: 1.0e-6
+actor_rollout_ref.actor.optim.lr_scheduler_type: constant
+actor_rollout_ref.actor.optim.lr_warmup_steps_ratio: 0.05
+actor_rollout_ref.actor.use_kl_loss: false
+actor_rollout_ref.actor.kl_loss_coef: 0.0
+actor_rollout_ref.actor.entropy_coeff: 0
+actor_rollout_ref.actor.loss_agg_mode: token-mean
+actor_rollout_ref.actor.clip_ratio: 0.2
+actor_rollout_ref.actor.ppo_mini_batch_size: 64
+actor_rollout_ref.actor.ppo_epochs: 1
+actor_rollout_ref.actor.data_loader_seed: 43
+actor_rollout_ref.actor.fsdp_config.seed: 43
+actor_rollout_ref.actor.strategy: fsdp2
+
+algorithm.adv_estimator: grpo
+algorithm.norm_adv_by_std_in_grpo: false
+algorithm.use_kl_in_reward: false
+algorithm.kl_ctrl.kl_coef: 0.0
+
+trainer.v1.trainer_mode: colocate_async
+trainer.v1.colocate_async.num_warmup_batches: 1
+trainer.v1.sampler.max_off_policy_threshold: 8
+algorithm.rollout_correction.rollout_is: token
+algorithm.rollout_correction.rollout_is_threshold: 2.0
+algorithm.rollout_correction.rollout_is_batch_normalize: false
+
+# Added to the base config at run time; the base config has no such key.
+"+actor_rollout_ref.rollout.enable_sleep_mode": false
