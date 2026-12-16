@@ -2,6 +2,8 @@ name: PR Agent
 
 # PR-Agent (The-PR-Agent/pr-agent) runs /describe, /review and /improve automatically when a PR
 # is opened or receives new commits, and answers /commands posted as PR comments.
+# Draft PRs are skipped automatically; marking one ready for review fires ready_for_review,
+# which runs the commands for the first time.
 # Models: GLM Coding Plan (CN) primary, Kimi Code (CN) fallback, both over the OpenAI protocol.
 
 on:
@@ -22,7 +24,8 @@ jobs:
     # Bot senders are skipped so the agent never replies to itself.
     if: >-
       github.event.sender.type != 'Bot' &&
-      (github.event_name == 'pull_request' || github.event.issue.pull_request)
+      (github.event_name == 'pull_request' || github.event.issue.pull_request) &&
+      !github.event.pull_request.draft
     runs-on: ubuntu-latest
     concurrency:
       # One run per PR; a newer push cancels an older run instead of stacking model calls.

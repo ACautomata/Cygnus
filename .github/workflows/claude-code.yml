@@ -9,6 +9,8 @@ name: Claude Code
 # provider succeeds. A GLM outage therefore does not leave a red cross on the PR.
 #
 #   1. pull_request opened / synchronize / reopened / ready_for_review -> automatic review.
+#      Draft PRs are skipped; marking a draft ready for review fires ready_for_review,
+#      which runs the review for the first time.
 #   2. @claude in a comment, a review, or an issue -> the standard mention flow.
 
 on:
@@ -38,7 +40,8 @@ jobs:
     # so they are skipped here instead of producing a red check.
     if: >-
       github.event_name == 'pull_request' &&
-      github.event.pull_request.user.type != 'Bot'
+      github.event.pull_request.user.type != 'Bot' &&
+      !github.event.pull_request.draft
     runs-on: ubuntu-latest
     concurrency:
       group: claude-code-review-${{ github.event.pull_request.number }}
