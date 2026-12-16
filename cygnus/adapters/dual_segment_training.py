@@ -133,6 +133,7 @@ class ExpandedSegmentBatch:
     non_tensor_batch: dict[str, list[Any]]
     telemetry: tuple[SegmentGroupTelemetry, ...]
     missing_pairs: tuple[str, ...]
+    rows: tuple[SegmentTrainingRow, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -190,6 +191,7 @@ class DualSegmentBatchExpander:
             non_tensor_batch=self._assemble_non_tensor(data, entries),
             telemetry=result.groups,
             missing_pairs=tuple(missing),
+            rows=tuple(entry.row for entry in entries),
         )
 
     def _assemble_tensors(
