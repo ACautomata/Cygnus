@@ -1,0 +1,78 @@
+{
+  "schema_version": 1,
+  "witness_id": "t4-stochastic-latent",
+  "information_state": {
+    "id": "F_solve",
+    "sigma_algebra": "sigma(solve_segment)",
+    "contains": [
+      "solve_segment"
+    ],
+    "excludes": [
+      "latent_correctness"
+    ]
+  },
+  "environment": {
+    "kind": "stochastic_latent_correctness",
+    "latent_correctness_symbol": "C | F_solve",
+    "conditional_laws": {
+      "y1": {
+        "kind": "bernoulli",
+        "p_cond": "1/2"
+      },
+      "y0": {
+        "kind": "bernoulli",
+        "p_cond": "1/2"
+      }
+    }
+  },
+  "joint_distribution": [
+    {
+      "solve_segment": "y1",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "1"
+      },
+      "weight": "1/2"
+    },
+    {
+      "solve_segment": "y0",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "0"
+      },
+      "weight": "1/2"
+    }
+  ],
+  "reward": {
+    "kind": "paper_code",
+    "format_valid": true
+  },
+  "claims": [],
+  "estimator_study": {
+    "group_size": 2,
+    "policy_atoms": [
+      {
+        "solve_segment": "y1",
+        "log_prob_score": "1",
+        "weight": "1/2",
+        "confidence_law": [
+          {
+            "value": "1/2",
+            "weight": "1"
+          }
+        ]
+      },
+      {
+        "solve_segment": "y0",
+        "log_prob_score": "-1",
+        "weight": "1/2",
+        "confidence_law": [
+          {
+            "value": "1/2",
+            "weight": "1"
+          }
+        ]
+      }
+    ]
+  }
+}

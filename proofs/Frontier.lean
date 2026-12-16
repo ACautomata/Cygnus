@@ -21,13 +21,16 @@ import Frontier.Audit.InformationState
 import Frontier.Grid.InformationStateGrid
 import Frontier.Audit.JointPolicy
 import Frontier.Grid.JointPolicyGrid
+import Frontier.Audit.EstimatorComparison
+import Frontier.Grid.EstimatorComparisonGrid
 
 /-!
 # Frontier
 
 Proof package for the rubric-RLCR estimator and mechanism rows of spec #57,
-extended by the T1 information-state witnesses of ticket #126 and the T2
-joint-policy bridges of ticket #127.
+extended by the T1 information-state witnesses of ticket #126, the T2
+joint-policy bridges of ticket #127, and the T4 frozen-rollout estimator
+witnesses of ticket #129.
 
 `Layer: agnostic` (umbrella file).
 
@@ -38,8 +41,10 @@ This umbrella file imports every leaf module of the package: the three layer mod
 (`Mechanism/Reward`, `Mechanism/NonImplication`, `Mechanism/BayesAct`, `Mechanism/Bimodal`,
 `Mechanism/BimodalBayesAct`, `Mechanism/RewardIdentityFailure`), the six grid modules
 (`Grid/Params`, `Grid/BridgeGrid`, `Grid/VarianceGrid`, `Grid/BaselineGrid`,
-`Grid/MechanismGrid`, `Grid/DirectGrid`), the two T1 audit modules, and the two T2 joint-policy modules
-(`Audit/JointPolicy`, `Grid/JointPolicyGrid`) — twenty-three leaf modules in total.
+`Grid/MechanismGrid`, `Grid/DirectGrid`), the two T1 audit modules
+(`Audit/InformationState`, `Grid/InformationStateGrid`), the two T2 joint-policy modules
+(`Audit/JointPolicy`, `Grid/JointPolicyGrid`), and the two T4 audit modules
+(`Audit/EstimatorComparison`, `Grid/EstimatorComparisonGrid`) — twenty-five leaf modules in total.
 
 `lakefile.toml` sets `globs = ["Frontier", "Frontier.+"]`, and `defaultTargets = ["Frontier"]`,
 so `lake build` compiles this file, its whole import closure, and every globbed module.

@@ -1,4 +1,4 @@
-"""Offline frozen-rollout information-state research audit (spec #126).
+"""Offline frozen-rollout research audit (spec #126 / #129).
 
 Usage::
 
@@ -6,17 +6,31 @@ Usage::
         --input examples/audit/det-verifier-minimal.json \
         --output /path/outside/repo/report.json
 
+    # T4 frozen-rollout policy-gradient estimator comparison
+    python scripts/audit_information_state.py \
+        --input examples/audit/t4-det-baseline.json \
+        --output /path/outside/repo/t4-det-baseline.report.json
+    python scripts/recompute_estimator_study.py \
+        --input examples/audit/t4-det-baseline.json \
+        --report /path/outside/repo/t4-det-baseline.report.json
+
 The command enumerates the declared finite joint law with exact rational
 arithmetic. It never calls an online generator, training server, or implicit
 environment configuration, and never modifies the production reward entry.
+
+When the declaration carries an ``estimator_study`` block, the same command also
+runs the T4 estimator arms (self-inclusive, ``K/(K-1)`` scale compensation,
+leave-one-out, declared weighted baselines, and exact confidence expectation)
+on one frozen sample and reports expected gradient, bias, gradient second
+moment, variance and SNR together with a single recommendation.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 from typing import Sequence
 
 SOURCE_ROOT = Path(__file__).resolve().parents[1]
@@ -25,8 +39,8 @@ if str(SOURCE_ROOT) not in sys.path:
 
 from cygnus.adapters.information_audit import AuditReportSerializer, ClaimDocumentReader
 from cygnus.audit.evaluation import JointExpectationEvaluator
-from cygnus.audit.model import AuditDeclarationError
 from cygnus.audit.service import InformationStateAuditor
+from cygnus.audit.study import EstimatorStudyRunner
 
 
 class InformationAuditCommand:
@@ -41,8 +55,15 @@ class InformationAuditCommand:
             outcome = InformationStateAuditor(JointExpectationEvaluator()).audit(
                 loaded.witness, loaded.reward, loaded.claims
             )
+            study = (
+                EstimatorStudyRunner().run(
+                    loaded.witness, loaded.reward, loaded.estimator_study
+                )
+                if loaded.estimator_study is not None
+                else None
+            )
             serializer = AuditReportSerializer(SOURCE_ROOT)
-            report = serializer.build_report(loaded, outcome)
+            report = serializer.build_report(loaded, outcome, study)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             message = str(exc) or type(exc).__name__
             print(f"error: {message}", file=sys.stderr)

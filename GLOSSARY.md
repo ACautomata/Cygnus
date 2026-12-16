@@ -228,3 +228,33 @@ _Avoid_: greedy（解码配置）
 **严格优势域 (Strict Superiority Domain)**:
 一个非空的参数或 rollout 条件集合，在该集合上我们的方法相对 RLCR 的某个声明泛函满足严格不等式，并有显式见证。
 _Avoid_: 无条件全面更优
+
+### 冻结 rollout 估计器对照（研究审计）
+
+**冻结 rollout (Frozen Rollout)**:
+研究审计中固定策略点、固定样本的一组 rollout。估计器对照只在这批样本上比较，不做端到端训练，也不改变 rollout 分布。
+_Avoid_: 重采样训练, 在线 rollout
+
+**self-inclusive 组均值 (Self-inclusive Group Mean)**:
+把被分析的那条 rollout 也算进去的组内奖励均值基线。它把一阶梯度项缩放为 `(K-1)/K`，因此有偏。
+_Avoid_: 组均值（不加说明时）
+
+**leave-one-out (LOO)**:
+把被分析的那条 rollout 排除在外的组内均值基线。在组内独立、score 零均值条件下无偏。
+_Avoid_: 留一法交叉验证
+
+**尺度补偿 (Scale Compensation)**:
+把 self-inclusive 组均值直接乘以 `K/(K-1)` 的基线。它不是 self-inclusive 估计器的偏差修正，可能摧毁梯度信号。
+_Avoid_: 无偏化
+
+**加权 baseline (Weighted Baseline)**:
+`b = Σ_j w_j R_j / Σ_j w_j` 形式的基线。无偏条件是 `E[b·D̄] = 0`，必须显式核验，不能从 LOO 定理继承。
+_Avoid_: 重要性采样
+
+**Rao–Blackwell 化 (Rao-Blackwellisation)**:
+置信度可枚举时，用条件期望替代采样置信度的估计器。它不增大梯度方差，消除的部分称为条件方差占比。
+_Avoid_: 置信度平均（不加口径时）
+
+**零信号 (Zero Signal)**:
+冻结组期望梯度为零的状态。零方差或低方差在此时不构成改进证据。
+_Avoid_: 收敛, 稳定
