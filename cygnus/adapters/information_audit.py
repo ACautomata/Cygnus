@@ -10,6 +10,7 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from cygnus.audit.estimator import FrozenRolloutPolicy
 from cygnus.audit.evaluation import RewardShapeKind, RewardSpec
 from cygnus.audit.model import (
     AuditDeclarationError,
@@ -24,7 +25,13 @@ from cygnus.audit.model import (
     SolveSegment,
     StochasticLatentEnvironment,
 )
-from cygnus.audit.service import AuditOutcome, InformationStateAuditor, PropositionClaim
+from cygnus.audit.service import AuditOutcome, PropositionClaim
+from cygnus.audit.study import (
+    EstimatorStudyOutcome,
+    EstimatorStudySpec,
+    RolloutAtomFactory,
+    WeightingRuleFactory,
+)
 
 
 @dataclass(frozen=True)
@@ -84,6 +91,7 @@ class LoadedClaim:
     witness: JointWitness
     reward: RewardSpec
     claims: tuple[PropositionClaim, ...]
+    estimator_study: EstimatorStudySpec | None = None
 
     @property
     def sha256(self) -> str:
@@ -110,7 +118,8 @@ class ClaimDocumentReader:
         witness = self._witness(payload)
         reward = self._reward(payload)
         claims = self._claims(payload)
-        return LoadedClaim(raw, witness, reward, claims)
+        study = self._estimator_study(payload)
+        return LoadedClaim(raw, witness, reward, claims, study)
 
     @staticmethod
     def _fraction(value: Any, field: str) -> Fraction:
@@ -265,6 +274,74 @@ class ClaimDocumentReader:
             )
         return tuple(claims)
 
+    def _estimator_study(self, payload: dict[str, Any]) -> EstimatorStudySpec | None:
+        raw = payload.get("estimator_study")
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise AuditDeclarationError("estimator_study must be an object")
+        if "p" in raw:
+            raise AuditDeclarationError(
+                "estimator_study uses unqualified cross-layer 'p'"
+            )
+        group_size = raw.get("group_size")
+        if not isinstance(group_size, int) or isinstance(group_size, bool):
+            raise AuditDeclarationError("estimator_study.group_size must be an integer")
+        atoms_raw = raw.get("policy_atoms")
+        if not isinstance(atoms_raw, list) or not atoms_raw:
+            raise AuditDeclarationError("estimator_study.policy_atoms must be a non-empty list")
+        factory = RolloutAtomFactory()
+        atoms = []
+        for index, item in enumerate(atoms_raw):
+            if not isinstance(item, dict):
+                raise AuditDeclarationError(f"policy_atoms[{index}] must be an object")
+            conf_raw = item.get("confidence_law")
+            if not isinstance(conf_raw, list) or not conf_raw:
+                raise AuditDeclarationError(
+                    f"policy_atoms[{index}].confidence_law must be a non-empty list"
+                )
+            support = []
+            for entry in conf_raw:
+                if not isinstance(entry, dict):
+                    raise AuditDeclarationError("confidence_law entries must be objects")
+                support.append(
+                    (
+                        self._fraction(entry["value"], "confidence_law.value"),
+                        self._fraction(entry.get("weight", "1"), "confidence_law.weight"),
+                    )
+                )
+            atoms.append(
+                factory.create(
+                    segment_id=str(item["solve_segment"]),
+                    score=self._fraction(item["log_prob_score"], "log_prob_score"),
+                    weight=self._fraction(item["weight"], "policy_atom.weight"),
+                    confidence=tuple(support),
+                )
+            )
+        weighting_factory = WeightingRuleFactory()
+        weightings: list[tuple[str, Any]] = []
+        for entry in raw.get("weighted_baselines", []):
+            if not isinstance(entry, dict):
+                raise AuditDeclarationError("weighted_baselines entries must be objects")
+            weights_raw = entry.get("weights")
+            weights = (
+                {
+                    str(key): self._fraction(value, f"weights.{key}")
+                    for key, value in weights_raw.items()
+                }
+                if isinstance(weights_raw, dict)
+                else None
+            )
+            rule = weighting_factory.create(str(entry["kind"]), weights)
+            weightings.append((str(entry.get("id", entry["kind"])), rule))
+        return EstimatorStudySpec(
+            group_size=group_size,
+            policy=FrozenRolloutPolicy(group_size=group_size, atoms=tuple(atoms)),
+            weightings=tuple(weightings),
+            monte_carlo_replicates=int(raw.get("monte_carlo_replicates", 0)),
+            monte_carlo_seed=int(raw.get("monte_carlo_seed", 20261216)),
+        )
+
 
 class AuditReportSerializer:
     """Builds the machine-readable JSON report and human-readable summary."""
@@ -273,14 +350,19 @@ class AuditReportSerializer:
         self.version_reader = SoftwareVersionReader()
         self.root = root
 
-    def build_report(self, loaded: LoadedClaim, outcome: AuditOutcome) -> dict[str, Any]:
+    def build_report(
+        self,
+        loaded: LoadedClaim,
+        outcome: AuditOutcome,
+        study: EstimatorStudyOutcome | None = None,
+    ) -> dict[str, Any]:
         witness = outcome.witness
         state = witness.information_state
         if witness.kind is EnvironmentKind.DETERMINISTIC_VERIFIER:
             rate_symbol = f"c_det({state.state_id})"
         else:
             rate_symbol = f"p_cond({state.state_id}) = P(C=1 | {state.state_id})"
-        return {
+        report = {
             "status": "refuted" if outcome.has_refutation else "ok",
             "schema_version": 1,
             "witness_id": witness.witness_id,
@@ -298,6 +380,7 @@ class AuditReportSerializer:
                 "conditional_rate_symbol": rate_symbol,
                 "confidence_semantics": "deterministic_scoring (F-measurable Q)",
                 "reward_shape": outcome.reward.kind.value,
+                "estimator_study": study is not None,
             },
             "summary": outcome.summary.as_dict(),
             "marginal_calibration_gap": str(
@@ -312,6 +395,14 @@ class AuditReportSerializer:
                 "仅建立条件风险与期望奖励的数学基线，不宣称 RLCR 整体有误。",
             ],
         }
+        if study is not None:
+            report["estimator_study"] = study.as_dict()
+            report["limitations"] = report["limitations"] + [
+                "估计器对照只在有限冻结策略原型上精确成立；缺少真实 log-prob/token "
+                "材料时不能外推到真实 LLM 训练。",
+                "Monte Carlo 行只用于核对精确枚举与报告口径，不替代精确值。",
+            ]
+        return report
 
     def render_human(self, report: dict[str, Any]) -> str:
         semantics = report["semantics"]
@@ -328,5 +419,36 @@ class AuditReportSerializer:
         ]
         for claim in report["claim_results"]:
             lines.append(f"命题 {claim['id']}: {claim['status']} — {claim['detail']}")
+        study = report.get("estimator_study")
+        if study is not None:
+            lines.append(f"估计器对照目标梯度 E[R·D̄]: {study['target_gradient']}")
+            for arm in study["arms"]:
+                lines.append(
+                    f"  臂 {arm['arm_id']} ({arm['confidence_mode']}): "
+                    f"E[G]={arm['expected_gradient']} bias={arm['bias']} "
+                    f"Var={arm['gradient_variance']} SNR²={arm['squared_signal_to_noise']} "
+                    f"零信号={arm['is_zero_signal']}"
+                )
+                if arm["conditional_variance_share"] is not None:
+                    lines.append(
+                        f"    Rao–Blackwell 条件方差占比 = {arm['conditional_variance_share']}"
+                    )
+                if arm["weighted_diagnostics"] is not None:
+                    lines.append(
+                        f"    加权无偏条件 E[b·D̄] = "
+                        f"{arm['weighted_diagnostics']['E_baseline_times_mean_score']}；"
+                        f"{arm['weighted_diagnostics']['limiting_factor']}"
+                    )
+            for row in study["monte_carlo"]:
+                lines.append(
+                    f"  MC {row['arm_id']} (replicates={row['replicates']}): "
+                    f"mean={row['mean_gradient']} 方差={row['variance_of_estimator']} "
+                    f"随机outcome抽样={row['stochastic_outcome_replicates']}"
+                )
+            lines.append(
+                f"确定性 verifier 调用次数: {study['deterministic_verifier_calls']}"
+            )
+            lines.append(f"估计器首选: {study['recommendation']['preferred_arm']}")
+            lines.append(f"推荐依据: {study['recommendation']['rationale']}")
         lines.append(f"输入 SHA-256: {report['input_sha256']}")
         return "\n".join(lines)
