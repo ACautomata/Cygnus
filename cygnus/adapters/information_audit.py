@@ -1,0 +1,332 @@
+"""JSON/CLI adapter for the offline information-state research audit."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import platform
+from dataclasses import dataclass
+from fractions import Fraction
+from pathlib import Path
+from typing import Any
+
+from cygnus.audit.evaluation import RewardShapeKind, RewardSpec
+from cygnus.audit.model import (
+    AuditDeclarationError,
+    BernoulliOutcomeLaw,
+    DeterministicScoring,
+    DeterministicVerifier,
+    EnvironmentKind,
+    InformationState,
+    JointAtom,
+    JointDistribution,
+    JointWitness,
+    SolveSegment,
+    StochasticLatentEnvironment,
+)
+from cygnus.audit.service import AuditOutcome, InformationStateAuditor, PropositionClaim
+
+
+@dataclass(frozen=True)
+class SoftwareVersions:
+    """Traceable runtime and proof-toolchain versions."""
+
+    python_version: str
+    package_version: str
+    lean_toolchain: str
+    mathlib_rev: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "python_version": self.python_version,
+            "package_version": self.package_version,
+            "lean_toolchain": self.lean_toolchain,
+            "mathlib_rev": self.mathlib_rev,
+        }
+
+
+class SoftwareVersionReader:
+    """Reads runtime and pinned Lean/Mathlib versions from explicit repo files."""
+
+    def read(self, root: Path) -> SoftwareVersions:
+        toolchain_path = root / "proofs" / "lean-toolchain"
+        manifest_path = root / "proofs" / "lake-manifest.json"
+        pyproject_path = root / "pyproject.toml"
+        toolchain = (
+            toolchain_path.read_text(encoding="utf-8").strip()
+            if toolchain_path.is_file()
+            else "unknown"
+        )
+        mathlib_rev = "unknown"
+        if manifest_path.is_file():
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            for package in manifest.get("packages", []):
+                if package.get("name") == "mathlib":
+                    mathlib_rev = str(package.get("rev", "unknown"))
+        package_version = "0.1.0"
+        if pyproject_path.is_file():
+            for line in pyproject_path.read_text(encoding="utf-8").splitlines():
+                if line.startswith("version = "):
+                    package_version = line.split("=", 1)[1].strip().strip('"')
+        return SoftwareVersions(
+            python_version=platform.python_version(),
+            package_version=package_version,
+            lean_toolchain=toolchain,
+            mathlib_rev=mathlib_rev,
+        )
+
+
+@dataclass(frozen=True)
+class LoadedClaim:
+    """Raw input bytes, parsed witness, reward, and claims."""
+
+    raw_bytes: bytes
+    witness: JointWitness
+    reward: RewardSpec
+    claims: tuple[PropositionClaim, ...]
+
+    @property
+    def sha256(self) -> str:
+        return hashlib.sha256(self.raw_bytes).hexdigest()
+
+
+class ClaimDocumentReader:
+    """Parses and validates the researcher's explicit JSON declaration."""
+
+    def read(self, path: Path) -> LoadedClaim:
+        raw = path.read_bytes()
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise AuditDeclarationError(f"invalid JSON input: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise AuditDeclarationError("top-level declaration must be a JSON object")
+        if payload.get("schema_version") != 1:
+            raise AuditDeclarationError("schema_version must be 1")
+        if "p" in payload:
+            raise AuditDeclarationError(
+                "unqualified cross-layer 'p' is forbidden; declare c_det or p_cond(F) explicitly"
+            )
+        witness = self._witness(payload)
+        reward = self._reward(payload)
+        claims = self._claims(payload)
+        return LoadedClaim(raw, witness, reward, claims)
+
+    @staticmethod
+    def _fraction(value: Any, field: str) -> Fraction:
+        if isinstance(value, bool) or not isinstance(value, (str, int)):
+            raise AuditDeclarationError(f"{field} must be an exact rational string")
+        try:
+            return Fraction(value)
+        except (ValueError, ZeroDivisionError) as exc:
+            raise AuditDeclarationError(f"invalid rational for {field}: {value!r}") from exc
+
+    def _witness(self, payload: dict[str, Any]) -> JointWitness:
+        state_raw = payload.get("information_state")
+        if not isinstance(state_raw, dict):
+            raise AuditDeclarationError("missing information_state declaration")
+        state = InformationState(
+            state_id=str(state_raw["id"]),
+            sigma_algebra=str(state_raw["sigma_algebra"]),
+            contains=tuple(state_raw.get("contains", ())),
+            excludes=tuple(state_raw.get("excludes", ())),
+        )
+        env_raw = payload.get("environment")
+        if not isinstance(env_raw, dict):
+            raise AuditDeclarationError("missing environment declaration")
+        if "p" in env_raw or env_raw.get("latent_correctness_symbol") == "p":
+            raise AuditDeclarationError(
+                "unqualified cross-layer 'p' is forbidden in environment; "
+                "declare c_det(F) or p_cond(F) explicitly"
+            )
+        try:
+            kind = EnvironmentKind(env_raw["kind"])
+        except (KeyError, ValueError) as exc:
+            raise AuditDeclarationError(
+                "environment.kind must be deterministic_verifier or stochastic_latent_correctness"
+            ) from exc
+
+        dist_raw = payload.get("joint_distribution")
+        if not isinstance(dist_raw, list) or not dist_raw:
+            raise AuditDeclarationError("joint_distribution must be a non-empty list")
+        atoms: list[JointAtom] = []
+        for index, item in enumerate(dist_raw):
+            if not isinstance(item, dict):
+                raise AuditDeclarationError(f"joint_distribution[{index}] must be an object")
+            conf_raw = item.get("confidence")
+            if not isinstance(conf_raw, dict):
+                raise AuditDeclarationError(f"joint_distribution[{index}] missing confidence")
+            if conf_raw.get("kind") != "deterministic_scoring":
+                raise AuditDeclarationError(
+                    f"joint_distribution[{index}]: confidence must be F-measurable deterministic_scoring"
+                )
+            atoms.append(
+                JointAtom(
+                    segment=SolveSegment(str(item["solve_segment"])),
+                    confidence=DeterministicScoring(
+                        self._fraction(conf_raw["value"], "confidence.value")
+                    ),
+                    weight=self._fraction(item["weight"], "weight"),
+                )
+            )
+        distribution = JointDistribution(tuple(atoms))
+
+        if kind is EnvironmentKind.DETERMINISTIC_VERIFIER:
+            verifier_raw = env_raw.get("verifier")
+            if not isinstance(verifier_raw, dict):
+                raise AuditDeclarationError(
+                    "deterministic_verifier requires an explicit verifier mapping"
+                )
+            if "conditional_laws" in env_raw or "latent_p" in env_raw:
+                raise AuditDeclarationError(
+                    "incompatible environment: deterministic_verifier cannot carry Bernoulli latent laws"
+                )
+            mapping_raw = verifier_raw.get("mapping")
+            if not isinstance(mapping_raw, dict) or not mapping_raw:
+                raise AuditDeclarationError("deterministic verifier mapping is missing")
+            verifier = DeterministicVerifier(
+                {str(k): int(v) for k, v in mapping_raw.items()}
+            )
+            return JointWitness(
+                witness_id=str(payload["witness_id"]),
+                information_state=state,
+                kind=kind,
+                distribution=distribution,
+                verifier=verifier,
+            )
+
+        laws_raw = env_raw.get("conditional_laws")
+        if not isinstance(laws_raw, dict) or not laws_raw:
+            raise AuditDeclarationError(
+                "missing conditional distribution: stochastic_latent_correctness "
+                "requires explicit conditional_laws per solve segment"
+            )
+        laws: dict[str, BernoulliOutcomeLaw] = {}
+        for segment_id, spec in laws_raw.items():
+            if not isinstance(spec, dict) or "p_cond" not in spec:
+                raise AuditDeclarationError(
+                    f"missing conditional distribution p_cond for {segment_id!r}"
+                )
+            laws[str(segment_id)] = BernoulliOutcomeLaw(
+                self._fraction(spec["p_cond"], f"conditional_laws.{segment_id}.p_cond")
+            )
+        return JointWitness(
+            witness_id=str(payload["witness_id"]),
+            information_state=state,
+            kind=kind,
+            distribution=distribution,
+            latent_environment=StochasticLatentEnvironment(laws),
+        )
+
+    def _reward(self, payload: dict[str, Any]) -> RewardSpec:
+        raw = payload.get("reward")
+        if not isinstance(raw, dict):
+            raise AuditDeclarationError("missing reward declaration")
+        try:
+            kind = RewardShapeKind(raw["kind"])
+        except (KeyError, ValueError) as exc:
+            raise AuditDeclarationError(
+                "reward.kind must be paper_code or paper_eq8"
+            ) from exc
+        coefficient = self._fraction(raw.get("brier_coefficient", "1/2"), "brier_coefficient")
+        return RewardSpec(
+            kind=kind,
+            format_valid=bool(raw.get("format_valid", True)),
+            brier_coefficient=coefficient,
+        )
+
+    def _claims(self, payload: dict[str, Any]) -> tuple[PropositionClaim, ...]:
+        raw = payload.get("claims", [])
+        if not isinstance(raw, list):
+            raise AuditDeclarationError("claims must be a list")
+        claims: list[PropositionClaim] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                raise AuditDeclarationError("each claim must be an object")
+            if "p" in item:
+                raise AuditDeclarationError(
+                    f"claim {item.get('id')!r} uses unqualified cross-layer 'p'"
+                )
+            claims.append(
+                PropositionClaim(
+                    claim_id=str(item["id"]),
+                    kind=str(item["kind"]),
+                    information_state=(
+                        str(item["information_state"])
+                        if item.get("information_state") is not None
+                        else None
+                    ),
+                    expected=(
+                        self._fraction(item["expected"], "claim.expected")
+                        if item.get("expected") is not None
+                        else None
+                    ),
+                )
+            )
+        return tuple(claims)
+
+
+class AuditReportSerializer:
+    """Builds the machine-readable JSON report and human-readable summary."""
+
+    def __init__(self, root: Path) -> None:
+        self.version_reader = SoftwareVersionReader()
+        self.root = root
+
+    def build_report(self, loaded: LoadedClaim, outcome: AuditOutcome) -> dict[str, Any]:
+        witness = outcome.witness
+        state = witness.information_state
+        if witness.kind is EnvironmentKind.DETERMINISTIC_VERIFIER:
+            rate_symbol = f"c_det({state.state_id})"
+        else:
+            rate_symbol = f"p_cond({state.state_id}) = P(C=1 | {state.state_id})"
+        return {
+            "status": "refuted" if outcome.has_refutation else "ok",
+            "schema_version": 1,
+            "witness_id": witness.witness_id,
+            "input_sha256": loaded.sha256,
+            "software": self.version_reader.read(self.root).as_dict(),
+            "semantics": {
+                "information_state": f"{state.state_id}: {state.sigma_algebra}",
+                "environment_kind": witness.kind.value,
+                "environment_label": witness.kind.label_zh,
+                "latent_correctness_symbol": (
+                    f"c_det({state.state_id})"
+                    if witness.kind is EnvironmentKind.DETERMINISTIC_VERIFIER
+                    else "C | F_solve ~ Bernoulli(p_cond(F_solve))"
+                ),
+                "conditional_rate_symbol": rate_symbol,
+                "confidence_semantics": "deterministic_scoring (F-measurable Q)",
+                "reward_shape": outcome.reward.kind.value,
+            },
+            "summary": outcome.summary.as_dict(),
+            "marginal_calibration_gap": str(
+                abs(
+                    outcome.summary.expected_confidence
+                    - outcome.summary.marginal_correctness_rate
+                )
+            ),
+            "claim_results": [item.as_dict() for item in outcome.claim_results],
+            "limitations": [
+                "有限见证的精确有理数枚举，不依赖 Monte Carlo 采样。",
+                "仅建立条件风险与期望奖励的数学基线，不宣称 RLCR 整体有误。",
+            ],
+        }
+
+    def render_human(self, report: dict[str, Any]) -> str:
+        semantics = report["semantics"]
+        summary = report["summary"]
+        lines = [
+            f"信息状态审计 [{report['witness_id']}]: {semantics['environment_kind']} "
+            f"({semantics['environment_label']})",
+            f"信息状态: {semantics['information_state']}",
+            f"条件正确率语义: {semantics['conditional_rate_symbol']}",
+            f"期望条件 Brier 风险: {summary['expected_brier_risk']} "
+            f"(最小 {summary['minimum_expected_brier_risk']})",
+            f"期望论文代码奖励: {summary['expected_reward']} "
+            f"(最优 {summary['optimal_expected_reward']})",
+        ]
+        for claim in report["claim_results"]:
+            lines.append(f"命题 {claim['id']}: {claim['status']} — {claim['detail']}")
+        lines.append(f"输入 SHA-256: {report['input_sha256']}")
+        return "\n".join(lines)
