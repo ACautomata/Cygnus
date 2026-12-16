@@ -160,6 +160,26 @@ def test_launcher_precheck_runs_before_any_directory_or_ray_creation():
     assert "ray stop --force" not in code
 
 
+def test_launcher_helper_python_calls_use_the_frozen_pythonpath():
+    text = LAUNCHER.read_text(encoding="utf-8")
+    code = "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
+
+    assert (
+        'export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:'
+        '${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl'
+        '${PYTHONPATH:+:${PYTHONPATH}}"'
+    ) in code
+    assert 'PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}"' not in code
+    assert code.index("export PYTHONPATH=") < code.index(
+        "render_verl_recipe.py"
+    )
+    assert code.index("export PYTHONPATH=") < code.index(
+        "precheck_hotpotqa.py"
+    )
+
+
 def test_launcher_uses_the_persistent_input2_equivalent_layout():
     text = LAUNCHER.read_text(encoding="utf-8")
 

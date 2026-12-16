@@ -230,14 +230,14 @@ export DEFERRED_SCORING SCORING_MAX_TOKENS SCORING_REASK_MAX_TOKENS
 export SCORING_CONCURRENCY REWARD_NUM_WORKERS GPU_MEM_UTIL TENSOR_PARALLEL
 export OPTIMIZER_OFFLOAD FSDP_OFFLOAD_POLICY
 
-if ! PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}" \
+if ! "${PYTHON_EXECUTABLE}" \
     "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" \
     --require-full-hotpotqa >/dev/null; then
     echo "ERROR: recipe does not match the complete HotPotQA contract" >&2
     exit 2
 fi
 
-if ! PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}" \
+if ! "${PYTHON_EXECUTABLE}" \
     "${REPO_ROOT}/scripts/precheck_hotpotqa.py"; then
     echo "ERROR: HotPotQA precheck failed; no run directory, Ray process, or training resource was created" >&2
     exit 2
@@ -250,7 +250,7 @@ fi
 
 VERL_DAS_ROOT="${VERL_DAS_ROOT}" CHECK_ONLY=0 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
 
-if ! PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}" \
+if ! "${PYTHON_EXECUTABLE}" \
     "${REPO_ROOT}/scripts/prepare_hotpotqa_run.py"; then
     echo "ERROR: cannot prepare or resume the frozen HotPotQA launch record" >&2
     exit 2
@@ -311,17 +311,17 @@ finish_run() {
     status=$?
     echo "${status}" > "${RUN_DIR}/exit_code"
     if [[ -f "${LAUNCH_RECORD}" ]]; then
-        PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}" \
+        "${PYTHON_EXECUTABLE}" \
             "${REPO_ROOT}/scripts/summarize_reward_diagnostics.py" \
             "${DIAG_DIR}" "${RUN_DIR}/reward_summary.json" || true
-        PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}" \
+        "${PYTHON_EXECUTABLE}" \
             "${REPO_ROOT}/scripts/summarize_scoring_costs.py" \
             "${RUN_DIR}/reward_summary.json" "${RUN_DIR}/metrics.jsonl" \
             "${RUN_DIR}/scoring_costs.json" || true
-        PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}" \
+        "${PYTHON_EXECUTABLE}" \
             "${REPO_ROOT}/scripts/summarize_deferred_scoring.py" \
             "${EVIDENCE_DIR}" "${RUN_DIR}/deferred_scoring_summary.json" || true
-        PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}" \
+        "${PYTHON_EXECUTABLE}" \
             "${REPO_ROOT}/scripts/report_hotpotqa_run.py" "${RUN_DIR}" || true
     fi
     exit "${status}"
