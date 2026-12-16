@@ -10,7 +10,12 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
-from cygnus.audit.estimator import FrozenRolloutPolicy
+from cygnus.audit.estimator import (
+    BaselineKind,
+    ConfidenceLaw,
+    ConfidenceMode,
+    FrozenRolloutPolicy,
+)
 from cygnus.audit.evaluation import RewardShapeKind, RewardSpec
 from cygnus.audit.model import (
     AuditDeclarationError,
@@ -24,6 +29,17 @@ from cygnus.audit.model import (
     JointWitness,
     SolveSegment,
     StochasticLatentEnvironment,
+)
+from cygnus.audit.policy_optimization import (
+    MonteCarloBudget,
+    OptimizationReward,
+    OptimizationRewardKind,
+    OptimizationThresholds,
+    PolicyAction,
+    PolicyActionSpace,
+    PolicyOptimizationArmSpec,
+    PolicyOptimizationSpec,
+    PolicyDistribution,
 )
 from cygnus.audit.service import AuditOutcome, PropositionClaim
 from cygnus.audit.study import (
@@ -92,6 +108,7 @@ class LoadedClaim:
     reward: RewardSpec
     claims: tuple[PropositionClaim, ...]
     estimator_study: EstimatorStudySpec | None = None
+    policy_optimization: PolicyOptimizationSpec | None = None
 
     @property
     def sha256(self) -> str:
@@ -119,7 +136,8 @@ class ClaimDocumentReader:
         reward = self._reward(payload)
         claims = self._claims(payload)
         study = self._estimator_study(payload)
-        return LoadedClaim(raw, witness, reward, claims, study)
+        optimization = self._policy_optimization(payload)
+        return LoadedClaim(raw, witness, reward, claims, study, optimization)
 
     @staticmethod
     def _fraction(value: Any, field: str) -> Fraction:
@@ -343,6 +361,198 @@ class ClaimDocumentReader:
         )
 
 
+    def _confidence_law_entries(self, raw: Any, field: str) -> ConfidenceLaw:
+        if not isinstance(raw, list) or not raw:
+            raise AuditDeclarationError(f"{field} must be a non-empty list")
+        support = []
+        for entry in raw:
+            if not isinstance(entry, dict):
+                raise AuditDeclarationError(f"{field} entries must be objects")
+            support.append(
+                (
+                    self._fraction(entry["value"], f"{field}.value"),
+                    self._fraction(entry.get("weight", "1"), f"{field}.weight"),
+                )
+            )
+        return ConfidenceLaw(tuple(support))
+
+    def _policy_optimization(
+        self, payload: dict[str, Any]
+    ) -> PolicyOptimizationSpec | None:
+        raw = payload.get("policy_optimization")
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise AuditDeclarationError("policy_optimization must be an object")
+        if "p" in raw:
+            raise AuditDeclarationError(
+                "policy_optimization uses unqualified cross-layer 'p'"
+            )
+        actions_raw = raw.get("actions")
+        if not isinstance(actions_raw, list) or not actions_raw:
+            raise AuditDeclarationError("policy_optimization.actions must be a non-empty list")
+        actions: list[PolicyAction] = []
+        for index, item in enumerate(actions_raw):
+            if not isinstance(item, dict):
+                raise AuditDeclarationError(f"policy_optimization.actions[{index}] must be an object")
+            if "p" in item:
+                raise AuditDeclarationError(
+                    f"policy_optimization.actions[{index}] uses unqualified cross-layer 'p'"
+                )
+            if not item.get("action_id"):
+                raise AuditDeclarationError(
+                    f"policy_optimization.actions[{index}] missing action_id"
+                )
+            confidence_law = self._confidence_law_entries(
+                item.get("confidence_law"),
+                f"policy_optimization.actions[{index}].confidence_law",
+            )
+            actions.append(
+                PolicyAction(
+                    action_id=str(item["action_id"]),
+                    segment=SolveSegment(str(item["solve_segment"])),
+                    confidence_law=confidence_law,
+                )
+            )
+        space = PolicyActionSpace(tuple(actions))
+        initial_raw = raw.get("initial_weights")
+        if not isinstance(initial_raw, dict):
+            raise AuditDeclarationError(
+                "policy_optimization.initial_weights must be an object keyed by action_id"
+            )
+        missing = [action_id for action_id in space.action_ids if action_id not in initial_raw]
+        extra = [key for key in initial_raw if key not in space.action_ids]
+        if missing or extra:
+            raise AuditDeclarationError(
+                f"policy_optimization.initial_weights must match action ids exactly "
+                f"(missing={missing}, extra={extra})"
+            )
+        initial = PolicyDistribution(
+            space,
+            tuple(
+                self._fraction(initial_raw[action_id], f"initial_weights.{action_id}")
+                for action_id in space.action_ids
+            ),
+        )
+        group_size = raw.get("group_size")
+        steps = raw.get("steps")
+        for name, value in (("group_size", group_size), ("steps", steps)):
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise AuditDeclarationError(
+                    f"policy_optimization.{name} must be an integer"
+                )
+        step_size = self._fraction(
+            raw.get("step_size"), "policy_optimization.step_size"
+        )
+        arms_raw = raw.get("arms")
+        if not isinstance(arms_raw, list) or not arms_raw:
+            raise AuditDeclarationError("policy_optimization.arms must be a non-empty list")
+        arms: list[PolicyOptimizationArmSpec] = []
+        for index, item in enumerate(arms_raw):
+            if not isinstance(item, dict):
+                raise AuditDeclarationError(f"policy_optimization.arms[{index}] must be an object")
+            if "p" in item:
+                raise AuditDeclarationError(
+                    f"policy_optimization.arms[{index}] uses unqualified cross-layer 'p'"
+                )
+            reward_raw = item.get("reward")
+            if not isinstance(reward_raw, dict):
+                raise AuditDeclarationError(
+                    f"policy_optimization.arms[{index}].reward must be an object"
+                )
+            if "p" in reward_raw:
+                raise AuditDeclarationError(
+                    f"policy_optimization.arms[{index}].reward uses unqualified cross-layer 'p'"
+                )
+            try:
+                reward_kind = OptimizationRewardKind(reward_raw.get("kind"))
+            except ValueError as exc:
+                raise AuditDeclarationError(
+                    f"policy_optimization.arms[{index}].reward.kind must be "
+                    "paper_code, paper_eq8, or brier_extra"
+                ) from exc
+            if reward_kind is OptimizationRewardKind.BRIER_EXTRA:
+                if "extra_weight" not in reward_raw:
+                    raise AuditDeclarationError(
+                        f"policy_optimization.arms[{index}].reward requires extra_weight "
+                        "for brier_extra"
+                    )
+                extra_weight = self._fraction(
+                    reward_raw["extra_weight"],
+                    f"policy_optimization.arms[{index}].reward.extra_weight",
+                )
+            else:
+                extra_weight = Fraction(0)
+                if reward_raw.get("extra_weight") not in (None, 0, "0"):
+                    raise AuditDeclarationError(
+                        f"policy_optimization.arms[{index}].reward.extra_weight "
+                        "is only valid for brier_extra"
+                    )
+            try:
+                baseline = BaselineKind(item.get("baseline"))
+            except ValueError as exc:
+                raise AuditDeclarationError(
+                    f"policy_optimization.arms[{index}].baseline must be "
+                    "self_inclusive, scale_compensated, or leave_one_out"
+                ) from exc
+            try:
+                confidence_mode = ConfidenceMode(item.get("confidence_mode"))
+            except ValueError as exc:
+                raise AuditDeclarationError(
+                    f"policy_optimization.arms[{index}].confidence_mode must be "
+                    "sampled or exact_expectation"
+                ) from exc
+            arms.append(
+                PolicyOptimizationArmSpec(
+                    arm_id=str(item["arm_id"]),
+                    reward=OptimizationReward(reward_kind, extra_weight),
+                    baseline=baseline,
+                    confidence_mode=confidence_mode,
+                )
+            )
+        thresholds_raw = raw.get("thresholds", {})
+        if not isinstance(thresholds_raw, dict):
+            raise AuditDeclarationError("policy_optimization.thresholds must be an object")
+        thresholds = OptimizationThresholds(
+            low_confidence_max=(
+                self._fraction(
+                    thresholds_raw["low_confidence_max"],
+                    "policy_optimization.thresholds.low_confidence_max",
+                )
+                if "low_confidence_max" in thresholds_raw
+                else Fraction(1, 10)
+            ),
+            saturation_min=(
+                self._fraction(
+                    thresholds_raw["saturation_min"],
+                    "policy_optimization.thresholds.saturation_min",
+                )
+                if "saturation_min" in thresholds_raw
+                else Fraction(9, 10)
+            ),
+        )
+        mc_raw = raw.get("monte_carlo", {})
+        if not isinstance(mc_raw, dict):
+            raise AuditDeclarationError("policy_optimization.monte_carlo must be an object")
+        seed = mc_raw.get("seed", 20261216)
+        groups_per_step = mc_raw.get("groups_per_step", 1)
+        for name, value in (("seed", seed), ("groups_per_step", groups_per_step)):
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise AuditDeclarationError(
+                    f"policy_optimization.monte_carlo.{name} must be an integer"
+                )
+        return PolicyOptimizationSpec(
+            study_id=str(raw.get("study_id", payload.get("witness_id", "study"))),
+            group_size=group_size,
+            steps=steps,
+            step_size=step_size,
+            initial=initial,
+            arms=tuple(arms),
+            thresholds=thresholds,
+            monte_carlo=MonteCarloBudget(seed=seed, groups_per_step=groups_per_step),
+        )
+
+
 class AuditReportSerializer:
     """Builds the machine-readable JSON report and human-readable summary."""
 
@@ -355,6 +565,7 @@ class AuditReportSerializer:
         loaded: LoadedClaim,
         outcome: AuditOutcome,
         study: EstimatorStudyOutcome | None = None,
+        policy_optimization: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         witness = outcome.witness
         state = witness.information_state
@@ -401,6 +612,40 @@ class AuditReportSerializer:
                 "估计器对照只在有限冻结策略原型上精确成立；缺少真实 log-prob/token "
                 "材料时不能外推到真实 LLM 训练。",
                 "Monte Carlo 行只用于核对精确枚举与报告口径，不替代精确值。",
+            ]
+        if policy_optimization is not None:
+            policy_optimization["formalization"] = {
+                "lean_module": "proofs/Frontier/Audit/PolicyOptimization.lean",
+                "proved": [
+                    "policy_sum_target_eq_zero",
+                    "policy_update_sum_one",
+                    "policy_update_nonnegative",
+                    "policy_update_objective_gain",
+                    "policy_update_gain_of_unclipped",
+                    "policy_update_gain_nonnegative",
+                    "policy_update_gain_strict_of_target_ne_zero",
+                    "policy_target_zero_of_constant_reward",
+                    "policy_update_stationary_of_zero_gradient",
+                ],
+                "reused_lemmas": [
+                    "audit_self_inclusive_scaling",
+                    "audit_loo_unbiased",
+                    "audit_scale_compensated_bias",
+                    "audit_rao_blackwell_variance_nonincreasing",
+                    "audit_zero_variance_group_no_signal",
+                ],
+                "not_formalized": [
+                    "本实例的逐步精确有理数轨迹由 scripts/recompute_policy_optimization.py 独立复算，未在 Lean 中逐项形式化。",
+                    "有限策略空间/有限置信度网格之外的真实 LLM 训练与 log-prob 估计未形式化，也不能由本报告外推。",
+                ],
+            }
+            report["policy_optimization"] = policy_optimization
+            report["limitations"] = report["limitations"] + [
+                "T5 精确有限策略优化只在可枚举有限动作空间和冻结有理数定律上成立；"
+                "静态最优（Bayes act）不代表迭代可达，反之迭代终点也不自动是静态最优。",
+                "Monte Carlo 路径与精确参考路径共享初始化、动作空间、步数与种子，但策略发散后"
+                "共同随机数只保证同位置的均匀流相同，不保证各臂观测同一动作轨迹。",
+                "真实 LLM 的策略空间巨大、log-prob 与置信度并非冻结有限分布，本报告结论不能外推。",
             ]
         return report
 
@@ -450,5 +695,36 @@ class AuditReportSerializer:
             )
             lines.append(f"估计器首选: {study['recommendation']['preferred_arm']}")
             lines.append(f"推荐依据: {study['recommendation']['rationale']}")
+        optimization = report.get("policy_optimization")
+        if optimization is not None:
+            lines.append(
+                f"有限策略优化研究 [{optimization['study']['study_id']}]: "
+                f"K={optimization['study']['group_size']} steps={optimization['study']['steps']} "
+                f"步长={optimization['study']['step_size']} "
+                f"环境={optimization['study']['environment_kind']}"
+            )
+            lines.append(f"初始策略: {optimization['initial_policy']}")
+            for arm in optimization["arms"]:
+                exact = arm["exact_reference"]["analysis"]
+                mc = arm["monte_carlo"]["analysis"]
+                static = arm["static_optimum"]
+                lines.append(
+                    f"  臂 {arm['arm']['arm_id']} ({arm['arm']['reward']['id']}, "
+                    f"{arm['arm']['baseline']}, {arm['arm']['confidence_mode']}): "
+                    f"精确 {exact['initial_objective']}→{exact['terminal_objective']} "
+                    f"准确率={exact['terminal_accuracy']} "
+                    f"静态最优动作={static['chosen_action']} "
+                    f"终态静态奖励差={exact['terminal_static_reward_gap']} "
+                    f"首次退化={exact['first_degeneration']} "
+                    f"首次零信号={exact['first_signal_loss']} "
+                    f"MC 终态={mc['terminal_objective']}"
+                )
+            rec = optimization["recommendation"]
+            lines.append(f"T5 选择: {rec['choice']} (首选臂: {rec['preferred_arm']})")
+            lines.append(f"T5 依据: {rec['rationale']}")
+            lines.append(
+                "T5 未形式化边界: "
+                + "；".join(optimization["formalization"]["not_formalized"])
+            )
         lines.append(f"输入 SHA-256: {report['input_sha256']}")
         return "\n".join(lines)
