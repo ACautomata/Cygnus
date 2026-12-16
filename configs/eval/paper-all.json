@@ -7,7 +7,8 @@
     "confidence_max_tokens": 20,
     "rubric_max_tokens": 512,
     "rubric_reask_max_tokens": 20,
-    "seed": 42
+    "seed": 42,
+    "max_model_len": 12288
   },
   "judge": {
     "model_id": "meta-llama/Llama-3.1-8B-Instruct",

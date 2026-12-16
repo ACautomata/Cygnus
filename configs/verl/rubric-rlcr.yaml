@@ -9,7 +9,8 @@
 # This file contains the paper recipe only. Runtime paths and run directories
 # are appended by scripts/launch_rubric_rlcr_cygnus.sh. The launcher defaults to
 # this complete recipe and rejects reduced settings. PRECHECK_ONLY=1 validates
-# the complete experiment without starting training.
+# the complete experiment without starting training. In full mode it also
+# validates every paper value, not just keys.
 #
 # One step: 64 prompts x 32 rollouts = 2048 rollouts.
 # 0.5 epoch over the 30,000-problem train split = 15,000 problems ~= 234 steps.

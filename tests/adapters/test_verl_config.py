@@ -171,7 +171,7 @@ def test_rubric_launcher_propagates_the_verified_dcu_package_directory():
     assert 'export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}' in text
     assert 'ray_init.runtime_env.env_vars.PYTHONPATH="${PYTHONPATH}"' in text
     assert "TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang" in text
-    assert "export VLLM_PLUGINS=${VLLM_PLUGINS-}" in text
+    assert 'export VLLM_PLUGINS=""' in text
     assert "ray_init.runtime_env.env_vars.VLLM_PLUGINS=" in text
 
 
@@ -552,3 +552,44 @@ def test_eval_replica_launcher_parameterizes_the_context_length():
 
     assert "MAX_MODEL_LEN=${MAX_MODEL_LEN:-12288}" in text
     assert '--max-model-len "${MAX_MODEL_LEN}"' in text
+
+
+def test_rubric_launcher_prechecks_the_shared_import_environment_before_creating_a_run():
+    text = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text()
+    precheck = text[:text.index('if [[ "${PRECHECK_ONLY}" == "1" ]]')]
+    assert 'if [[ ! -d "${CYGNUS_PYTHON_PACKAGES}" ]]' in precheck
+    assert 'export VLLM_PLUGINS=""' in precheck
+    assert 'export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}' in precheck
+    assert 'import cygnus.adapters.verl_reward' in precheck
+    assert 'vllm.platform_plugins' in precheck
+    assert 'vllm.general_plugins' in precheck
+    assert 'from vllm.platforms import current_platform' in precheck
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [("GPU_MEM_UTIL", "0.35"), ("TENSOR_PARALLEL", "2"), ("MICRO_BATCH", "2")],
+)
+def test_complete_launcher_rejects_changed_memory_and_parallelism(
+    tmp_path, name, value
+):
+    env = {
+        **os.environ,
+        "MODEL_PATH": str(tmp_path / "model"),
+        "DATA_DIR": str(tmp_path / "data"),
+        "HEALTH_SLICE_PATH": str(tmp_path / "health.jsonl"),
+        "CKPT_ROOT": str(tmp_path / "checkpoints"),
+        "PRECHECK_ONLY": "1",
+        name: value,
+    }
+
+    result = subprocess.run(
+        ["bash", str(ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh")],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert not list(tmp_path.iterdir())

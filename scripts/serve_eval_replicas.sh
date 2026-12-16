@@ -17,8 +17,10 @@
 # Overridable environment variables:
 #   REPLICAS (default 8), CARD_OFFSET (default 0),
 #   MAX_MODEL_LEN (default 12288).
-#   HF_HOME is optional and is forwarded unchanged when set. No root cache is
-#   selected by this script; local model paths remain the model source.
+#   HF_HOME is required when <model> is a Hub model id and is forwarded
+#   unchanged; pass an existing local model directory to run without HF_HOME.
+#   REPLICAS must be a positive integer and CARD_OFFSET a non-negative integer;
+#   invalid values fail before any process or log directory is created.
 #
 # Prefix caching and async scheduling are off: the paper's vLLM 0.7.3 had
 # neither, and the HCU stack produced degenerate token loops with prefix
@@ -40,11 +42,64 @@ if [ -n "${HF_HOME:-}" ]; then
   HF_ENV+=("HF_HOME=$HF_HOME")
 fi
 
+validate_positive_int() {
+  value=$1
+  name=$2
+  case "$value" in
+    ''|*[!0-9]*|0)
+      echo "error: $name must be a positive integer, got '$value'" >&2
+      exit 2
+      ;;
+  esac
+}
+
+validate_non_negative_int() {
+  value=$1
+  name=$2
+  case "$value" in
+    ''|*[!0-9]*)
+      echo "error: $name must be a non-negative integer, got '$value'" >&2
+      exit 2
+      ;;
+  esac
+}
+
+validate_max_model_len() {
+  value=$1
+  case "$value" in
+    ''|*[!0-9]*)
+      echo "error: MAX_MODEL_LEN must be a positive integer of at least 12288, got '$value'" >&2
+      exit 2
+      ;;
+  esac
+  if [ "$value" -lt 12288 ]; then
+    echo "error: MAX_MODEL_LEN must be at least 12288, got '$value'" >&2
+    exit 2
+  fi
+}
+
+validate_model_source() {
+  model=$1
+  if [ ! -d "$model" ] && [ -z "${HF_HOME:-}" ]; then
+    echo "error: model '$model' is not a local directory; set HF_HOME to an existing cache directory before starting offline replicas" >&2
+    exit 2
+  fi
+  if [ -n "${HF_HOME:-}" ] && [ ! -d "$HF_HOME" ]; then
+    echo "error: HF_HOME '$HF_HOME' is not an existing directory" >&2
+    exit 2
+  fi
+}
+
 start_replicas() {
   model=$1
   served_name=$2
   log_dir=$3
   first_port=${4:-8000}
+  validate_positive_int "$CARDS" "REPLICAS"
+  validate_non_negative_int "$CARD_OFFSET" "CARD_OFFSET"
+  validate_positive_int "$first_port" "first-port"
+  validate_max_model_len "$MAX_MODEL_LEN"
+  validate_model_source "$model"
   mkdir -p "$log_dir"
   index=0
   while [ "$index" -lt "$CARDS" ]; do

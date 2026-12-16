@@ -196,4 +196,3 @@ class HealthRolloutAudit:
         if row["schema_version"] == 1 and "attempt_id" in row:
             raise ValueError("schema v1 health audit rows cannot have attempt_id")
         return cls(**row)
-

@@ -247,6 +247,7 @@ def test_summary_json_has_metadata_result_rows_and_partition_averages(
         "HuggingFaceH4/MATH-500"
     )
     assert payload["metadata"]["generation"]["max_tokens"] == 4096
+    assert payload["metadata"]["generation"]["max_model_len"] == 12288
     assert len(payload["results"]) == 4
     assert set(payload["results"][0]) == {
         "model",

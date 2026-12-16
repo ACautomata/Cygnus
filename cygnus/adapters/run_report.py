@@ -2,25 +2,82 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import asdict, dataclass, field
+import math
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from cygnus.adapters.health_attempts import HealthAttemptSelectionService
+from cygnus.evaluation.acceptance import MathRunAcceptance
+from cygnus.evaluation.criteria import (
+    CriterionResult,
+    CriterionStatus,
+    CriterionStatusPolicy,
+)
+from cygnus.evaluation.formatting import MetricFormat
+from cygnus.evaluation.protocol import (
+    EvaluationProtocol,
+    ProtocolEvidence,
+    ProtocolEvidenceCatalog,
+)
 
 
-@dataclass(frozen=True)
-class CriterionResult:
-    """One acceptance criterion and the evidence available for its verdict."""
+class AcceptanceEvaluator:
+    """Adapter-facing acceptance evaluation with saved health selection."""
 
-    criterion_id: str
-    title: str
-    status: str
-    evidence: str
+    REPORT_ONLY = MathRunAcceptance.REPORT_ONLY
+    BIMODAL_SHAPE = MathRunAcceptance.BIMODAL_SHAPE
+    EXPECTED_HEALTH_STEPS = MathRunAcceptance.EXPECTED_HEALTH_STEPS
+    EXPECTED_ENVIRONMENT = MathRunAcceptance.EXPECTED_ENVIRONMENT
+    TITLES = MathRunAcceptance.TITLES
 
-    def as_dict(self) -> dict[str, str]:
-        return asdict(self)
+    def __init__(self, acceptance: MathRunAcceptance | None = None) -> None:
+        self.acceptance = acceptance or MathRunAcceptance()
+
+    @staticmethod
+    def reward_shape(environment: Mapping[str, str]) -> str:
+        return MathRunAcceptance.reward_shape(environment)
+
+    def evaluate(
+        self,
+        environment: Mapping[str, str],
+        training_metrics: Sequence[Mapping[str, Any]],
+        health_metrics: Sequence[Mapping[str, Any]],
+        reward_summary: Mapping[str, Any],
+        exit_code: int | None,
+    ) -> tuple[CriterionResult, ...]:
+        return self.acceptance.evaluate(
+            environment,
+            training_metrics,
+            health_metrics,
+            reward_summary,
+            exit_code,
+        )
+
+    @staticmethod
+    def health_attempts(
+        records: Sequence[Mapping[str, Any]],
+        *,
+        allow_audit_errors: bool = False,
+    ) -> dict[int, Mapping[str, Any]]:
+        selected = HealthAttemptSelectionService().select_records(
+            records, allow_audit_errors=allow_audit_errors
+        )
+        return {
+            step: item.aggregate
+            for step, item in selected.items()
+            if item.aggregate is not None
+        }
+
+    @staticmethod
+    def health_issues(
+        records: Sequence[Mapping[str, Any]],
+    ) -> tuple[dict[str, Any], ...]:
+        service = HealthAttemptSelectionService()
+        selected = service.select_records(records, allow_audit_errors=True)
+        return service.report_issues(selected)
 
 
 @dataclass(frozen=True)
@@ -100,7 +157,21 @@ class RunArtifactReader:
         return self._json(Path(run_dir) / "reward_summary.json")
 
     def evaluation_summary(self, run_dir: Path) -> dict[str, Any]:
-        return self._json(Path(run_dir) / "evaluation" / "summary.json")
+        environment = self.environment(run_dir)
+        step = environment.get("TOTAL_STEPS")
+        return self._json(
+            Path(run_dir) / "evaluation" / f"global_step_{step}" / "summary.json"
+        )
+
+    def evaluation_summary_digest(self, run_dir: Path) -> str | None:
+        environment = self.environment(run_dir)
+        step = environment.get("TOTAL_STEPS")
+        path = (
+            Path(run_dir) / "evaluation" / f"global_step_{step}" / "summary.json"
+        )
+        if not path.is_file():
+            return None
+        return hashlib.sha256(path.read_bytes()).hexdigest()
 
     def exit_code(self, run_dir: Path) -> int | None:
         path = Path(run_dir) / "exit_code"
@@ -134,288 +205,54 @@ class RunArtifactReader:
         return payload if isinstance(payload, dict) else {}
 
 
-class AcceptanceEvaluator:
-    """Evaluates only the complete Math protocol, never a smoke trend."""
+class PaperEvaluationProtocol:
+    """Reference question counts for the complete eight-dataset protocol."""
 
-    EXPECTED_STEPS = 234
-    EXPECTED_HEALTH_STEPS = tuple(range(0, EXPECTED_STEPS, 10))
-    EXPECTED_ENVIRONMENT = {
-        "EXPERIMENT_MODE": "full",
-        "TOTAL_STEPS": "234",
-        "TRAIN_BATCH": "64",
-        "ROLLOUT_N": "32",
-        "MINI_BATCH": "64",
-        "MAX_PROMPT_LEN": "1024",
-        "MAX_RESPONSE_LEN": "4096",
-        "HEALTH_ENABLED": "1",
-        "HEALTH_INTERVAL": "10",
-        "HEALTH_SLICE_SIZE": "500",
-        "HEALTH_SCORING_MAX_TOKENS": "512",
-    }
-    TITLES = (
-        ("training", "训练不崩，准确率和奖励上升"),
-        ("auroc", "第 0 步和训练中 AUROC 不低于 0.6"),
-        ("parse", "重问后解析失败不超过 1%"),
+    REFERENCE_PATH = (
+        Path(__file__).resolve().parents[2]
+        / "configs" / "eval" / "paper-reference.json"
     )
-    # ADR-0007: the bimodal arm trains a decision rather than a probability, so
-    # its calibration metrics are report quantities, never gates. A criterion
-    # with this status is shown and never changes the overall verdict.
-    REPORT_ONLY = "REPORT"
-    BIMODAL_SHAPE = "bimodal"
-    PILOT_TITLE = "pilot 判据：置信门与低置信分桶（只报告）"
-    AUROC_REPORT_TITLE = "AUROC（双峰臂只报告；ADR-0007）"
 
-    def evaluate(
-        self,
-        environment: Mapping[str, str],
-        training_metrics: Sequence[Mapping[str, Any]],
-        health_metrics: Sequence[Mapping[str, Any]],
-        reward_summary: Mapping[str, Any],
-        exit_code: int | None,
-    ) -> tuple[CriterionResult, ...]:
-        protocol_errors = self._protocol_errors(environment)
-        if protocol_errors:
-            evidence = "完整配方不匹配：" + "；".join(protocol_errors)
-            return self._all("INCOMPLETE", evidence)
-
-        steps = sorted(
-            {
-                int(record["step"])
-                for record in training_metrics
-                if record.get("step") is not None
+    def __init__(self, reference_path: Path | None = None) -> None:
+        path = Path(reference_path or self.REFERENCE_PATH)
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            counts = {
+                str(item["name"]): int(item["n"])
+                for item in payload["datasets"]
             }
-        )
-        health = self._health_by_step(health_metrics)
-        health_complete = self._health_complete(health)
-        bimodal = self.reward_shape(environment) == self.BIMODAL_SHAPE
-        criteria = [
-            self._training(steps, health, health_complete, exit_code),
-            self._auroc(health, health_complete, report_only=bimodal),
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            raise ValueError(
+                f"invalid paper evaluation reference: {path}: {error}"
+            ) from error
+        if len(counts) != 8 or len(counts) != len(payload["datasets"]):
+            raise ValueError(
+                "paper evaluation reference must name eight unique datasets"
+            )
+        if any(count <= 0 for count in counts.values()):
+            raise ValueError("paper evaluation reference counts must be positive")
+        self.expected_counts = counts
+
+    def errors(self, rows: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+        errors = []
+        if set(row.get("dataset") for row in rows) != set(self.expected_counts):
+            errors.append("八集结果不完整或含重复、未知数据集。")
+        if len(rows) != len(self.expected_counts):
+            errors.append("评测结果必须恰好包含八集各一行，不能有重复行。")
+        mismatched = [
+            f"{name}={sorted({row.get('n') for row in rows if row.get('dataset') == name})}"
+            f"，应为 {expected}"
+            for name, expected in self.expected_counts.items()
+            if any(
+                row.get("dataset") == name and row.get("n") != expected
+                for row in rows
+            )
         ]
-        if bimodal:
-            criteria.append(self._pilot(reward_summary))
-        criteria.append(self._parse(health, health_complete, reward_summary))
-        return tuple(criteria)
-
-    @staticmethod
-    def reward_shape(environment: Mapping[str, str]) -> str:
-        """The reward shape the launcher froze for this run.
-
-        Runs that predate the arms and the default single run record an empty
-        value; both scored with the paper shape.
-        """
-        return environment.get("REWARD_SHAPE") or "paper"
-
-    @staticmethod
-    def _health_by_step(records) -> dict[int, dict[str, Any]]:
-        return {
-            int(record["step"]): dict(record.get("data") or {})
-            for record in records
-            if record.get("step") is not None
-        }
-
-    @staticmethod
-    def health_attempts(
-        records, *, allow_audit_errors: bool = False
-    ) -> dict[int, Mapping[str, Any]]:
-        """Keep only complete attempts; partial evidence is never a fallback."""
-        selected = HealthAttemptSelectionService().select_records(
-            records, allow_audit_errors=allow_audit_errors
-        )
-        return {
-            step: item.aggregate
-            for step, item in selected.items()
-            if item.aggregate is not None
-        }
-
-    @staticmethod
-    def health_issues(records) -> tuple[dict[str, Any], ...]:
-        """Report audit gaps and discarded attempts beside the selected rows."""
-        service = HealthAttemptSelectionService()
-        selected = service.select_records(records, allow_audit_errors=True)
-        return service.report_issues(selected)
-
-    def _protocol_errors(
-        self, environment: Mapping[str, str]
-    ) -> list[str]:
-        return [
-            f"{key}={environment.get(key, '<missing>')}，应为 {expected}"
-            for key, expected in self.EXPECTED_ENVIRONMENT.items()
-            if environment.get(key) != expected
-        ]
-
-    def _health_complete(
-        self, health: Mapping[int, Mapping[str, Any]]
-    ) -> bool:
-        return set(health) == set(self.EXPECTED_HEALTH_STEPS) and all(
-            int(data.get("health/groups") or 0) == 500
-            for data in health.values()
-        )
-
-    def _training(
-        self,
-        steps: Sequence[int],
-        health: Mapping[int, Mapping[str, Any]],
-        health_complete: bool,
-        exit_code: int | None,
-    ) -> CriterionResult:
-        title = self.TITLES[0][1]
-        if exit_code is not None and exit_code != 0:
-            return self._result("training", title, "FAIL", f"退出码 {exit_code}。")
-        expected = list(range(1, self.EXPECTED_STEPS + 1))
-        if list(steps) != expected or exit_code != 0:
-            evidence = (
-                f"训练步 {len(steps)}/{self.EXPECTED_STEPS}；"
-                f"退出码 {exit_code if exit_code is not None else '缺失'}。"
+        if mismatched:
+            errors.append(
+                "评测题数与 paper-reference.json 不一致：" + "；".join(mismatched)
             )
-            return self._result("training", title, "INCOMPLETE", evidence)
-        if not health_complete:
-            return self._result(
-                "training", title, "INCOMPLETE", "固定 500 题健康点不完整。"
-            )
-        first = health[0]
-        last = health[self.EXPECTED_HEALTH_STEPS[-1]]
-        accuracy = self._change(first, last, "health/accuracy")
-        reward = self._change(first, last, "health/reward_mean")
-        if accuracy is None or reward is None:
-            return self._result(
-                "training", title, "INCOMPLETE", "首末准确率或奖励缺失。"
-            )
-        evidence = (
-            f"退出码 0；{len(steps)}/{self.EXPECTED_STEPS} 步；"
-            f"固定切片准确率 {accuracy[0]:.4f} -> {accuracy[1]:.4f}，"
-            f"奖励 {reward[0]:.4f} -> {reward[1]:.4f}。"
-        )
-        status = "PASS" if accuracy[1] > accuracy[0] and reward[1] > reward[0] else "FAIL"
-        return self._result("training", title, status, evidence)
-
-    def _auroc(
-        self,
-        health: Mapping[int, Mapping[str, Any]],
-        health_complete: bool,
-        report_only: bool = False,
-    ) -> CriterionResult:
-        title = self.AUROC_REPORT_TITLE if report_only else self.TITLES[1][1]
-        values = [
-            data.get("health/auroc")
-            for _, data in sorted(health.items())
-        ]
-        defined = [float(value) for value in values if value is not None]
-        if report_only:
-            evidence = (
-                f"{len(defined)}/{len(self.EXPECTED_HEALTH_STEPS)} 个健康点；"
-                f"最低 AUROC {min(defined):.4f}；"
-                if defined
-                else "没有已定义的 AUROC；"
-            ) + "双峰臂只报告、不设门（ADR-0007）。"
-            return self._result("auroc", title, self.REPORT_ONLY, evidence)
-        below = [value for value in defined if value < 0.6]
-        if below:
-            return self._result(
-                "auroc", title, "FAIL", f"最低已记录 AUROC {min(below):.4f}，低于 0.6000。"
-            )
-        if not health_complete or len(defined) != len(self.EXPECTED_HEALTH_STEPS):
-            return self._result(
-                "auroc", title, "INCOMPLETE", "24 个健康点未全部提供已定义的 AUROC。"
-            )
-        return self._result(
-            "auroc",
-            title,
-            "PASS",
-            f"{len(defined)}/24 个健康点；最低 AUROC {min(defined):.4f}。",
-        )
-
-    def _pilot(self, reward_summary: Mapping[str, Any]) -> CriterionResult:
-        """Report the pilot criteria of the bimodal arm.
-
-        The abort line that consumes these numbers is defined by the pilot
-        protocol, not by this report, so the criterion reports and never gates.
-        """
-        keys = (
-            "gate_mean",
-            "low_confidence_mass",
-            "low_confidence_accuracy",
-            "reward_tau",
-        )
-        missing = [key for key in keys if reward_summary.get(key) is None]
-        if missing:
-            return self._result(
-                "pilot",
-                self.PILOT_TITLE,
-                self.REPORT_ONLY,
-                "奖励诊断汇总缺少：" + "、".join(missing) + "。",
-            )
-        return self._result(
-            "pilot",
-            self.PILOT_TITLE,
-            self.REPORT_ONLY,
-            f"gate_mean {self._format(reward_summary['gate_mean'])}；"
-            f"low_confidence_mass {self._format(reward_summary['low_confidence_mass'])}；"
-            f"low_confidence_accuracy {self._format(reward_summary['low_confidence_accuracy'])}；"
-            f"τ {self._format(reward_summary['reward_tau'])}。",
-        )
-
-    @staticmethod
-    def _format(value: Any) -> str:
-        return f"{float(value):.4f}"
-
-    def _parse(
-        self,
-        health: Mapping[int, Mapping[str, Any]],
-        health_complete: bool,
-        reward_summary: Mapping[str, Any],
-    ) -> CriterionResult:
-        title = self.TITLES[2][1]
-        values = [
-            data.get("health/parse_failure_rate_after")
-            for _, data in sorted(health.items())
-        ]
-        defined = [float(value) for value in values if value is not None]
-        overall = reward_summary.get("reask_parse_failure_rate_after")
-        over = [value for value in defined if value > 0.01]
-        if overall is not None and float(overall) > 0.01:
-            over.append(float(overall))
-        if over:
-            return self._result(
-                "parse", title, "FAIL", f"最高已记录重问后失败率 {max(over):.2%}，超过 1.00%。"
-            )
-        if (
-            not health_complete
-            or len(defined) != len(self.EXPECTED_HEALTH_STEPS)
-            or overall is None
-        ):
-            return self._result(
-                "parse", title, "INCOMPLETE", "健康点或训练 batch 总体解析失败率缺失。"
-            )
-        return self._result(
-            "parse",
-            title,
-            "PASS",
-            f"24/24 个健康点均不超过 1.00%；训练 batch 总体 {float(overall):.2%}。",
-        )
-
-    def _change(
-        self,
-        first: Mapping[str, Any],
-        last: Mapping[str, Any],
-        key: str,
-    ) -> tuple[float, float] | None:
-        if first.get(key) is None or last.get(key) is None:
-            return None
-        return float(first[key]), float(last[key])
-
-    def _all(
-        self, status: str, evidence: str
-    ) -> tuple[CriterionResult, ...]:
-        return tuple(
-            self._result(key, title, status, evidence)
-            for key, title in self.TITLES
-        )
-
-    def _result(
-        self, key: str, title: str, status: str, evidence: str
-    ) -> CriterionResult:
-        return CriterionResult(key, title, status, evidence)
+        return tuple(errors)
 
 
 class EvaluationEvaluator:
@@ -432,23 +269,43 @@ class EvaluationEvaluator:
         "TriviaQA",
     )
 
+    def __init__(
+        self,
+        protocol: PaperEvaluationProtocol | None = None,
+        protocol_evidence: Sequence[ProtocolEvidence] = (),
+    ) -> None:
+        self.protocol = protocol or PaperEvaluationProtocol()
+        self.DATASET_SIZES = self.protocol.expected_counts
+        self.protocol_rules = EvaluationProtocol()
+        self.protocol_evidence = ProtocolEvidenceCatalog(protocol_evidence)
+        if tuple(self.protocol.expected_counts) != self.DATASETS:
+            raise ValueError(
+                "paper evaluation reference does not match the eight required datasets"
+            )
+
     def evaluate(
         self,
         payload: Mapping[str, Any],
         environment: Mapping[str, str],
+        summary_sha256: str | None = None,
     ) -> EvaluationResult:
         if not payload:
-            return EvaluationResult(False, (), ("evaluation/summary.json 缺失。",))
+            step = environment.get("TOTAL_STEPS", "unknown")
+            return EvaluationResult(False, (), (f"evaluation/global_step_{step}/summary.json 缺失。",))
         metadata = dict(payload.get("metadata") or {})
         rows = [dict(row) for row in payload.get("results") or []]
         errors: list[str] = []
         if metadata.get("training_run_name") != environment.get("RUN_NAME"):
             errors.append("评测没有绑定本运行的 RUN_NAME。")
         checkpoint_dir = str(metadata.get("checkpoint_dir") or "")
-        expected_checkpoint_root = str(environment.get("CKPT_DIR") or "").rstrip("/")
+        expected_checkpoint = str(
+            Path(environment.get("CKPT_DIR", ""))
+            / f"global_step_{environment.get('TOTAL_STEPS', '0')}"
+            / "actor" / "huggingface"
+        )
         if (
-            not expected_checkpoint_root
-            or not checkpoint_dir.startswith(expected_checkpoint_root + "/")
+            not environment.get("CKPT_DIR")
+            or Path(checkpoint_dir).resolve() != Path(expected_checkpoint).resolve()
         ):
             errors.append("评测 checkpoint 不在本运行的 CKPT_DIR 下。")
         if metadata.get("checkpoint_step") != int(
@@ -456,10 +313,7 @@ class EvaluationEvaluator:
         ):
             errors.append("评测 checkpoint_step 不是本运行最终训练步。")
         by_dataset = {str(row.get("dataset")): row for row in rows}
-        if len(rows) != len(self.DATASETS) or set(by_dataset) != set(self.DATASETS):
-            errors.append("八集结果不完整或含重复、未知数据集。")
-        if any(int(row.get("n") or 0) <= 0 for row in rows):
-            errors.append("至少一个评测集没有有效样本。")
+        errors.extend(self.protocol.errors(rows))
         metric_keys = ("accuracy", "auroc", "brier_score", "ece")
         incomplete_metrics = [
             str(row.get("dataset"))
@@ -494,6 +348,19 @@ class EvaluationEvaluator:
         for key, expected in expected_generation.items():
             if generation.get(key) != expected:
                 errors.append(f"评测 {key} 应为 {expected}。")
+        try:
+            self.protocol_rules.resolve_max_model_len(
+                "rubric-rlcr",
+                metadata,
+                summary_sha256,
+                self.protocol_evidence,
+            )
+        except ValueError as error:
+            errors.append(str(error))
+        try:
+            self.protocol_rules.validate_judge("rubric-rlcr", metadata)
+        except ValueError as error:
+            errors.append(str(error))
         models = [
             dict(model)
             for model in metadata.get("models") or []
@@ -511,12 +378,13 @@ class RunReportBuilder:
     def __init__(
         self,
         reader: RunArtifactReader | None = None,
-        evaluator: AcceptanceEvaluator | None = None,
+        evaluator: MathRunAcceptance | None = None,
         evaluation_evaluator: EvaluationEvaluator | None = None,
         selection: HealthAttemptSelectionService | None = None,
     ) -> None:
         self.reader = reader or RunArtifactReader()
-        self.evaluator = evaluator or AcceptanceEvaluator()
+        self.evaluator = evaluator or MathRunAcceptance()
+        self.status_policy = CriterionStatusPolicy()
         self.evaluation_evaluator = evaluation_evaluator or EvaluationEvaluator()
         self.selection = selection or HealthAttemptSelectionService()
 
@@ -535,30 +403,22 @@ class RunReportBuilder:
             key=lambda record: int(record.get("step") or 0),
         )
         health_issues = self.selection.report_issues(selected)
+        reward_summary = self.reader.reward_summary(run_dir)
         criteria = self.evaluator.evaluate(
             environment=environment,
             training_metrics=self.reader.training_metrics(run_dir),
             health_metrics=health_metrics,
-            reward_summary=self.reader.reward_summary(run_dir),
+            reward_summary=reward_summary,
             exit_code=self.reader.exit_code(run_dir),
         )
         evaluation = self.evaluation_evaluator.evaluate(
-            self.reader.evaluation_summary(run_dir), environment
+            self.reader.evaluation_summary(run_dir),
+            environment,
+            self.reader.evaluation_summary_digest(run_dir),
         )
-        # Report-only rows are shown and never gate, so the verdict reads the
-        # gating statuses alone.
-        statuses = {
-            item.status
-            for item in criteria
-            if item.status != AcceptanceEvaluator.REPORT_ONLY
-        }
-        overall = (
-            "FAIL"
-            if "FAIL" in statuses
-            else "PASS"
-            if statuses == {"PASS"} and evaluation.complete
-            else "INCOMPLETE"
-        )
+        overall = self.status_policy.overall_status(
+            [item.status for item in criteria], evaluation.complete
+        ).value
         return RunReport(
             run_name=environment.get("RUN_NAME", Path(run_dir).name),
             experiment_mode=environment.get("EXPERIMENT_MODE", "unknown"),
@@ -568,7 +428,7 @@ class RunReportBuilder:
             evaluation=evaluation,
             health=tuple(health_metrics),
             health_issues=health_issues,
-            reward_summary=dict(self.reader.reward_summary(run_dir)),
+            reward_summary=dict(reward_summary),
         )
 
 
@@ -752,10 +612,10 @@ class RunReportWriter:
                 "- [训练指标](metrics.jsonl)",
                 "- [健康原始指标](health_metrics.jsonl)",
                 "- [奖励诊断汇总](reward_summary.json)",
-                "- [八集评测原始结果](evaluation/summary.json)",
+                f"- [八集评测原始结果](evaluation/global_step_{report.environment.get('TOTAL_STEPS', '未记录')}/summary.json)",
                 f"- checkpoint 目录：`{report.environment.get('CKPT_DIR', '未记录')}`",
                 "",
-                "判据 1 比较固定 500 题切片的第 0 与第 230 步；不把短期趋势外推为完整训练结论。",
+                "判据 1 检查全部 234 步训练指标与 24 个健康点的全部轨迹，包括趋势与回撤；不把短期趋势外推为完整训练结论。",
                 "",
                 (
                     "## 成立判据（含只报告行）"
@@ -778,20 +638,21 @@ class RunReportWriter:
                 "",
                 "![打分器健康曲线](health_curves.svg)",
                 "",
-                "| Step | n | AUROC | Brier score | ECE | Acc | Reward | 重问后失败率 |",
-                "|---:|---:|---:|---:|---:|---:|---:|---:|",
+                "| Step | n | health/error_count | AUROC | Brier score | ECE | Acc | Reward | 重问后失败率 |",
+                "|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
         for record in report.health:
             data = record.get("data") or {}
             lines.append(
                 f"| {record['step']} | {data.get('health/n', 'n/a')} | "
-                f"{self._number(data.get('health/auroc'))} | "
-                f"{self._number(data.get('health/brier_score'))} | "
-                f"{self._number(data.get('health/ece'))} | "
-                f"{self._number(data.get('health/accuracy'))} | "
-                f"{self._number(data.get('health/reward_mean'))} | "
-                f"{self._number(data.get('health/parse_failure_rate_after'))} |"
+                f"{data.get('health/error_count', 0)} | "
+                f"{MetricFormat.precise_metric(data.get('health/auroc'))} | "
+                f"{MetricFormat.precise_metric(data.get('health/brier_score'))} | "
+                f"{MetricFormat.precise_metric(data.get('health/ece'))} | "
+                f"{MetricFormat.precise_metric(data.get('health/accuracy'))} | "
+                f"{MetricFormat.precise_metric(data.get('health/reward_mean'))} | "
+                f"{MetricFormat.precise_metric(data.get('health/parse_failure_rate_after'))} |"
             )
         pilot_rows = self._pilot_rows(report)
         if pilot_rows:
@@ -839,17 +700,20 @@ class RunReportWriter:
             lines.append("")
         lines.extend(
             [
-                "| Dataset | n | Acc | AUROC | Brier score | ECE |",
-                "|---|---:|---:|---:|---:|---:|",
+                "| Dataset | n | Acc | AUROC | Brier score | ECE | Parse failures | Reasks | Judge parse failures |",
+                "|---|---:|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
         for row in report.evaluation.results:
             lines.append(
                 f"| {row['dataset']} | {row['n']} | "
-                f"{self._number(row.get('accuracy'))} | "
-                f"{self._number(row.get('auroc'))} | "
-                f"{self._number(row.get('brier_score'))} | "
-                f"{self._number(row.get('ece'))} |"
+                f"{MetricFormat.precise_metric(row.get('accuracy'))} | "
+                f"{MetricFormat.precise_metric(row.get('auroc'))} | "
+                f"{MetricFormat.precise_metric(row.get('brier_score'))} | "
+                f"{MetricFormat.precise_metric(row.get('ece'))} | "
+                f"{row.get('parse_failures', 0)} | "
+                f"{row.get('reask_count', 0)} | "
+                f"{row.get('judge_parse_failures', 0)} |"
             )
         lines.append("")
         return "\n".join(lines)
@@ -879,8 +743,13 @@ class RunReportGenerator:
         self,
         builder: RunReportBuilder | None = None,
         writer: RunReportWriter | None = None,
+        protocol_evidence: Sequence[ProtocolEvidence] = (),
     ) -> None:
-        self.builder = builder or RunReportBuilder()
+        self.builder = builder or RunReportBuilder(
+            evaluation_evaluator=EvaluationEvaluator(
+                protocol_evidence=protocol_evidence
+            )
+        )
         self.writer = writer or RunReportWriter()
 
     def generate(self, run_dir: Path) -> RunReport:

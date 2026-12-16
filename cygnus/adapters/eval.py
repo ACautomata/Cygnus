@@ -312,6 +312,17 @@ class GenerationSettings:
     rubric_reask_max_tokens: int = 20
     answer_max_tokens: int = 50
     seed: int | None = 42
+    max_model_len: int = 12288
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.max_model_len, bool)
+            or not isinstance(self.max_model_len, int)
+            or self.max_model_len < 12288
+        ):
+            raise ValueError(
+                "generation.max_model_len must be an integer of at least 12288"
+            )
 
 
 @dataclass(frozen=True)
@@ -400,12 +411,23 @@ class EvaluationConfigLoader:
 
     def expand_path(self, value: str) -> str:
         try:
-            return Template(value).substitute(self.environment)
+            resolved = Template(value).substitute(self.environment)
         except KeyError as error:
             variable = error.args[0]
             raise ValueError(
                 f"evaluation config requires environment variable {variable!r}"
             ) from error
+        for match in Template.pattern.finditer(value):
+            variable = match.group("named") or match.group("braced")
+            if (
+                variable is not None
+                and not self.environment.get(variable, "").strip()
+            ):
+                raise ValueError(
+                    f"evaluation config requires environment variable "
+                    f"{variable!r} to be non-empty"
+                )
+        return resolved
 
     def model_spec(
         self, entry: dict[str, object], catalog: PaperPromptCatalog

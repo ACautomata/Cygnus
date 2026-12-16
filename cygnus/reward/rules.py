@@ -7,7 +7,7 @@ import multiprocessing
 import re
 import string
 import threading
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor, TimeoutError, wait
 from concurrent.futures.process import BrokenProcessPool
 
 from math_verify import parse, verify
@@ -88,50 +88,100 @@ class AnswerExtractor:
         return matches[-1] if matches else None
 
 
-class MainThreadMathVerifier:
-    """Run signal-based math verification on a dedicated process main thread."""
+class MathVerificationError(RuntimeError):
+    """A math-verify failure that must not become an incorrect-answer reward."""
 
-    _executor: ProcessPoolExecutor | None = None
-    _lock = threading.Lock()
+
+class MathVerifyTask:
+    """One math-verify judgment executed on a spawned worker main thread."""
+
+    def __init__(self, gold_answer: str, answer: str) -> None:
+        self.gold_answer = gold_answer
+        self.answer = answer
+
+    def __call__(self) -> bool:
+        try:
+            return bool(verify(self.gold_answer, parse(self.answer)))
+        except Exception as error:
+            raise MathVerificationError(
+                f"math verification failed ({type(error).__name__}); "
+                f"answer={self.answer[:160]!r}: {error}"
+            ) from error
+
+
+class MainThreadMathVerifier:
+    """Run signal-based math verification on a dedicated process main thread.
+
+    The offending answer is graded incorrect when verification itself raises,
+    while failures are logged with rate limiting so a broken worker cannot
+    flood train.log. A worker still running after ``timeout_seconds`` is an
+    explicit judging failure rather than evidence that the answer is wrong.
+    """
+
     _failure_count = 0
+    _failure_lock = threading.Lock()
+
+    def __init__(self, timeout_seconds: float = 60.0) -> None:
+        if timeout_seconds <= 0:
+            raise ValueError("math verification timeout must be positive")
+        self.timeout_seconds = timeout_seconds
+        self._executor: ProcessPoolExecutor | None = None
+        self._lock = threading.Lock()
 
     def is_correct(self, gold_answer: str, answer: str) -> bool:
+        task = MathVerifyTask(gold_answer, answer)
+        if threading.current_thread() is threading.main_thread():
+            try:
+                return task()
+            except Exception as error:
+                self._warn_failure("answer verification", error)
+                return False
+        pool = None
         try:
-            if threading.current_thread() is threading.main_thread():
-                return bool(verify(gold_answer, parse(answer)))
-            return (
-                self._pool()
-                .submit(MainThreadMathVerifier.is_correct, self, gold_answer, answer)
-                .result()
-            )
+            pool = self._pool()
+            return self._await(pool, task)
+        except MathVerificationError:
+            raise
         except BrokenProcessPool as error:
             self._warn_failure("broken process pool", error)
-            self._discard_pool()
-            try:
-                return (
-                    self._pool()
-                    .submit(
-                        MainThreadMathVerifier.is_correct, self, gold_answer, answer
-                    )
-                    .result()
-                )
-            except Exception as error:  # noqa: BLE001 - paper grades failure false
-                self._warn_failure("process pool retry", error)
-                return False
-        except Exception as error:  # noqa: BLE001 - paper grading contract
-            # One unusual answer must not abort a reward group. A pool failure
-            # is also visible to the operator instead of looking like a wrong answer.
-            scope = (
-                "answer verification"
-                if threading.current_thread() is threading.main_thread()
-                else "process pool"
-            )
-            self._warn_failure(scope, error)
+            if pool is not None:
+                self._discard_pool(pool)
+            return self._retry(task)
+        except Exception as error:
+            self._warn_failure("process pool", error)
             return False
+
+    def _retry(self, task: MathVerifyTask) -> bool:
+        try:
+            retry_pool = self._pool()
+            return self._await(retry_pool, task)
+        except MathVerificationError:
+            raise
+        except Exception as error:
+            self._warn_failure("process pool retry", error)
+            return False
+
+    def _await(
+        self, pool: ProcessPoolExecutor, task: MathVerifyTask
+    ) -> bool:
+        future = pool.submit(task)
+        if not isinstance(future, Future):
+            return bool(future.result())
+        done, pending = wait([future], timeout=self.timeout_seconds)
+        if pending:
+            self._discard_pool(pool)
+            raise MathVerificationError(
+                "math verification timed out; "
+                f"answer={task.answer[:160]!r}: "
+                f"exceeded {self.timeout_seconds} seconds"
+            ) from TimeoutError(
+                f"math verification timed out after {self.timeout_seconds} seconds"
+            )
+        return bool(future.result())
 
     @classmethod
     def _warn_failure(cls, scope: str, error: BaseException) -> None:
-        with cls._lock:
+        with cls._failure_lock:
             cls._failure_count += 1
             count = cls._failure_count
         # A broken verifier can fail on every rollout. Keep the first ten
@@ -146,22 +196,21 @@ class MainThreadMathVerifier:
                 count,
             )
 
-    @classmethod
-    def _discard_pool(cls) -> None:
-        with cls._lock:
-            if cls._executor is not None:
-                cls._executor.shutdown(wait=False, cancel_futures=True)
-                cls._executor = None
+    def _discard_pool(self, pool: ProcessPoolExecutor) -> None:
+        with self._lock:
+            if self._executor is not pool:
+                return
+            self._executor = None
+        pool.shutdown(wait=False, cancel_futures=True)
 
-    @classmethod
-    def _pool(cls) -> ProcessPoolExecutor:
-        with cls._lock:
-            if cls._executor is None:
-                cls._executor = ProcessPoolExecutor(
+    def _pool(self) -> ProcessPoolExecutor:
+        with self._lock:
+            if self._executor is None:
+                self._executor = ProcessPoolExecutor(
                     max_workers=1,
                     mp_context=multiprocessing.get_context("spawn"),
                 )
-            return cls._executor
+            return self._executor
 
 
 class OutcomeJudge:
@@ -171,8 +220,19 @@ class OutcomeJudge:
         self.verifier = verifier or MainThreadMathVerifier()
 
     def is_correct(self, gold_answer: str, answer: str) -> bool:
-        """Grade ``answer`` with math-verify, in the paper's argument order."""
-        return self.verifier.is_correct(gold_answer, answer)
+        """Grade ``answer`` with math-verify, in the paper's argument order.
+
+        A verifier failure remains explicit rather than becoming evidence that
+        the answer is wrong; its original exception stays on ``__cause__``.
+        """
+        try:
+            return self.verifier.is_correct(gold_answer, answer)
+        except MathVerificationError:
+            raise
+        except Exception as error:
+            raise MathVerificationError(
+                f"math verification failed; answer={answer[:160]!r}: {error}"
+            ) from error
 
 
 class RewardFormula:
