@@ -1,0 +1,85 @@
+{
+  "schema_version": 1,
+  "witness_id": "t4-det-rao-blackwell",
+  "information_state": {
+    "id": "F_solve",
+    "sigma_algebra": "sigma(solve_segment)",
+    "contains": [
+      "solve_segment"
+    ],
+    "excludes": [
+      "latent_correctness"
+    ]
+  },
+  "environment": {
+    "kind": "deterministic_verifier",
+    "latent_correctness_symbol": "c_det(F_solve)",
+    "verifier": {
+      "kind": "deterministic_exact_match",
+      "mapping": {
+        "y1": 1,
+        "y0": 0
+      }
+    }
+  },
+  "joint_distribution": [
+    {
+      "solve_segment": "y1",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "1"
+      },
+      "weight": "1/2"
+    },
+    {
+      "solve_segment": "y0",
+      "confidence": {
+        "kind": "deterministic_scoring",
+        "value": "0"
+      },
+      "weight": "1/2"
+    }
+  ],
+  "reward": {
+    "kind": "paper_code",
+    "format_valid": true
+  },
+  "claims": [],
+  "estimator_study": {
+    "group_size": 2,
+    "policy_atoms": [
+      {
+        "solve_segment": "y1",
+        "log_prob_score": "1",
+        "weight": "1/2",
+        "confidence_law": [
+          {
+            "value": "3/4",
+            "weight": "1/2"
+          },
+          {
+            "value": "1/4",
+            "weight": "1/2"
+          }
+        ]
+      },
+      {
+        "solve_segment": "y0",
+        "log_prob_score": "-1",
+        "weight": "1/2",
+        "confidence_law": [
+          {
+            "value": "3/4",
+            "weight": "1/2"
+          },
+          {
+            "value": "1/4",
+            "weight": "1/2"
+          }
+        ]
+      }
+    ],
+    "monte_carlo_replicates": 128,
+    "monte_carlo_seed": 7
+  }
+}
