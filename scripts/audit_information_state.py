@@ -18,6 +18,11 @@ The command enumerates the declared finite joint law with exact rational
 arithmetic. It never calls an online generator, training server, or implicit
 environment configuration, and never modifies the production reward entry.
 
+When the input is a ``real_material_audit`` declaration (T6), the same command
+audits whether unaggregated training rollouts exist.  Without a verified
+trajectory input it reports ``insufficient_evidence``, records missing fields
+and per-field capability downgrades, and emits no substitute numbers.
+
 When the declaration carries an ``estimator_study`` block, the same command also
 runs the T4 estimator arms (self-inclusive, ``K/(K-1)`` scale compensation,
 leave-one-out, declared weighted baselines, and exact confidence expectation)
@@ -46,8 +51,13 @@ if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
 from cygnus.adapters.information_audit import AuditReportSerializer, ClaimDocumentReader
+from cygnus.adapters.real_material_audit import (
+    RealMaterialDocumentReader,
+    RealMaterialReportSerializer,
+)
 from cygnus.audit.evaluation import JointExpectationEvaluator
 from cygnus.audit.policy_optimization import PolicyOptimizationRunner
+from cygnus.audit.real_material import RealMaterialAuditor
 from cygnus.audit.service import InformationStateAuditor
 from cygnus.audit.study import EstimatorStudyRunner
 
@@ -60,6 +70,19 @@ class InformationAuditCommand:
         input_path = Path(args.input)
         output_path = Path(args.output)
         try:
+            real_reader = RealMaterialDocumentReader()
+            if real_reader.matches(input_path):
+                real_loaded = real_reader.read(input_path)
+                result = RealMaterialAuditor().audit(real_loaded.declaration)
+                serializer = RealMaterialReportSerializer(SOURCE_ROOT)
+                report = serializer.build_report(real_loaded, result)
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_text(
+                    json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+                print(serializer.render_human(report))
+                return 0
             loaded = ClaimDocumentReader().read(input_path)
             outcome = InformationStateAuditor(JointExpectationEvaluator()).audit(
                 loaded.witness, loaded.reward, loaded.claims
@@ -109,7 +132,11 @@ class InformationAuditCommand:
                 "risk, expected paper reward, and information-state claims."
             )
         )
-        parser.add_argument("--input", required=True, help="explicit JSON witness declaration")
+        parser.add_argument(
+            "--input",
+            required=True,
+            help="explicit JSON witness declaration or real-material audit declaration",
+        )
         parser.add_argument("--output", required=True, help="machine-readable JSON output path")
         return parser
 
