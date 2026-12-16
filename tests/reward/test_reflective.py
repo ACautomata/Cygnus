@@ -1,0 +1,308 @@
+import hashlib
+import json
+
+import pytest
+
+from cygnus.reward.model import RolloutRecord
+from cygnus.reward.reflective import (
+    ReflectiveRubric,
+    ScoringGateFailure,
+    ScoringTrainingGate,
+)
+
+SYSTEM_PROMPT = "You are a careful assistant."
+
+
+class ExampleRollouts:
+    """Builds the rollout records used by the reflective-rubric tests."""
+
+    def make(
+        self,
+        question: str = "What is 3 + 4?",
+        solve_segment: str = "3 + 4 = 7, so the answer is 7.",
+        gold_answer: str = "GOLD_SECRET_42",
+    ) -> RolloutRecord:
+        return RolloutRecord(
+            rollout_id="r1",
+            group_id="g1",
+            question=question,
+            solve_segment=solve_segment,
+            gold_answer=gold_answer,
+        )
+
+
+@pytest.fixture
+def example_rollouts() -> ExampleRollouts:
+    return ExampleRollouts()
+
+
+def test_request_is_system_context_plus_one_user_message(example_rollouts):
+    request = ReflectiveRubric().request(
+        example_rollouts.make(), SYSTEM_PROMPT
+    )
+
+    assert [turn.role for turn in request.turns] == ["system", "user"]
+    assert request.turns[0].content == SYSTEM_PROMPT
+
+
+def test_request_places_question_and_solve_segment_once_in_order(example_rollouts):
+    question = "What is 17 * 23?"
+    solve_segment = "17 * 23 = 391. The final answer is 391."
+    request = ReflectiveRubric().request(
+        example_rollouts.make(question=question, solve_segment=solve_segment),
+        SYSTEM_PROMPT,
+    )
+
+    user = request.turns[1].content
+    assert user.count(question) == 1
+    assert user.count(solve_segment) == 1
+    assert user.index(question) < user.index(solve_segment)
+
+
+def test_request_orders_task_question_solution_checks_and_protocol(example_rollouts):
+    request = ReflectiveRubric().request(
+        example_rollouts.make(
+            question="QUESTION_MARKER",
+            solve_segment="SOLUTION_MARKER",
+        ),
+        SYSTEM_PROMPT,
+    )
+
+    user = request.turns[1].content
+    markers = [
+        "Assess the solution",
+        "QUESTION_MARKER",
+        "SOLUTION_MARKER",
+        "Uncertain reasoning",
+        "Calculation fidelity",
+        "Independent verification",
+        "Answer alignment",
+        "<analysis>",
+        "<confidence>",
+    ]
+    positions = [user.index(marker) for marker in markers]
+    assert positions == sorted(positions)
+
+
+def test_request_never_contains_the_gold_answer(example_rollouts):
+    request = ReflectiveRubric().request(
+        example_rollouts.make(gold_answer="GOLD_SECRET_42"),
+        SYSTEM_PROMPT,
+    )
+
+    full_prompt = "\n".join(turn.content for turn in request.turns)
+    assert "GOLD_SECRET_42" not in full_prompt
+
+
+def test_request_states_the_confidence_target_and_affirmative_checks(example_rollouts):
+    request = ReflectiveRubric().request(example_rollouts.make(), SYSTEM_PROMPT)
+
+    user = request.turns[1].content
+    assert request.confidence_target == ReflectiveRubric.CONFIDENCE_TARGET
+    assert ReflectiveRubric.CONFIDENCE_TARGET in user
+    assert "probability that the final answer in the solution correctly answers the original problem" in user
+    assert len(ReflectiveRubric.CHECKS) == 4
+    for check in ReflectiveRubric.CHECKS:
+        assert check in user
+    assert "Do not" not in user
+
+
+def test_request_has_a_stable_version_and_complete_request_hash(example_rollouts):
+    request = ReflectiveRubric().request(example_rollouts.make(), SYSTEM_PROMPT)
+
+    assert request.version == ReflectiveRubric.VERSION == "reflective-v1"
+    expected = hashlib.sha256(
+        json.dumps(
+            [{"role": turn.role, "content": turn.content} for turn in request.turns],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+    ).hexdigest()
+    assert request.prompt_hash == expected
+
+
+def test_request_hash_changes_with_system_prompt_and_solve_segment(example_rollouts):
+    rubric = ReflectiveRubric()
+    base = rubric.request(example_rollouts.make(), SYSTEM_PROMPT)
+    other_system = rubric.request(example_rollouts.make(), "Another system.")
+    other_solve = rubric.request(
+        example_rollouts.make(solve_segment="Different solution."),
+        SYSTEM_PROMPT,
+    )
+
+    assert base.prompt_hash != other_system.prompt_hash
+    assert base.prompt_hash != other_solve.prompt_hash
+
+
+VALID_RESPONSE = (
+    "<analysis>\n"
+    "1. Uncertain reasoning: the multiplication is direct and no step is uncertain.\n"
+    "2. Calculation fidelity: 17 * 23 = 391 is checked digit by digit.\n"
+    "3. Independent verification: 17 * 20 + 17 * 3 = 340 + 51 = 391 agrees.\n"
+    "4. Answer alignment: 391 directly answers the question.\n"
+    "</analysis>\n"
+    "<confidence>0.8</confidence>"
+)
+
+
+def test_accepted_scoring_segment_gets_the_pure_brier_term_for_correct_outcome():
+    verdict = ScoringTrainingGate().evaluate(
+        VALID_RESPONSE, outcome=1, truncated=False
+    )
+
+    assert verdict.accepted is True
+    assert verdict.reward == pytest.approx(1.0 - (1 - 0.8) ** 2)
+    assert verdict.loss_mask == 1
+    assert verdict.confidence == pytest.approx(0.8)
+    assert verdict.failure_reason is None
+    assert verdict.truncated is False
+
+
+def test_accepted_scoring_segment_gets_the_pure_brier_term_for_incorrect_outcome():
+    verdict = ScoringTrainingGate().evaluate(
+        VALID_RESPONSE, outcome=0, truncated=False
+    )
+
+    assert verdict.accepted is True
+    assert verdict.reward == pytest.approx(1.0 - (0 - 0.8) ** 2)
+    assert verdict.loss_mask == 1
+
+
+def test_accepted_scoring_segment_reward_matches_brier_formula_for_low_confidence():
+    response = VALID_RESPONSE.replace("<confidence>0.8</confidence>", "<confidence>0.2</confidence>")
+    verdict = ScoringTrainingGate().evaluate(response, outcome=0, truncated=False)
+
+    assert verdict.accepted is True
+    assert verdict.reward == pytest.approx(1.0 - (0 - 0.2) ** 2)
+
+
+def test_trailing_whitespace_after_confidence_is_accepted():
+    verdict = ScoringTrainingGate().evaluate(
+        VALID_RESPONSE + "\n  \n", outcome=1, truncated=False
+    )
+
+    assert verdict.accepted is True
+    assert verdict.loss_mask == 1
+
+
+def test_leading_whitespace_before_analysis_is_accepted():
+    verdict = ScoringTrainingGate().evaluate(
+        "\n  " + VALID_RESPONSE, outcome=1, truncated=False
+    )
+
+    assert verdict.accepted is True
+
+
+@pytest.mark.parametrize(
+    ("response", "reason"),
+    [
+        (
+            "1. a\n2. b\n3. c\n4. d\n<confidence>0.8</confidence>",
+            ScoringGateFailure.MISSING_ANALYSIS,
+        ),
+        (
+            "<analysis>checked</analysis><confidence>0.8</confidence>",
+            ScoringGateFailure.MISSING_NUMBERED_CHECKS,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n</analysis><confidence>0.8</confidence>",
+            ScoringGateFailure.MISSING_NUMBERED_CHECKS,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>",
+            ScoringGateFailure.MISSING_CONFIDENCE,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>0.8</confidence><confidence>0.7</confidence>",
+            ScoringGateFailure.DUPLICATE_CONFIDENCE,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>high</confidence>",
+            ScoringGateFailure.NONNUMERIC_CONFIDENCE,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>nan</confidence>",
+            ScoringGateFailure.NONFINITE_CONFIDENCE,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>inf</confidence>",
+            ScoringGateFailure.NONFINITE_CONFIDENCE,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>1.5</confidence>",
+            ScoringGateFailure.OUT_OF_RANGE_CONFIDENCE,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>-0.1</confidence>",
+            ScoringGateFailure.OUT_OF_RANGE_CONFIDENCE,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>0.8</confidence> extra",
+            ScoringGateFailure.TRAILING_CONTENT,
+        ),
+        (
+            "extra <analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>0.8</confidence>",
+            ScoringGateFailure.LEADING_CONTENT,
+        ),
+        (
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<analysis>1. a\n2. b\n3. c\n4. d\n</analysis>"
+            "<confidence>0.8</confidence>",
+            ScoringGateFailure.DUPLICATE_ANALYSIS,
+        ),
+    ],
+)
+def test_invalid_scoring_segment_gets_zero_reward_and_zero_loss_mask(response, reason):
+    verdict = ScoringTrainingGate().evaluate(response, outcome=1, truncated=False)
+
+    assert verdict.accepted is False
+    assert verdict.reward == 0.0
+    assert verdict.loss_mask == 0
+    assert verdict.failure_reason is reason
+
+
+def test_truncated_scoring_segment_is_rejected_even_when_content_parses():
+    verdict = ScoringTrainingGate().evaluate(
+        VALID_RESPONSE, outcome=1, truncated=True
+    )
+
+    assert verdict.accepted is False
+    assert verdict.reward == 0.0
+    assert verdict.loss_mask == 0
+    assert verdict.failure_reason is ScoringGateFailure.TRUNCATED
+    assert verdict.truncated is True
+
+
+def test_truncation_takes_priority_over_content_failures():
+    verdict = ScoringTrainingGate().evaluate(
+        "partial output", outcome=1, truncated=True
+    )
+
+    assert verdict.failure_reason is ScoringGateFailure.TRUNCATED
+
+
+def test_parseable_confidence_is_retained_for_diagnostics_on_failure():
+    trailing = ScoringTrainingGate().evaluate(
+        VALID_RESPONSE + " extra", outcome=1, truncated=False
+    )
+    nonnumeric = ScoringTrainingGate().evaluate(
+        VALID_RESPONSE.replace("0.8", "high"), outcome=1, truncated=False
+    )
+
+    assert trailing.confidence == pytest.approx(0.8)
+    assert nonnumeric.confidence is None
+
+
+def test_duplicate_confidence_has_no_retained_confidence():
+    response = VALID_RESPONSE + "<confidence>0.7</confidence>"
+    verdict = ScoringTrainingGate().evaluate(response, outcome=1, truncated=False)
+
+    assert verdict.confidence is None
