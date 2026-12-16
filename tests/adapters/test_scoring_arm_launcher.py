@@ -1,0 +1,229 @@
+"""The explicit rubric-rlcr-st arm configuration, launcher, and provenance."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from cygnus.adapters.verl_config import GrpoRecipe, PaperMathRecipe
+from cygnus.reward.reflective import ReflectiveRubric
+from cygnus.reward.scoring_arm import rubric_prompt_template_hash
+
+ROOT = Path(__file__).resolve().parents[2]
+SYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
+ASYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_async_cygnus.sh"
+PROVENANCE = ROOT / "scripts" / "scoring_arm_provenance.py"
+
+
+def test_rubric_rlcr_st_recipe_keeps_the_grpo_training_recipe():
+    grpo = GrpoRecipe.load(ROOT / "configs" / "verl" / "grpo.yaml")
+    recipe = GrpoRecipe.load(ROOT / "configs" / "verl" / "rubric-rlcr-st.yaml")
+
+    recipe.validate()
+    PaperMathRecipe(recipe).validate()
+    assert recipe.values == grpo.values
+
+
+def test_scoring_training_agent_loop_config_targets_the_new_loop():
+    payload = yaml.safe_load(
+        (
+            ROOT / "configs" / "verl" / "scoring_training_agent_loop.yaml"
+        ).read_text(encoding="utf-8")
+    )
+
+    assert isinstance(payload, list)
+    assert len(payload) == 1
+    entry = payload[0]
+    assert entry["name"] == "scoring_training_agent"
+    assert (
+        entry["_target_"]
+        == "cygnus.adapters.scoring_training_loop.ScoringTrainingAgentLoop"
+    )
+    assert entry["scoring_max_tokens"] == 512
+
+
+def test_provenance_command_prints_arm_rubric_hash_sampling_and_weight():
+    result = subprocess.run(
+        [sys.executable, str(PROVENANCE)],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "PYTHONPATH": str(ROOT),
+            "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
+            "CYGNUS_REWARD_SHAPE": "paper",
+            "CYGNUS_CONFIDENCE_SOURCE": "scoring_segment",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    values = dict(
+        line.split("=", 1) for line in result.stdout.splitlines() if line
+    )
+    assert values["arm"] == "rubric-rlcr-st"
+    assert values["rubric_version"] == ReflectiveRubric.VERSION
+    assert values["prompt_hash"] == rubric_prompt_template_hash()
+    assert values["scoring_temperature"] == "0.7"
+    assert values["scoring_top_p"] == "1.0"
+    assert values["scoring_loss_weight"] == "1.0"
+
+
+def test_provenance_command_rejects_bimodal_and_deferred_scoring():
+    for env in (
+        {"CYGNUS_REWARD_SHAPE": "bimodal"},
+        {"CYGNUS_DEFERRED_SCORING": "1"},
+    ):
+        result = subprocess.run(
+            [sys.executable, str(PROVENANCE)],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT), **env},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 2
+        assert result.stderr
+
+
+def launcher_env(tmp_path, **overrides):
+    values = {
+        "MODEL_PATH": str(tmp_path / "model"),
+        "DATA_DIR": str(tmp_path / "data"),
+        "HEALTH_SLICE_PATH": str(tmp_path / "health.jsonl"),
+        "CKPT_ROOT": str(tmp_path / "checkpoints"),
+        "RUBRIC_LOG_TEE": "0",
+    }
+    values.update(overrides)
+    return {**os.environ, **values}
+
+
+def run_sync(tmp_path, **overrides):
+    return subprocess.run(
+        ["bash", str(SYNC_LAUNCHER)],
+        env=launcher_env(tmp_path, **overrides),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_an_unknown_scoring_arm_is_rejected_before_any_path_check(tmp_path):
+    result = run_sync(tmp_path, SCORING_ARM="c")
+
+    assert result.returncode == 2
+    assert "SCORING_ARM must be rubric-rlcr-st" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_st_arm_rejects_the_bimodal_reward_arm(tmp_path):
+    result = run_sync(
+        tmp_path,
+        SCORING_ARM="rubric-rlcr-st",
+        REWARD_ARM="b",
+        REWARD_TAU="0.2",
+        ARM_RECORD_DIR=str(tmp_path / "checkpoints" / "arm-records"),
+    )
+
+    assert result.returncode == 2
+    assert "bimodal" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_st_arm_rejects_deferred_scoring(tmp_path):
+    result = run_sync(
+        tmp_path,
+        SCORING_ARM="rubric-rlcr-st",
+        CYGNUS_DEFERRED_SCORING="1",
+    )
+
+    assert result.returncode == 2
+    assert "synchronous" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_st_arm_passes_provenance_validation_before_path_checks(tmp_path):
+    result = run_sync(tmp_path, SCORING_ARM="rubric-rlcr-st")
+
+    assert result.returncode == 2
+    assert "model path is not readable" in result.stderr
+    assert "provenance validation failed" not in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_sync_launcher_selects_the_st_arm_explicitly():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    assert "SCORING_ARM=${SCORING_ARM:-}" in text
+    assert "configs/verl/rubric-rlcr-st.yaml" in text
+    assert "configs/verl/scoring_training_agent_loop.yaml" in text
+    assert "scoring_training_agent" in text
+    assert 'SCORING_ARM}" == "rubric-rlcr-st"' in text
+    assert 'REWARD_ARM}" == "b"' in text
+    assert "bimodal" in text
+    assert "CYGNUS_DEFERRED_SCORING" in text
+    assert "scoring_arm_provenance.py" in text
+
+
+def test_the_sync_launcher_records_the_st_arm_provenance():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    assert 'export CYGNUS_SCORING_ARM="${SCORING_ARM}"' in text
+    assert 'export CYGNUS_RUBRIC_VERSION="${RUBRIC_VERSION}"' in text
+    assert 'export CYGNUS_SCORING_PROMPT_HASH="${SCORING_PROMPT_HASH}"' in text
+    assert (
+        'export CYGNUS_SCORING_TEMPERATURE="${SCORING_TEMPERATURE}"' in text
+    )
+    assert 'export CYGNUS_SCORING_TOP_P="${SCORING_TOP_P}"' in text
+    assert 'export CYGNUS_SCORING_LOSS_WEIGHT="${SCORING_LOSS_WEIGHT}"' in text
+    assert "SCORING_ARM=${SCORING_ARM}" in text
+    assert "scoring_arm=${SCORING_ARM}" in text
+    assert "rubric_version=${RUBRIC_VERSION}" in text
+    assert "scoring_prompt_hash=${SCORING_PROMPT_HASH}" in text
+    assert "scoring_temperature=${SCORING_TEMPERATURE}" in text
+    assert "scoring_top_p=${SCORING_TOP_P}" in text
+    assert "scoring_loss_weight=${SCORING_LOSS_WEIGHT}" in text
+    assert (
+        "env_vars.CYGNUS_SCORING_ARM=" in text
+    )
+    assert "env_vars.CYGNUS_RUBRIC_VERSION=" in text
+    assert "env_vars.CYGNUS_SCORING_PROMPT_HASH=" in text
+    assert "env_vars.CYGNUS_SCORING_LOSS_WEIGHT=" in text
+
+
+def test_the_sync_launcher_keeps_the_old_arm_defaults():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    assert (
+        "RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}"
+        in text
+    )
+    assert (
+        "AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/"
+        "rubric_agent_loop.yaml}" in text
+    )
+    assert "DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}" in text
+
+
+def test_the_async_launcher_rejects_the_st_arm(tmp_path):
+    result = subprocess.run(
+        ["bash", str(ASYNC_LAUNCHER)],
+        env={
+            **os.environ,
+            "SCORING_ARM": "rubric-rlcr-st",
+            "PROJECT_ROOT": str(tmp_path),
+            "RUN_NAME": "st-async",
+            "RUBRIC_LOG_TEE": "0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 2
+    assert "synchronous" in result.stderr
+    assert not (tmp_path / "runs" / "st-async").exists()

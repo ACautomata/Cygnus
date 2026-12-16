@@ -28,7 +28,10 @@
 #   REWARD_TAU (only for REWARD_ARM=b; defaults to 0.2),
 #   ARM_RECORD_DIR (required by REWARD_ARM: one shared persistent directory
 #     outside RUN_DIR where both arms record their deployment; give each
-#     experiment, including each tau of a scan, its own directory)
+#     experiment, including each tau of a scan, its own directory),
+#   SCORING_ARM (empty = the existing rubric-rlcr arm; rubric-rlcr-st selects
+#     the synchronous dual-segment scoring-gradient arm; it cannot be combined
+#     with REWARD_ARM or deferred scoring)
 # Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
@@ -39,9 +42,16 @@ VERL_DAS_ROOT=${VERL_DAS_ROOT:-${PROJECT_ROOT}/src/third_party/verl-das}
 PATCH_STATE_CHECKED=0
 MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
 DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}
-RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}
-AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml}
-DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
+SCORING_ARM=${SCORING_ARM:-}
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr-st.yaml}
+    AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml}
+    DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-scoring_training_agent}
+else
+    RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}
+    AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml}
+    DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
+fi
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-1}
 # Empty keeps the current single-run behavior. ``a``/``b`` run one arm of the
@@ -109,7 +119,12 @@ if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
         echo "ERROR: the full Math context and health generation budgets are fixed; the complete Math settings cannot be reduced" >&2
         exit 2
     fi
-    if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "rubric_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+    if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+        if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "scoring_training_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+            echo "ERROR: the full rubric-rlcr-st method wiring is fixed; the complete Math settings cannot be changed" >&2
+            exit 2
+        fi
+    elif [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "rubric_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
         echo "ERROR: the full rubric-rlcr method wiring is fixed; the complete Math settings cannot be changed" >&2
         exit 2
     fi
@@ -176,6 +191,48 @@ if [[ -n "${REWARD_ARM}" ]]; then
         REWARD_ARGS+=(--reward-tau "${REWARD_TAU}")
         ARM_RECORD_ARGS+=(--reward-tau "${REWARD_TAU}")
     fi
+fi
+
+# The rubric-rlcr-st arm is selected explicitly and never silently falls back
+# to the old inference-only scoring segment. It cannot be combined with the
+# bimodal reward shape or with asynchronous/deferred scoring.
+case "${SCORING_ARM}" in
+    "")
+        ;;
+    rubric-rlcr-st)
+        if [[ -n "${REWARD_ARM}" ]]; then
+            if [[ "${REWARD_ARM}" == "b" ]]; then
+                echo "ERROR: rubric-rlcr-st cannot be combined with the bimodal reward shape (REWARD_ARM=b)" >&2
+            else
+                echo "ERROR: REWARD_ARM applies only to the existing rubric-rlcr arm; select rubric-rlcr-st with SCORING_ARM=rubric-rlcr-st" >&2
+            fi
+            exit 2
+        fi
+        if [[ -n "${CYGNUS_DEFERRED_SCORING:-}" && "${CYGNUS_DEFERRED_SCORING}" != "0" ]]; then
+            echo "ERROR: rubric-rlcr-st requires synchronous scoring training; deferred scoring is not supported" >&2
+            exit 2
+        fi
+        ;;
+    *)
+        echo "ERROR: SCORING_ARM must be rubric-rlcr-st, got '${SCORING_ARM}'" >&2
+        exit 2
+        ;;
+esac
+RUBRIC_VERSION=""
+SCORING_PROMPT_HASH=""
+SCORING_TEMPERATURE=""
+SCORING_TOP_P=""
+SCORING_LOSS_WEIGHT=""
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    if ! SCORING_PROVENANCE=$(PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 "${REPO_ROOT}/scripts/scoring_arm_provenance.py"); then
+        echo "ERROR: rubric-rlcr-st provenance validation failed" >&2
+        exit 2
+    fi
+    RUBRIC_VERSION=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^rubric_version=//p')
+    SCORING_PROMPT_HASH=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^prompt_hash=//p')
+    SCORING_TEMPERATURE=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_temperature=//p')
+    SCORING_TOP_P=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_top_p=//p')
+    SCORING_LOSS_WEIGHT=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_loss_weight=//p')
 fi
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
@@ -359,6 +416,9 @@ if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" 
         sed -i "s|^REWARD_TAU=.*|REWARD_TAU=\"${REWARD_TAU}\"|" "${RUN_DIR}/launch.sh"
         sed -i "s|^ARM_RECORD_DIR=.*|ARM_RECORD_DIR=\"${ARM_RECORD_DIR}\"|" "${RUN_DIR}/launch.sh"
     fi
+    if [[ -n "${SCORING_ARM}" ]]; then
+        sed -i "s|^SCORING_ARM=.*|SCORING_ARM=\"${SCORING_ARM}\"|" "${RUN_DIR}/launch.sh"
+    fi
     chmod +x "${RUN_DIR}/launch.sh"
 fi
 
@@ -374,6 +434,11 @@ if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
             exit 2
         fi
     done
+    FROZEN_SCORING_ARM=$(sed -n "s/^SCORING_ARM=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+    if [[ "${FROZEN_SCORING_ARM}" != "${SCORING_ARM}" ]]; then
+        echo "ERROR: this run directory was frozen with SCORING_ARM='${FROZEN_SCORING_ARM}' but this launch sets '${SCORING_ARM}'; use a new RUN_NAME for another arm" >&2
+        exit 2
+    fi
 fi
 
 # Record the effective environment once. A resume gets a new attempt id but
@@ -434,7 +499,17 @@ HEALTH_SCORING_MAX_TOKENS=${HEALTH_SCORING_MAX_TOKENS}
 HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS}
 HEALTH_SEED=${HEALTH_SEED}
 HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE}
+SCORING_ARM=${SCORING_ARM}
 EOF
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+cat >> "${RUN_DIR}/launch_env.txt" <<EOF
+RUBRIC_VERSION=${RUBRIC_VERSION}
+SCORING_PROMPT_HASH=${SCORING_PROMPT_HASH}
+SCORING_TEMPERATURE=${SCORING_TEMPERATURE}
+SCORING_TOP_P=${SCORING_TOP_P}
+SCORING_LOSS_WEIGHT=${SCORING_LOSS_WEIGHT}
+EOF
+fi
 fi
 
 # Tee everything to the run log while keeping the exit code.
@@ -477,6 +552,16 @@ export CYGNUS_HEALTH_SCORING_MAX_TOKENS="${HEALTH_SCORING_MAX_TOKENS}"
 export CYGNUS_HEALTH_REASK_MAX_TOKENS="${HEALTH_REASK_MAX_TOKENS}"
 export CYGNUS_HEALTH_SEED="${HEALTH_SEED}"
 export CYGNUS_HEALTH_TEMPERATURE="${HEALTH_TEMPERATURE}"
+# The explicit scoring-gradient arm and its provenance reach the AgentLoop and
+# reward workers through the inherited environment and the rendered Ray env.
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    export CYGNUS_SCORING_ARM="${SCORING_ARM}"
+    export CYGNUS_RUBRIC_VERSION="${RUBRIC_VERSION}"
+    export CYGNUS_SCORING_PROMPT_HASH="${SCORING_PROMPT_HASH}"
+    export CYGNUS_SCORING_TEMPERATURE="${SCORING_TEMPERATURE}"
+    export CYGNUS_SCORING_TOP_P="${SCORING_TOP_P}"
+    export CYGNUS_SCORING_LOSS_WEIGHT="${SCORING_LOSS_WEIGHT}"
+fi
 # The shape (and, for the bimodal arm, its tau) must reach the reward workers.
 # The training process inherits these exports, and the rendered arm recipe also
 # carries them through ray_kwargs.ray_init.runtime_env.env_vars so remote actors
@@ -514,6 +599,9 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
     # The default single run pins the paper shape even though REWARD_SHAPE is
     # empty, so env.txt records the effective shape.
     echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE:-paper} reward_tau=${REWARD_TAU}"
+    if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT}"
+    fi
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
     echo "health_solve_max_tokens=${HEALTH_SOLVE_MAX_TOKENS} health_scoring_max_tokens=${HEALTH_SCORING_MAX_TOKENS} health_reask_max_tokens=${HEALTH_REASK_MAX_TOKENS} health_seed=${HEALTH_SEED} health_temperature=${HEALTH_TEMPERATURE}"
@@ -606,6 +694,19 @@ if [[ -n "${OVERLONG_BUFFER_LEN}" ]]; then
     )
 fi
 
+# The st arm's provenance must reach remote Ray actors as well as the driver.
+SCORING_ENV_ARGS=()
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    SCORING_ENV_ARGS+=(
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_ARM=\"${SCORING_ARM}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_RUBRIC_VERSION=\"${RUBRIC_VERSION}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_PROMPT_HASH=\"${SCORING_PROMPT_HASH}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_TEMPERATURE=\"${SCORING_TEMPERATURE}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_TOP_P=\"${SCORING_TOP_P}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_LOSS_WEIGHT=\"${SCORING_LOSS_WEIGHT}\""
+    )
+fi
+
 ray stop --force >/dev/null 2>&1 || true
 
 echo "RUN ${RUN_NAME}"
@@ -618,6 +719,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     --config-name=ppo_trainer \
     "${RECIPE_ARGS[@]}" \
     "${OVERLONG_ARGS[@]}" \
+    "${SCORING_ENV_ARGS[@]}" \
     data.train_files="${DATA_DIR}/train.parquet" \
     data.val_files="${DATA_DIR}/test.parquet" \
     data.train_batch_size="${TRAIN_BATCH}" \
