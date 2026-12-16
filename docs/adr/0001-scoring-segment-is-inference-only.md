@@ -4,6 +4,8 @@ status: accepted
 
 # 打分段纯推理，不接收梯度
 
+> 范围更新：`rubric-rlcr-st` 并列臂由 ADR-0008 改为训练打分段；本 ADR 继续约束旧 `rubric-rlcr` 臂及其历史复算。
+
 本方法（rubric-rlcr）用论文代码实现的 RLCR 奖励训练解题段：格式、答案正确性、Brier 三项各占 0.5。置信度由 policy 在解题之后通过 rubric 打分给出。打分段只做推理：它的 token 不进 loss，打分结果只作为 reward 的输入。这样做符合 rubric 打分的标准做法。judge 的生成本来就是纯推理，judge 的输出只聚合成一个标量再进入 reward（RaR、RLCF、HealthBench 都是这样）。
 
 ## Considered Options

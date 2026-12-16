@@ -39,8 +39,12 @@ _Avoid_: 格式兼容（会与奖励里的格式项混淆）, backward compatibi
 _Avoid_: 每轮置信度, always-on confidence
 
 **对比组 (Baseline Arm)**:
-和 rubric-rlcr 用同样数据、同样步数训练出来的另一个方法的结果。本项目有两个：标准 GRPO 和 RLCR。
+和 rubric-rlcr 用同样数据、同样步数训练出来的另一个方法的结果。标准 GRPO 和 RLCR 是论文基线；旧 rubric-rlcr 同时是 rubric-rlcr-st 的同预算对照。
 _Avoid_: baseline（不加说明时）
+
+**rubric-rlcr-st**:
+打分段也接收策略梯度的 rubric-rlcr 并列臂。解题段与打分段分别按题目成组，各自计算 GRPO advantage，共用同一套 policy 权重。它不包含价值网络。
+_Avoid_: actor-critic, critic 模型, critique 模型（作为独立模型时）
 
 ### 一条 rollout 的组成
 
@@ -60,29 +64,49 @@ _Avoid_: judge, 评判模型
 policy 依据 rubric 逐条检查一段解题段并给出置信度的活动。
 _Avoid_: forward, 自评, 评判
 
+**自省 rubric (Reflective Rubric)**:
+rubric-rlcr-st 使用的版本化通用检查项。它要求打分段把具体证据、独立验算和答案切题检查连接到最终答案的正确概率。
+_Avoid_: critique prompt（它还包括消息结构与输出协议）, 每题 rubric
+
 **rubric**:
 一组固定的通用检查项。所有题目共用同一份 rubric。
 _Avoid_: checklist, 检查表, 评分标准, 每题 rubric
+
+**置信对象 (Confidence Target)**:
+置信度所判断的命题。在本项目中，它是「解题段最终答案正确」，不是「打分段分析可靠」或「打分段输出格式正确」。
+_Avoid_: critique 自身置信度, 对分析的信心
 
 **检查项 (Check)**:
 rubric 中的一条。每一条要求打分段检查解答的一个方面。
 _Avoid_: criterion, 判据
 
 **置信度 (Confidence)**:
-打分段给出的一个 0 到 1 之间的数。它表示 policy 认为解题段答案正确的概率。
-_Avoid_: confidence score, 确定性
+打分段给出的一个 0 到 1 之间的数。它表示 policy 认为解题段最终答案正确的概率，置信对象不是打分段自身的分析或输出。
+_Avoid_: confidence score, 确定性, breeder score（Brier score 的误写）
 
 **解析失败 (Parse Failure)**:
 打分段没有给出一个可以读取的置信度。
 _Avoid_: 格式错误（这是解题段的概念）
 
 **截断的 rollout (Truncated Rollout)**:
-解题段写到长度上限还没有结束的 rollout。它不参与训练。
+解题段或打分段写到各自长度上限还没有结束的 rollout。对应段不参与训练，并保留截断审计。
 _Avoid_: 超长样本, overlong
+
+**打分段训练门 (Scoring Training Gate)**:
+rubric-rlcr-st 决定一条打分段能否接收梯度的输出协议判定。通过段的奖励是 Brier 项；未通过段的奖励为 0、损失掩码为 0，并保留在组统计和诊断中。
+_Avoid_: 打分段格式奖励, 打分段填补
 
 **组 (Group)**:
 同一道题目的一批 rollout。
 _Avoid_: batch
+
+**打分组 (Scoring Group)**:
+同一道题目的一批打分段。rubric-rlcr-st 在每组内用打分段各自的 Brier 项计算 GRPO advantage，与解题段的组分开。
+_Avoid_: critique batch
+
+**打分段重问 (Scoring Re-ask)**:
+打分段初次没有给出可读取的置信度时，请求 policy 补答一次的活动。它产生的文本与打分段分开记录。
+_Avoid_: 用户追问, follow-up
 
 ### 奖励
 
@@ -190,6 +214,18 @@ _Avoid_: 默认值, fallback
 **校准能力 (Calibration Ability)**:
 policy 借助 rubric 打分，把解题时已经形成的判断显式化为置信度，并使置信度与正确性保持一致的能力。rubric 打分激活这一判断，而不是从零产生它；Brier 项通过改变解题段间接训练它。它描述的是概率型置信度下的能力；判定型置信度的臂不追求它。
 _Avoid_: calibration 能力, 置信度能力, 自我校准
+
+**训练同款打分评测 (Training-Prompt Scoring Evaluation)**:
+使用训练阶段相同的打分提示，对已保存的解题段生成打分段并评测其置信度。
+_Avoid_: critique 测试一, 训练测试
+
+**用户追问置信度评测 (User Follow-up Confidence Evaluation)**:
+在解题段之后追加一轮自然语言用户追问，要求 policy 直接报告解题段最终答案正确的概率，再评测该置信度。它与机器触发的打分段重问不同。
+_Avoid_: critique 测试二, confidence reask
+
+**置信度请求路径 (Confidence Request Path)**:
+获得同一解题段置信度的提示与对话方式。本项目区分训练同款打分与用户追问两条路径；两条路径的提示分别固定。
+_Avoid_: critique prompt（不能区分两条路径）
 
 **校准指标 (Calibration Metric)**:
 衡量置信度与实际正确率是否一致的指标。本项目用 AUROC、Brier score 和 ECE。在判定型置信度的臂上它们是报告量，不是优化目标。
