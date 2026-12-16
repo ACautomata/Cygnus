@@ -8,6 +8,8 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+from tests.recompute_dependencies import RecomputeDependencyAudit
+
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = ROOT / "scripts" / "audit_information_state.py"
 
@@ -323,9 +325,9 @@ def test_independent_exact_rational_recomputation_matches_audit(tmp_path: Path) 
     assert recomputed["minimum_expected_brier_risk"] == "17/72"
     assert Fraction(recomputed["expected_reward"]) == Fraction(157, 144)
     assert Fraction(recomputed["optimal_expected_reward"]) == Fraction(157, 144)
-    assert "cygnus" not in (ROOT / "scripts" / "recompute_information_witness.py").read_text(
-        encoding="utf-8"
-    )
+    assert RecomputeDependencyAudit(ROOT).project_dependencies(
+        ROOT / "scripts" / "recompute_information_witness.py"
+    ) == ()
 
 
 def test_checked_in_witnesses_run_and_match_independent_recomputation(tmp_path: Path) -> None:

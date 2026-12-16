@@ -12,6 +12,8 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+from tests.recompute_dependencies import RecomputeDependencyAudit
+
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = ROOT / "scripts" / "audit_information_state.py"
 RECOMPUTE = ROOT / "scripts" / "recompute_estimator_study.py"
@@ -324,7 +326,7 @@ def test_independent_exact_recomputation_matches_estimator_study(tmp_path: Path)
         assert recomputed["status"] == "match", recomputed
         assert recomputed["mismatches"] == []
         assert recomputed["checked_arms"] >= 3
-    assert "cygnus" not in (RECOMPUTE).read_text(encoding="utf-8")
+    assert RecomputeDependencyAudit(ROOT).project_dependencies(RECOMPUTE) == ()
 
 
 def test_checked_in_estimator_examples_run_and_recompute(tmp_path: Path) -> None:

@@ -5,8 +5,10 @@ This module belongs to the research core.  It models a finite joint action space
 enumerates every frozen group of ``K`` rollouts exactly on the reference path,
 and compares reward / baseline / confidence-expectation arms over the same
 initialisation and budget.  Monte Carlo trajectories are a separate, clearly
-labelled path that shares one seed and one sampling budget across arms (common
-random numbers).  No command-line, JSON, or production reward code appears here.
+labelled path that shares one seed, one sampling budget, and the same
+per-position uniform stream order across arms; action trajectories may diverge
+once policy updates differ.  No command-line, JSON, or production reward code
+appears here.
 """
 
 from __future__ import annotations
@@ -24,12 +26,14 @@ from cygnus.audit.estimator import (
     ConfidenceMode,
     OutcomeSampler,
 )
+from cygnus.audit.exact import ExactRational
 from cygnus.audit.model import (
     AuditDeclarationError,
     EnvironmentKind,
     JointWitness,
     SolveSegment,
 )
+from cygnus.audit.reward_comparison import BrierReward
 
 
 class OptimizationRewardKind(Enum):
@@ -72,13 +76,15 @@ class OptimizationReward:
             raise AuditDeclarationError("outcome must be 0 or 1")
         if not 0 <= confidence <= 1:
             raise AuditDeclarationError("confidence must lie in [0,1]")
-        c = Fraction(outcome)
-        q = confidence
-        if self.kind is OptimizationRewardKind.PAPER_CODE:
-            return Fraction(1, 2) + c / 2 + Fraction(1, 2) * (1 - (q - c) ** 2)
+        weight = (
+            self.extra_weight
+            if self.kind is OptimizationRewardKind.BRIER_EXTRA
+            else Fraction(0)
+        )
+        brier = BrierReward(self.reward_id, weight).reward(outcome, confidence)
         if self.kind is OptimizationRewardKind.PAPER_EQ8:
-            return c - (q - c) ** 2
-        return 1 + c / 2 - ((1 + self.extra_weight) / 2) * (q - c) ** 2
+            return 2 * (brier - 1)
+        return brier
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -223,7 +229,7 @@ class OptimizationThresholds:
 
 @dataclass(frozen=True)
 class MonteCarloBudget:
-    """Shared Monte Carlo path budget and common-random-number seed."""
+    """Shared Monte Carlo budget: one seed and uniform stream order across arms."""
 
     seed: int
     groups_per_step: int
@@ -236,7 +242,10 @@ class MonteCarloBudget:
         return {
             "seed": self.seed,
             "groups_per_step": self.groups_per_step,
-            "common_random_numbers": True,
+            "coupling": (
+                "same seed and per-position uniform draw order across arms; "
+                "not a guarantee of identical action trajectories after policy updates"
+            ),
         }
 
 
@@ -547,7 +556,7 @@ class StaticOptimumEvaluator:
 
 
 @dataclass(frozen=True)
-class _Leaf:
+class RolloutLeaf:
     action_index: int
     action_id: str
     outcome: int
@@ -567,8 +576,8 @@ class FrozenGroupEnumerator:
         distribution: PolicyDistribution,
         reward: OptimizationReward,
         mode: ConfidenceMode,
-    ) -> tuple[_Leaf, ...]:
-        rows: list[_Leaf] = []
+    ) -> tuple[RolloutLeaf, ...]:
+        rows: list[RolloutLeaf] = []
         for index, (action, weight) in enumerate(
             zip(distribution.space.actions, distribution.values)
         ):
@@ -579,7 +588,7 @@ class FrozenGroupEnumerator:
                 if mode is ConfidenceMode.SAMPLED:
                     for confidence, confidence_weight in action.confidence_law.support:
                         rows.append(
-                            _Leaf(
+                            RolloutLeaf(
                                 action_index=index,
                                 action_id=action.action_id,
                                 outcome=outcome,
@@ -597,7 +606,7 @@ class FrozenGroupEnumerator:
                         Fraction(0),
                     )
                     rows.append(
-                        _Leaf(
+                        RolloutLeaf(
                             action_index=index,
                             action_id=action.action_id,
                             outcome=outcome,
@@ -790,32 +799,33 @@ _DEGENERATION_KINDS = (
 _TRACE_FLAG_KINDS = _DEGENERATION_KINDS + ("zero_expected_gradient",)
 
 
-def _draw_uniform(rng: random.Random) -> Fraction:
-    return Fraction(rng.random()).limit_denominator(10**9)
+class UniformStreamSampler:
+    """Draws exact rational uniforms and maps them to declared discrete laws."""
 
+    def uniform(self, rng: random.Random) -> Fraction:
+        return Fraction(rng.random()).limit_denominator(10**9)
 
-def _categorical_index(weights: tuple[Fraction, ...], uniform: Fraction) -> int:
-    cumulative = Fraction(0)
-    last_positive = 0
-    for index, weight in enumerate(weights):
-        if weight <= 0:
-            continue
-        last_positive = index
-        cumulative += weight
-        if uniform < cumulative:
-            return index
-    return last_positive
+    def categorical_index(self, weights: tuple[Fraction, ...], uniform: Fraction) -> int:
+        cumulative = Fraction(0)
+        last_positive = 0
+        for index, weight in enumerate(weights):
+            if weight <= 0:
+                continue
+            last_positive = index
+            cumulative += weight
+            if uniform < cumulative:
+                return index
+        return last_positive
 
-
-def _draw_from_discrete(
-    support: tuple[tuple[Any, Fraction], ...], uniform: Fraction
-) -> Any:
-    cumulative = Fraction(0)
-    for value, weight in support:
-        cumulative += weight
-        if uniform < cumulative:
-            return value
-    return support[-1][0]
+    def from_discrete(
+        self, support: tuple[tuple[Any, Fraction], ...], uniform: Fraction
+    ) -> Any:
+        cumulative = Fraction(0)
+        for value, weight in support:
+            cumulative += weight
+            if uniform < cumulative:
+                return value
+        return support[-1][0]
 
 
 class PolicyOptimizationRunner:
@@ -829,6 +839,7 @@ class PolicyOptimizationRunner:
         self.metrics_evaluator = PolicyMetricsEvaluator()
         self.static_evaluator = StaticOptimumEvaluator()
         self.enumerator = FrozenGroupEnumerator(self.sampler)
+        self.stream_sampler = UniformStreamSampler()
         self._statistics_cache: dict[str, tuple[ActionStatistics, ...]] = {}
 
     def run(self) -> dict[str, Any]:
@@ -862,8 +873,9 @@ class PolicyOptimizationRunner:
                         "budget": self.spec.monte_carlo.as_dict(),
                         "method": (
                             "sample K-rollout groups with one fixed seed and identical "
-                            "per-position uniform streams across arms (common random "
-                            "numbers); policy updates use the sampled group gradient"
+                            "per-position uniform draw order across arms; action "
+                            "trajectories may diverge after policy updates; policy "
+                            "updates use the sampled group gradient"
                         ),
                         "trace": mc_trace,
                         "analysis": mc_analysis,
@@ -1150,19 +1162,23 @@ class PolicyOptimizationRunner:
                     action_ids: list[str] = []
                     for _ in range(group_size):
                         # Fixed three-uniform order per rollout, consumed for every
-                        # arm and every step so common random numbers align across arms.
-                        action_uniform = _draw_uniform(rng)
-                        outcome_uniform = _draw_uniform(rng)
-                        confidence_uniform = _draw_uniform(rng)
-                        index = _categorical_index(
+                        # arm and every step.  Arms share seed and stream positions;
+                        # after policies diverge the same uniform maps to different
+                        # actions, so this is not paired action-level coupling.
+                        action_uniform = self.stream_sampler.uniform(rng)
+                        outcome_uniform = self.stream_sampler.uniform(rng)
+                        confidence_uniform = self.stream_sampler.uniform(rng)
+                        index = self.stream_sampler.categorical_index(
                             distribution.values, action_uniform
                         )
                         action = distribution.space.actions[index]
                         outcome_law = self.sampler.law(action.segment)
-                        outcome = _draw_from_discrete(outcome_law, outcome_uniform)
+                        outcome = self.stream_sampler.from_discrete(
+                            outcome_law, outcome_uniform
+                        )
                         if len(outcome_law) > 1:
                             self.sampler.stochastic_outcome_draws += 1
-                        confidence = _draw_from_discrete(
+                        confidence = self.stream_sampler.from_discrete(
                             action.confidence_law.support, confidence_uniform
                         )
                         if arm.confidence_mode is ConfidenceMode.SAMPLED:
@@ -1438,20 +1454,6 @@ class PolicyOptimizationRunner:
         }
 
 
-def _fraction(value: str | None) -> Fraction | None:
-    if value is None:
-        return None
-    return Fraction(value)
-
-
-def _readable(value: str | None) -> str:
-    if value is None:
-        return "无"
-    if len(value) <= 24:
-        return value
-    return f"{float(Fraction(value)):.6f}"
-
-
 class PolicyOptimizationRecommendation:
     """Turns observed exact/MC trajectories into one ticket-level T5 choice."""
 
@@ -1465,6 +1467,10 @@ class PolicyOptimizationRecommendation:
             return {
                 "choice": "insufficient_evidence",
                 "preferred_arm": None,
+                "preferred_arm_changed_components": [],
+                "preferred_arm_is_bundled": False,
+                "single_component_estimator_arms": [],
+                "bundled_change_note": "",
                 "rationale": "未声明原 RLCR 臂（论文奖励 + self-inclusive + 采样置信度），无法比较。",
                 "estimator_benefit_arms": [],
                 "reward_benefit_arms": [],
@@ -1484,6 +1490,15 @@ class PolicyOptimizationRecommendation:
 
         def reward_changed(result: dict[str, Any]) -> bool:
             return not is_paper_reward(result)
+
+        def arm_changed_components(result: dict[str, Any]) -> list[str]:
+            arm = result["arm"]
+            components: list[str] = []
+            if arm["baseline"] != BaselineKind.SELF_INCLUSIVE.value:
+                components.append("baseline")
+            if arm["confidence_mode"] != ConfidenceMode.SAMPLED.value:
+                components.append("confidence_mode")
+            return components
 
         def estimator_reference(result: dict[str, Any]) -> dict[str, Any] | None:
             reward_id = result["arm"]["reward"]["id"]
@@ -1547,16 +1562,16 @@ class PolicyOptimizationRecommendation:
                     accuracy_delta = Fraction(exact["terminal_accuracy"]) - Fraction(
                         ref_exact["terminal_accuracy"]
                     )
-                    bias_candidate = _fraction(
+                    bias_candidate = ExactRational.parse(
                         exact["initial_gradient_bias_l2_squared"]
                     )
-                    bias_reference = _fraction(
+                    bias_reference = ExactRational.parse(
                         ref_exact["initial_gradient_bias_l2_squared"]
                     )
-                    variance_candidate = _fraction(
+                    variance_candidate = ExactRational.parse(
                         exact["initial_gradient_variance_trace"]
                     )
-                    variance_reference = _fraction(
+                    variance_reference = ExactRational.parse(
                         ref_exact["initial_gradient_variance_trace"]
                     )
                     candidate_signal_step = (
@@ -1614,11 +1629,14 @@ class PolicyOptimizationRecommendation:
                         and degeneration_not_worse
                         and not signal_worse
                     )
+                    changed_components = arm_changed_components(result)
                     comparison = {
                         "comparison_kind": "estimator",
                         "arm_id": arm["arm_id"],
                         "reward_id": arm["reward"]["id"],
                         "reference_arm_id": reference["arm"]["arm_id"],
+                        "changed_components": changed_components,
+                        "bundled_change": len(changed_components) > 1,
                         "exact_terminal_objective_delta": str(exact_delta),
                         "monte_carlo_terminal_objective_delta": str(mc_delta),
                         "terminal_accuracy_delta": str(accuracy_delta),
@@ -1754,8 +1772,8 @@ class PolicyOptimizationRecommendation:
 
         def rank_estimator_arm(arm_id: str) -> tuple[Any, ...]:
             analysis = by_spec[arm_id]["exact_reference"]["analysis"]
-            bias = _fraction(analysis["initial_gradient_bias_l2_squared"])
-            variance = _fraction(analysis["initial_gradient_variance_trace"])
+            bias = ExactRational.parse(analysis["initial_gradient_bias_l2_squared"])
+            variance = ExactRational.parse(analysis["initial_gradient_variance_trace"])
             mc_terminal = Fraction(
                 by_spec[arm_id]["monte_carlo"]["analysis"]["terminal_objective"]
             )
@@ -1795,13 +1813,54 @@ class PolicyOptimizationRecommendation:
             else:
                 choice = "keep_original"
 
+        preferred_changed_components = (
+            arm_changed_components(by_spec[preferred_arm])
+            if preferred_arm is not None
+            else []
+        )
+        preferred_is_bundled = len(preferred_changed_components) > 1
+        single_component_estimator_arms = [
+            result["arm"]["arm_id"]
+            for result in arm_results
+            if is_paper_reward(result)
+            and estimator_changed(result)
+            and len(arm_changed_components(result)) == 1
+        ]
+        ranking_rule = (
+            "统一排名规则依次比较精确终态目标（降序）、初始梯度偏差 L2²（升序）、"
+            "初始梯度方差（升序）、MC 终态目标（降序）与臂名（升序），"
+            "捆绑臂与单组件臂在同一候选池中比较"
+        )
+        bundled_change_note = ""
+        if preferred_arm is not None and preferred_is_bundled:
+            single_text = (
+                "、".join(single_component_estimator_arms)
+                if single_component_estimator_arms
+                else "无"
+            )
+            bundled_change_note = (
+                f"首选 {preferred_arm} 同时改变 "
+                + " 与 ".join(preferred_changed_components)
+                + "（捆绑改动），不能把收益单独归因于某一组件；"
+                + f"同奖励下的单组件臂为 {single_text}，其中单独改 baseline 与"
+                + "单独改 confidence_mode 的结果分别给出单组件证据；"
+                + f"选择按{ranking_rule}得出，捆绑优先不代表单组件臂没有独立收益，"
+                + "报告同时保留单组件对照。"
+            )
+        elif preferred_arm is not None:
+            bundled_change_note = (
+                f"首选 {preferred_arm} 仅改变 "
+                + ("、".join(preferred_changed_components) or "无")
+                + f"（单组件改动，非捆绑）；选择按{ranking_rule}得出。"
+            )
+
         if estimator_benefit_arms:
             estimator_text = "；".join(
                 f"{item['arm_id']} 相对 {item['reference_arm_id']} "
-                f"精确终态目标差 {_readable(item['exact_terminal_objective_delta'])}、"
-                f"MC 终态目标差 {_readable(item['monte_carlo_terminal_objective_delta'])}、"
-                f"偏差 L2² {_readable(item['bias_l2_reference'])}→{_readable(item['bias_l2_candidate'])}、"
-                f"初始方差 {_readable(item['variance_trace_reference'])}→{_readable(item['variance_trace_candidate'])}"
+                f"精确终态目标差 {ExactRational.display(item['exact_terminal_objective_delta'])}、"
+                f"MC 终态目标差 {ExactRational.display(item['monte_carlo_terminal_objective_delta'])}、"
+                f"偏差 L2² {ExactRational.display(item['bias_l2_reference'])}→{ExactRational.display(item['bias_l2_candidate'])}、"
+                f"初始方差 {ExactRational.display(item['variance_trace_reference'])}→{ExactRational.display(item['variance_trace_candidate'])}"
                 for item in comparisons
                 if item.get("comparison_kind") == "estimator"
                 and item.get("arm_id") in estimator_benefit_arms
@@ -1827,9 +1886,15 @@ class PolicyOptimizationRecommendation:
         )
         if choice == "insufficient_evidence":
             rationale += "原方案在初始即出现零期望梯度，候选估计器轨迹与统计不可区分，证据不足。"
+        if bundled_change_note:
+            rationale += bundled_change_note
         return {
             "choice": choice,
             "preferred_arm": preferred_arm,
+            "preferred_arm_changed_components": preferred_changed_components,
+            "preferred_arm_is_bundled": preferred_is_bundled,
+            "single_component_estimator_arms": single_component_estimator_arms,
+            "bundled_change_note": bundled_change_note,
             "rationale": rationale,
             "original_arm": original["arm"]["arm_id"],
             "estimator_benefit_arms": estimator_benefit_arms,

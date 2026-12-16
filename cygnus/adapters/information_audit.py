@@ -17,6 +17,7 @@ from cygnus.audit.estimator import (
     FrozenRolloutPolicy,
 )
 from cygnus.audit.evaluation import RewardShapeKind, RewardSpec
+from cygnus.audit.exact import ExactRational
 from cygnus.audit.model import (
     AuditDeclarationError,
     BernoulliOutcomeLaw,
@@ -41,7 +42,7 @@ from cygnus.audit.policy_optimization import (
     PolicyOptimizationSpec,
     PolicyDistribution,
 )
-from cygnus.audit.service import AuditOutcome, PropositionClaim
+from cygnus.audit.service import AuditOutcome, PropositionClaim, PropositionKind
 from cygnus.audit.study import (
     EstimatorStudyOutcome,
     EstimatorStudySpec,
@@ -139,15 +140,6 @@ class ClaimDocumentReader:
         optimization = self._policy_optimization(payload)
         return LoadedClaim(raw, witness, reward, claims, study, optimization)
 
-    @staticmethod
-    def _fraction(value: Any, field: str) -> Fraction:
-        if isinstance(value, bool) or not isinstance(value, (str, int)):
-            raise AuditDeclarationError(f"{field} must be an exact rational string")
-        try:
-            return Fraction(value)
-        except (ValueError, ZeroDivisionError) as exc:
-            raise AuditDeclarationError(f"invalid rational for {field}: {value!r}") from exc
-
     def _witness(self, payload: dict[str, Any]) -> JointWitness:
         state_raw = payload.get("information_state")
         if not isinstance(state_raw, dict):
@@ -191,9 +183,9 @@ class ClaimDocumentReader:
                 JointAtom(
                     segment=SolveSegment(str(item["solve_segment"])),
                     confidence=DeterministicScoring(
-                        self._fraction(conf_raw["value"], "confidence.value")
+                        ExactRational.parse(conf_raw["value"], "confidence.value")
                     ),
-                    weight=self._fraction(item["weight"], "weight"),
+                    weight=ExactRational.parse(item["weight"], "weight"),
                 )
             )
         distribution = JointDistribution(tuple(atoms))
@@ -235,7 +227,7 @@ class ClaimDocumentReader:
                     f"missing conditional distribution p_cond for {segment_id!r}"
                 )
             laws[str(segment_id)] = BernoulliOutcomeLaw(
-                self._fraction(spec["p_cond"], f"conditional_laws.{segment_id}.p_cond")
+                ExactRational.parse(spec["p_cond"], f"conditional_laws.{segment_id}.p_cond")
             )
         return JointWitness(
             witness_id=str(payload["witness_id"]),
@@ -255,12 +247,19 @@ class ClaimDocumentReader:
             raise AuditDeclarationError(
                 "reward.kind must be paper_code or paper_eq8"
             ) from exc
-        coefficient = self._fraction(raw.get("brier_coefficient", "1/2"), "brier_coefficient")
+        coefficient = ExactRational.parse(raw.get("brier_coefficient", "1/2"), "brier_coefficient")
         return RewardSpec(
             kind=kind,
             format_valid=bool(raw.get("format_valid", True)),
             brier_coefficient=coefficient,
         )
+
+    @staticmethod
+    def _claim_kind(raw: Any) -> PropositionKind:
+        try:
+            return PropositionKind(raw)
+        except ValueError as exc:
+            raise AuditDeclarationError(f"unknown claim kind: {raw!r}") from exc
 
     def _claims(self, payload: dict[str, Any]) -> tuple[PropositionClaim, ...]:
         raw = payload.get("claims", [])
@@ -277,14 +276,14 @@ class ClaimDocumentReader:
             claims.append(
                 PropositionClaim(
                     claim_id=str(item["id"]),
-                    kind=str(item["kind"]),
+                    kind=self._claim_kind(item["kind"]),
                     information_state=(
                         str(item["information_state"])
                         if item.get("information_state") is not None
                         else None
                     ),
                     expected=(
-                        self._fraction(item["expected"], "claim.expected")
+                        ExactRational.parse(item["expected"], "claim.expected")
                         if item.get("expected") is not None
                         else None
                     ),
@@ -324,15 +323,15 @@ class ClaimDocumentReader:
                     raise AuditDeclarationError("confidence_law entries must be objects")
                 support.append(
                     (
-                        self._fraction(entry["value"], "confidence_law.value"),
-                        self._fraction(entry.get("weight", "1"), "confidence_law.weight"),
+                        ExactRational.parse(entry["value"], "confidence_law.value"),
+                        ExactRational.parse(entry.get("weight", "1"), "confidence_law.weight"),
                     )
                 )
             atoms.append(
                 factory.create(
                     segment_id=str(item["solve_segment"]),
-                    score=self._fraction(item["log_prob_score"], "log_prob_score"),
-                    weight=self._fraction(item["weight"], "policy_atom.weight"),
+                    score=ExactRational.parse(item["log_prob_score"], "log_prob_score"),
+                    weight=ExactRational.parse(item["weight"], "policy_atom.weight"),
                     confidence=tuple(support),
                 )
             )
@@ -344,7 +343,7 @@ class ClaimDocumentReader:
             weights_raw = entry.get("weights")
             weights = (
                 {
-                    str(key): self._fraction(value, f"weights.{key}")
+                    str(key): ExactRational.parse(value, f"weights.{key}")
                     for key, value in weights_raw.items()
                 }
                 if isinstance(weights_raw, dict)
@@ -370,8 +369,8 @@ class ClaimDocumentReader:
                 raise AuditDeclarationError(f"{field} entries must be objects")
             support.append(
                 (
-                    self._fraction(entry["value"], f"{field}.value"),
-                    self._fraction(entry.get("weight", "1"), f"{field}.weight"),
+                    ExactRational.parse(entry["value"], f"{field}.value"),
+                    ExactRational.parse(entry.get("weight", "1"), f"{field}.weight"),
                 )
             )
         return ConfidenceLaw(tuple(support))
@@ -430,7 +429,7 @@ class ClaimDocumentReader:
         initial = PolicyDistribution(
             space,
             tuple(
-                self._fraction(initial_raw[action_id], f"initial_weights.{action_id}")
+                ExactRational.parse(initial_raw[action_id], f"initial_weights.{action_id}")
                 for action_id in space.action_ids
             ),
         )
@@ -441,7 +440,7 @@ class ClaimDocumentReader:
                 raise AuditDeclarationError(
                     f"policy_optimization.{name} must be an integer"
                 )
-        step_size = self._fraction(
+        step_size = ExactRational.parse(
             raw.get("step_size"), "policy_optimization.step_size"
         )
         arms_raw = raw.get("arms")
@@ -477,7 +476,7 @@ class ClaimDocumentReader:
                         f"policy_optimization.arms[{index}].reward requires extra_weight "
                         "for brier_extra"
                     )
-                extra_weight = self._fraction(
+                extra_weight = ExactRational.parse(
                     reward_raw["extra_weight"],
                     f"policy_optimization.arms[{index}].reward.extra_weight",
                 )
@@ -515,7 +514,7 @@ class ClaimDocumentReader:
             raise AuditDeclarationError("policy_optimization.thresholds must be an object")
         thresholds = OptimizationThresholds(
             low_confidence_max=(
-                self._fraction(
+                ExactRational.parse(
                     thresholds_raw["low_confidence_max"],
                     "policy_optimization.thresholds.low_confidence_max",
                 )
@@ -523,7 +522,7 @@ class ClaimDocumentReader:
                 else Fraction(1, 10)
             ),
             saturation_min=(
-                self._fraction(
+                ExactRational.parse(
                     thresholds_raw["saturation_min"],
                     "policy_optimization.thresholds.saturation_min",
                 )
@@ -643,8 +642,8 @@ class AuditReportSerializer:
             report["limitations"] = report["limitations"] + [
                 "T5 精确有限策略优化只在可枚举有限动作空间和冻结有理数定律上成立；"
                 "静态最优（Bayes act）不代表迭代可达，反之迭代终点也不自动是静态最优。",
-                "Monte Carlo 路径与精确参考路径共享初始化、动作空间、步数与种子，但策略发散后"
-                "共同随机数只保证同位置的均匀流相同，不保证各臂观测同一动作轨迹。",
+                "Monte Carlo 路径与精确参考路径共享初始化、动作空间、步数与种子；策略更新发散后"
+                "仅保证同位置的均匀流顺序相同，不保证各臂观测同一动作轨迹。",
                 "真实 LLM 的策略空间巨大、log-prob 与置信度并非冻结有限分布，本报告结论不能外推。",
             ]
         return report

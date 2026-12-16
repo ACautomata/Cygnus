@@ -7,6 +7,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests.recompute_dependencies import RecomputeDependencyAudit
+
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "scripts/audit_information_state.py"
 RECOMPUTE = ROOT / "scripts/recompute_policy_optimization.py"
@@ -37,8 +39,7 @@ def _recompute(report: Path) -> subprocess.CompletedProcess[str]:
 
 
 def test_recompute_source_has_no_cygnus_imports() -> None:
-    source = RECOMPUTE.read_text(encoding="utf-8")
-    assert "cygnus" not in source
+    assert RecomputeDependencyAudit(ROOT).project_dependencies(RECOMPUTE) == ()
 
 
 def test_recompute_matches_checked_in_low_confidence_example(tmp_path: Path) -> None:

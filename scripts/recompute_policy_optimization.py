@@ -3,8 +3,10 @@
 This verifier shares NO code with the main package: it re-reads the raw JSON
 declaration and recomputes the static optimum, every exact reference-path step
 (policy metrics, enumerated group moments, gradient bias/variance, conditional
-confidence variance, updates and flags), and the common-random-number Monte
-Carlo trajectory straight from the definitions with ``fractions.Fraction``.
+confidence variance, updates and flags), and the Monte Carlo trajectory drawn
+under the same seed and per-position uniform stream order (which does not couple
+action trajectories after policies diverge) straight from the definitions with
+``fractions.Fraction``.
 """
 
 from __future__ import annotations
@@ -13,41 +15,29 @@ import argparse
 import itertools
 import json
 import random
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 from typing import Any, Sequence
 
 
-class PolicyOptimizationRecomputer:
-    """Recompute a T5 report from its raw declaration."""
+@dataclass(frozen=True)
+class PolicyOptimizationProblem:
+    """Parsed immutable policy-optimization declaration used by recomputation."""
 
-    def __init__(
-        self, declaration: dict[str, Any], report: dict[str, Any]
-    ) -> None:
-        self.declaration = declaration
-        self.report = report
-        self.study = declaration["policy_optimization"]
-        self.saved = report["policy_optimization"]
-        self.mismatches: list[str] = []
-        self.checked_steps = 0
-        self.checked_mc_steps = 0
-        self._outcome_cache: dict[str, int] = {}
-        self._actions = self._parse_actions()
-        self._action_index = {
-            action["action_id"]: index
-            for index, action in enumerate(self._actions)
-        }
-        self._initial = tuple(
-            Fraction(self.study["initial_weights"][action["action_id"]])
-            for action in self._actions
-        )
-        self._group_size = int(self.study["group_size"])
-        self._steps = int(self.study["steps"])
-        self._step_size = Fraction(self.study["step_size"])
+    study: dict[str, Any]
+    actions: tuple[dict[str, Any], ...]
+    action_index: dict[str, int]
+    initial: tuple[Fraction, ...]
+    group_size: int
+    steps: int
+    step_size: Fraction
 
-    def _parse_actions(self) -> tuple[dict[str, Any], ...]:
+    @classmethod
+    def build(cls, declaration: dict[str, Any]) -> "PolicyOptimizationProblem":
+        study = declaration["policy_optimization"]
         rows = []
-        for raw in self.study["actions"]:
+        for raw in study["actions"]:
             rows.append(
                 {
                     "action_id": raw["action_id"],
@@ -61,16 +51,47 @@ class PolicyOptimizationRecomputer:
                     ),
                 }
             )
-        return tuple(rows)
+        actions = tuple(rows)
+        return cls(
+            study=study,
+            actions=actions,
+            action_index={
+                action["action_id"]: index
+                for index, action in enumerate(actions)
+            },
+            initial=tuple(
+                Fraction(study["initial_weights"][action["action_id"]])
+                for action in actions
+            ),
+            group_size=int(study["group_size"]),
+            steps=int(study["steps"]),
+            step_size=Fraction(study["step_size"]),
+        )
+
+
+class PolicyOptimizationRecomputer:
+    """Recompute a T5 report from its raw declaration."""
+
+    def __init__(
+        self, declaration: dict[str, Any], report: dict[str, Any]
+    ) -> None:
+        self.declaration = declaration
+        self.report = report
+        self.problem = PolicyOptimizationProblem.build(declaration)
+        self.saved = report["policy_optimization"]
+        self.mismatches: list[str] = []
+        self.checked_steps = 0
+        self.checked_mc_steps = 0
+        self.outcome_cache: dict[str, int] = {}
 
     def _outcome_law(self, segment: str) -> tuple[tuple[int, Fraction], ...]:
         environment = self.declaration["environment"]
         if environment["kind"] == "deterministic_verifier":
-            if segment not in self._outcome_cache:
-                self._outcome_cache[segment] = int(
+            if segment not in self.outcome_cache:
+                self.outcome_cache[segment] = int(
                     environment["verifier"]["mapping"][segment]
                 )
-            return ((self._outcome_cache[segment], Fraction(1)),)
+            return ((self.outcome_cache[segment], Fraction(1)),)
         rate = Fraction(environment["conditional_laws"][segment]["p_cond"])
         if rate == 0:
             return ((0, Fraction(1)),)
@@ -94,7 +115,7 @@ class PolicyOptimizationRecomputer:
 
     def _action_statistics(self, reward: dict[str, Any]) -> list[dict[str, Fraction]]:
         rows = []
-        for action in self._actions:
+        for action in self.problem.actions:
             law = self._outcome_law(action["segment"])
             accuracy = sum(
                 (Fraction(outcome) * weight for outcome, weight in law),
@@ -141,7 +162,7 @@ class PolicyOptimizationRecomputer:
             Fraction(0),
         )
         distribution: dict[Fraction, Fraction] = {}
-        for action, weight in zip(self._actions, weights):
+        for action, weight in zip(self.problem.actions, weights):
             if weight == 0:
                 continue
             for value, channel_weight in action["support"]:
@@ -149,10 +170,10 @@ class PolicyOptimizationRecomputer:
                     distribution.get(value, Fraction(0)) + weight * channel_weight
                 )
         segments = []
-        for segment in dict.fromkeys(action["segment"] for action in self._actions):
+        for segment in dict.fromkeys(action["segment"] for action in self.problem.actions):
             members = [
                 (weight, row)
-                for action, weight, row in zip(self._actions, weights, stats)
+                for action, weight, row in zip(self.problem.actions, weights, stats)
                 if action["segment"] == segment
             ]
             mass = sum((weight for weight, _ in members), Fraction(0))
@@ -204,7 +225,7 @@ class PolicyOptimizationRecomputer:
         mode: str,
     ) -> list[dict[str, Any]]:
         leaves = []
-        for index, (action, action_weight) in enumerate(zip(self._actions, weights)):
+        for index, (action, action_weight) in enumerate(zip(self.problem.actions, weights)):
             if action_weight == 0:
                 continue
             for outcome, outcome_weight in self._outcome_law(action["segment"]):
@@ -248,7 +269,7 @@ class PolicyOptimizationRecomputer:
         )
         return {
             action["action_id"]: weight * (row["reward"] - objective)
-            for action, weight, row in zip(self._actions, weights, stats)
+            for action, weight, row in zip(self.problem.actions, weights, stats)
         }
 
     def _expected_gradient(
@@ -257,7 +278,7 @@ class PolicyOptimizationRecomputer:
         target: dict[str, Fraction],
         baseline: str,
     ) -> dict[str, Fraction]:
-        k = self._group_size
+        k = self.problem.group_size
         if baseline == "self_inclusive":
             factor = Fraction(k - 1, k)
         elif baseline == "scale_compensated":
@@ -268,7 +289,7 @@ class PolicyOptimizationRecomputer:
             raise ValueError(f"unknown baseline {baseline!r}")
         return {
             action["action_id"]: factor * target[action["action_id"]]
-            for action in self._actions
+            for action in self.problem.actions
         }
 
     def _group_gradient(
@@ -278,7 +299,7 @@ class PolicyOptimizationRecomputer:
         rewards: list[Fraction],
         baseline: str,
     ) -> list[Fraction]:
-        k = self._group_size
+        k = self.problem.group_size
         total = sum(rewards, Fraction(0))
         if baseline == "self_inclusive":
             baselines = [total / k] * k
@@ -288,7 +309,7 @@ class PolicyOptimizationRecomputer:
             baselines = [(total - reward) / (k - 1) for reward in rewards]
         else:
             raise ValueError(f"unknown baseline {baseline!r}")
-        gradient = [Fraction(0)] * len(self._actions)
+        gradient = [Fraction(0)] * len(self.problem.actions)
         for position, weight in enumerate(weights):
             component = Fraction(0)
             for i in range(k):
@@ -306,7 +327,7 @@ class PolicyOptimizationRecomputer:
         mode: str,
     ) -> dict[str, Any]:
         leaves = self._leaves(weights, reward, mode)
-        count = len(self._actions)
+        count = len(self.problem.actions)
         expected = [Fraction(0)] * count
         second = [Fraction(0)] * count
         all_equal_reward = Fraction(0)
@@ -315,7 +336,7 @@ class PolicyOptimizationRecomputer:
         any_equal_conf = Fraction(0)
         ties_defined = all(leaf["confidence"] is not None for leaf in leaves)
         groups = 0
-        for group in itertools.product(leaves, repeat=self._group_size):
+        for group in itertools.product(leaves, repeat=self.problem.group_size):
             weight = Fraction(1)
             for leaf in group:
                 weight *= leaf["weight"]
@@ -331,18 +352,18 @@ class PolicyOptimizationRecomputer:
             distinct_rewards = len(set(rewards))
             if distinct_rewards == 1:
                 all_equal_reward += weight
-            if distinct_rewards < self._group_size:
+            if distinct_rewards < self.problem.group_size:
                 any_equal_reward += weight
             if ties_defined:
                 distinct_conf = len({leaf["confidence"] for leaf in group})
                 if distinct_conf == 1:
                     all_equal_conf += weight
-                if distinct_conf < self._group_size:
+                if distinct_conf < self.problem.group_size:
                     any_equal_conf += weight
         target = self._target(weights, stats)
         expected_map = {
             action["action_id"]: value
-            for action, value in zip(self._actions, expected)
+            for action, value in zip(self.problem.actions, expected)
         }
         bias_map = {
             action_id: expected_map[action_id] - target[action_id]
@@ -377,9 +398,9 @@ class PolicyOptimizationRecomputer:
     ) -> tuple[tuple[Fraction, ...], list[str]]:
         raw = []
         clipped = []
-        for action, weight in zip(self._actions, weights):
+        for action, weight in zip(self.problem.actions, weights):
             gradient = gradients[action["action_id"]]
-            factor = 1 + self._step_size * gradient
+            factor = 1 + self.problem.step_size * gradient
             if factor <= 0:
                 if weight > 0:
                     clipped.append(action["action_id"])
@@ -485,7 +506,7 @@ class PolicyOptimizationRecomputer:
         rewards = [row["reward"] for row in stats]
         best_reward = max(rewards)
         optimal = sorted(
-            self._actions[index]["action_id"]
+            self.problem.actions[index]["action_id"]
             for index, value in enumerate(rewards)
             if value == best_reward
         )
@@ -497,7 +518,7 @@ class PolicyOptimizationRecomputer:
             self.mismatches.append(f"{arm_id}:static.chosen_action")
         best_accuracy = max(row["accuracy"] for row in stats)
         accuracy_optimal = sorted(
-            self._actions[index]["action_id"]
+            self.problem.actions[index]["action_id"]
             for index, row in enumerate(stats)
             if row["accuracy"] == best_accuracy
         )
@@ -506,10 +527,10 @@ class PolicyOptimizationRecomputer:
         )
         if static_saved["accuracy_optimal_actions"] != accuracy_optimal:
             self.mismatches.append(f"{arm_id}:static.accuracy_optimal_actions")
-        chosen_index = self._action_index[static_saved["chosen_action"]]
+        chosen_index = self.problem.action_index[static_saved["chosen_action"]]
         vertex = tuple(
             Fraction(1) if index == chosen_index else Fraction(0)
-            for index in range(len(self._actions))
+            for index in range(len(self.problem.actions))
         )
         expected_metrics = self._metrics(vertex, stats)
         self._check_metrics(arm_id, "static.metrics", static_saved["metrics"], expected_metrics)
@@ -527,15 +548,15 @@ class PolicyOptimizationRecomputer:
         mode = arm["confidence_mode"]
         static_max = Fraction(static_saved["max_expected_reward"])
         accuracy_max = Fraction(static_saved["accuracy_optimal_max"])
-        weights = self._initial
+        weights = self.problem.initial
         trace_saved = arm_saved["exact_reference"]["trace"]
-        if len(trace_saved) != self._steps + 1:
+        if len(trace_saved) != self.problem.steps + 1:
             self.mismatches.append(f"{arm_id}:exact.trace_length")
             return
         initial_metrics = self._metrics(weights, stats)
         initial_accuracy = initial_metrics["accuracy"]
         previous_accuracy: Fraction | None = None
-        thresholds = self.study.get("thresholds", {})
+        thresholds = self.problem.study.get("thresholds", {})
         low_max = Fraction(thresholds.get("low_confidence_max", "1/10"))
         saturation_min = Fraction(thresholds.get("saturation_min", "9/10"))
         for step, saved in enumerate(trace_saved):
@@ -543,7 +564,7 @@ class PolicyOptimizationRecomputer:
                 self.mismatches.append(f"{arm_id}:exact[{step}].step")
             expected_weights = {
                 action["action_id"]: weight
-                for action, weight in zip(self._actions, weights)
+                for action, weight in zip(self.problem.actions, weights)
             }
             self._check_map(arm_id, f"exact[{step}].weights", saved["weights"], expected_weights)
             metrics = self._metrics(weights, stats)
@@ -616,13 +637,13 @@ class PolicyOptimizationRecomputer:
                     self._check_rational(arm_id, f"exact[{step}].cv.conditional", saved_cv["conditional_variance_trace"], conditional)
                     self._check_optional_rational(arm_id, f"exact[{step}].cv.share", saved_cv["conditional_variance_share"], share)
             previous_accuracy = metrics["accuracy"]
-            if step < self._steps:
+            if step < self.problem.steps:
                 next_weights, clipped = self._update(weights, expected_grad)
                 if saved["clipped_actions"] != clipped:
                     self.mismatches.append(f"{arm_id}:exact[{step}].clipped_actions:expected={clipped} got={saved['clipped_actions']}")
                 expected_next = {
                     action["action_id"]: weight
-                    for action, weight in zip(self._actions, next_weights)
+                    for action, weight in zip(self.problem.actions, next_weights)
                 }
                 self._check_map(arm_id, f"exact[{step}].next_weights", saved["next_weights"], expected_next)
                 weights = next_weights
@@ -664,18 +685,18 @@ class PolicyOptimizationRecomputer:
         mode = arm["confidence_mode"]
         static_max = Fraction(static_saved["max_expected_reward"])
         accuracy_max = Fraction(static_saved["accuracy_optimal_max"])
-        mc = self.study.get("monte_carlo", {})
+        mc = self.problem.study.get("monte_carlo", {})
         rng = random.Random(int(mc.get("seed", 20261216)))
         groups_per_step = int(mc.get("groups_per_step", 1))
-        weights = self._initial
+        weights = self.problem.initial
         trace_saved = arm_saved["monte_carlo"]["trace"]
-        if len(trace_saved) != self._steps + 1:
+        if len(trace_saved) != self.problem.steps + 1:
             self.mismatches.append(f"{arm_id}:mc.trace_length")
             return
         for step, saved in enumerate(trace_saved):
             expected_weights = {
                 action["action_id"]: weight
-                for action, weight in zip(self._actions, weights)
+                for action, weight in zip(self.problem.actions, weights)
             }
             self._check_map(arm_id, f"mc[{step}].weights", saved["weights"], expected_weights)
             metrics = self._metrics(weights, stats)
@@ -686,8 +707,8 @@ class PolicyOptimizationRecomputer:
             target = self._target(weights, stats)
             closed = self._expected_gradient(weights, target, baseline)
             self._check_map(arm_id, f"mc[{step}].gradient_expected", saved["gradient_expected"], closed)
-            if step < self._steps:
-                gradient_total = [Fraction(0)] * len(self._actions)
+            if step < self.problem.steps:
+                gradient_total = [Fraction(0)] * len(self.problem.actions)
                 tie_counts = {
                     "total_groups": 0,
                     "all_equal_reward_groups": 0,
@@ -698,12 +719,12 @@ class PolicyOptimizationRecomputer:
                     indices = []
                     rewards = []
                     confidences = []
-                    for _ in range(self._group_size):
+                    for _ in range(self.problem.group_size):
                         action_uniform = Fraction(rng.random()).limit_denominator(10**9)
                         outcome_uniform = Fraction(rng.random()).limit_denominator(10**9)
                         confidence_uniform = Fraction(rng.random()).limit_denominator(10**9)
                         index = self._draw_index(weights, action_uniform)
-                        action = self._actions[index]
+                        action = self.problem.actions[index]
                         law = self._outcome_law(action["segment"])
                         outcome = self._draw_discrete(law, outcome_uniform)
                         confidence = self._draw_discrete(action["support"], confidence_uniform)
@@ -727,13 +748,13 @@ class PolicyOptimizationRecomputer:
                     tie_counts["total_groups"] += 1
                     if len(set(rewards)) == 1:
                         tie_counts["all_equal_reward_groups"] += 1
-                    if len(set(rewards)) < self._group_size:
+                    if len(set(rewards)) < self.problem.group_size:
                         tie_counts["any_equal_reward_groups"] += 1
-                    if len(set(confidences)) < self._group_size:
+                    if len(set(confidences)) < self.problem.group_size:
                         tie_counts["confidence_tie_groups"] += 1
                 sampled = {
                     action["action_id"]: gradient_total[position] / groups_per_step
-                    for position, action in enumerate(self._actions)
+                    for position, action in enumerate(self.problem.actions)
                 }
                 self._check_map(arm_id, f"mc[{step}].gradient_sampled", saved["gradient_sampled"], sampled)
                 if saved["group_ties"] != tie_counts:
@@ -741,7 +762,7 @@ class PolicyOptimizationRecomputer:
                 next_weights, clipped = self._update(weights, sampled)
                 expected_next = {
                     action["action_id"]: weight
-                    for action, weight in zip(self._actions, next_weights)
+                    for action, weight in zip(self.problem.actions, next_weights)
                 }
                 self._check_map(arm_id, f"mc[{step}].next_weights", saved["next_weights"], expected_next)
                 if saved["clipped_actions"] != clipped:
@@ -751,15 +772,15 @@ class PolicyOptimizationRecomputer:
 
     def run(self) -> dict[str, Any]:
         initial_saved = self.saved.get("initial_policy", {})
-        for action, weight in zip(self._actions, self._initial):
+        for action, weight in zip(self.problem.actions, self.problem.initial):
             self._check_rational(
                 "study", f"initial_policy.{action['action_id']}", initial_saved.get(action["action_id"]), weight
             )
         arms_saved = self.saved.get("arms", [])
-        if len(arms_saved) != len(self.study["arms"]):
+        if len(arms_saved) != len(self.problem.study["arms"]):
             self.mismatches.append("arms:length")
             return self._result()
-        for raw_arm, arm_saved in zip(self.study["arms"], arms_saved):
+        for raw_arm, arm_saved in zip(self.problem.study["arms"], arms_saved):
             arm = {
                 "arm_id": raw_arm["arm_id"],
                 "reward": raw_arm["reward"],
@@ -783,7 +804,7 @@ class PolicyOptimizationRecomputer:
         }
         if recommendation.get("choice") not in allowed:
             self.mismatches.append("recommendation.choice")
-        arm_ids = {raw["arm_id"] for raw in self.study["arms"]}
+        arm_ids = {raw["arm_id"] for raw in self.problem.study["arms"]}
         preferred = recommendation.get("preferred_arm")
         if preferred is not None and preferred not in arm_ids:
             self.mismatches.append("recommendation.preferred_arm")
@@ -793,9 +814,9 @@ class PolicyOptimizationRecomputer:
         return {
             "status": "match" if not self.mismatches else "mismatch",
             "mismatches": self.mismatches,
-            "checked_arms": len(self.study["arms"]),
+            "checked_arms": len(self.problem.study["arms"]),
             "checked_exact_steps": self.checked_steps,
-            "checked_static_optima": len(self.study["arms"]),
+            "checked_static_optima": len(self.problem.study["arms"]),
             "checked_monte_carlo_steps": self.checked_mc_steps,
             "recommendation": {
                 "choice": self.saved.get("recommendation", {}).get("choice"),

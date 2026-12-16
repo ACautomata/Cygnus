@@ -14,6 +14,8 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+from tests.recompute_dependencies import RecomputeDependencyAudit
+
 ROOT = Path(__file__).resolve().parents[2]
 COMMAND = ROOT / "scripts" / "audit_information_state.py"
 RECOMPUTE = ROOT / "scripts" / "recompute_policy_optimization.py"
@@ -127,7 +129,10 @@ def test_cli_exact_trace_static_vs_iterative_and_common_random_numbers(tmp_path:
     report = json.loads(output_path.read_text(encoding="utf-8"))
     study = report["policy_optimization"]
     assert study["study"]["monte_carlo"] == {
-        "common_random_numbers": True,
+        "coupling": (
+            "same seed and per-position uniform draw order across arms; "
+            "not a guarantee of identical action trajectories after policy updates"
+        ),
         "groups_per_step": 2,
         "seed": 5,
     }
@@ -210,7 +215,14 @@ def test_cli_exact_trace_static_vs_iterative_and_common_random_numbers(tmp_path:
     # Monte Carlo path: shared seed and per-step budget, all groups recorded.
     for arm in (original, loo):
         mc = arm["monte_carlo"]
-        assert mc["budget"] == {"common_random_numbers": True, "groups_per_step": 2, "seed": 5}
+        assert mc["budget"] == {
+            "coupling": (
+                "same seed and per-position uniform draw order across arms; "
+                "not a guarantee of identical action trajectories after policy updates"
+            ),
+            "groups_per_step": 2,
+            "seed": 5,
+        }
         assert len(mc["trace"]) == 2
         step0 = mc["trace"][0]
         assert step0["metrics"]["expected_objective"] == "5/4"
@@ -238,7 +250,7 @@ def test_cli_exact_trace_static_vs_iterative_and_common_random_numbers(tmp_path:
     assert checked["checked_exact_steps"] == 4
     assert checked["checked_monte_carlo_steps"] == 4
     assert checked["checked_static_optima"] == 2
-    assert "cygnus" not in RECOMPUTE.read_text(encoding="utf-8")
+    assert RecomputeDependencyAudit(ROOT).project_dependencies(RECOMPUTE) == ()
 
     # The unbiased LOO arm beats the original arm at the same budget.
     recommendation = study["recommendation"]
@@ -331,6 +343,21 @@ def test_checked_in_main_example_observes_saturation_estimators_and_reward_failu
     recommendation = study["recommendation"]
     assert recommendation["choice"] == "candidate_estimator"
     assert recommendation["preferred_arm"] == "paper_leave_one_out_exact_expectation"
+    assert recommendation["preferred_arm_changed_components"] == [
+        "baseline",
+        "confidence_mode",
+    ]
+    assert recommendation["preferred_arm_is_bundled"] is True
+    assert recommendation["single_component_estimator_arms"] == [
+        "paper_self_inclusive_exact_expectation",
+        "paper_scale_compensated_sampled",
+        "paper_leave_one_out_sampled",
+    ]
+    assert recommendation["preferred_arm"] in recommendation["bundled_change_note"]
+    assert "捆绑" in recommendation["bundled_change_note"]
+    assert "单组件" in recommendation["bundled_change_note"]
+    assert "统一排名规则" in recommendation["bundled_change_note"]
+    assert "初始梯度方差" in recommendation["bundled_change_note"]
     assert recommendation["reward_benefit_arms"] == []
     assert "brier1_self_inclusive_sampled" in recommendation["adverse_reward_arms"]
     assert "brier1_self_inclusive_exact_expectation" in recommendation["adverse_reward_arms"]

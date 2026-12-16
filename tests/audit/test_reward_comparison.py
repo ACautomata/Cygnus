@@ -3,8 +3,14 @@
 from fractions import Fraction
 from pathlib import Path
 
+import pytest
+
+from cygnus.audit.model import AuditDeclarationError
 from cygnus.audit.reward_comparison import (
-    FrozenRewardEvaluator, RealInterval, RewardCandidateCatalog,
+    FrozenRewardEvaluator,
+    RealInterval,
+    ReportingLevel,
+    RewardCandidateCatalog,
 )
 from cygnus.adapters.joint_policy import JointPolicyDocumentReader
 
@@ -49,23 +55,24 @@ def test_extra_brier_weight_has_a_real_low_rate_penalty():
 
 
 def test_same_t2_frozen_law_preserves_brier_and_spherical_inversions():
-    import json
-    from pathlib import Path
-    from cygnus.adapters.joint_policy import JointPolicyDocumentReader
-
     source = Path(__file__).parents[2] / "examples/audit/joint-policy-stochastic-inversion.json"
     environment = JointPolicyDocumentReader().read(source).environment
-    study = RewardCandidateCatalog().compare(environment, ("0", "1/2", "1"), ("1", "1/5"))
+    evaluator = FrozenRewardEvaluator()
+    catalog = RewardCandidateCatalog()
 
-    paper = next(row for row in study if row.candidate_id == "paper_code")
-    spherical = next(row for row in study if row.candidate_id == "spherical")
-    assert paper.joint_optimum.solve_segment == "a"
-    assert paper.joint_optimum.accuracy == Fraction(2, 5)
-    assert paper.accuracy_optimum.solve_segment == "b"
-    assert paper.accuracy_optimum.accuracy == Fraction(1, 2)
-    assert spherical.joint_optimum.solve_segment == "a"
-    assert spherical.accuracy_optimum.solve_segment == "b"
-    assert spherical.joint_optimum.accuracy < spherical.accuracy_optimum.accuracy
+    paper_reward, paper_accuracy = evaluator.joint_optima(
+        catalog.paper(), environment
+    )
+    spherical_reward, spherical_accuracy = evaluator.joint_optima(
+        catalog.spherical(), environment
+    )
+    assert paper_reward.solve_segment == "a"
+    assert paper_reward.accuracy == Fraction(2, 5)
+    assert paper_accuracy.solve_segment == "b"
+    assert paper_accuracy.accuracy == Fraction(1, 2)
+    assert spherical_reward.solve_segment == "a"
+    assert spherical_accuracy.solve_segment == "b"
+    assert spherical_reward.accuracy < spherical_accuracy.accuracy
 
 
 def test_bimodal_is_a_decisive_reference_not_a_proper_candidate():
@@ -118,8 +125,10 @@ def test_marginal_information_may_not_imply_conditional_calibration():
     paper = RewardCandidateCatalog().paper()
     evaluator = FrozenRewardEvaluator()
 
-    conditional = evaluator.report_at_level(paper, environment, "reporting")
-    marginal = evaluator.report_at_level(paper, environment, "answer")
+    conditional = evaluator.report_at_level(
+        paper, environment, ReportingLevel.REPORTING
+    )
+    marginal = evaluator.report_at_level(paper, environment, ReportingLevel.ANSWER)
 
     assert conditional.expected_brier_risk == 0
     assert marginal.expected_brier_risk == Fraction(1, 4)
@@ -193,3 +202,15 @@ def test_bimodal_gradient_is_not_artificially_zero_at_the_confidence_endpoints()
     high = bimodal.gradient(1, Fraction(1))
     assert isinstance(low, RealInterval) and low.lower > 0
     assert isinstance(high, RealInterval) and high.lower > 0
+
+
+def test_report_at_level_rejects_primitive_string_and_accepts_enum():
+    source = Path(__file__).parents[2] / "examples/audit/joint-policy-det-counterexample.json"
+    environment = JointPolicyDocumentReader().read(source).environment
+    evaluator = FrozenRewardEvaluator()
+    paper = RewardCandidateCatalog().paper()
+    with pytest.raises(AuditDeclarationError):
+        evaluator.report_at_level(paper, environment, "reporting")  # type: ignore[arg-type]
+    assert evaluator.report_at_level(
+        paper, environment, ReportingLevel.REPORTING
+    ).solve_segment == "reporting"

@@ -1,41 +1,59 @@
-"""Offline frozen-rollout research audit (spec #126 / #129).
+"""Unified offline frozen-rollout research audit (spec #125; tickets #126-#131).
+
+This is the single Python user entry point for every research-audit mode.  All
+modes consume an explicit JSON declaration and write machine-readable evidence
+plus a human-readable summary; nothing calls an online generator, training
+server, implicit environment configuration, or production reward entry.
+
+Modes are selected by the declaration itself:
+
+* T1 information-state claim (default claim document), optionally with T4
+  ``estimator_study`` and T5 ``policy_optimization`` blocks;
+* T2 joint-policy bridge declaration (``environment_id`` + ``information_states``);
+* T3 reward-shape comparison (the same T2 declaration carrying a
+  ``reward_comparison`` block, or passed with ``--reward-comparison``);
+* T6 real-material audit (``declaration_kind == "real_material_audit"``).
+
+Exit codes: ``0`` means no refutation (or an evidence-gate report),
+``1`` means the audited claim is refuted (including T2/T3 reports),
+``2`` means an invalid or incompatible declaration.
 
 Usage::
 
     python scripts/audit_information_state.py \
         --input examples/audit/det-verifier-minimal.json \
         --output /path/outside/repo/report.json
-
-    # T4 frozen-rollout policy-gradient estimator comparison
     python scripts/audit_information_state.py \
-        --input examples/audit/t4-det-baseline.json \
-        --output /path/outside/repo/t4-det-baseline.report.json
-    python scripts/recompute_estimator_study.py \
-        --input examples/audit/t4-det-baseline.json \
-        --report /path/outside/repo/t4-det-baseline.report.json
+        --input examples/audit/joint-policy-stochastic-inversion.json \
+        --output /path/outside/repo/t2.json
+    python scripts/audit_information_state.py \
+        --input examples/audit/reward-comparison-study.json \
+        --output /path/outside/repo/t3.json --reward-comparison
+    python scripts/audit_information_state.py \
+        --input examples/audit/real-material-spec125.json \
+        --output /path/outside/repo/t6.json
 
-The command enumerates the declared finite joint law with exact rational
-arithmetic. It never calls an online generator, training server, or implicit
-environment configuration, and never modifies the production reward entry.
+T2 reports check fixed-information-state optimality, marginal-to-conditional
+bridge counterexamples, and joint-policy accuracy inversion.  T3 derives its
+candidate set from T2 defects confirmed on the same frozen finite law and
+evaluates each candidate on identical atoms with exact rational arithmetic.
 
-When the input is a ``real_material_audit`` declaration (T6), the same command
-audits whether unaggregated training rollouts exist.  Without a verified
-trajectory input it reports ``insufficient_evidence``, records missing fields
-and per-field capability downgrades, and emits no substitute numbers.
+T4 adds an ``estimator_study`` block: self-inclusive, ``K/(K-1)`` scale
+compensation, leave-one-out, declared weighted baselines, and exact confidence
+expectation on one frozen sample, reporting expected gradient, bias, gradient
+second moment, variance and SNR with a single recommendation.
 
-When the declaration carries an ``estimator_study`` block, the same command also
-runs the T4 estimator arms (self-inclusive, ``K/(K-1)`` scale compensation,
-leave-one-out, declared weighted baselines, and exact confidence expectation)
-on one frozen sample and reports expected gradient, bias, gradient second
-moment, variance and SNR together with a single recommendation.
+T5 adds a ``policy_optimization`` block: an exact reference path enumerates
+every K-rollout group while a Monte Carlo path uses the same seed and per-step
+draw order across arms; policies and sampled actions may diverge after updates.
+The report distinguishes the static optimum from the iteratively reachable state.
 
-When the declaration carries a ``policy_optimization`` block (T5), the command
-runs a finite-policy gradient optimization study: an exact reference path that
-enumerates every K-rollout group, and a common-random-number Monte Carlo path
-over the same initialisation, action space, steps and step size.  Each step
-records the objective, expected gradient, bias, variance, accuracy, conditional
-and marginal calibration, confidence distribution and degeneration flags; the
-report distinguishes the static optimum from the iteratively reachable endpoint.
+T6 audits whether unaggregated trajectory material exists.  With no trajectory
+input it reports ``insufficient_evidence``, records missing fields and
+per-field capability downgrades, and emits no substitute numbers.  With
+explicitly supplied trajectory inputs it validates every declared field, computes
+the confirmed counterexample-mechanism frequency and, when token/logprob/mask
+are present, the frozen actor gradient; missing fields degrade field-by-field.
 """
 
 from __future__ import annotations
@@ -51,6 +69,7 @@ if str(SOURCE_ROOT) not in sys.path:
     sys.path.insert(0, str(SOURCE_ROOT))
 
 from cygnus.adapters.information_audit import AuditReportSerializer, ClaimDocumentReader
+from cygnus.adapters.joint_policy import JointPolicyDocumentReader, JointPolicyReport
 from cygnus.adapters.real_material_audit import (
     RealMaterialDocumentReader,
     RealMaterialReportSerializer,
@@ -73,7 +92,9 @@ class InformationAuditCommand:
             real_reader = RealMaterialDocumentReader()
             if real_reader.matches(input_path):
                 real_loaded = real_reader.read(input_path)
-                result = RealMaterialAuditor().audit(real_loaded.declaration)
+                result = RealMaterialAuditor().audit(
+                    real_loaded.declaration, real_loaded.trajectory_material
+                )
                 serializer = RealMaterialReportSerializer(SOURCE_ROOT)
                 report = serializer.build_report(real_loaded, result)
                 output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -83,6 +104,19 @@ class InformationAuditCommand:
                 )
                 print(serializer.render_human(report))
                 return 0
+            if self._is_joint_policy_document(input_path):
+                document = JointPolicyDocumentReader().read(input_path)
+                include_rewards = args.reward_comparison or document.reward_comparison is not None
+                joint_report = JointPolicyReport().build(
+                    document, include_rewards=include_rewards
+                )
+                output_path.parent.mkdir(parents=True, exist_ok=True)
+                output_path.write_text(
+                    json.dumps(joint_report, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+                    encoding="utf-8",
+                )
+                print(JointPolicyReport.render(joint_report))
+                return 1 if joint_report["status"] == "refuted" else 0
             loaded = ClaimDocumentReader().read(input_path)
             outcome = InformationStateAuditor(JointExpectationEvaluator()).audit(
                 loaded.witness, loaded.reward, loaded.claims
@@ -138,7 +172,24 @@ class InformationAuditCommand:
             help="explicit JSON witness declaration or real-material audit declaration",
         )
         parser.add_argument("--output", required=True, help="machine-readable JSON output path")
+        parser.add_argument(
+            "--reward-comparison",
+            action="store_true",
+            help="require and run the T3 reward_comparison block on a joint-policy declaration",
+        )
         return parser
+
+    @staticmethod
+    def _is_joint_policy_document(path: Path) -> bool:
+        try:
+            payload = json.loads(path.read_bytes().decode("utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return False
+        return (
+            isinstance(payload, dict)
+            and "environment_id" in payload
+            and "information_states" in payload
+        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
