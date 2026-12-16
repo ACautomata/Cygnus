@@ -1,0 +1,84 @@
+{
+  "schema_version": 1,
+  "environment_id": "extra-brier-low-rate-accuracy-inversion",
+  "environment": {
+    "kind": "stochastic_latent_correctness",
+    "latent_correctness_symbol": "C | F_trajectory ~ Bernoulli(p_cond(F_trajectory))",
+    "note": "p_cond 属于报告信息状态；它不是确定性 verifier 的输出。"
+  },
+  "information_states": {
+    "pre_answer": "G_prompt = sigma(prompt)",
+    "reporting": "F_trajectory = sigma(prompt, answer, analysis)"
+  },
+  "joint_distribution": [
+    {
+      "atom_id": "a0-correct",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a0",
+      "weight": "0",
+      "conditional_rate": "0",
+      "outcome": 1
+    },
+    {
+      "atom_id": "a0-wrong",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a0",
+      "weight": "1/4",
+      "conditional_rate": "0",
+      "outcome": 0
+    },
+    {
+      "atom_id": "a1-correct",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a1",
+      "weight": "1/8",
+      "conditional_rate": "1/2",
+      "outcome": 1
+    },
+    {
+      "atom_id": "a1-wrong",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a1",
+      "weight": "1/8",
+      "conditional_rate": "1/2",
+      "outcome": 0
+    },
+    {
+      "atom_id": "b-correct",
+      "prompt": "x",
+      "solve_segment": "b",
+      "analysis": "b0",
+      "weight": "1/5",
+      "conditional_rate": "2/5",
+      "outcome": 1
+    },
+    {
+      "atom_id": "b-wrong",
+      "prompt": "x",
+      "solve_segment": "b",
+      "analysis": "b0",
+      "weight": "3/10",
+      "conditional_rate": "2/5",
+      "outcome": 0
+    }
+  ],
+  "policy_space": "deterministic_complete_joint_policies",
+  "candidate_answers": [
+    "a",
+    "b"
+  ],
+  "marginal_information": "prompt",
+  "reporting_actions": [
+    "0",
+    "1/4",
+    "13/40",
+    "2/5",
+    "1/2",
+    "3/4",
+    "1"
+  ]
+}

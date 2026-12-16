@@ -1,0 +1,102 @@
+{
+  "schema_version": 1,
+  "environment_id": "stochastic-latent-information-reversal",
+  "environment": {
+    "kind": "stochastic_latent_correctness",
+    "latent_correctness_symbol": "C | F_trajectory ~ Bernoulli(p_cond(F_trajectory))",
+    "note": "p_cond \u5c5e\u4e8e\u62a5\u544a\u4fe1\u606f\u72b6\u6001\uff1b\u5b83\u4e0d\u662f\u786e\u5b9a\u6027 verifier \u7684\u8f93\u51fa\u3002"
+  },
+  "information_states": {
+    "pre_answer": "G_prompt = sigma(prompt)",
+    "reporting": "F_trajectory = sigma(prompt, answer, analysis)"
+  },
+  "joint_distribution": [
+    {
+      "atom_id": "a0-correct",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a0",
+      "weight": "0",
+      "conditional_rate": "0",
+      "outcome": 1
+    },
+    {
+      "atom_id": "a0-wrong",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a0",
+      "weight": "3/10",
+      "conditional_rate": "0",
+      "outcome": 0
+    },
+    {
+      "atom_id": "a1-correct",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a1",
+      "weight": "1/5",
+      "conditional_rate": "1",
+      "outcome": 1
+    },
+    {
+      "atom_id": "a1-wrong",
+      "prompt": "x",
+      "solve_segment": "a",
+      "analysis": "a1",
+      "weight": "0",
+      "conditional_rate": "1",
+      "outcome": 0
+    },
+    {
+      "atom_id": "b-correct",
+      "prompt": "x",
+      "solve_segment": "b",
+      "analysis": "b0",
+      "weight": "1/4",
+      "conditional_rate": "1/2",
+      "outcome": 1
+    },
+    {
+      "atom_id": "b-wrong",
+      "prompt": "x",
+      "solve_segment": "b",
+      "analysis": "b0",
+      "weight": "1/4",
+      "conditional_rate": "1/2",
+      "outcome": 0
+    }
+  ],
+  "policy_space": "deterministic_complete_joint_policies",
+  "candidate_answers": [
+    "a",
+    "b"
+  ],
+  "marginal_information": "prompt",
+  "reporting_actions": [
+    "0",
+    "1/4",
+    "2/5",
+    "9/20",
+    "1/2",
+    "3/4",
+    "1"
+  ],
+  "reward_comparison": {
+    "extra_brier_weights": [
+      "1/5",
+      "1",
+      "2",
+      "3"
+    ],
+    "bimodal_taus": [
+      "1/10",
+      "1/5",
+      "1"
+    ],
+    "counterexample_inputs": [
+      "reward-spherical-inversion.json",
+      "reward-brier-weight-inversion.json"
+    ],
+    "deterministic_control_input": "reward-deterministic-control.json"
+  }
+}

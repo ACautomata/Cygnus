@@ -19,10 +19,11 @@ class JointPolicyAuditCommand:
         parser = argparse.ArgumentParser(description="Audit exact finite joint-policy bridge propositions.")
         parser.add_argument("--input", required=True)
         parser.add_argument("--output", required=True)
+        parser.add_argument("--reward-comparison", action="store_true")
         args = parser.parse_args(argv)
         try:
             document = JointPolicyDocumentReader().read(Path(args.input))
-            report = JointPolicyReport().build(document)
+            report = JointPolicyReport().build(document, include_rewards=args.reward_comparison)
         except (OSError, KeyError, TypeError, ValueError) as exc:
             print(f"error: {exc}", file=sys.stderr)
             print(json.dumps({"status": "error", "error": str(exc)}, ensure_ascii=False))
@@ -31,7 +32,7 @@ class JointPolicyAuditCommand:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         print(JointPolicyReport.render(report))
-        return 1 if report["status"] == "refuted" else 0
+        return 1 if report["status"] == "refuted" and not args.reward_comparison else 0
 
 
 def main() -> None:
