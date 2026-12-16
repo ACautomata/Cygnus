@@ -1,0 +1,488 @@
+"""Tests for the paired dual-path confidence evaluation seam."""
+
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from cygnus.adapters.datasets import DatasetSpec, EvalExample
+from cygnus.adapters.eval import GenerationSettings, ModelSpec
+from cygnus.adapters.generator import GenerationRequest, GenerationResponse
+from cygnus.adapters.judge import (
+    JudgeCatalog,
+    JudgeStatus,
+    Judgement,
+)
+from cygnus.adapters.paired_eval import (
+    ConfidenceRecord,
+    JsonlRecordLog,
+    PairedEvaluationRun,
+    SolveSegmentRecord,
+    pair_confidence_records,
+)
+from cygnus.adapters.prompts import GEN_PROMPT, PaperPromptCatalog
+from cygnus.reward.confidence_paths import (
+    ConfidenceRequestPath,
+    PlaceholderTrainingPromptBuilder,
+    build_user_followup_request,
+)
+from cygnus.reward.model import ParseStatus, RolloutRecord
+from tests.adapters.fakes import StaticDatasetLoader
+
+SETTINGS = GenerationSettings()
+CATALOG = PaperPromptCatalog()
+MODEL = ModelSpec(
+    name="rubric-rlcr-st",
+    model_id="org/checkpoint-234",
+    prompt_name="gen",
+    confidence_source="rubric",
+)
+DATASET = DatasetSpec(
+    name="MATH-500",
+    dataset_id="HuggingFaceH4/MATH-500",
+    correctness="math",
+    domain="id",
+)
+ANSWER_PATTERN = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
+
+
+class ScriptedResponseGenerator:
+    """Generator double returning scripted responses and recording requests."""
+
+    def __init__(self, responses):
+        self.responses = list(responses)
+        self.requests: list[GenerationRequest] = []
+
+    def generate(self, request: GenerationRequest) -> GenerationResponse:
+        self.requests.append(request)
+        if not self.responses:
+            raise AssertionError("ScriptedResponseGenerator ran out of responses")
+        item = self.responses.pop(0)
+        if isinstance(item, GenerationResponse):
+            return item
+        return GenerationResponse(text=item)
+
+
+class RefusingGenerator:
+    """Generator double that fails if any generation is attempted."""
+
+    def __init__(self):
+        self.requests: list[GenerationRequest] = []
+
+    def generate(self, request: GenerationRequest) -> GenerationResponse:
+        self.requests.append(request)
+        raise AssertionError("no generation expected on a complete resume")
+
+
+class AnswerJudge:
+    """Deterministic judge comparing the last <answer> tag to the gold answer."""
+
+    def judge(self, question, gold_answer, response) -> Judgement:
+        matches = ANSWER_PATTERN.findall(response)
+        answer = matches[-1].strip() if matches else None
+        return Judgement(
+            correct=answer == gold_answer,
+            status=JudgeStatus.SUCCESS,
+            candidate_answer=answer,
+        )
+
+
+class PairedHarness:
+    """Builds the paired evaluation runner with deterministic collaborators."""
+
+    def __init__(self, tmp_path: Path, examples=None):
+        self.output_dir = tmp_path / "paired"
+        self.examples = examples or [
+            EvalExample(example_id="MATH-500:0", question="What is 3 + 4?", gold_answer="7"),
+            EvalExample(example_id="MATH-500:1", question="What is 4 + 5?", gold_answer="9"),
+        ]
+        self.loader = StaticDatasetLoader({DATASET.name: self.examples})
+        self.judge_catalog = JudgeCatalog(
+            math_judge=AnswerJudge(),
+            exact_judge=AnswerJudge(),
+        )
+        self.builder = PlaceholderTrainingPromptBuilder()
+
+    def run(
+        self,
+        generator,
+        settings=SETTINGS,
+        resume=True,
+        model=MODEL,
+        dataset=DATASET,
+        builder=None,
+    ):
+        runner = PairedEvaluationRun(
+            generator=generator,
+            judge_catalog=self.judge_catalog,
+            prompt_catalog=CATALOG,
+            training_prompt_builder=builder or self.builder,
+            output_dir=self.output_dir,
+        )
+        return runner.run(
+            models=[model],
+            datasets=[dataset],
+            dataset_loader=self.loader,
+            settings=settings,
+            resume=resume,
+        )
+
+    def solve_records(self):
+        return [
+            SolveSegmentRecord.from_dict(payload)
+            for payload in JsonlRecordLog(
+                self.output_dir / "solve_segments.jsonl"
+            ).load()
+        ]
+
+    def confidence_records(self):
+        return [
+            ConfidenceRecord.from_dict(payload)
+            for payload in JsonlRecordLog(
+                self.output_dir / "confidence_records.jsonl"
+            ).load()
+        ]
+
+    def summary(self):
+        return json.loads(
+            (self.output_dir / "summary.json").read_text(encoding="utf-8")
+        )
+
+
+def full_script():
+    return [
+        "Let me add. 3 + 4 = 7. <answer>7</answer>",
+        "The arithmetic is sound. <confidence>0.8</confidence>",
+        "I checked the addition. <confidence>0.6</confidence>",
+        "Thinking. 4 + 5 = 5. <answer>5</answer>",
+        "The final answer looks doubtful. <confidence>0.2</confidence>",
+        "Actually the answer is 9. <confidence>0.4</confidence>",
+    ]
+
+
+def test_one_solve_feeds_both_confidence_paths_with_shared_outcome(tmp_path):
+    harness = PairedHarness(tmp_path)
+    generator = ScriptedResponseGenerator(full_script())
+
+    pairs = harness.run(generator)
+
+    assert len(generator.requests) == 6
+    solve_requests = generator.requests[0::3]
+    training_requests = generator.requests[1::3]
+    followup_requests = generator.requests[2::3]
+    for index, example in enumerate(harness.examples):
+        assert solve_requests[index].messages == CATALOG.eval_prompt("gen").messages(
+            example.question
+        )
+        assert solve_requests[index].temperature == 0.0
+        assert solve_requests[index].seed == 42
+        assert solve_requests[index].max_tokens == SETTINGS.max_tokens
+        record = RolloutRecord(
+            rollout_id=example.example_id,
+            group_id=DATASET.name,
+            question=example.question,
+            solve_segment=harness.solve_records()[index].solve_segment,
+            gold_answer=example.gold_answer,
+        )
+        expected_training = harness.builder.build(record, GEN_PROMPT)
+        expected_followup = build_user_followup_request(record, GEN_PROMPT)
+        assert [
+            (turn.role, turn.content) for turn in training_requests[index].messages
+        ] == [(turn.role, turn.content) for turn in expected_training.messages]
+        assert [
+            (turn.role, turn.content) for turn in followup_requests[index].messages
+        ] == [(turn.role, turn.content) for turn in expected_followup.messages]
+        for request in (training_requests[index], followup_requests[index]):
+            assert request.temperature == 0.0
+            assert request.seed == 42
+            assert request.max_tokens == SETTINGS.rubric_max_tokens
+
+    solves = harness.solve_records()
+    assert [record.outcome for record in solves] == [1, 0]
+    assert [record.solve_segment for record in solves] == [
+        "Let me add. 3 + 4 = 7. <answer>7</answer>",
+        "Thinking. 4 + 5 = 5. <answer>5</answer>",
+    ]
+    assert all(record.truncated is False for record in solves)
+
+    confidences = harness.confidence_records()
+    assert len(confidences) == 4
+    assert [record.request_path for record in confidences] == [
+        ConfidenceRequestPath.TRAINING_PROMPT,
+        ConfidenceRequestPath.USER_FOLLOWUP,
+        ConfidenceRequestPath.TRAINING_PROMPT,
+        ConfidenceRequestPath.USER_FOLLOWUP,
+    ]
+    assert [record.confidence for record in confidences] == [0.8, 0.6, 0.2, 0.4]
+    assert all(record.parse_status is ParseStatus.SUCCESS for record in confidences)
+    assert all(record.truncated is False for record in confidences)
+    assert all(record.temperature == 0.0 and record.seed == 42 for record in confidences)
+    assert confidences[0].rubric_version == PlaceholderTrainingPromptBuilder.VERSION
+    assert confidences[1].rubric_version is None
+    assert confidences[0].prompt_hash == harness.builder.build(
+        RolloutRecord(
+            rollout_id="MATH-500:0",
+            group_id=DATASET.name,
+            question=harness.examples[0].question,
+            solve_segment=solves[0].solve_segment,
+            gold_answer=harness.examples[0].gold_answer,
+        ),
+        GEN_PROMPT,
+    ).prompt_hash
+
+    assert len(pairs) == 2
+    assert pairs[0].complete
+    assert pairs[0].outcome == 1
+    assert pairs[0].training_prompt.confidence == 0.8
+    assert pairs[0].user_followup.confidence == 0.6
+    assert pairs[1].outcome == 0
+    assert pairs[1].solve_segment == solves[1].solve_segment
+    assert pairs[1].training_prompt.confidence == 0.2
+    assert pairs[1].user_followup.confidence == 0.4
+    assert pairs[1].user_followup.response == (
+        "Actually the answer is 9. <confidence>0.4</confidence>"
+    )
+
+    summary = harness.summary()
+    assert summary["metadata"]["request_paths"] == [
+        "training_prompt",
+        "user_followup",
+    ]
+    assert summary["pairing"]["total_pairs"] == 2
+    assert summary["pairing"]["complete_pairs"] == 2
+    assert len(summary["pairs"]) == 2
+    assert summary["pairs"][0]["training_prompt"]["confidence"] == 0.8
+    assert summary["pairs"][0]["user_followup"]["confidence"] == 0.6
+
+
+def test_followup_response_cannot_replace_the_saved_answer_or_outcome(tmp_path):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 4 + 5?",
+                gold_answer="9",
+            )
+        ],
+    )
+    generator = ScriptedResponseGenerator(
+        [
+            "Reasoning. <answer>5</answer>",
+            "Looks wrong. <confidence>0.2</confidence>",
+            "Wait, the answer is 9. <answer>9</answer> <confidence>0.9</confidence>",
+        ]
+    )
+
+    pairs = harness.run(generator)
+
+    assert len(pairs) == 1
+    assert pairs[0].outcome == 0
+    assert pairs[0].solve_segment == "Reasoning. <answer>5</answer>"
+    assert harness.solve_records()[0].outcome == 0
+    assert harness.solve_records()[0].solve_segment == "Reasoning. <answer>5</answer>"
+    assert pairs[0].user_followup.confidence == 0.9
+
+
+def test_resume_skips_completed_solves_and_paths_and_finishes_missing_ones(
+    tmp_path,
+):
+    harness = PairedHarness(tmp_path)
+    partial = ScriptedResponseGenerator(full_script()[:5])
+
+    with pytest.raises(AssertionError, match="ran out of responses"):
+        harness.run(partial)
+
+    assert len(partial.requests) == 6
+    assert len(harness.solve_records()) == 2
+    assert len(harness.confidence_records()) == 3
+
+    resumed = ScriptedResponseGenerator(full_script()[5:])
+    pairs = harness.run(resumed)
+
+    assert len(resumed.requests) == 1
+    assert [turn.role for turn in resumed.requests[0].messages] == [
+        "system",
+        "user",
+        "assistant",
+        "user",
+    ]
+    assert resumed.requests[0].messages[2].content == (
+        "Thinking. 4 + 5 = 5. <answer>5</answer>"
+    )
+    assert len(harness.solve_records()) == 2
+    assert len(harness.confidence_records()) == 4
+    assert all(pair.complete for pair in pairs)
+
+    refusing = RefusingGenerator()
+    pairs_again = harness.run(refusing)
+
+    assert refusing.requests == []
+    assert len(harness.solve_records()) == 2
+    assert len(harness.confidence_records()) == 4
+    assert [pair.outcome for pair in pairs_again] == [1, 0]
+
+
+def test_resume_refuses_a_different_decoding_seed(tmp_path):
+    harness = PairedHarness(tmp_path)
+    harness.run(ScriptedResponseGenerator(full_script()))
+
+    generator = RefusingGenerator()
+    with pytest.raises(ValueError, match="seed"):
+        harness.run(generator, settings=GenerationSettings(seed=7))
+
+    assert generator.requests == []
+
+
+def test_resume_refuses_a_different_prompt_version(tmp_path):
+    harness = PairedHarness(tmp_path)
+    harness.run(ScriptedResponseGenerator(full_script()))
+
+    class OtherBuilder(PlaceholderTrainingPromptBuilder):
+        VERSION = "training-prompt-other-v1"
+
+    generator = RefusingGenerator()
+    with pytest.raises(ValueError, match="prompt"):
+        harness.run(generator, builder=OtherBuilder())
+
+    assert generator.requests == []
+
+
+def test_resume_refuses_a_different_checkpoint_identity(tmp_path):
+    harness = PairedHarness(tmp_path)
+    harness.run(ScriptedResponseGenerator(full_script()))
+
+    other_model = ModelSpec(
+        name=MODEL.name,
+        model_id="org/checkpoint-999",
+        prompt_name="gen",
+        confidence_source="rubric",
+    )
+    generator = RefusingGenerator()
+    with pytest.raises(ValueError, match="model_id"):
+        harness.run(generator, model=other_model)
+
+    assert generator.requests == []
+
+
+def test_resume_refuses_a_record_mispaired_to_another_question(tmp_path):
+    harness = PairedHarness(tmp_path)
+    harness.run(ScriptedResponseGenerator(full_script()))
+    confidence_path = harness.output_dir / "confidence_records.jsonl"
+    lines = confidence_path.read_text(encoding="utf-8").splitlines()
+    payload = json.loads(lines[0])
+    payload["question_hash"] = "0" * 64
+    lines[0] = json.dumps(payload, ensure_ascii=False)
+    confidence_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    generator = RefusingGenerator()
+    with pytest.raises(ValueError, match="question_hash"):
+        harness.run(generator)
+
+    assert generator.requests == []
+
+
+def test_resume_refuses_a_confidence_record_without_a_saved_solve(tmp_path):
+    harness = PairedHarness(tmp_path)
+    harness.run(ScriptedResponseGenerator(full_script()))
+    solve_path = harness.output_dir / "solve_segments.jsonl"
+    lines = solve_path.read_text(encoding="utf-8").splitlines()
+    solve_path.write_text(lines[0] + "\n", encoding="utf-8")
+
+    generator = RefusingGenerator()
+    with pytest.raises(ValueError, match="solve"):
+        harness.run(generator)
+
+    assert generator.requests == []
+
+
+def test_each_path_generates_once_and_keeps_parse_failures_and_truncation(
+    tmp_path,
+):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 3 + 4?",
+                gold_answer="7",
+            )
+        ],
+    )
+    generator = ScriptedResponseGenerator(
+        [
+            "Let me add. <answer>7</answer>",
+            "I am not sure how to score this.",
+            GenerationResponse(
+                text="<confidence>0.9</confidence>",
+                finish_reason="length",
+            ),
+        ]
+    )
+
+    pairs = harness.run(generator)
+
+    assert len(generator.requests) == 3
+    assert len(harness.confidence_records()) == 2
+    training, followup = harness.confidence_records()
+    assert training.confidence is None
+    assert training.parse_status is ParseStatus.FAILED
+    assert training.parse_failure == "missing_confidence"
+    assert training.truncated is False
+    assert followup.confidence is None
+    assert followup.parse_status is ParseStatus.FAILED
+    assert followup.parse_failure == "truncated"
+    assert followup.truncated is True
+    assert followup.finish_reason == "length"
+    assert pairs[0].complete
+    assert pairs[0].outcome == 1
+
+
+def test_paired_evaluation_requires_greedy_decoding_and_a_fixed_seed(tmp_path):
+    harness = PairedHarness(tmp_path)
+    generator = RefusingGenerator()
+
+    with pytest.raises(ValueError, match="temperature"):
+        harness.run(generator, settings=GenerationSettings(temperature=0.7))
+    with pytest.raises(ValueError, match="seed"):
+        harness.run(generator, settings=GenerationSettings(seed=None))
+
+    assert generator.requests == []
+
+
+def test_pairing_preserves_missing_paths_instead_of_dropping_or_faking(
+    tmp_path,
+):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 3 + 4?",
+                gold_answer="7",
+            )
+        ],
+    )
+    generator = ScriptedResponseGenerator(
+        [
+            "Let me add. <answer>7</answer>",
+            "Looks right. <confidence>0.8</confidence>",
+        ]
+    )
+    with pytest.raises(AssertionError, match="ran out of responses"):
+        harness.run(generator)
+
+    solves = harness.solve_records()
+    confidences = harness.confidence_records()
+    assert len(solves) == 1
+    assert len(confidences) == 1
+
+    pairs = pair_confidence_records(solves, confidences)
+
+    assert len(pairs) == 1
+    assert pairs[0].complete is False
+    assert pairs[0].training_prompt is not None
+    assert pairs[0].user_followup is None
+    assert pairs[0].missing_paths == (ConfidenceRequestPath.USER_FOLLOWUP,)
+    assert pairs[0].outcome == 1
