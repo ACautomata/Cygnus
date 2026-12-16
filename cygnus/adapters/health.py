@@ -39,7 +39,10 @@ from cygnus.adapters.health_audit import (
     HealthAuditWriter,
     HealthRolloutAudit,
 )
-from cygnus.adapters.reward_entry import RewardEntryFactory
+from cygnus.adapters.reward_entry import (
+    RecordedReplayPolicy,
+    RewardEntryFactory,
+)
 from cygnus.adapters.rubric_agent_loop import (
     RolloutServerGenerator,
     TokenizerChatTemplate,
@@ -58,7 +61,6 @@ from cygnus.reward.model import (
 )
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.recorded import RecordedBatchScoring, RolloutScoreRecording
-from cygnus.reward.rubric import Rubric
 
 LOGGER = logging.getLogger("cygnus.health")
 
@@ -852,8 +854,11 @@ class HealthCheckRunner:
         }
         recorder = self.audit_context.get()
         if recorder is None:
+            factory = RewardEntryFactory()
+            config = factory.config(ConfidenceSource.SCORING_SEGMENT)
             batch = RecordedBatchScoring(
-                RewardEntryFactory().config(ConfidenceSource.SCORING_SEGMENT)
+                config,
+                policy=RecordedReplayPolicy().for_factory(factory, config),
             ).score(records, recordings)
             rewards = list(batch.entries)
         else:
@@ -864,10 +869,13 @@ class HealthCheckRunner:
                 result.record.rollout_id not in recorder.rewards
                 for result in rollout_results
             ):
+                factory = RewardEntryFactory()
+                config = factory.config(ConfidenceSource.SCORING_SEGMENT)
                 batch = RecordedBatchScoring(
-                    RewardEntryFactory().config(
-                        ConfidenceSource.SCORING_SEGMENT
-                    )
+                    config,
+                    policy=RecordedReplayPolicy().for_factory(
+                        factory, config
+                    ),
                 ).score(records, recordings)
                 for record, reward in zip(records, batch.entries):
                     recorder.rewards.setdefault(record.rollout_id, reward)
@@ -1023,7 +1031,7 @@ class HealthCheckFactory:
             template=template,
             generator=generator,
             parser=ConfidenceParser(),
-            rubric=Rubric(),
+            rubric=RewardEntryFactory().policy().rubric,
             config=ScoringSegmentConfig(
                 max_tokens=health_config.scoring_max_tokens,
                 reask_max_tokens=health_config.reask_max_tokens,

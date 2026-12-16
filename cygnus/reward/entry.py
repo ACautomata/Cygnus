@@ -15,6 +15,7 @@ from cygnus.reward.model import (
     RolloutRecord,
 )
 from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.policy import DomainPolicy, DomainPolicyCatalog
 from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import (
     AnswerExtractor,
@@ -47,17 +48,23 @@ class RewardEntry:
     """
 
     @classmethod
-    def create(cls, scorer: Scorer, config: RewardConfig) -> RewardEntry:
-        """Build an entry with the kernel's default collaborators."""
+    def create(
+        cls,
+        scorer: Scorer,
+        config: RewardConfig,
+        policy: DomainPolicy | None = None,
+    ) -> RewardEntry:
+        """Build an entry with the domain's rubric and outcome policy."""
+        resolved = policy or DomainPolicyCatalog().for_domain(config.domain)
         confidence_parser = ConfidenceParser()
         return cls(
             scorer=scorer,
             config=config,
-            rubric=Rubric(),
+            rubric=resolved.rubric,
             confidence_parser=confidence_parser,
             format_rule=FormatRule(confidence_parser),
             answer_extractor=AnswerExtractor(),
-            outcome_judge=OutcomeJudge(),
+            outcome_judge=resolved.outcome_judge,
             reward_formula=RewardFormula(),
             calibrator=Calibrator(),
         )

@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-from cygnus.adapters.reward_entry import RewardEntryFactory
+from cygnus.adapters.reward_entry import RecordedReplayPolicy, RewardEntryFactory
 from cygnus.adapters.rubric_agent_loop import (
     RolloutServerGenerator,
     TokenizerChatTemplate,
@@ -46,8 +46,8 @@ from cygnus.adapters.verl_reward import (
 from cygnus.reward.entry import RolloutReward
 from cygnus.reward.model import ConfidenceSource
 from cygnus.reward.parse import ConfidenceParser
+from cygnus.reward.policy import DomainPolicy
 from cygnus.reward.recorded import RecordedBatchScoring, RolloutScoreRecording
-from cygnus.reward.rubric import Rubric
 
 
 @dataclass(frozen=True)
@@ -244,6 +244,7 @@ class DeferredScoringPass:
         evidence: ScoringEvidence,
         diagnostics: ScoringDiagnostics,
         entry_factory: Any,
+        scoring_policy: DomainPolicy | None = None,
     ) -> None:
         self.config = config
         self.runner = runner
@@ -252,6 +253,7 @@ class DeferredScoringPass:
         self.evidence = evidence
         self.diagnostics = diagnostics
         self.entry_factory = entry_factory
+        self.scoring_policy = scoring_policy
 
     def run(self, batch: Any, trainer_step: int) -> None:
         """Score the batch, write rewards, and append the audit records."""
@@ -263,8 +265,14 @@ class DeferredScoringPass:
         recordings = {
             item.deferred.row.rollout_id: item.recording for item in scored
         }
+        reward_config = self.entry_factory.config(
+            ConfidenceSource.SCORING_SEGMENT
+        )
+        policy = self.scoring_policy or RecordedReplayPolicy().for_factory(
+            self.entry_factory, reward_config
+        )
         result = RecordedBatchScoring(
-            self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+            reward_config, policy=policy
         ).score(records, recordings)
         for item in scored:
             item.deferred.row.recording = item.recording
@@ -854,11 +862,13 @@ class DeferredScoringFactory:
             tokenizer, self._template_kwargs(trainer)
         )
         generator = RolloutServerGenerator(client, tokenizer)
+        entry_factory = RewardEntryFactory()
+        scoring_policy = entry_factory.policy()
         scoring = ScoringSegmentRunner(
             template=template,
             generator=generator,
             parser=ConfidenceParser(),
-            rubric=Rubric(),
+            rubric=scoring_policy.rubric,
             config=ScoringSegmentConfig(
                 max_tokens=config.max_tokens,
                 reask_max_tokens=config.reask_max_tokens,
@@ -882,7 +892,8 @@ class DeferredScoringFactory:
             sink=sink,
             evidence=evidence,
             diagnostics=diagnostics,
-            entry_factory=RewardEntryFactory(),
+            entry_factory=entry_factory,
+            scoring_policy=scoring_policy,
         )
 
     def _client_class(self) -> type:
