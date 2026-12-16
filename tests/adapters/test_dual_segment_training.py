@@ -1,0 +1,503 @@
+"""verl adapter for the rubric-rlcr-st solve and scoring training rows."""
+
+import asyncio
+from dataclasses import dataclass, field, replace
+
+import pytest
+
+from cygnus.adapters.dual_segment_training import (
+    DualSegmentBatchExpander,
+    DualSegmentRewardRouter,
+    DualSegmentRollout,
+    DualSegmentRowConverter,
+)
+from cygnus.adapters.scoring_segment import TextGeneration
+from cygnus.adapters.scoring_training_loop import ScoringTrainingAgentLoop
+from cygnus.adapters.verl_reward import VerlRewardManager
+from cygnus.reward.scoring_arm import (
+    ScoringTrainingConfig,
+    SegmentTrajectory,
+    SegmentType,
+)
+from cygnus.reward.segment_training import (
+    GrpoAdvantageEstimator,
+    SegmentTrainingRowBuilder,
+)
+from tests.adapters.fakes import (
+    FakeDataProto,
+    FakeTensor,
+    TokenTableTokenizer,
+)
+
+SYSTEM_PROMPT = "You are a careful assistant."
+SOLVE_VALID = "3 + 4 = 7</think><answer>7</answer>"
+SOLVE_WRONG = "3 + 4 = 8</think><answer>8</answer>"
+GOLD_ANSWER = "GOLD-ANSWER-7"
+QUESTION = "What is 3 + 4?"
+RAW_PROMPT = [
+    {"role": "system", "content": SYSTEM_PROMPT},
+    {"role": "user", "content": f"\n\nPROBLEM: {QUESTION}\n\n"},
+]
+TOKEN_TABLE = {
+    1: "prompt-1",
+    2: "3 + 4 = 7",
+    3: "</think>",
+    4: "<answer>7</answer>",
+    5: "3 + 4 = 8",
+    6: "<answer>8</answer>",
+    20: "<analysis>",
+    21: "</confidence>",
+}
+
+
+def scoring_text(confidence: float) -> str:
+    return (
+        "<analysis>\n"
+        "1. Uncertain reasoning: no uncertain step.\n"
+        "2. Calculation fidelity: the arithmetic is checked.\n"
+        "3. Independent verification: a second method agrees.\n"
+        "4. Answer alignment: the answer matches the question.\n"
+        "</analysis>\n"
+        f"<confidence>{confidence}</confidence>"
+    )
+
+
+class FakeOutcomeJudge:
+    def is_correct(self, gold_answer, answer):
+        return str(gold_answer) == GOLD_ANSWER and str(answer) == "7"
+
+
+@dataclass
+class Metrics:
+    generate_sequences: float = 1.25
+
+
+@dataclass
+class FakeSolveOutput:
+    prompt_ids: list
+    response_ids: list
+    response_mask: list
+    response_logprobs: list | None = None
+    extra_fields: dict = field(default_factory=dict)
+    metrics: Metrics = field(default_factory=Metrics)
+
+
+class FakeTokenizer:
+    def __init__(self, table):
+        self.table = dict(table)
+        self.template_requests = []
+
+    def decode(self, token_ids, skip_special_tokens=True):
+        return "".join(self.table.get(int(token), "") for token in token_ids)
+
+    def apply_chat_template(
+        self, messages, add_generation_prompt, tokenize, **kwargs
+    ):
+        self.template_requests.append([dict(message) for message in messages])
+        return [len(messages), len(messages[-1]["content"])]
+
+
+class FakeSolveLoop:
+    def __init__(self, outputs):
+        self.outputs = list(outputs)
+
+    async def run(self, sampling_params, **kwargs):
+        return self.outputs.pop(0)
+
+
+class FakeScoringGenerator:
+    def __init__(self, generations):
+        self.generations = list(generations)
+        self.requests = []
+
+    async def generate(self, prompt_ids, sampling_params):
+        self.requests.append((list(prompt_ids), dict(sampling_params)))
+        return self.generations.pop(0)
+
+
+def solve_output(response_ids):
+    return FakeSolveOutput(
+        prompt_ids=[1, 2],
+        response_ids=list(response_ids),
+        response_mask=[1, 1, 1],
+        response_logprobs=[-0.1, -0.2, -0.3],
+        extra_fields={"global_steps": 7},
+    )
+
+
+def generation(confidence, **overrides):
+    values = {
+        "text": scoring_text(confidence),
+        "token_ids": (20, 21),
+        "stop_reason": "completed",
+        "weight_step": 7,
+        "logprobs": (-0.4, -0.5),
+    }
+    values.update(overrides)
+    return TextGeneration(**values)
+
+
+def make_kwargs(session_id):
+    return {
+        "raw_prompt": [dict(message) for message in RAW_PROMPT],
+        "uid": "group-1",
+        "session_id": session_id,
+        "global_steps": 7,
+        "extra_info": {"question": QUESTION},
+        "reward_model": {"ground_truth": GOLD_ANSWER},
+    }
+
+
+class RolloutHarness:
+    """Runs the #146 dual-segment loop with deterministic fakes."""
+
+    def make(self, solve_outputs, generations):
+        tokenizer = FakeTokenizer(TOKEN_TABLE)
+        loop = ScoringTrainingAgentLoop(
+            solve_loop=FakeSolveLoop(solve_outputs),
+            scoring_generator=FakeScoringGenerator(generations),
+            tokenizer=tokenizer,
+            config=ScoringTrainingConfig(),
+        )
+        return loop, tokenizer
+
+    def extra_fields(self, solve_outputs, generations):
+        loop, tokenizer = self.make(solve_outputs, generations)
+        outputs = [
+            asyncio.run(loop.run({}, **make_kwargs(session_id)))
+            for session_id in range(len(solve_outputs))
+        ]
+        return [output.extra_fields for output in outputs], tokenizer
+
+
+def builder():
+    return SegmentTrainingRowBuilder(outcome_judge=FakeOutcomeJudge())
+
+
+def converter(tokenizer):
+    return DualSegmentRowConverter(tokenizer, builder=builder())
+
+
+def rollouts(extra_fields_list):
+    return [
+        DualSegmentRollout(
+            question=QUESTION,
+            gold_answer=GOLD_ANSWER,
+            extra_fields=extra_fields,
+        )
+        for extra_fields in extra_fields_list
+    ]
+
+
+def test_dual_segment_generation_becomes_two_independent_training_rows():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+
+    batch = converter(tokenizer).convert(rollouts(extra_fields_list))
+    result = GrpoAdvantageEstimator().compute(
+        batch.solve_rows + batch.scoring_rows
+    )
+
+    assert len(batch.solve_rows) == 2
+    assert len(batch.scoring_rows) == 2
+    assert batch.missing_pairs == ()
+    solve_rows = result.rows[:2]
+    scoring_rows = result.rows[2:]
+    assert [row.segment_type for row in solve_rows] == [
+        SegmentType.SOLVE,
+        SegmentType.SOLVE,
+    ]
+    assert [row.segment_type for row in scoring_rows] == [
+        SegmentType.SCORING,
+        SegmentType.SCORING,
+    ]
+    assert [row.training_uid for row in solve_rows] == [
+        "group-1:solve",
+        "group-1:solve",
+    ]
+    assert [row.training_uid for row in scoring_rows] == [
+        "group-1:scoring",
+        "group-1:scoring",
+    ]
+    assert [row.source_rollout_id for row in solve_rows] == [
+        "group-1:0",
+        "group-1:1",
+    ]
+    assert [row.source_rollout_id for row in scoring_rows] == [
+        "group-1:0",
+        "group-1:1",
+    ]
+    assert [row.prompt_ids for row in solve_rows] == [(1, 2), (1, 2)]
+    expected_scoring_prompts = [
+        SegmentTrajectory.from_dict(
+            extra_fields["scoring_trajectory"]
+        ).prompt_ids
+        for extra_fields in extra_fields_list
+    ]
+    assert [row.prompt_ids for row in scoring_rows] == expected_scoring_prompts
+    assert [row.loss_mask for row in solve_rows] == [(1, 1, 1), (1, 1, 1)]
+    assert [row.loss_mask for row in scoring_rows] == [(1, 1), (1, 1)]
+    assert [row.old_logprobs for row in solve_rows] == [
+        (-0.1, -0.2, -0.3),
+        (-0.1, -0.2, -0.3),
+    ]
+    assert [row.old_logprobs for row in scoring_rows] == [
+        (-0.4, -0.5),
+        (-0.4, -0.5),
+    ]
+    assert [row.reward for row in solve_rows] == pytest.approx([1.48, 0.875])
+    assert [row.reward for row in scoring_rows] == pytest.approx([0.96, 0.75])
+    solve_advantages = [row.advantage for row in solve_rows]
+    scoring_advantages = [row.advantage for row in scoring_rows]
+    assert solve_advantages == pytest.approx([0.3025, -0.3025])
+    assert scoring_advantages == pytest.approx([0.105, -0.105])
+    assert solve_advantages != pytest.approx(scoring_advantages)
+    assert GOLD_ANSWER not in tokenizer.template_requests[0][1]["content"]
+
+
+def test_mixed_uid_advantage_computation_is_rejected():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    batch = converter(tokenizer).convert(rollouts(extra_fields_list))
+    mixed_solve = replace(batch.solve_rows[0], group_uid="group-1")
+    mixed_scoring = replace(batch.scoring_rows[0], group_uid="group-1")
+
+    with pytest.raises(ValueError, match="mixes segment types"):
+        GrpoAdvantageEstimator().compute([mixed_solve, mixed_scoring])
+
+
+def make_data_proto(extra_fields_list, solve_tokens_list):
+    return FakeDataProto(
+        batch={
+            "prompts": FakeTensor([[1, 2] for _ in extra_fields_list]),
+            "responses": FakeTensor(
+                [list(tokens) for tokens in solve_tokens_list]
+            ),
+            "attention_mask": FakeTensor(
+                [[1] * (2 + len(tokens)) for tokens in solve_tokens_list]
+            ),
+        },
+        non_tensor_batch={
+            "uid": ["group-1" for _ in extra_fields_list],
+            "session_id": list(range(len(extra_fields_list))),
+            "global_steps": [7 for _ in extra_fields_list],
+            "reward_model": [
+                {"style": "rule", "ground_truth": GOLD_ANSWER}
+                for _ in extra_fields_list
+            ],
+            "extra_info": [
+                {"question": QUESTION} for _ in extra_fields_list
+            ],
+            "raw_prompt": [
+                [dict(message) for message in RAW_PROMPT]
+                for _ in extra_fields_list
+            ],
+            "tool_extra_fields": list(extra_fields_list),
+        },
+    )
+
+
+def test_batch_expansion_splits_each_rollout_into_two_rows():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+
+    assert len(expanded.batch["prompts"].data) == 4
+    assert expanded.non_tensor_batch["uid"] == [
+        "group-1:solve",
+        "group-1:scoring",
+        "group-1:solve",
+        "group-1:scoring",
+    ]
+    assert expanded.non_tensor_batch["segment_type"] == [
+        "solve",
+        "scoring",
+        "solve",
+        "scoring",
+    ]
+    assert expanded.non_tensor_batch["source_rollout_id"] == [
+        "group-1:0",
+        "group-1:0",
+        "group-1:1",
+        "group-1:1",
+    ]
+    assert expanded.batch["responses"].data == [
+        [2, 3, 4],
+        [20, 21, 0],
+        [5, 3, 6],
+        [20, 21, 0],
+    ]
+    assert expanded.batch["attention_mask"].data == [
+        [1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 0],
+        [1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 0],
+    ]
+    fields = expanded.non_tensor_batch["segment_fields"]
+    assert [item["segment_type"] for item in fields] == [
+        "solve",
+        "scoring",
+        "solve",
+        "scoring",
+    ]
+    assert [item["reward"] for item in fields] == pytest.approx(
+        [1.48, 0.96, 0.875, 0.75]
+    )
+    assert [item["advantage"] for item in fields] == pytest.approx(
+        [0.3025, 0.105, -0.3025, -0.105]
+    )
+    assert [item["effective_tokens"] for item in fields] == [3, 2, 3, 2]
+    assert [item["parse_status"] for item in fields] == [
+        "not_applicable",
+        "success",
+        "not_applicable",
+        "success",
+    ]
+    assert [item["old_logprobs"] for item in fields] == [
+        [-0.1, -0.2, -0.3],
+        [-0.4, -0.5],
+        [-0.1, -0.2, -0.3],
+        [-0.4, -0.5],
+    ]
+    assert [(group.segment_type, group.total) for group in expanded.telemetry] == [
+        (SegmentType.SOLVE, 2),
+        (SegmentType.SCORING, 2),
+    ]
+    assert expanded.missing_pairs == ()
+
+
+def test_batch_expansion_records_a_missing_scoring_pair_without_fabricating():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+    del extra_fields_list[1]["scoring_trajectory"]
+    extra_fields_list[1]["scoring_error"] = "RuntimeError: server unavailable"
+    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+
+    assert expanded.missing_pairs == ("group-1:1",)
+    assert expanded.non_tensor_batch["uid"] == [
+        "group-1:solve",
+        "group-1:scoring",
+        "group-1:solve",
+    ]
+    assert len(expanded.batch["prompts"].data) == 3
+    scoring = expanded.non_tensor_batch["segment_fields"][1]
+    assert scoring["segment_type"] == "scoring"
+    assert scoring["advantage"] == 0.0
+
+
+def single_row(expanded, index):
+    return FakeDataProto(
+        batch={
+            key: FakeTensor([value.data[index]])
+            for key, value in expanded.batch.items()
+        },
+        non_tensor_batch={
+            key: [value[index]]
+            for key, value in expanded.non_tensor_batch.items()
+        },
+    )
+
+
+def segment_manager(tokenizer):
+    return VerlRewardManager(
+        config=None,
+        tokenizer=tokenizer,
+        scoring_arm="rubric-rlcr-st",
+        scoring_config=ScoringTrainingConfig(),
+        segment_router=DualSegmentRewardRouter(
+            tokenizer, converter=converter(tokenizer)
+        ),
+    )
+
+
+def test_reward_manager_routes_solve_and_scoring_rows_to_their_rewards():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    manager = segment_manager(tokenizer)
+
+    solve_result = asyncio.run(manager.run_single(single_row(expanded, 0)))
+    scoring_result = asyncio.run(manager.run_single(single_row(expanded, 1)))
+
+    assert solve_result["reward_score"] == pytest.approx(1.48)
+    solve_info = solve_result["reward_extra_info"]
+    assert solve_info["segment_type"] == "solve"
+    assert solve_info["effective_tokens"] == 3
+    assert solve_info["parse_status"] == "not_applicable"
+    assert solve_info["confidence"] == pytest.approx(0.8)
+    assert solve_info["advantage"] == pytest.approx(0.3025)
+    assert scoring_result["reward_score"] == pytest.approx(0.96)
+    scoring_info = scoring_result["reward_extra_info"]
+    assert scoring_info["segment_type"] == "scoring"
+    assert scoring_info["effective_tokens"] == 2
+    assert scoring_info["parse_status"] == "success"
+    assert scoring_info["confidence"] == pytest.approx(0.8)
+    assert scoring_info["brier_term"] == pytest.approx(0.96)
+    assert scoring_info["advantage"] == pytest.approx(0.105)
+
+
+def test_invalid_scoring_row_routes_to_zero_reward_and_zero_loss_mask():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])],
+        [generation(0.8, text="no protocol here")],
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    manager = segment_manager(tokenizer)
+
+    result = asyncio.run(manager.run_single(single_row(expanded, 1)))
+
+    assert result["reward_score"] == 0.0
+    info = result["reward_extra_info"]
+    assert info["segment_type"] == "scoring"
+    assert info["effective_tokens"] == 0
+    assert info["parse_status"] == "failed"
+    assert info["failure_reason"] == "missing_analysis"
+    assert expanded.batch["attention_mask"].data[1] == [1, 1, 0, 0, 0]
+
+
+def test_reward_manager_without_cached_segment_fields_recomputes_the_row():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    data.non_tensor_batch["segment_type"] = ["solve"]
+    manager = segment_manager(tokenizer)
+
+    result = asyncio.run(manager.run_single(data))
+
+    assert result["reward_score"] == pytest.approx(1.48)
+    assert result["reward_extra_info"]["segment_type"] == "solve"
+
+
+def test_segment_reward_manager_rejects_a_row_without_segment_type():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    manager = segment_manager(tokenizer)
+
+    with pytest.raises(ValueError, match="segment_type"):
+        asyncio.run(manager.run_single(data))

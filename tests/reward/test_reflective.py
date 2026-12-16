@@ -306,3 +306,15 @@ def test_duplicate_confidence_has_no_retained_confidence():
     verdict = ScoringTrainingGate().evaluate(response, outcome=1, truncated=False)
 
     assert verdict.confidence is None
+
+
+def test_judge_decides_protocol_acceptance_without_an_outcome():
+    accepted = ScoringTrainingGate().judge(VALID_RESPONSE, truncated=False)
+    rejected = ScoringTrainingGate().judge("partial output", truncated=True)
+
+    assert accepted.accepted is True
+    assert accepted.confidence == pytest.approx(0.8)
+    assert accepted.failure_reason is None
+    assert rejected.accepted is False
+    assert rejected.failure_reason is ScoringGateFailure.TRUNCATED
+    assert rejected.truncated is True

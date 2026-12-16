@@ -135,6 +135,16 @@ class ScoringGateFailure(str, Enum):
 
 
 @dataclass(frozen=True)
+class ScoringGateJudgement:
+    """The gate's protocol decision without the outcome-dependent reward."""
+
+    accepted: bool
+    confidence: float | None
+    failure_reason: ScoringGateFailure | None
+    truncated: bool
+
+
+@dataclass(frozen=True)
 class ScoringGateVerdict:
     """The scoring training gate's decision for one scoring segment."""
 
@@ -169,29 +179,51 @@ class ScoringTrainingGate:
             reward_formula = RewardFormula()
         self.reward_formula = reward_formula
 
-    def evaluate(
-        self, response_text: str, *, outcome: int, truncated: bool
-    ) -> ScoringGateVerdict:
-        """Judge one scoring segment against the output protocol."""
+    def judge(
+        self, response_text: str, *, truncated: bool
+    ) -> ScoringGateJudgement:
+        """Decide protocol acceptance without needing the solve outcome."""
         confidence = self._best_effort_confidence(response_text)
         failure = self._failure(response_text)
         if truncated:
             failure = ScoringGateFailure.TRUNCATED
         if failure is not None:
-            return ScoringGateVerdict(
+            return ScoringGateJudgement(
                 accepted=False,
-                reward=0.0,
-                loss_mask=0,
                 confidence=confidence,
                 failure_reason=failure,
                 truncated=truncated,
             )
         assert confidence is not None
+        return ScoringGateJudgement(
+            accepted=True,
+            confidence=confidence,
+            failure_reason=None,
+            truncated=False,
+        )
+
+    def evaluate(
+        self, response_text: str, *, outcome: int, truncated: bool
+    ) -> ScoringGateVerdict:
+        """Judge one scoring segment against the output protocol."""
+        judgement = self.judge(response_text, truncated=truncated)
+        if not judgement.accepted:
+            return ScoringGateVerdict(
+                accepted=False,
+                reward=0.0,
+                loss_mask=0,
+                confidence=judgement.confidence,
+                failure_reason=judgement.failure_reason,
+                truncated=judgement.truncated,
+            )
+        assert judgement.confidence is not None
         return ScoringGateVerdict(
             accepted=True,
-            reward=self.reward_formula.brier_term(outcome, confidence),
+            reward=self.reward_formula.brier_term(
+                outcome, judgement.confidence
+            ),
             loss_mask=1,
-            confidence=confidence,
+            confidence=judgement.confidence,
             failure_reason=None,
             truncated=False,
         )
