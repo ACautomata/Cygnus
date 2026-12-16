@@ -461,3 +461,138 @@ def test_frozen_record_store_round_trips_and_reports_all_differences(tmp_path):
 
     assert loaded["overrides"] == list(prepared.overrides)
     assert loaded["task"]["judge"] == "normalized_exact_match"
+
+
+def test_frozen_launch_script_contains_finalization_and_device_sampling(tmp_path):
+    fixture = LaunchFixture(tmp_path)
+    launcher = ROOT / "scripts" / "launch_hotpotqa_async_cygnus.sh"
+    settings = fixture.settings("full", LAUNCHER_SCRIPT=str(launcher))
+
+    prepared = HotpotQaRunPreparer(settings).prepare(
+        GrpoRecipe.load(HOTPOTQA_RECIPE)
+    )
+
+    frozen = prepared.layout.launch_script.read_text(encoding="utf-8")
+    assert "finalize_hotpotqa_run.py" in frozen
+    assert 'HY_SMI_LOG="${RUN_DIR}/hy_smi.log"' in frozen
+    assert "sample_hotpotqa_devices.py" in frozen
+    assert f'RUN_NAME="{settings.run_name}"' in frozen
+    assert "pkill" not in frozen
+    assert '--training-exit-code "${status}"' in frozen
+
+
+def test_resume_rejects_tampered_frozen_launch_artifacts_without_rewriting(
+    tmp_path,
+):
+    import pytest
+
+    for relative in (
+        "launch_env.txt",
+        "launch.sh",
+        "recipe_overrides.txt",
+    ):
+        case_root = tmp_path / relative.replace(".", "_")
+        case_root.mkdir()
+        fixture = LaunchFixture(case_root)
+        settings = fixture.settings("full")
+        prepared = HotpotQaRunPreparer(settings).prepare(
+            GrpoRecipe.load(HOTPOTQA_RECIPE)
+        )
+        layout = prepared.layout
+        artifact = layout.run_dir / relative
+        artifact.write_text(
+            artifact.read_text(encoding="utf-8") + "# tampered\n",
+            encoding="utf-8",
+        )
+        record_before = layout.launch_record.read_bytes()
+        env_before = layout.launch_env.read_bytes()
+        script_before = layout.launch_script.read_bytes()
+        overrides_before = layout.recipe_overrides.read_bytes()
+        tampered_before = artifact.read_bytes()
+
+        with pytest.raises(ValueError, match=relative):
+            HotpotQaRunPreparer(settings).prepare(
+                GrpoRecipe.load(HOTPOTQA_RECIPE)
+            )
+
+        assert layout.launch_record.read_bytes() == record_before
+        assert layout.launch_env.read_bytes() == env_before
+        assert layout.launch_script.read_bytes() == script_before
+        assert layout.recipe_overrides.read_bytes() == overrides_before
+        assert artifact.read_bytes() == tampered_before
+
+
+def test_resume_rejects_a_missing_frozen_artifact_manifest(tmp_path):
+    import pytest
+
+    fixture = LaunchFixture(tmp_path)
+    settings = fixture.settings("full")
+    prepared = HotpotQaRunPreparer(settings).prepare(
+        GrpoRecipe.load(HOTPOTQA_RECIPE)
+    )
+    manifest = prepared.layout.run_dir / "frozen_artifacts.json"
+    assert manifest.is_file()
+    manifest.unlink()
+
+    with pytest.raises(ValueError, match="frozen_artifacts.json"):
+        HotpotQaRunPreparer(settings).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
+
+
+def test_resume_appends_launch_history_and_preserves_existing_run_artifacts(
+    tmp_path,
+):
+    fixture = LaunchFixture(tmp_path)
+    settings = fixture.settings("full")
+    prepared = HotpotQaRunPreparer(settings).prepare(
+        GrpoRecipe.load(HOTPOTQA_RECIPE)
+    )
+    layout = prepared.layout
+    record_before = layout.launch_record.read_bytes()
+    env_before = layout.launch_env.read_bytes()
+    script_before = layout.launch_script.read_bytes()
+    overrides_before = layout.recipe_overrides.read_bytes()
+    (layout.run_dir / "metrics.jsonl").write_text(
+        '{"step": 1}\n', encoding="utf-8"
+    )
+    (layout.run_dir / "train.log").write_text(
+        "attempt 1 log\n", encoding="utf-8"
+    )
+    diag_file = layout.diag_dir / "reward-diagnostics-1.jsonl"
+    diag_file.write_text('{"reward": 1.0}\n', encoding="utf-8")
+    (layout.run_dir / "exit_code").write_text("1\n", encoding="utf-8")
+    history_path = layout.run_dir / "launch_history.jsonl"
+    assert history_path.is_file()
+    first_event = json.loads(
+        history_path.read_text(encoding="utf-8").splitlines()[0]
+    )
+    assert first_event["event"] == "prepared"
+    assert first_event["resumed"] is False
+    assert first_event["source_revision"]["run_sha"] == "abcdef1"
+
+    resumed = HotpotQaRunPreparer(settings).prepare(
+        GrpoRecipe.load(HOTPOTQA_RECIPE)
+    )
+
+    assert resumed.resumed is True
+    assert layout.launch_record.read_bytes() == record_before
+    assert layout.launch_env.read_bytes() == env_before
+    assert layout.launch_script.read_bytes() == script_before
+    assert layout.recipe_overrides.read_bytes() == overrides_before
+    assert (layout.run_dir / "metrics.jsonl").read_text(encoding="utf-8") == (
+        '{"step": 1}\n'
+    )
+    assert (layout.run_dir / "train.log").read_text(encoding="utf-8") == (
+        "attempt 1 log\n"
+    )
+    assert diag_file.read_text(encoding="utf-8") == '{"reward": 1.0}\n'
+    events = [
+        json.loads(line)
+        for line in history_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [event["event"] for event in events] == ["prepared", "resumed"]
+    resumed_event = events[1]
+    assert resumed_event["resumed"] is True
+    assert resumed_event["previous_exit_code"] == 1
+    assert resumed_event["instance"] == "instance-1"
+    assert resumed_event["source_revision"]["run_sha"] == "abcdef1"

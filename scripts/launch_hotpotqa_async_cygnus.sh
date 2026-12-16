@@ -256,7 +256,7 @@ if ! "${PYTHON_EXECUTABLE}" \
     exit 2
 fi
 
-for REQUIRED_PATH in "${LAUNCH_RECORD}" "${LAUNCH_ENV}" "${RECIPE_OVERRIDES}" "${FROZEN_SCRIPT}" "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}" "${PLACEHOLDER_DIAG_DIR}" "${EVIDENCE_DIR}"; do
+for REQUIRED_PATH in "${LAUNCH_RECORD}" "${LAUNCH_ENV}" "${RECIPE_OVERRIDES}" "${FROZEN_SCRIPT}" "${RUN_DIR}/frozen_artifacts.json" "${RUN_DIR}/launch_history.jsonl" "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}" "${PLACEHOLDER_DIAG_DIR}" "${EVIDENCE_DIR}"; do
     if [[ ! -e "${REQUIRED_PATH}" ]]; then
         echo "ERROR: prepared HotPotQA launch artifact is missing: ${REQUIRED_PATH}" >&2
         exit 2
@@ -306,27 +306,59 @@ export CYGNUS_HEALTH_ENABLED="${HEALTH_ENABLED}"
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
 
+HY_SMI_LOG="${RUN_DIR}/hy_smi.log"
+HY_SMI_INTERVAL=${HY_SMI_INTERVAL:-10}
+HY_SMI_BINARY=${HY_SMI_BINARY:-hy-smi}
+HY_SMI_SAMPLER_PID=""
+
+start_device_sampler() {
+    "${PYTHON_EXECUTABLE}" \
+        "${REPO_ROOT}/scripts/sample_hotpotqa_devices.py" \
+        --log "${HY_SMI_LOG}" --interval "${HY_SMI_INTERVAL}" \
+        --hy-smi "${HY_SMI_BINARY}" \
+        >> "${HY_SMI_LOG}" 2>&1 &
+    HY_SMI_SAMPLER_PID=$!
+    echo "DEVICE_SAMPLER pid=${HY_SMI_SAMPLER_PID} log=${HY_SMI_LOG} interval=${HY_SMI_INTERVAL}"
+}
+
+stop_device_sampler() {
+    if [[ -n "${HY_SMI_SAMPLER_PID:-}" ]]; then
+        if ! kill -TERM "${HY_SMI_SAMPLER_PID}" 2>/dev/null; then
+            echo "[device-sampler] stop signal failed for pid ${HY_SMI_SAMPLER_PID}" >> "${HY_SMI_LOG}"
+        fi
+        if ! wait "${HY_SMI_SAMPLER_PID}" 2>/dev/null; then
+            :
+        fi
+        HY_SMI_SAMPLER_PID=""
+    fi
+}
+
 rm -f "${RUN_DIR}/exit_code"
 finish_run() {
     status=$?
-    echo "${status}" > "${RUN_DIR}/exit_code"
+    stop_device_sampler
     if [[ -f "${LAUNCH_RECORD}" ]]; then
+        finalize_status=0
         "${PYTHON_EXECUTABLE}" \
-            "${REPO_ROOT}/scripts/summarize_reward_diagnostics.py" \
-            "${DIAG_DIR}" "${RUN_DIR}/reward_summary.json" || true
-        "${PYTHON_EXECUTABLE}" \
-            "${REPO_ROOT}/scripts/summarize_scoring_costs.py" \
-            "${RUN_DIR}/reward_summary.json" "${RUN_DIR}/metrics.jsonl" \
-            "${RUN_DIR}/scoring_costs.json" || true
-        "${PYTHON_EXECUTABLE}" \
-            "${REPO_ROOT}/scripts/summarize_deferred_scoring.py" \
-            "${EVIDENCE_DIR}" "${RUN_DIR}/deferred_scoring_summary.json" || true
-        "${PYTHON_EXECUTABLE}" \
-            "${REPO_ROOT}/scripts/report_hotpotqa_run.py" "${RUN_DIR}" || true
+            "${REPO_ROOT}/scripts/finalize_hotpotqa_run.py" \
+            "${RUN_DIR}" --training-exit-code "${status}" ||
+            finalize_status=$?
+        if (( finalize_status != 0 )); then
+            echo "ERROR: HotPotQA summaries or report failed; diagnostics in ${RUN_DIR}/postprocess.log and ${RUN_DIR}/postprocess_status.json" >&2
+            if (( status == 0 )); then
+                echo "1" > "${RUN_DIR}/exit_code"
+                status=1
+            elif [[ ! -f "${RUN_DIR}/exit_code" ]]; then
+                echo "${status}" > "${RUN_DIR}/exit_code"
+            fi
+        fi
+    else
+        echo "${status}" > "${RUN_DIR}/exit_code"
     fi
     exit "${status}"
 }
 trap finish_run EXIT
+start_device_sampler
 
 if [[ "${HOTPOTQA_LOG_TEE:-${RUBRIC_LOG_TEE:-1}}" == "1" ]]; then
     export HOTPOTQA_LOG_TEE=0
