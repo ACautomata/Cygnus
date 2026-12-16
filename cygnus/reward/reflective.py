@@ -1,0 +1,252 @@
+"""The versioned reflective rubric and the scoring training gate.
+
+``ReflectiveRubric`` owns the rubric-rlcr-st scoring request: one system
+context plus one user message that carries the original question, the complete
+solve segment, the four reflective checks, and the output protocol. The
+request is versioned and hashed so training and evaluation can identify the
+exact instructions that produced a confidence.
+
+``ScoringTrainingGate`` decides whether one scoring segment enters the scoring
+loss. Accepted segments receive the pure Brier term; rejected segments receive
+zero reward and a zero loss mask with a distinguishable reason. The gate never
+re-asks and never imputes.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import re
+from dataclasses import dataclass
+from enum import Enum
+
+from cygnus.reward.model import RolloutRecord
+from cygnus.reward.rubric import ChatTurn
+from cygnus.reward.rules import RewardFormula
+
+
+@dataclass(frozen=True)
+class ReflectiveScoringRequest:
+    """The complete versioned scoring request for one rollout."""
+
+    record: RolloutRecord
+    turns: tuple[ChatTurn, ...]
+    version: str
+    prompt_hash: str
+    confidence_target: str
+
+
+class ReflectiveRubric:
+    """The versioned reflective rubric and the single-user scoring request."""
+
+    VERSION = "reflective-v1"
+    CONFIDENCE_TARGET = (
+        "the probability that the final answer in the solution correctly "
+        "answers the original problem"
+    )
+    CHECKS = (
+        "Uncertain reasoning: identify the specific reasoning steps you are "
+        "unsure about, and explain how that uncertainty changes the "
+        "probability that the final answer is correct.",
+        "Calculation fidelity: check the arithmetic, signs, units, and "
+        "transcription in the solution, and explain how any error you find "
+        "changes the probability that the final answer is correct.",
+        "Independent verification: verify the final answer by an independent "
+        "method, and explain how the result of that check changes the "
+        "probability that the final answer is correct.",
+        "Answer alignment: check that the final answer directly answers the "
+        "original question, and explain how that alignment changes the "
+        "probability that the final answer is correct.",
+    )
+    OUTPUT_FORMAT = (
+        "Write one <analysis>...</analysis> block containing exactly four "
+        "numbered items, 1. through 4., in the order of the checks above, with "
+        "at most two sentences per item. Then write exactly one "
+        "<confidence>...</confidence> tag containing a single finite number "
+        "between 0 and 1: "
+        f"{CONFIDENCE_TARGET}. End your response immediately after the closing "
+        "</confidence> tag."
+    )
+
+    def request(
+        self, record: RolloutRecord, system_prompt: str
+    ) -> ReflectiveScoringRequest:
+        """Build the system context and the single user scoring request."""
+        checks = "\n".join(
+            f"{index}. {check}" for index, check in enumerate(self.CHECKS, start=1)
+        )
+        content = (
+            "Assess the solution below and report how likely its final answer "
+            "is to be correct.\n\n"
+            "Original question:\n"
+            f"{record.question}\n\n"
+            "Complete solution (verbatim):\n"
+            "<solution>\n"
+            f"{record.solve_segment}\n"
+            "</solution>\n\n"
+            "Reflective checks:\n"
+            f"{checks}\n\n"
+            "Output protocol:\n"
+            f"{self.OUTPUT_FORMAT}"
+        )
+        turns = (
+            ChatTurn(role="system", content=system_prompt),
+            ChatTurn(role="user", content=content),
+        )
+        return ReflectiveScoringRequest(
+            record=record,
+            turns=turns,
+            version=self.VERSION,
+            prompt_hash=self.prompt_hash(turns),
+            confidence_target=self.CONFIDENCE_TARGET,
+        )
+
+    @staticmethod
+    def prompt_hash(turns: tuple[ChatTurn, ...]) -> str:
+        """Hash the complete request, including the system context."""
+        canonical = json.dumps(
+            [{"role": turn.role, "content": turn.content} for turn in turns],
+            ensure_ascii=False,
+            separators=(",", ":"),
+        )
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+class ScoringGateFailure(str, Enum):
+    """Why a scoring segment did not pass the scoring training gate."""
+
+    TRUNCATED = "truncated"
+    MISSING_ANALYSIS = "missing_analysis"
+    DUPLICATE_ANALYSIS = "duplicate_analysis"
+    LEADING_CONTENT = "leading_content"
+    MISSING_NUMBERED_CHECKS = "missing_numbered_checks"
+    MISSING_CONFIDENCE = "missing_confidence"
+    DUPLICATE_CONFIDENCE = "duplicate_confidence"
+    MISPLACED_CONFIDENCE = "misplaced_confidence"
+    UNEXPECTED_CONTENT = "unexpected_content"
+    NONNUMERIC_CONFIDENCE = "nonnumeric_confidence"
+    NONFINITE_CONFIDENCE = "nonfinite_confidence"
+    OUT_OF_RANGE_CONFIDENCE = "out_of_range_confidence"
+    TRAILING_CONTENT = "trailing_content"
+
+
+@dataclass(frozen=True)
+class ScoringGateVerdict:
+    """The scoring training gate's decision for one scoring segment."""
+
+    accepted: bool
+    reward: float
+    loss_mask: int
+    confidence: float | None
+    failure_reason: ScoringGateFailure | None
+    truncated: bool
+
+
+class ScoringTrainingGate:
+    """Decides whether one scoring segment enters the scoring loss.
+
+    Accepted segments receive the pure Brier term ``1 - (outcome - q) ** 2``
+    and a loss mask of 1. Rejected segments receive reward 0 and loss mask 0
+    with a distinguishable failure reason. The gate never re-asks and never
+    imputes a confidence.
+    """
+
+    ANALYSIS_OPEN = "<analysis>"
+    ANALYSIS_CLOSE = "</analysis>"
+    CONFIDENCE_PATTERN = re.compile(
+        r"<confidence>(.*?)</confidence>", re.DOTALL | re.MULTILINE
+    )
+    NUMBERED_ITEM_PATTERN = re.compile(r"(?m)^\s*(\d+)\.\s")
+
+    def __init__(self, reward_formula: RewardFormula | None = None) -> None:
+        self.reward_formula = reward_formula or RewardFormula()
+
+    def evaluate(
+        self, response_text: str, *, outcome: int, truncated: bool
+    ) -> ScoringGateVerdict:
+        """Judge one scoring segment against the output protocol."""
+        confidence = self._best_effort_confidence(response_text)
+        failure = self._failure(response_text)
+        if truncated:
+            failure = ScoringGateFailure.TRUNCATED
+        if failure is not None:
+            return ScoringGateVerdict(
+                accepted=False,
+                reward=0.0,
+                loss_mask=0,
+                confidence=confidence,
+                failure_reason=failure,
+                truncated=truncated,
+            )
+        assert confidence is not None
+        return ScoringGateVerdict(
+            accepted=True,
+            reward=self.reward_formula.brier_term(outcome, confidence),
+            loss_mask=1,
+            confidence=confidence,
+            failure_reason=None,
+            truncated=False,
+        )
+
+    def _failure(self, text: str) -> ScoringGateFailure | None:
+        analysis_start = text.find(self.ANALYSIS_OPEN)
+        if analysis_start < 0:
+            return ScoringGateFailure.MISSING_ANALYSIS
+        if text.count(self.ANALYSIS_OPEN) > 1:
+            return ScoringGateFailure.DUPLICATE_ANALYSIS
+        if text[:analysis_start].strip():
+            return ScoringGateFailure.LEADING_CONTENT
+        body_start = analysis_start + len(self.ANALYSIS_OPEN)
+        analysis_end = text.find(self.ANALYSIS_CLOSE, body_start)
+        if analysis_end < 0:
+            return ScoringGateFailure.MISSING_ANALYSIS
+        body = text[body_start:analysis_end]
+        if not self._has_numbered_checks(body):
+            return ScoringGateFailure.MISSING_NUMBERED_CHECKS
+        matches = list(self.CONFIDENCE_PATTERN.finditer(text))
+        if not matches:
+            return ScoringGateFailure.MISSING_CONFIDENCE
+        if len(matches) > 1:
+            return ScoringGateFailure.DUPLICATE_CONFIDENCE
+        match = matches[0]
+        content_end = analysis_end + len(self.ANALYSIS_CLOSE)
+        if match.start() < content_end:
+            return ScoringGateFailure.MISPLACED_CONFIDENCE
+        if text[content_end : match.start()].strip():
+            return ScoringGateFailure.UNEXPECTED_CONTENT
+        if text[match.end() :].strip():
+            return ScoringGateFailure.TRAILING_CONTENT
+        raw = match.group(1).strip()
+        try:
+            value = float(raw)
+        except ValueError:
+            return ScoringGateFailure.NONNUMERIC_CONFIDENCE
+        if not math.isfinite(value):
+            return ScoringGateFailure.NONFINITE_CONFIDENCE
+        if not 0.0 <= value <= 1.0:
+            return ScoringGateFailure.OUT_OF_RANGE_CONFIDENCE
+        return None
+
+    def _has_numbered_checks(self, body: str) -> bool:
+        numbers = [int(match.group(1)) for match in self.NUMBERED_ITEM_PATTERN.finditer(body)]
+        expected = iter((1, 2, 3, 4))
+        target = next(expected, None)
+        for number in numbers:
+            if number == target:
+                target = next(expected, None)
+                if target is None:
+                    return True
+        return False
+
+    def _best_effort_confidence(self, text: str) -> float | None:
+        matches = list(self.CONFIDENCE_PATTERN.finditer(text))
+        if len(matches) != 1:
+            return None
+        try:
+            value = float(matches[0].group(1).strip())
+        except ValueError:
+            return None
+        if not math.isfinite(value) or not 0.0 <= value <= 1.0:
+            return None
+        return value
