@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMAND = ROOT / "scripts/audit_joint_policy.py"
+COMMAND = ROOT / "scripts/audit_information_state.py"
 
 
 def test_unified_cli_runs_every_declared_candidate_and_records_elimination(tmp_path):
@@ -18,7 +18,7 @@ def test_unified_cli_runs_every_declared_candidate_and_records_elimination(tmp_p
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == 1, result.stdout + result.stderr
     report = json.loads(output.read_text())
     study = report["reward_comparison"]
     assert study["shared_frozen_distribution"] is True
@@ -33,6 +33,24 @@ def test_unified_cli_runs_every_declared_candidate_and_records_elimination(tmp_p
     assert all(not row["proper"] for row in bimodal)
     assert study["deterministic_verifier_control"]["accuracy_order_preserved"] is True
     assert study["independent_recomputation_required"] is True
+    assert study["randomness"] == "none; deterministic exact enumeration with no resampling"
+    assert "common_random_numbers" not in study
+    derivation = study["candidate_derivation"]
+    assert derivation["baseline"] == "paper_code"
+    assert [row["defect_id"] for row in derivation["confirmed_defects"]] == [
+        "joint_accuracy_inversion",
+        "marginal_to_conditional_bridge_failure",
+    ]
+    origins = {row["candidate_id"]: row["candidate_origin"] for row in study["candidates"]}
+    assert origins["paper_code"] == "baseline"
+    assert origins["logarithmic"] == "derived_from_confirmed_defect"
+    assert origins["spherical"] == "derived_from_confirmed_defect"
+    assert origins["brier_extra_1/5"] == "declaration_extension"
+    assert origins["bimodal_tau_1/5"] == "declaration_extension"
+    assert all(
+        row["decision_reason"] and row["elimination_reason"]
+        for row in study["candidates"]
+    )
 
 
 def test_cli_without_flag_keeps_t2_report_shape(tmp_path):

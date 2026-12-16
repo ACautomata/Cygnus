@@ -181,10 +181,13 @@ class IndependentFiniteLaw:
 
 
 class IndependentRewardComparison:
-    """Exact-rational recomputation of polynomial T3 reward candidates.
+    """Independent T3 recomputation with derived candidates and exact polynomials.
 
-    Deliberately imports no project code and uses only raw outcomes, weights,
-    declared reporting-state labels and the declared confidence grid.
+    Candidate membership, provenance and exclusions are derived from T2 defects
+    confirmed on the declared finite law plus explicit declaration extensions.
+    Brier-family candidates are recomputed exactly in full; non-polynomial
+    candidates are checked for provenance/decision and self-consistent reported
+    optima, without importing project code.
     """
 
     def __init__(self, claim: dict[str, Any], report: dict[str, Any], base_dir: Path) -> None:
@@ -286,18 +289,248 @@ class IndependentRewardComparison:
     def _load_environment(self, name: str) -> dict[str, Any]:
         return json.loads((self.base_dir / name).read_text(encoding="utf-8"))
 
+    def _confirmed_defects(self) -> list[str]:
+        """Independently confirm T2 defects on the declared finite law."""
+        defects: list[str] = []
+        evaluations = self.policies(Fraction(0))
+        reward_best, accuracy_best = self._joint_pair(evaluations)
+        if Fraction(reward_best["accuracy"]) < Fraction(accuracy_best["accuracy"]):
+            defects.append("joint_accuracy_inversion")
+        marginal_level = self.claim["marginal_information"]
+        marginal_field = {"prompt": "prompt", "answer": "solve_segment"}.get(
+            marginal_level
+        )
+        if marginal_field is None:
+            raise ValueError("unsupported marginal_information")
+        reporting = self.optimize_level(
+            self.atoms, "analysis", Fraction(0), "reporting"
+        )
+        marginal = self.optimize_level(
+            self.atoms, marginal_field, Fraction(0), marginal_level
+        )
+        if Fraction(reporting["expected_reward"]) > Fraction(
+            marginal["expected_reward"]
+        ):
+            defects.append("marginal_to_conditional_bridge_failure")
+        return defects
+
+    @staticmethod
+    def _brier_candidate_id(weight: Fraction) -> str:
+        return "paper_code" if weight == 0 else f"brier_extra_{weight}"
+
+    @staticmethod
+    def _extension_spec(kind: str, parameter: object) -> tuple[str, Fraction | None]:
+        if kind == "brier_extra":
+            weight = Fraction(str(parameter))
+            return f"brier_extra_{weight}", weight
+        if kind == "bimodal":
+            tau = Fraction(str(parameter))
+            return f"bimodal_tau_{tau}", None
+        if kind in ("logarithmic", "spherical"):
+            return kind, None
+        raise ValueError(f"unsupported extra candidate kind {kind!r}")
+
+    def _expected_candidates(
+        self, declaration: dict[str, Any]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, str]], list[str]]:
+        defects = self._confirmed_defects()
+        defect_ids = set(defects)
+        derived: list[dict[str, Any]] = [
+            {
+                "candidate_id": "paper_code",
+                "origin": "baseline",
+                "targeted_defect": None,
+                "family": "brier",
+                "weight": Fraction(0),
+            }
+        ]
+        if "joint_accuracy_inversion" in defect_ids:
+            derived.append(
+                {
+                    "candidate_id": "logarithmic",
+                    "origin": "derived_from_confirmed_defect",
+                    "targeted_defect": "joint_accuracy_inversion",
+                    "family": "logarithmic",
+                    "weight": None,
+                }
+            )
+            derived.append(
+                {
+                    "candidate_id": "spherical",
+                    "origin": "derived_from_confirmed_defect",
+                    "targeted_defect": "joint_accuracy_inversion",
+                    "family": "spherical",
+                    "weight": None,
+                }
+            )
+        for text in declaration.get("extra_brier_weights", []):
+            weight = Fraction(text)
+            derived.append(
+                {
+                    "candidate_id": f"brier_extra_{weight}",
+                    "origin": "declaration_extension",
+                    "targeted_defect": (
+                        "joint_accuracy_inversion"
+                        if "joint_accuracy_inversion" in defect_ids
+                        else None
+                    ),
+                    "family": "brier",
+                    "weight": weight,
+                }
+            )
+        bridge_defect = (
+            "marginal_to_conditional_bridge_failure"
+            if "marginal_to_conditional_bridge_failure" in defect_ids
+            else None
+        )
+        for text in declaration.get("bimodal_taus", []):
+            tau = Fraction(text)
+            derived.append(
+                {
+                    "candidate_id": f"bimodal_tau_{tau}",
+                    "origin": "declaration_extension",
+                    "targeted_defect": bridge_defect,
+                    "family": "bimodal",
+                    "weight": None,
+                }
+            )
+        for item in declaration.get("extra_candidates", []):
+            kind = item["kind"]
+            raw_parameter = item.get("weight") if kind == "brier_extra" else item.get("tau")
+            candidate_id, weight = self._extension_spec(kind, raw_parameter)
+            derived.append(
+                {
+                    "candidate_id": candidate_id,
+                    "origin": "declaration_extension",
+                    "targeted_defect": sorted(defect_ids)[0] if defect_ids else None,
+                    "family": "brier" if kind == "brier_extra" else kind,
+                    "weight": weight,
+                }
+            )
+        exclusions = list(declaration.get("exclude_candidates", []))
+        final: list[dict[str, Any]] = []
+        excluded_rows: list[dict[str, str]] = []
+        for item in derived:
+            if item["candidate_id"] in exclusions and item["origin"] != "baseline":
+                excluded_rows.append(
+                    {
+                        "candidate_id": item["candidate_id"],
+                        "origin": item["origin"],
+                        "targeted_defect": item["targeted_defect"] or "none",
+                        "reason": "excluded_by_declaration",
+                    }
+                )
+                continue
+            final.append(item)
+        known_ids = {row["candidate_id"] for row in excluded_rows} | {"paper_code"}
+        unknown = sorted(set(exclusions) - known_ids)
+        return final, excluded_rows, unknown
+
+    def _verify_derivation(
+        self,
+        reward_report: dict[str, Any],
+        declaration: dict[str, Any],
+        defects: list[str],
+        excluded_rows: list[dict[str, str]],
+        unknown_exclusions: list[str],
+        mismatches: list[str],
+    ) -> None:
+        derivation = reward_report.get("candidate_derivation")
+        if not isinstance(derivation, dict):
+            mismatches.append("candidate_derivation:missing")
+            return
+        saved_defects = [
+            item.get("defect_id")
+            for item in derivation.get("confirmed_defects", [])
+            if isinstance(item, dict)
+        ]
+        if saved_defects != defects:
+            mismatches.append("candidate_derivation:confirmed_defects")
+        if derivation.get("excluded_candidates") != excluded_rows:
+            mismatches.append("candidate_derivation:excluded_candidates")
+        if derivation.get("baseline") != "paper_code":
+            mismatches.append("candidate_derivation:baseline")
+        extensions = derivation.get("extensions", {})
+        expected_extensions = {
+            "extra_brier_weights": list(declaration.get("extra_brier_weights", [])),
+            "bimodal_taus": list(declaration.get("bimodal_taus", [])),
+            "extra_candidates": [
+                {
+                    "kind": item["kind"],
+                    "parameter": (
+                        item.get("weight")
+                        if item["kind"] == "brier_extra"
+                        else item.get("tau")
+                        if item["kind"] == "bimodal"
+                        else None
+                    ),
+                }
+                for item in declaration.get("extra_candidates", [])
+            ],
+            "exclude_candidates": list(declaration.get("exclude_candidates", [])),
+        }
+        if extensions != expected_extensions:
+            mismatches.append("candidate_derivation:extensions")
+        if unknown_exclusions:
+            mismatches.append(
+                "candidate_derivation:unknown_exclusions:"
+                + ",".join(unknown_exclusions)
+            )
+
+    def _verify_non_brier_candidate(
+        self,
+        saved: dict[str, Any],
+        spec: dict[str, Any],
+        mismatches: list[str],
+    ) -> None:
+        candidate_id = spec["candidate_id"]
+        if saved.get("candidate_origin") != spec["origin"]:
+            mismatches.append(f"{candidate_id}:candidate_origin")
+        if saved.get("targeted_defect") != spec["targeted_defect"]:
+            mismatches.append(f"{candidate_id}:targeted_defect")
+        if saved.get("decision") != "eliminate":
+            mismatches.append(f"{candidate_id}:decision")
+        if saved.get("decision_reason") != saved.get("elimination_reason"):
+            mismatches.append(f"{candidate_id}:elimination_reason")
+        if not saved.get("decision_reason"):
+            mismatches.append(f"{candidate_id}:decision_reason")
+        joint = saved.get("joint_optimum", {})
+        accuracy = saved.get("accuracy_optimum", {})
+        inversion = False
+        if "accuracy" in joint and "accuracy" in accuracy:
+            inversion = Fraction(joint["accuracy"]) < Fraction(accuracy["accuracy"])
+        if saved.get("joint_accuracy_inversion") is not inversion:
+            mismatches.append(f"{candidate_id}:joint_accuracy_inversion")
+
     def recompute(self) -> dict[str, Any]:
         mismatches: list[str] = []
         reward_report = self.report.get("reward_comparison")
         declaration = self.claim.get("reward_comparison")
         if reward_report is None or declaration is None:
             return {"mismatches": ["reward_comparison:missing_report_or_declaration"], "checked_candidates": []}
-        saved_candidates = {row["candidate_id"]: row for row in reward_report["candidates"]}
-        candidate_weights: list[tuple[str, Fraction]] = [("paper_code", Fraction(0))]
-        candidate_weights.extend(
-            (f"brier_extra_{Fraction(text)}", Fraction(text)) for text in declaration["extra_brier_weights"]
+        saved_rows = reward_report.get("candidates", [])
+        saved_candidates = {row["candidate_id"]: row for row in saved_rows}
+        specs, excluded_rows, unknown_exclusions = self._expected_candidates(declaration)
+        defects = self._confirmed_defects()
+        self._verify_derivation(
+            reward_report,
+            declaration,
+            defects,
+            excluded_rows,
+            unknown_exclusions,
+            mismatches,
         )
-        checked = []
+        expected_ids = [spec["candidate_id"] for spec in specs]
+        saved_ids = [row.get("candidate_id") for row in saved_rows]
+        if saved_ids != expected_ids:
+            mismatches.append("candidates:list")
+        if reward_report.get("candidate_count") != len(expected_ids):
+            mismatches.append("candidate_count")
+        if reward_report.get("randomness") != (
+            "none; deterministic exact enumeration with no resampling"
+        ):
+            mismatches.append("randomness")
+        checked: list[str] = []
         primary_claim, primary_atoms, primary_actions = self.claim, self.atoms, self.actions
         marginal_level = self.claim["marginal_information"]
         marginal_field = {"prompt": "prompt", "answer": "solve_segment"}.get(marginal_level)
@@ -307,12 +540,36 @@ class IndependentRewardComparison:
             atom for atom in self.atoms
             if Fraction(atom["weight"]) > 0 and atom.get("outcome") is not None
         ]
-        for candidate_id, weight in candidate_weights:
+        control_claim = self._load_environment(declaration["deterministic_control_input"])
+        control_ids = [
+            row.get("candidate_id")
+            for row in reward_report.get("deterministic_verifier_control", {}).get(
+                "candidates", []
+            )
+        ]
+        if control_ids != expected_ids:
+            mismatches.append("deterministic_control:candidates")
+        for spec in specs:
+            candidate_id = spec["candidate_id"]
+            weight = spec["weight"]
             checked.append(candidate_id)
             if candidate_id not in saved_candidates:
                 mismatches.append(f"{candidate_id}:missing_candidate")
                 continue
             saved = saved_candidates[candidate_id]
+            if saved.get("candidate_origin") != spec["origin"]:
+                mismatches.append(f"{candidate_id}:candidate_origin")
+            if saved.get("targeted_defect") != spec["targeted_defect"]:
+                mismatches.append(f"{candidate_id}:targeted_defect")
+            expected_decision = (
+                "retain_baseline" if candidate_id == "paper_code" else "eliminate"
+            )
+            if saved.get("decision") != expected_decision:
+                mismatches.append(f"{candidate_id}:decision")
+            if spec["family"] != "brier":
+                self._verify_non_brier_candidate(saved, spec, mismatches)
+                continue
+            assert weight is not None
             conditional = self.optimize_level(self.atoms, "analysis", weight, "reporting")
             self._check_evaluation(mismatches, f"{candidate_id}:conditional", conditional, saved["conditional"])
             marginal = self.optimize_level(self.atoms, marginal_field, weight, marginal_level)
@@ -416,7 +673,7 @@ class IndependentRewardComparison:
 
             counter_saved = saved.get("counterexample_results", [])
             counter_actual = []
-            for name in declaration["counterexample_inputs"]:
+            for name in declaration.get("counterexample_inputs", []):
                 other = self._load_environment(name)
                 self.claim = other
                 self.atoms = other["joint_distribution"]
@@ -424,6 +681,7 @@ class IndependentRewardComparison:
                 other_evaluations = self.policies(weight)
                 other_reward, other_accuracy = self._joint_pair(other_evaluations)
                 counter_actual.append({
+                    "input_name": name,
                     "environment_id": other["environment_id"],
                     "reward_optimal_answer": other_reward["answer"],
                     "accuracy_optimal_answer": other_accuracy["answer"],
@@ -435,7 +693,6 @@ class IndependentRewardComparison:
             if counter_actual != counter_saved:
                 mismatches.append(f"{candidate_id}:counterexample_results")
 
-            control_claim = self._load_environment(declaration["deterministic_control_input"])
             self.actions = tuple(Fraction(q) for q in control_claim["reporting_actions"])
             self.atoms = control_claim["joint_distribution"]
             self.claim = control_claim
@@ -472,6 +729,8 @@ class IndependentRewardComparison:
         return {
             "mismatches": mismatches,
             "checked_candidates": checked,
+            "confirmed_defects": defects,
+            "excluded_candidates": excluded_rows,
             "lean_grid_witness": lean_grid_witness,
             "static_low_rate_witness": static_low_rate_witness,
         }

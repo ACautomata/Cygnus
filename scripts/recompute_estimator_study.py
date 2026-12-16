@@ -256,7 +256,7 @@ class EstimatorStudyRecomputer:
     def check_monte_carlo(
         self, atoms: tuple[FrozenAtom, ...], study: dict[str, Any]
     ) -> None:
-        """Independent sampler for common-random-number MC rows.
+        """Independent sampler for the shared-frozen-sample MC rows.
 
         Random variates are rounded to nine decimal places, matching the public
         sampling contract without importing the production estimator.

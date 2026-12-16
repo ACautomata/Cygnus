@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from cygnus.adapters.information_audit import SoftwareVersionReader
+from cygnus.audit.exact import ExactRational
 from cygnus.audit.joint_policy import (
     JointPolicyEnvironment,
     JointPolicyEvaluator,
@@ -17,7 +18,13 @@ from cygnus.audit.joint_policy import (
     TrajectoryAtom,
 )
 from cygnus.audit.model import AuditDeclarationError, EnvironmentKind
-from cygnus.audit.reward_study import RewardComparisonReport
+from cygnus.audit.reward_study import (
+    CandidateExtension,
+    CounterexampleEnvironment,
+    RewardComparisonDeclaration,
+    RewardComparisonInput,
+    RewardComparisonReport,
+)
 
 
 @dataclass(frozen=True)
@@ -25,8 +32,7 @@ class JointPolicyDocument:
     environment: JointPolicyEnvironment
     marginal_information: str
     raw_bytes: bytes
-    reward_comparison: dict[str, Any] | None = None
-    source_path: Path | None = None
+    reward_comparison: RewardComparisonInput | None = None
 
 
 class JointPolicyDocumentReader:
@@ -34,11 +40,31 @@ class JointPolicyDocumentReader:
 
     def read(self, path: Path) -> JointPolicyDocument:
         raw = path.read_bytes()
-        payload = json.loads(raw)
+        payload = self._payload(raw)
+        environment, marginal = self._environment(payload)
+        reward_input = self._reward_comparison(payload, path.parent, environment, marginal)
+        return JointPolicyDocument(environment, marginal, raw, reward_input)
+
+    def read_environment(self, path: Path) -> JointPolicyEnvironment:
+        return self._environment(self._payload(path.read_bytes()))[0]
+
+    @staticmethod
+    def _payload(raw: bytes) -> dict[str, Any]:
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise AuditDeclarationError(f"invalid JSON input: {exc}") from exc
+        if not isinstance(payload, dict):
+            raise AuditDeclarationError("top-level declaration must be a JSON object")
         if payload.get("schema_version") != 1:
             raise AuditDeclarationError("schema_version must be 1")
         if "p" in payload or "p" in payload.get("environment", {}):
             raise AuditDeclarationError("unqualified cross-layer p is forbidden; use outcome or conditional_rate")
+        return payload
+
+    def _environment(
+        self, payload: dict[str, Any]
+    ) -> tuple[JointPolicyEnvironment, str]:
         env = payload["environment"]
         kind = EnvironmentKind(env["kind"])
         states = payload["information_states"]
@@ -47,11 +73,11 @@ class JointPolicyDocumentReader:
                 atom_id=item["atom_id"],
                 prompt_id=item["prompt"],
                 solve_segment=item["solve_segment"],
-                confidence=Fraction(item.get("confidence", "0")),
-                weight=Fraction(item["weight"]),
+                confidence=ExactRational.parse(item.get("confidence", "0"), "confidence"),
+                weight=ExactRational.parse(item["weight"], "weight"),
                 outcome=item.get("outcome"),
                 conditional_rate=(
-                    Fraction(item["conditional_rate"])
+                    ExactRational.parse(item["conditional_rate"], "conditional_rate")
                     if "conditional_rate" in item
                     else None
                 ),
@@ -65,13 +91,90 @@ class JointPolicyDocumentReader:
             pre_answer_information=states["pre_answer"],
             reporting_information=states["reporting"],
             trajectories=rows,
-            reporting_actions=tuple(Fraction(q) for q in payload["reporting_actions"]),
+            reporting_actions=tuple(
+                ExactRational.parse(q, "reporting_actions")
+                for q in payload["reporting_actions"]
+            ),
             candidate_answers=tuple(payload.get("candidate_answers", ())),
             deterministic_joint_policies=(
                 payload.get("policy_space") == "deterministic_complete_joint_policies"
             ),
         )
-        return JointPolicyDocument(environment, payload["marginal_information"], raw, payload.get("reward_comparison"), path)
+        return environment, payload["marginal_information"]
+
+    def _reward_comparison(
+        self,
+        payload: dict[str, Any],
+        base_dir: Path,
+        environment: JointPolicyEnvironment,
+        marginal: str,
+    ) -> RewardComparisonInput | None:
+        raw = payload.get("reward_comparison")
+        if raw is None:
+            return None
+        if not isinstance(raw, dict):
+            raise AuditDeclarationError("reward_comparison must be an object")
+        weights = self._string_list(raw.get("extra_brier_weights", []), "extra_brier_weights")
+        taus = self._string_list(raw.get("bimodal_taus", []), "bimodal_taus")
+        counterexample_names = self._string_list(
+            raw.get("counterexample_inputs", []), "counterexample_inputs"
+        )
+        control_name = raw.get("deterministic_control_input")
+        if not isinstance(control_name, str) or not control_name:
+            raise AuditDeclarationError(
+                "reward_comparison.deterministic_control_input must be a non-empty string"
+            )
+        control_environment = self.read_environment(base_dir / control_name)
+        counterexamples = tuple(
+            CounterexampleEnvironment(name, self.read_environment(base_dir / name))
+            for name in counterexample_names
+        )
+        extensions: list[CandidateExtension] = []
+        extra_raw = raw.get("extra_candidates", [])
+        if not isinstance(extra_raw, list):
+            raise AuditDeclarationError("reward_comparison.extra_candidates must be a list")
+        for index, item in enumerate(extra_raw):
+            if not isinstance(item, dict):
+                raise AuditDeclarationError(
+                    f"reward_comparison.extra_candidates[{index}] must be an object"
+                )
+            kind = item.get("kind")
+            if not isinstance(kind, str):
+                raise AuditDeclarationError(
+                    f"reward_comparison.extra_candidates[{index}].kind must be a string"
+                )
+            if kind == "brier_extra":
+                parameter = item.get("weight")
+            elif kind == "bimodal":
+                parameter = item.get("tau")
+            elif kind in ("logarithmic", "spherical"):
+                parameter = None
+            else:
+                raise AuditDeclarationError(
+                    f"reward_comparison.extra_candidates[{index}].kind is unsupported"
+                )
+            extensions.append(CandidateExtension(kind=kind, parameter=parameter))
+        excludes = self._string_list(
+            raw.get("exclude_candidates", []), "exclude_candidates"
+        )
+        declaration = RewardComparisonDeclaration(
+            extra_brier_weights=weights,
+            bimodal_taus=taus,
+            counterexample_environments=counterexamples,
+            deterministic_control_environment=control_environment,
+            deterministic_control_name=control_name,
+            exclude_candidates=excludes,
+            extra_candidates=tuple(extensions),
+        )
+        return RewardComparisonInput(environment, marginal, declaration)
+
+    @staticmethod
+    def _string_list(raw: object, field: str) -> tuple[str, ...]:
+        if not isinstance(raw, list) or not all(isinstance(item, str) for item in raw):
+            raise AuditDeclarationError(
+                f"reward_comparison.{field} must be a list of exact rational or file strings"
+            )
+        return tuple(raw)
 
 
 class JointPolicyReport:
@@ -183,9 +286,11 @@ class JointPolicyReport:
             ],
         }
         if include_rewards:
-            if document.reward_comparison is None or document.source_path is None:
+            if document.reward_comparison is None:
                 raise AuditDeclarationError("--reward-comparison requires a reward_comparison declaration")
-            report["reward_comparison"] = RewardComparisonReport().build(document)
+            report["reward_comparison"] = RewardComparisonReport().build(
+                document.reward_comparison
+            )
         return report
 
     def _accuracy_inversion(

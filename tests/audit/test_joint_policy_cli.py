@@ -8,8 +8,10 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
+from tests.recompute_dependencies import RecomputeDependencyAudit
+
 ROOT = Path(__file__).resolve().parents[2]
-COMMAND = ROOT / "scripts" / "audit_joint_policy.py"
+COMMAND = ROOT / "scripts" / "audit_information_state.py"
 
 
 def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
@@ -191,7 +193,9 @@ def test_independent_rational_program_rediscovers_and_matches_inversion(tmp_path
     assert evidence["independently_computed"]["accuracy_optimal_expected_reward"] == "9/8"
     assert evidence["independently_computed"]["reward_optimal_accuracy"] == "2/5"
     assert evidence["independently_computed"]["accuracy_optimal_accuracy"] == "1/2"
-    assert "cygnus" not in (ROOT / "scripts" / "recompute_joint_policy.py").read_text(encoding="utf-8")
+    assert RecomputeDependencyAudit(ROOT).project_dependencies(
+        ROOT / "scripts" / "recompute_joint_policy.py"
+    ) == ()
 
 
 def test_checked_in_stochastic_witness_has_minimal_full_distribution(tmp_path: Path) -> None:
@@ -220,3 +224,27 @@ def test_unqualified_cross_layer_probability_declaration_fails(tmp_path: Path) -
 
 def report_path_not_written(tmp_path: Path) -> bool:
     return not (tmp_path / "report.json").exists()
+
+
+def test_joint_policy_rejects_json_float_weight_and_confidence(tmp_path: Path) -> None:
+    base = json.loads(
+        (ROOT / "examples" / "audit" / "joint-policy-det-counterexample.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    for field, mutator in (
+        ("weight", lambda payload: payload["joint_distribution"][0].__setitem__("weight", 0.5)),
+        (
+            "confidence",
+            lambda payload: payload["joint_distribution"][0].__setitem__("confidence", 0.25),
+        ),
+    ):
+        payload = json.loads(json.dumps(base))
+        mutator(payload)
+        source = tmp_path / f"float-{field}.json"
+        source.write_text(json.dumps(payload), encoding="utf-8")
+        output = tmp_path / f"{field}-report.json"
+        result = run_cli("--input", str(source), "--output", str(output))
+        assert result.returncode == 2, field
+        assert "float" in result.stderr, field
+        assert not output.exists(), field

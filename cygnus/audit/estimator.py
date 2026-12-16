@@ -138,7 +138,7 @@ class RolloutRealisation:
 
 @dataclass(frozen=True)
 class GroupRealisation:
-    """One frozen group of ``K`` rollouts drawn with common random numbers."""
+    """One frozen group of ``K`` rollouts drawn under one seed/stream order."""
 
     rollouts: tuple[RolloutRealisation, ...]
     weight: Fraction
@@ -266,8 +266,8 @@ class FrozenGroupSampler:
         if replicates < 1:
             raise AuditDeclarationError("monte carlo replicates must be positive")
         rng = random.Random(seed)
-        # Common random numbers: rollout identity, outcome and confidence are drawn
-        # from the SAME stream for every arm; only the exact-expectation arm replaces
+        # Shared frozen sample: rollout identity, outcome and confidence are drawn
+        # from the same stream for every arm; only the exact-expectation arm replaces
         # the realised confidence by its conditional mean afterwards.
         groups: list[GroupRealisation] = []
         for _ in range(replicates):
@@ -440,6 +440,19 @@ class ConfidenceWeighting(WeightingRule):
 
 
 @dataclass(frozen=True)
+class ArmEvidence:
+    """Diagnostic evidence attached to one arm's gradient statistics."""
+
+    is_zero_signal: bool
+    unbiasedness_status: str
+    unbiasedness_detail: str
+    conditional_variance: Fraction = Fraction(0)
+    conditional_variance_share: Fraction | None = None
+    exact_enumerated_groups: int = 0
+    weighted_diagnostics: WeightedBaselineDiagnostics | None = None
+
+
+@dataclass(frozen=True)
 class ArmStatistics:
     """Exact gradient statistics of one estimator arm on the frozen sample."""
 
@@ -452,13 +465,35 @@ class ArmStatistics:
     bias: Fraction
     gradient_variance: Fraction
     squared_signal_to_noise: Fraction | None
-    is_zero_signal: bool
-    unbiasedness_status: str
-    unbiasedness_detail: str
-    conditional_variance: Fraction = Fraction(0)
-    conditional_variance_share: Fraction | None = None
-    exact_enumerated_groups: int = 0
-    weighted_diagnostics: WeightedBaselineDiagnostics | None = None
+    evidence: ArmEvidence
+
+    @property
+    def is_zero_signal(self) -> bool:
+        return self.evidence.is_zero_signal
+
+    @property
+    def unbiasedness_status(self) -> str:
+        return self.evidence.unbiasedness_status
+
+    @property
+    def unbiasedness_detail(self) -> str:
+        return self.evidence.unbiasedness_detail
+
+    @property
+    def conditional_variance(self) -> Fraction:
+        return self.evidence.conditional_variance
+
+    @property
+    def conditional_variance_share(self) -> Fraction | None:
+        return self.evidence.conditional_variance_share
+
+    @property
+    def exact_enumerated_groups(self) -> int:
+        return self.evidence.exact_enumerated_groups
+
+    @property
+    def weighted_diagnostics(self) -> WeightedBaselineDiagnostics | None:
+        return self.evidence.weighted_diagnostics
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -653,7 +688,7 @@ class WeightedBaselineDiagnostics:
 
 
 class PolicyGradientComparator:
-    """Runs every declared estimator arm on one frozen sample with common draws."""
+    """Runs every declared estimator arm on one shared frozen sample."""
 
     def __init__(self, group_size: int) -> None:
         if group_size < 2:
@@ -748,16 +783,20 @@ class PolicyGradientComparator:
             bias=accumulator.mean - target,
             gradient_variance=variance,
             squared_signal_to_noise=accumulator.squared_signal_to_noise,
-            is_zero_signal=accumulator.mean == 0,
-            unbiasedness_status=(
-                "unbiased"
-                if kind is BaselineKind.LEAVE_ONE_OUT
-                else "biased_scale" if kind is BaselineKind.SELF_INCLUSIVE else "scale_mismatch"
+            evidence=ArmEvidence(
+                is_zero_signal=accumulator.mean == 0,
+                unbiasedness_status=(
+                    "unbiased"
+                    if kind is BaselineKind.LEAVE_ONE_OUT
+                    else "biased_scale"
+                    if kind is BaselineKind.SELF_INCLUSIVE
+                    else "scale_mismatch"
+                ),
+                unbiasedness_detail=_BASELINE_DETAILS[kind],
+                conditional_variance=conditional,
+                conditional_variance_share=share,
+                exact_enumerated_groups=accumulator.count,
             ),
-            unbiasedness_detail=_BASELINE_DETAILS[kind],
-            conditional_variance=conditional,
-            conditional_variance_share=share,
-            exact_enumerated_groups=accumulator.count,
         )
 
     def _weighted_arm(
@@ -830,14 +869,16 @@ class PolicyGradientComparator:
             bias=mean - target,
             gradient_variance=accumulator.moment - accumulator.mean ** 2,
             squared_signal_to_noise=accumulator.squared_signal_to_noise,
-            is_zero_signal=mean == 0,
-            unbiasedness_status="unbiased" if cross == 0 else "measured_bias",
-            unbiasedness_detail=(
-                f"{weighting.description}；无偏条件 E[b·D̄]=0 由精确枚举核验，"
-                "权重依赖本 rollout 自身实现时一般不成立。"
+            evidence=ArmEvidence(
+                is_zero_signal=mean == 0,
+                unbiasedness_status="unbiased" if cross == 0 else "measured_bias",
+                unbiasedness_detail=(
+                    f"{weighting.description}；无偏条件 E[b·D̄]=0 由精确枚举核验，"
+                    "权重依赖本 rollout 自身实现时一般不成立。"
+                ),
+                exact_enumerated_groups=accumulator.count,
+                weighted_diagnostics=diagnostics,
             ),
-            exact_enumerated_groups=accumulator.count,
-            weighted_diagnostics=diagnostics,
         )
 
     def _monte_carlo(
@@ -897,8 +938,9 @@ class PolicyGradientComparator:
                             f"本臂每条 rollout 的枚举叶子数为 {leaves}，"
                             f"MC 相对枚举更省的判据（叶子数 > K²）为 {cheaper}。"
                             f"随机 outcome 抽样次数为 {outcome_draws}；确定性 verifier 不重复调用。"
-                            "各 MC 臂共用同一 seed 与同一批 rollout 索引（共同随机数），"
-                            "置信度精确期望臂复用同一批 rollout，只对置信度取条件期望。"
+                            "各 MC 臂使用同一 seed 与同一采样顺序，不保证策略更新后"
+                            "各臂观测到同一动作轨迹；置信度精确期望臂复用同一批 rollout，"
+                            "只对置信度取条件期望。"
                         ),
                     )
                 )

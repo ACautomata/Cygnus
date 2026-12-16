@@ -95,10 +95,10 @@ A 的正确率比 B 低 `1/10`，其二阶矩却高 `2/5-1/4=3/20`，所以联�
 ## 三条复现路径
 
 ```bash
-python scripts/audit_joint_policy.py \
+python scripts/audit_information_state.py \
   --input examples/audit/joint-policy-det-counterexample.json \
   --output /path/outside/repo/det.json
-python scripts/audit_joint_policy.py \
+python scripts/audit_information_state.py \
   --input examples/audit/joint-policy-stochastic-inversion.json \
   --output /path/outside/repo/stochastic.json
 python scripts/recompute_joint_policy.py \
@@ -109,7 +109,7 @@ python scripts/recompute_joint_policy.py \
   --report /path/outside/repo/det.json --rediscover
 ```
 
-反例使命令返回 1，并写出完整报告；非法跨层声明返回 2，不自动补 `p`。独立程序不导入项目代码，自行从完整有限 outcome 分布求条件率、枚举置信度，并在小有理数网格独立搜索随机排序倒置，同时枚举最小确定性共享答案反例；两种搜索均输出完整见证。
+反例使命令返回 1，并写出完整报告；非法跨层声明返回 2，不自动补 `p`。统一研究审计命令 `scripts/audit_information_state.py` 同时承载 T1–T6 各模式；T3 在同一命令中通过声明里的 `reward_comparison` 块或 `--reward-comparison` 运行。独立程序不导入项目代码（依赖由 AST 导入审计测试验证），自行从完整有限 outcome 分布求条件率、枚举置信度，并在小有理数网格独立搜索随机排序倒置，同时枚举最小确定性共享答案反例；两种搜索均输出完整见证。
 
 Lean 4.36 的证明位于 `Frontier/Audit/JointPolicy.lean` 与 `Frontier/Grid/JointPolicyGrid.lean`。`audit_deterministic_joint_optimum_preserves_accuracy` 对同一有限结果空间上的两个候选联合策略，直接由各自 `E[c_det²]=E[c_det]` 推出 Bayes value 排序蕴含正确率排序。最终串行 `lake build` 通过（18298 jobs）；完整 pytest 为 801 passed。构建与 `#print axioms` 输出保存在仓库外 `cygnus-spec125-notes/t2-runs/`。六个公开 T2 定理均仅依赖 `propext`、`Classical.choice`、`Quot.sound`，没有 `sorryAx`；源码不使用 sorry、admit、native_decide 或新增公理。
 

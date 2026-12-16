@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from enum import Enum
 from fractions import Fraction
 from typing import Any
 
@@ -10,21 +11,29 @@ from cygnus.audit.evaluation import AuditSummary, JointExpectationEvaluator, Rew
 from cygnus.audit.model import AuditDeclarationError, JointWitness
 
 
+class PropositionKind(Enum):
+    """The closed set of proposition kinds the T1 auditor can check."""
+
+    CONDITIONAL_BRIER_OPTIMAL = "conditional_brier_optimal"
+    MARGINAL_CALIBRATION_IMPLIES_CONDITIONAL = (
+        "marginal_calibration_implies_conditional"
+    )
+
+
 @dataclass(frozen=True)
 class PropositionClaim:
     """A falsifiable claim declared by the researcher."""
 
     claim_id: str
-    kind: str
+    kind: PropositionKind
     information_state: str | None
     expected: Fraction | None
 
     def __post_init__(self) -> None:
-        if self.kind not in (
-            "conditional_brier_optimal",
-            "marginal_calibration_implies_conditional",
-        ):
-            raise AuditDeclarationError(f"unknown claim kind: {self.kind!r}")
+        if not isinstance(self.kind, PropositionKind):
+            raise AuditDeclarationError(
+                f"claim kind must be a PropositionKind value, got {self.kind!r}"
+            )
         if not self.information_state:
             raise AuditDeclarationError(
                 f"claim {self.claim_id!r} must name an explicit information_state"
@@ -38,7 +47,7 @@ class PropositionClaim:
 @dataclass(frozen=True)
 class ClaimResult:
     claim_id: str
-    kind: str
+    kind: PropositionKind
     status: str
     detail: str
     counterexample: dict[str, Any] | None = None
@@ -46,7 +55,7 @@ class ClaimResult:
     def as_dict(self) -> dict[str, Any]:
         row: dict[str, Any] = {
             "id": self.claim_id,
-            "kind": self.kind,
+            "kind": self.kind.value,
             "status": self.status,
             "detail": self.detail,
         }
@@ -102,7 +111,7 @@ class InformationStateAuditor:
                 f"declared {claim.information_state!r}, witness uses "
                 f"{witness.information_state.state_id!r}"
             )
-        if claim.kind == "conditional_brier_optimal":
+        if claim.kind is PropositionKind.CONDITIONAL_BRIER_OPTIMAL:
             matches = (
                 summary.expected_brier_risk == summary.minimum_expected_brier_risk
                 and summary.expected_brier_risk == claim.expected
@@ -127,7 +136,7 @@ class InformationStateAuditor:
                     f"{summary.minimum_expected_brier_risk}，置信度并非处处报出条件正确率。"
                 ),
             )
-        if claim.kind == "marginal_calibration_implies_conditional":
+        if claim.kind is PropositionKind.MARGINAL_CALIBRATION_IMPLIES_CONDITIONAL:
             mismatched = tuple(
                 item
                 for item in summary.slices
@@ -164,4 +173,4 @@ class InformationStateAuditor:
                 ),
                 counterexample=counterexample,
             )
-        raise AuditDeclarationError(f"unknown claim kind: {claim.kind!r}")
+        raise AuditDeclarationError(f"unsupported claim kind: {claim.kind!r}")
