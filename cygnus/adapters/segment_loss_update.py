@@ -298,20 +298,27 @@ class SegmentUpdateTelemetryLog:
 
 
 class SegmentLossUpdateSeam:
-    """Runtime seam exposing the joint segment loss to the shared actor update.
+    """Framework-free audit and telemetry seam for the joint segment loss.
 
-    verl 0.9 exposes no custom actor loss hook, so the st arm's runtime path
-    constructs this seam, records the expanded segment rows, and exposes the
-    update-plan assembly for the actor update. Every record carries the
-    explicit ``pilot_validation_required`` integration status and evidence gap
-    so a loss value is never mistaken for a measured shared-weight gradient.
+    The shared actor applies the joint loss through
+    ``patches/verl/0007-segment-token-mean-loss.patch``, which reads the
+    ``segment_type`` field of the expanded batch and computes the same
+    ``L_solve + lambda * L_scoring`` token-mean loss in ``ppo_loss``. This seam
+    stays as the framework-independent audit path: the st arm's runtime path
+    constructs it, records the expanded segment rows, and exposes the
+    update-plan assembly. Every record carries the explicit
+    ``pilot_validation_required`` integration status and the per-segment
+    gradient-norm evidence gap so a loss value is never mistaken for a measured
+    shared-weight gradient.
     """
 
     INTEGRATION_STATUS = "pilot_validation_required"
+    ACTOR_LOSS_PATCH = "patches/verl/0007-segment-token-mean-loss.patch"
     EVIDENCE_GAP = (
-        "verl 0.9 exposes no custom actor loss hook; the joint segment loss "
-        "assembly is exposed here and its actor integration is validated by "
-        "the training pilot"
+        "the actor applies the joint segment loss through "
+        "patches/verl/0007-segment-token-mean-loss.patch, but FSDP2 accumulates "
+        "one joint backward and reports no per-segment gradient norm; the "
+        "shared-weight gradient is validated by the training pilot"
     )
 
     def __init__(
@@ -346,6 +353,7 @@ class SegmentLossUpdateSeam:
         payload = {
             "event": "expanded_batch",
             "actor_joint_loss_integration": self.INTEGRATION_STATUS,
+            "actor_loss_patch": self.ACTOR_LOSS_PATCH,
             "evidence_gap": self.EVIDENCE_GAP,
             "loss_mode": JOINT_TOKEN_MEAN_LOSS_MODE,
             "rows": len(expanded.rows),
@@ -373,6 +381,7 @@ class SegmentLossUpdateSeam:
             {
                 "event": "update_plan",
                 "actor_joint_loss_integration": self.INTEGRATION_STATUS,
+                "actor_loss_patch": self.ACTOR_LOSS_PATCH,
                 "evidence_gap": self.EVIDENCE_GAP,
                 "loss_mode": JOINT_TOKEN_MEAN_LOSS_MODE,
                 "metrics": self.formatter.format(plan),
