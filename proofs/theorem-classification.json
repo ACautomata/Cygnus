@@ -1,0 +1,82 @@
+{
+  "version": 1,
+  "auxiliary_lemmas": {
+    "Layers/Prob": [
+      "E_add",
+      "E_sub",
+      "E_mul_left",
+      "E_const",
+      "E_congr",
+      "E_add3",
+      "var_eq"
+    ],
+    "Estimator/Baseline": [
+      "E_finset_sum",
+      "E_univ_sum",
+      "uniform22_diag",
+      "uniform22_score",
+      "uniform22_cross",
+      "uniform22_self_inclusive"
+    ],
+    "Layers/Protocol": [
+      "rewardOf_true",
+      "rewardOf_false"
+    ],
+    "Mechanism/Reward": [
+      "impute_nil",
+      "impute_cons",
+      "impute_pair",
+      "imputeSum_bounds"
+    ],
+    "Estimator/Variance": [
+      "est_var_eq",
+      "est_E_condMean_eq",
+      "est_slice_deviation_eq",
+      "est_E_cross_eq_zero",
+      "est_second_moment_decomp",
+      "est_E_cond_sq_eq_sum_sliceVar",
+      "est_Var_condMean_eq"
+    ],
+    "Estimator/Direct": [
+      "est_reward_hasDerivAt"
+    ],
+    "Mechanism/BayesAct": [
+      "expectedReward_closed_form",
+      "expectedReward_sub_self"
+    ],
+    "Mechanism/Bimodal": [
+      "sigma_eq_sigmoid",
+      "sigma_pos",
+      "sigma_lt_one",
+      "sigma_strictMono",
+      "sigma_injective",
+      "continuous_sigma",
+      "gate_denom_pos",
+      "continuous_gate",
+      "gate_mem_unit",
+      "bimodalRewardOf_correct",
+      "bimodalRewardOf_incorrect",
+      "bimodal_premium_boundary_closed_form"
+    ],
+    "Mechanism/BimodalBayesAct": [
+      "expectedBimodalReward_eq",
+      "expectedBimodalOfS_affine",
+      "expectedBimodalOfS_eq_combination",
+      "expectedBimodalOfS_one_sub_zero",
+      "bimodalRewardOfPeaks_correct",
+      "bimodalRewardOfPeaks_incorrect",
+      "bimodalRewardOfPeaks_one_one",
+      "bimodalRewardOfPeaks_zero_zero",
+      "bimodalRewardOfPeaks_zero_one",
+      "bimodalRewardOfPeaks_one_zero",
+      "bimodalRewardOfPeaks_config",
+      "bimodalRewardOfPeaks_premium",
+      "peakDecisionThreshold_config",
+      "peakGateThreshold_config"
+    ],
+    "Mechanism/RewardIdentityFailure": [
+      "E_cast_real",
+      "brierScore_eq_cast"
+    ]
+  }
+}

@@ -46,6 +46,7 @@ class TraceRepo:
             "validate.py",
             "doc_layout.py",
             "python_standards.py",
+            "proof_counts.py",
             "requirement_trace.py",
         ):
             shutil.copy(ROOT / "scripts" / name, self.root / "scripts" / name)

@@ -66,15 +66,16 @@ import 方向为 `Layers` ← `Bridge|Estimator|Mechanism` ← `Grid`，无环�
 | `Frontier.lean` | 汇总导入（28 个叶子模块，无新增断言） | — | 0 |
 | **合计** | | | **238** |
 
-每行定理声明数由下式核对（本 README 的数字即为该命令的实际输出）：
+每行定理声明数、分类计数与 TeX 标签一致性由确定性检查核对（无需 Lean 构建）：
 
 ```bash
-cd proofs
-for f in $(find Frontier -name '*.lean' | sort); do
-  printf '%-40s %s\n' "$f" "$(grep -cE '^(@\[[^]]*\] )?theorem ' "$f")"
-done
-grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l   # 238
+uv run python scripts/validate.py --scope full --check proof-docs
 ```
+
+辅助引理分类的唯一机器可读来源是 `proofs/theorem-classification.json`；检查从当前
+`Frontier/**/*.lean` 重新统计定理声明，按「名字以 `_rat` 结尾 → `_rat` 桥接推论；
+在分类名单中 → 辅助引理；其余 → 主陈述」归类，并与本 README 的模块表、分类表、
+辅助引理名单、TeX 条目数与标签逐一比对。临时增删定理而不更新本文件会使该检查失败。
 
 ## 定理计数
 
@@ -149,8 +150,9 @@ TeX 文稿有 **78** 个编号条目（70 个 `theorem` + 7 个 `lemma` + 1 个 
 标签 `thm:<Lean 名>` 与 Lean 定理名一一对应：spec #57 的 60 条主陈述全部带标签，
 T1–T5 新增定理均未加入 TeX；下面 78 条标签仅对应 #126 之前的文稿。另有 8 条辅助引理
 （E3 分解 7 条 + `est_reward_hasDerivAt`）与 10 条 `_rat` 推论在文稿中展开陈述。
-标签核对命令（临时脚本，运行后删除）：对每个 `\label{thm:X}` 检查 `X` 是否为 Lean 定理名；
-实际结果：78 个标签全部命中、无重复、无孤立标签。
+标签一致性由 `uv run python scripts/validate.py --scope full --check proof-docs` 确定性核对：
+每个 `\label{thm:X}` 的 `X` 必须是 Lean 定理名，无重复、无孤立标签，且 `\ref{thm:X}` 均指向
+已有标签；实际结果：78 个标签全部命中。
 
 ## 构建
 
@@ -167,14 +169,10 @@ worktree 间用 `cp -al` 硬链接共享，避免重复下载/编译 Mathlib；`
 的 rev 必须一致。本机首次预热后全量构建约 2–3 分钟。禁止 `lake update`（会改 manifest
 rev）；禁止 `native_decide`。
 
-实际构建：**18308 jobs**（本次复核实际构建；历史计划规模：21 个叶子模块 + 根模块及其依赖闭包；
-#93 新增 `Mechanism/BayesAct`、#95 新增 `Mechanism/Bimodal` 后 job 总数由 18282 增至 18286，
-#99 新增 `Mechanism/BimodalBayesAct`、#100 新增 `Mechanism/RewardIdentityFailure` 后
-由 18286 增至 18290，#126 新增 `Audit/InformationState` 与 `Grid/InformationStateGrid` 后
-由 18290 增至 18294，#129 新增 `Audit/EstimatorComparison` 与 `Grid/EstimatorComparisonGrid` 后
-由 18294 增至 18298，#127/#128/#130 新增五个 T2/T3/T5 模块后增至 18308），`lake build` 退出码 0；
-29 个 `.olean`（28 个叶子模块 + 汇总模块）均生成于 `.lake/build/lib/lean/` 下
-（`find .lake/build/lib/lean -name '*.olean' | wc -l` = 29）。构建日志只保留 Mathlib 模块系统提示，不影响证明。
+`lake build` 退出码 0；29 个 `.olean`（28 个叶子模块 + 汇总模块）均生成于
+`.lake/build/lib/lean/` 下（`find .lake/build/lib/lean -name '*.olean' | wc -l` = 29）。
+构建日志只保留 Mathlib 模块系统提示，不影响证明。Lake 的构建 job 数随依赖与模块变化，
+不在本文档手工维护；需要时以 `lake build` 的实际输出为准。
 
 ## TeX 编译
 

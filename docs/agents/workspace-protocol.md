@@ -65,10 +65,40 @@ pull-request CI. Its scopes are:
 
 A skipped check is evidence of a limited run and is never reported as passed.
 
+## Proof-build protocol and CI cache
+
+Lean dependency preparation and Frontier compilation are separate steps, both
+implemented by `scripts/prepare_proofs.py` (ticket #156):
+
+- Dependency artifacts are fetched with `lake exe cache get` into a shared,
+  read-only cache entry keyed by the exact `proofs/lean-toolchain` and
+  `proofs/lake-manifest.json` contents. Preparation never runs `lake update`.
+- Frontier build outputs stay in the invoking worktree's `proofs/.lake/build`.
+- The pytest session-scoped `frontier_build` fixture prepares once per session;
+  proof audits consume that result and fail when preparation fails.
+
+Local runs and CI use the same command:
+
+```bash
+uv run python scripts/validate.py --scope full --check proof
+```
+
+The `proof` job in `.github/workflows/validate.yml` installs the toolchain named
+by `proofs/lean-toolchain` with elan, restores `~/.cache/cygnus-lean` with an
+`actions/cache` key derived from `hashFiles('proofs/lean-toolchain',
+'proofs/lake-manifest.json')`, runs the facade command above, and saves the
+dependency cache only when the job succeeds. Frontier is always built on the
+current checkout; only dependency artifacts are cached. The job has an explicit
+timeout, and a proof run that collects no proof tests fails rather than passing.
+
+Cold-preparation and warm-reuse evidence is recorded in the job's GitHub Actions
+summary (`GITHUB_STEP_SUMMARY`): the cache hit flag, the proof check outcome,
+and the elapsed seconds. A cold run has no restored cache entry for the current
+identity; a warm run restores that entry. Report the two timings separately and
+do not claim a speedup without them.
+
 ## Related protocols
 
 - Document policy (ticket #158): durable document categories and layout rules;
   transient exploration, coordination, ticket handoffs, and per-spec reports
   stay outside the tracked document tree.
-- Proof-build protocol (ticket #156): reusable Lean dependency cache and
-  per-worktree project build outputs.
