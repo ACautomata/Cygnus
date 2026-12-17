@@ -84,8 +84,8 @@ def test_unsupported_arm_settings_are_rejected(overrides):
         ScoringTrainingConfig(**overrides)
 
 
-def test_from_environment_reads_provenance():
-    prompt_hash = "abc123"
+def test_from_environment_reads_matching_provenance():
+    prompt_hash = ReflectiveRubric().template_hash()
     config = ScoringTrainingConfig.from_environment(
         {
             "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
@@ -99,8 +99,38 @@ def test_from_environment_reads_provenance():
         }
     )
 
+    assert config.rubric_version == ReflectiveRubric.VERSION
     assert config.prompt_hash == prompt_hash
     assert config.provenance()["prompt_hash"] == prompt_hash
+
+
+def test_from_environment_without_provenance_uses_the_reflective_rubric():
+    config = ScoringTrainingConfig.from_environment({})
+
+    assert config.rubric_version == ReflectiveRubric.VERSION
+    assert config.prompt_hash == ReflectiveRubric().template_hash()
+
+
+def test_from_environment_rejects_a_mismatched_prompt_hash():
+    with pytest.raises(ValueError) as error:
+        ScoringTrainingConfig.from_environment(
+            {"CYGNUS_SCORING_PROMPT_HASH": "abc123"}
+        )
+
+    message = str(error.value)
+    assert "CYGNUS_SCORING_PROMPT_HASH" in message
+    assert ReflectiveRubric().template_hash() in message
+
+
+def test_from_environment_rejects_a_mismatched_rubric_version():
+    with pytest.raises(ValueError) as error:
+        ScoringTrainingConfig.from_environment(
+            {"CYGNUS_RUBRIC_VERSION": "reflective-v0"}
+        )
+
+    message = str(error.value)
+    assert "CYGNUS_RUBRIC_VERSION" in message
+    assert ReflectiveRubric.VERSION in message
 
 
 def test_from_environment_rejects_bimodal_and_deferred_scoring():
