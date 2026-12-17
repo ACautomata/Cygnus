@@ -246,3 +246,41 @@ def test_seam_from_environment_only_activates_for_the_st_arm(tmp_path):
 
     assert seam.adapter.config.arm_name == "rubric-rlcr-st"
     assert seam.telemetry_log.path == tmp_path / "segment_update_telemetry.jsonl"
+
+
+def test_seam_records_per_group_segment_telemetry_with_failures_and_truncation(
+    tmp_path,
+):
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [
+            solve_output([2, 3, 4]),
+            solve_output([5, 3, 6]),
+            solve_output([2, 3, 4]),
+        ],
+        [
+            generation(0.8),
+            generation(0.5, text="no protocol here"),
+            generation(0.5, stop_reason="length"),
+        ],
+    )
+    data = make_data_proto(
+        extra_fields_list, [[2, 3, 4], [5, 3, 6], [2, 3, 4]]
+    )
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
+    seam = SegmentLossUpdateSeam(telemetry_log=log)
+
+    payload = seam.record_expanded_batch(expanded)
+
+    telemetry = {item["segment_type"]: item for item in payload["telemetry"]}
+    scoring = telemetry["scoring"]
+    assert scoring["rows"] == 3
+    assert scoring["effective_tokens"] == 2
+    assert scoring["accepted"] == 1
+    assert scoring["parse_failures"] == 1
+    assert scoring["truncated"] == 1
+    assert scoring["unique_confidences"] == 1
+    assert scoring["nonzero_advantage_proportion"] == pytest.approx(1.0)
+    assert log.load() == [payload]

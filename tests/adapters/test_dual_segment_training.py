@@ -1,6 +1,7 @@
 """verl adapter for the rubric-rlcr-st solve and scoring training rows."""
 
 import asyncio
+import sys
 from dataclasses import dataclass, field, replace
 
 import pytest
@@ -381,12 +382,8 @@ def test_batch_expansion_splits_each_rollout_into_two_rows():
         "not_applicable",
         "success",
     ]
-    assert [item["old_logprobs"] for item in fields] == [
-        [-0.1, -0.2, -0.3],
-        [-0.4, -0.5],
-        [-0.1, -0.2, -0.3],
-        [-0.4, -0.5],
-    ]
+    assert [item["old_logprobs_tokens"] for item in fields] == [3, 2, 3, 2]
+    assert all("old_logprobs" not in item for item in fields)
     assert [(group.segment_type, group.total) for group in expanded.telemetry] == [
         (SegmentType.SOLVE, 2),
         (SegmentType.SCORING, 2),
@@ -733,6 +730,31 @@ def test_agent_loop_manager_records_the_segment_update_seam_evidence_gap(tmp_pat
     assert rows[0]["evidence_gap"]
     assert rows[0]["rows"] == 4
     assert rows[0]["segments"] == {"solve": 2, "scoring": 2}
+    telemetry = {item["segment_type"]: item for item in rows[0]["telemetry"]}
+    assert set(telemetry) == {"solve", "scoring"}
+    solve = telemetry["solve"]
+    assert solve["uid"] == "group-1:solve"
+    assert solve["question_group"] == "group-1"
+    assert solve["rows"] == 2
+    assert solve["effective_tokens"] == 6
+    assert solve["reward_mean"] == pytest.approx((1.48 + 0.875) / 2)
+    assert solve["advantage_mean"] == pytest.approx(0.0)
+    assert solve["nonzero_advantage_proportion"] == pytest.approx(1.0)
+    assert solve["unique_confidences"] == 2
+    assert solve["accepted"] == 2
+    assert solve["parse_failures"] == 0
+    assert solve["truncated"] == 0
+    scoring = telemetry["scoring"]
+    assert scoring["uid"] == "group-1:scoring"
+    assert scoring["rows"] == 2
+    assert scoring["effective_tokens"] == 4
+    assert scoring["reward_mean"] == pytest.approx((0.96 + 0.75) / 2)
+    assert scoring["advantage_mean"] == pytest.approx(0.0)
+    assert scoring["nonzero_advantage_proportion"] == pytest.approx(1.0)
+    assert scoring["unique_confidences"] == 2
+    assert scoring["accepted"] == 2
+    assert scoring["parse_failures"] == 0
+    assert scoring["truncated"] == 0
 
 
 def test_verl_rollout_row_models_segment_type_and_keeps_ten_attributes(tmp_path):
@@ -784,3 +806,232 @@ def test_rollout_reader_unwraps_one_row_array_fields():
     assert rollout.question == QUESTION
     assert rollout.gold_answer == GOLD_ANSWER
     assert rollout.extra_fields["scoring_text"]
+
+
+class FakeDType:
+    """Minimal numpy dtype double with the kind and width attributes."""
+
+    def __init__(self, kind, width=None):
+        self.kind = kind
+        self.width = width
+
+
+class FakeArray:
+    """Minimal numpy ndarray double that truncates fixed-width strings."""
+
+    def __init__(self, values, dtype=None):
+        self.dtype = dtype
+        self.values = list(values)
+        if getattr(dtype, "kind", None) in ("U", "S"):
+            width = getattr(dtype, "width", None)
+            if width is not None:
+                self.values = [str(value)[:width] for value in values]
+
+    def __iter__(self):
+        return iter(self.values)
+
+    def __len__(self):
+        return len(self.values)
+
+    def __getitem__(self, index):
+        return self.values[index]
+
+
+FakeArray.__module__ = "numpy"
+
+
+class FakeNumpy:
+    """A numpy module double whose array() honours the requested dtype."""
+
+    def array(self, values, dtype=None):
+        return FakeArray(values, dtype)
+
+
+class TruncatingNumpy:
+    """A numpy module double that truncates every string to the old width."""
+
+    def array(self, values, dtype=None):
+        return FakeArray(
+            [
+                str(value)[:7] if isinstance(value, str) else value
+                for value in values
+            ],
+            dtype,
+        )
+
+
+class MissingNumpyImportlib:
+    """An importlib double that reports numpy as unavailable."""
+
+    def import_module(self, name):
+        import importlib
+
+        if name == "numpy":
+            raise ModuleNotFoundError("No module named 'numpy'")
+        return importlib.import_module(name)
+
+
+def test_expanded_batch_writer_keeps_long_uids_and_writes_arrays(
+    monkeypatch,
+):
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    data.non_tensor_batch["uid"] = FakeArray(
+        ["group-1", "group-1"], FakeDType("U", 7)
+    )
+    monkeypatch.setitem(sys.modules, "numpy", FakeNumpy())
+
+    ExpandedBatchWriter().write(data, expanded)
+
+    uid = data.non_tensor_batch["uid"]
+    assert isinstance(uid, FakeArray)
+    assert uid.dtype is object
+    assert list(uid) == [
+        "group-1:solve",
+        "group-1:scoring",
+        "group-1:solve",
+        "group-1:scoring",
+    ]
+    for key in (
+        "segment_type",
+        "question_group",
+        "source_rollout_id",
+        "segment_fields",
+    ):
+        assert isinstance(data.non_tensor_batch[key], FakeArray)
+    assert list(data.non_tensor_batch["segment_type"]) == [
+        "solve",
+        "scoring",
+        "solve",
+        "scoring",
+    ]
+
+
+def test_expanded_batch_writer_rejects_a_truncating_array(monkeypatch):
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    data.non_tensor_batch["uid"] = FakeArray(
+        ["group-1"], FakeDType("U", 7)
+    )
+    monkeypatch.setitem(sys.modules, "numpy", TruncatingNumpy())
+
+    with pytest.raises(ValueError, match="truncated"):
+        ExpandedBatchWriter().write(data, expanded)
+
+
+def test_expanded_batch_writer_falls_back_to_lists_without_numpy(monkeypatch):
+    from cygnus.adapters import dual_segment_training
+
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    monkeypatch.setattr(
+        dual_segment_training, "importlib", MissingNumpyImportlib()
+    )
+
+    ExpandedBatchWriter().write(data, expanded)
+
+    assert data.non_tensor_batch["uid"] == ["group-1:solve", "group-1:scoring"]
+    assert data.non_tensor_batch["segment_type"] == ["solve", "scoring"]
+
+
+def test_batch_expansion_preserves_extra_tensor_keys():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    data.batch["loss_mask"] = FakeTensor([[1, 1, 1], [1, 1, 1]])
+    data.batch["rollout_log_probs"] = FakeTensor(
+        [[9.0, 9.0, 9.0], [8.0, 8.0, 8.0]]
+    )
+
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+
+    assert expanded.batch["loss_mask"].data == [
+        [1, 1, 1],
+        [1, 1, 0],
+        [1, 1, 1],
+        [1, 1, 0],
+    ]
+    assert expanded.batch["rollout_log_probs"].data == [
+        [9.0, 9.0, 9.0],
+        [9.0, 9.0, 9.0],
+        [8.0, 8.0, 8.0],
+        [8.0, 8.0, 8.0],
+    ]
+
+
+class ExtraTensorRolloutManager(FakeRolloutManager):
+    """Inner manager double that also fills extra tensor keys."""
+
+    def generate_sequences(self, prompts):
+        super().generate_sequences(prompts)
+        prompts.batch["loss_mask"] = FakeTensor(
+            [[1] * len(tokens) for tokens in self.solve_tokens_list]
+        )
+        prompts.batch["rollout_log_probs"] = FakeTensor(
+            [[-0.5] * len(tokens) for tokens in self.solve_tokens_list]
+        )
+
+
+def test_agent_loop_manager_expands_extra_tensor_keys():
+    data, extra_fields_list, tokenizer = rollout_data()
+    inner = ExtraTensorRolloutManager(
+        extra_fields_list, [[2, 3, 4], [5, 3, 6]]
+    )
+    manager = DualSegmentAgentLoopManager(
+        inner=inner,
+        expander=DualSegmentBatchExpander(
+            tokenizer, converter=converter(tokenizer)
+        ),
+        writer=ExpandedBatchWriter(),
+    )
+
+    manager.generate_sequences(data)
+
+    assert data.batch["loss_mask"].data == [
+        [1, 1, 1],
+        [1, 1, 0],
+        [1, 1, 1],
+        [1, 1, 0],
+    ]
+    assert data.batch["rollout_log_probs"].data == [
+        [-0.5, -0.5, -0.5],
+        [-0.5, -0.5, -0.5],
+        [-0.5, -0.5, -0.5],
+        [-0.5, -0.5, -0.5],
+    ]
+
+
+def test_segment_fields_does_not_duplicate_old_logprobs():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4])], [generation(0.8)]
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+
+    solve_fields, scoring_fields = expanded.non_tensor_batch["segment_fields"]
+    assert "old_logprobs" not in solve_fields
+    assert "old_logprobs" not in scoring_fields
+    assert solve_fields["old_logprobs_tokens"] == 3
+    assert scoring_fields["old_logprobs_tokens"] == 2

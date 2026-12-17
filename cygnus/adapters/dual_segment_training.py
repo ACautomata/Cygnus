@@ -183,9 +183,17 @@ class ExpandedSegmentEntry:
 
 
 class DualSegmentBatchExpander:
-    """Expand each rollout row into one solve row and one scoring row."""
+    """Expand each rollout row into one solve row and one scoring row.
 
-    SUPPORTED_TENSORS = ("prompts", "responses", "attention_mask")
+    The expanded batch keeps the known verl tensors (``prompts``,
+    ``responses``, ``attention_mask``, and ``loss_mask`` when present) and
+    copies any other tensor key per source row, so an extra field such as
+    ``loss_mask = response_mask`` never aborts the expansion. The batch
+    container is duck-typed: a plain mapping or a TensorDict-shaped container
+    both work, and the writer rebuilds the container type when it can.
+    """
+
+    KNOWN_TENSORS = ("prompts", "responses", "attention_mask", "loss_mask")
 
     def __init__(
         self,
@@ -236,11 +244,14 @@ class DualSegmentBatchExpander:
         self, data: Any, entries: Sequence[ExpandedSegmentEntry]
     ) -> dict[str, Any]:
         input_batch = data.batch
-        unsupported = set(input_batch) - set(self.SUPPORTED_TENSORS)
-        if unsupported:
+        keys = self._batch_keys(input_batch)
+        missing = [
+            key for key in ("prompts", "attention_mask") if key not in keys
+        ]
+        if missing:
             raise ValueError(
-                "unsupported batch tensors for dual-segment expansion: "
-                f"{sorted(unsupported)}"
+                "the rollout batch is missing tensors required for "
+                f"dual-segment expansion: {missing}"
             )
         prompts = input_batch["prompts"]
         attention = input_batch["attention_mask"]
@@ -280,6 +291,11 @@ class DualSegmentBatchExpander:
         attention_target = template.new_zeros(
             (len(entries), prompt_width + response_width)
         )
+        loss_mask_target = None
+        if "loss_mask" in keys:
+            loss_mask_target = input_batch["loss_mask"].new_zeros(
+                (len(entries), response_width)
+            )
         for index, (
             prompt_row,
             prompt_mask,
@@ -295,11 +311,41 @@ class DualSegmentBatchExpander:
             attention_target[
                 index, prompt_width : prompt_width + response_len
             ] = loss_mask
-        return {
+            if loss_mask_target is not None:
+                loss_mask_target[index, :response_len] = loss_mask
+        assembled: dict[str, Any] = {
             "prompts": prompts_target,
             "responses": responses_target,
             "attention_mask": attention_target,
         }
+        if loss_mask_target is not None:
+            assembled["loss_mask"] = loss_mask_target
+        for key in keys:
+            if key in self.KNOWN_TENSORS:
+                continue
+            assembled[key] = self._duplicate_extra_tensor(
+                input_batch[key], entries
+            )
+        return assembled
+
+    def _batch_keys(self, input_batch: Any) -> list[str]:
+        if hasattr(input_batch, "keys"):
+            return list(input_batch.keys())
+        return list(input_batch)
+
+    def _duplicate_extra_tensor(
+        self, value: Any, entries: Sequence[ExpandedSegmentEntry]
+    ) -> Any:
+        """Copy an extra tensor key per source row, one row per segment."""
+        row_shape = tuple(getattr(value, "shape", ()))[1:]
+        shape = (len(entries),) + row_shape
+        if hasattr(value, "new_zeros"):
+            target = value.new_zeros(shape)
+        else:
+            target = [None] * len(entries)
+        for index, entry in enumerate(entries):
+            target[index] = value[entry.source_index]
+        return target
 
     def _row_tensor(self, template: Any, values: Sequence[int]) -> Any:
         values = [int(value) for value in values]
@@ -345,7 +391,17 @@ class DualSegmentBatchExpander:
         return expanded
 
     def _segment_fields(self, row: SegmentTrainingRow) -> dict[str, Any]:
+        """Per-row audit fields without duplicating the old logprobs.
+
+        The full old logprobs already live on the row's trajectory in
+        ``tool_extra_fields`` and are read from ``SegmentTrainingRow`` by
+        ``SegmentPolicySampleBuilder``. Copying them again into every
+        expanded row's ``segment_fields`` doubled the per-step payload (two
+        trajectories plus two logprob lists per rollout, about 1 GB of Python
+        objects per step), so only the token count is recorded here.
+        """
         failure = row.diagnostics.failure_reason
+        old_logprobs = row.trajectory.old_logprobs
         return {
             "segment_type": row.segment_type.value,
             "question_group": row.question_group,
@@ -359,10 +415,8 @@ class DualSegmentBatchExpander:
             "failure_reason": None if failure is None else failure.value,
             "truncated": row.diagnostics.truncated,
             "accepted": row.diagnostics.accepted,
-            "old_logprobs": (
-                None
-                if row.trajectory.old_logprobs is None
-                else list(row.trajectory.old_logprobs)
+            "old_logprobs_tokens": (
+                0 if old_logprobs is None else len(old_logprobs)
             ),
             "prompt_hash": row.trajectory.prompt_hash,
             "weight_step": row.trajectory.weight_step,
@@ -527,16 +581,58 @@ class ExpandedBatchWriter:
         non_tensor = getattr(data, "non_tensor_batch", None)
         if non_tensor is not None:
             for key, values in expanded.non_tensor_batch.items():
-                non_tensor[key] = self._values(non_tensor.get(key), values)
+                non_tensor[key] = self._values(
+                    key, non_tensor.get(key), values
+                )
 
-    def _values(self, original: Any, values: Sequence[Any]) -> Any:
-        """Keep an array-typed non-tensor field in its original array type."""
-        if original is None or not hasattr(original, "dtype"):
+    def _values(
+        self, key: str, original: Any, values: Sequence[Any]
+    ) -> Any:
+        """Write a non-tensor field as an array without truncating strings.
+
+        A fixed-width unicode column (numpy's default string array) would
+        silently truncate the longer expanded uids such as
+        ``group-1:scoring`` back to the source width, merging solve and
+        scoring rows into one GRPO group. String columns therefore become
+        object arrays, and the written values are verified against the
+        expanded values. New keys (``segment_type``, ``question_group``,
+        ``source_rollout_id``, ``segment_fields``) are written as object
+        arrays to satisfy DataProto's ndarray contract; when numpy is not
+        installed the plain list is kept for framework-free fakes.
+        """
+        if original is not None and hasattr(original, "dtype"):
+            module = importlib.import_module(
+                type(original).__module__.split(".", 1)[0]
+            )
+            array = module.array(values, dtype=self._dtype(original))
+            self._verify(key, values, array)
+            return array
+        array = self._object_array(values)
+        if array is None:
             return values
-        module = importlib.import_module(
-            type(original).__module__.split(".", 1)[0]
-        )
-        return module.array(values, dtype=original.dtype)
+        self._verify(key, values, array)
+        return array
+
+    def _dtype(self, original: Any) -> Any:
+        if getattr(original.dtype, "kind", None) in ("U", "S"):
+            return object
+        return original.dtype
+
+    def _object_array(self, values: Sequence[Any]) -> Any:
+        try:
+            numpy = importlib.import_module("numpy")
+        except ModuleNotFoundError:
+            return None
+        return numpy.array(values, dtype=object)
+
+    def _verify(
+        self, key: str, values: Sequence[Any], array: Any
+    ) -> None:
+        if list(array) != list(values):
+            raise ValueError(
+                f"expanded non-tensor field {key!r} was truncated or altered "
+                "when written back to the batch"
+            )
 
     def _row_count(self, expanded: ExpandedSegmentBatch) -> int:
         if expanded.non_tensor_batch:

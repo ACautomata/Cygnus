@@ -6,13 +6,19 @@ from pathlib import Path
 
 import pytest
 
+from cygnus.adapters.dual_segment_training import (
+    DualSegmentBatchExpander,
+    DualSegmentRewardRouter,
+)
 from cygnus.adapters.verl_reward import (
     RewardDiagnosticsLog,
     RewardDiagnosticsSummary,
     RewardEntryFactory,
+    SegmentRewardDiagnosticsLog,
     VerlRewardManager,
     VerlRolloutReader,
 )
+from cygnus.reward.scoring_arm import ScoringTrainingConfig
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.entry import RewardEntry
 from cygnus.reward.model import (
@@ -525,3 +531,160 @@ def test_config_none_does_not_false_positive_when_reward_entry_is_injected():
 
     assert manager.reward_entry is entry
     assert manager.coordinator is None
+
+
+def segment_reward_manager(tokenizer, segment_diagnostics):
+    return VerlRewardManager(
+        config=None,
+        tokenizer=tokenizer,
+        scoring_arm="rubric-rlcr-st",
+        scoring_config=ScoringTrainingConfig(),
+        segment_router=DualSegmentRewardRouter(tokenizer),
+        segment_diagnostics=segment_diagnostics,
+    )
+
+
+def expanded_dual_segment_batch():
+    from tests.adapters.test_dual_segment_training import (
+        RolloutHarness,
+        converter,
+        generation,
+        make_data_proto,
+        solve_output,
+    )
+
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
+        [generation(0.8), generation(0.5)],
+    )
+    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    expanded = DualSegmentBatchExpander(
+        tokenizer, converter=converter(tokenizer)
+    ).expand(data)
+    return expanded, tokenizer
+
+
+def single_expanded_row(expanded, index):
+    return FakeDataProto(
+        batch={
+            key: FakeTensor([value.data[index]])
+            for key, value in expanded.batch.items()
+        },
+        non_tensor_batch={
+            key: [value[index]]
+            for key, value in expanded.non_tensor_batch.items()
+        },
+    )
+
+
+def test_st_arm_reward_manager_writes_segment_diagnostics_and_summary(
+    tmp_path,
+):
+    expanded, tokenizer = expanded_dual_segment_batch()
+    path = tmp_path / "segment-reward-diagnostics-1.jsonl"
+    manager = segment_reward_manager(
+        tokenizer, SegmentRewardDiagnosticsLog(path)
+    )
+
+    solve = asyncio.run(
+        manager.run_single(single_expanded_row(expanded, 0))
+    )
+    scoring = asyncio.run(
+        manager.run_single(single_expanded_row(expanded, 1))
+    )
+
+    assert solve["reward_score"] == pytest.approx(1.48)
+    assert scoring["reward_score"] == pytest.approx(0.96)
+    records = [
+        json.loads(line)
+        for line in path.read_text(encoding="utf-8").splitlines()
+    ]
+    assert len(records) == 2
+    solve_row, scoring_row = records
+    assert solve_row["arm"] == "rubric-rlcr-st"
+    assert solve_row["segment_type"] == "solve"
+    assert solve_row["question_group"] == "group-1"
+    assert solve_row["source_rollout_id"] == "group-1:0"
+    assert solve_row["reward"] == pytest.approx(1.48)
+    assert solve_row["outcome"] == 1
+    assert solve_row["confidence"] == pytest.approx(0.8)
+    assert solve_row["effective_tokens"] == 3
+    assert solve_row["accepted"] is True
+    assert solve_row["truncated"] is False
+    assert solve_row["advantage"] == pytest.approx(0.3025)
+    assert solve_row["parse_status"] == "not_applicable"
+    assert scoring_row["segment_type"] == "scoring"
+    assert scoring_row["reward"] == pytest.approx(0.96)
+    assert scoring_row["brier_term"] == pytest.approx(0.96)
+    assert scoring_row["effective_tokens"] == 2
+    assert scoring_row["advantage"] == pytest.approx(0.105)
+    assert scoring_row["parse_status"] == "success"
+
+    summary = RewardDiagnosticsSummary(tmp_path).compute()
+    assert summary["n"] == 2
+    assert summary["legacy_rows"] == 0
+    assert summary["segment_rows"] == 2
+    assert summary["by_segment"]["solve"]["n"] == 1
+    assert summary["by_segment"]["solve"]["effective_tokens"] == 3
+    assert summary["by_segment"]["solve"]["reward_mean"] == pytest.approx(1.48)
+    assert summary["by_segment"]["solve"]["advantage_mean"] == pytest.approx(
+        0.3025
+    )
+    assert summary["by_segment"]["solve"]["unique_confidences"] == 1
+    assert summary["by_segment"]["scoring"]["n"] == 1
+    assert summary["by_segment"]["scoring"]["effective_tokens"] == 2
+    assert summary["by_segment"]["scoring"]["brier_mean"] == pytest.approx(
+        0.96
+    )
+    assert summary["by_segment"]["scoring"]["accepted"] == 1
+    assert summary["by_segment"]["scoring"]["parse_failures"] == 0
+    assert summary["by_segment"]["scoring"]["truncated"] == 0
+
+
+def test_old_arm_summary_ignores_segment_diagnostics_rows(tmp_path):
+    (tmp_path / "reward-diagnostics-1.jsonl").write_text(
+        json.dumps(
+            {
+                "group_id": "g1",
+                "parse_status": "not_applicable",
+                "format": 1,
+                "outcome": 1,
+                "brier_term": 0.0,
+                "reward": 1.0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (tmp_path / "segment-reward-diagnostics-1.jsonl").write_text(
+        json.dumps(
+            {
+                "arm": "rubric-rlcr-st",
+                "segment_type": "scoring",
+                "group_id": "g1",
+                "parse_status": "success",
+                "format": 1,
+                "outcome": 0,
+                "brier_term": 0.25,
+                "reward": 0.25,
+                "confidence": 0.5,
+                "effective_tokens": 2,
+                "accepted": True,
+                "truncated": False,
+                "advantage": 0.0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    summary = RewardDiagnosticsSummary(tmp_path).compute()
+
+    assert summary["n"] == 1
+    assert summary["legacy_rows"] == 1
+    assert summary["segment_rows"] == 1
+    assert summary["reward_mean"] == pytest.approx(1.0)
+    assert summary["by_segment"]["scoring"]["n"] == 1
+    assert summary["by_segment"]["scoring"]["brier_mean"] == pytest.approx(
+        0.25
+    )
