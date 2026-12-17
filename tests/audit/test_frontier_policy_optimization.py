@@ -6,8 +6,12 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PROOFS = ROOT / "proofs"
+
+pytestmark = pytest.mark.proof
 MODULE = "Frontier/Audit/PolicyOptimization.lean"
 PUBLIC_THEOREMS = [
     "Frontier.policy_sum_target_eq_zero",
@@ -22,7 +26,7 @@ PUBLIC_THEOREMS = [
 ]
 
 
-def test_frontier_t5_module_builds_without_unsound_shortcuts() -> None:
+def test_frontier_t5_module_builds_without_unsound_shortcuts(frontier_build) -> None:
     source = (PROOFS / MODULE).read_text(encoding="utf-8")
     forbidden = re.findall(r"\b(sorry|admit|native_decide|axiom)\b", source)
     assert forbidden == []
@@ -33,17 +37,13 @@ def test_frontier_t5_module_builds_without_unsound_shortcuts() -> None:
     umbrella = (PROOFS / "Frontier.lean").read_text(encoding="utf-8")
     assert "import Frontier.Audit.PolicyOptimization" in umbrella
 
-    build = subprocess.run(
-        ["lake", "build", "Frontier.Audit.PolicyOptimization"],
-        cwd=PROOFS,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
+    frontier_build.require_success()
 
 
-def test_frontier_t5_public_theorems_have_only_standard_axioms(tmp_path: Path) -> None:
+def test_frontier_t5_public_theorems_have_only_standard_axioms(
+    tmp_path: Path, frontier_build
+) -> None:
+    frontier_build.require_success()
     probe = tmp_path / "t5_axioms.lean"
     probe.write_text(
         "\n".join(

@@ -162,18 +162,10 @@ def targeted_tests(root: Path, changed: list[str]) -> list[str]:
     return sorted(selected)
 
 
-def _frontier_tests(root: Path) -> list[Path]:
-    audit = root / "tests" / "audit"
-    if not audit.is_dir():
-        return []
-    return sorted(audit.glob("test_frontier_*.py"))
-
-
 def run_python_tests(ctx: Context) -> CheckResult:
     name = "python-tests"
     if ctx.scope == "full":
-        ignore = [f"--ignore={path.relative_to(ctx.root)}" for path in _frontier_tests(ctx.root)]
-        command = [sys.executable, "-m", "pytest", "-q", *ignore]
+        command = [sys.executable, "-m", "pytest", "-q", "-m", "not proof"]
         return _run_pytest(name, command, ctx.root)
 
     try:
@@ -194,7 +186,7 @@ def run_python_tests(ctx: Context) -> CheckResult:
             "skipped",
             reason=f"no targeted tests for changes relative to {ctx.base}",
         )
-    command = [sys.executable, "-m", "pytest", "-q", *sorted(selected)]
+    command = [sys.executable, "-m", "pytest", "-q", "-m", "not proof", *sorted(selected)]
     return _run_pytest(name, command, ctx.root)
 
 
@@ -267,21 +259,11 @@ def run_shell_syntax(ctx: Context) -> CheckResult:
 
 def run_proof(ctx: Context) -> CheckResult:
     name = "proof"
-    tests = _frontier_tests(ctx.root)
-    if not tests:
-        return CheckResult(
-            name,
-            "skipped",
-            reason="no proof tests found under tests/audit/test_frontier_*.py",
-        )
-    command = [
-        sys.executable,
-        "-m",
-        "pytest",
-        "-q",
-        *[str(path.relative_to(ctx.root)) for path in tests],
-    ]
-    return _run_pytest(name, command, ctx.root)
+    command = [sys.executable, "-m", "pytest", "-q", "-m", "proof"]
+    result = _run_pytest(name, command, ctx.root)
+    if result.status == "skipped":
+        result.reason = "no proof-marked tests collected"
+    return result
 
 
 def run_doc_layout(ctx: Context) -> CheckResult:
