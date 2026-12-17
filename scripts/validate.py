@@ -260,8 +260,11 @@ def run_shell_syntax(ctx: Context) -> CheckResult:
 def run_proof(ctx: Context) -> CheckResult:
     name = "proof"
     command = [sys.executable, "-m", "pytest", "-q", "-m", "proof"]
-    result = _run_pytest(name, command, ctx.root)
-    if result.status == "skipped":
+    result = _run_command(name, command, ctx.root)
+    if result.returncode == 5:
+        # pytest exit code 5 means no tests were collected. A proof run that
+        # executed nothing is a failure, never a green or skipped result.
+        result.status = "failed"
         result.reason = "no proof-marked tests collected"
     return result
 

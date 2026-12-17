@@ -88,7 +88,15 @@ def checks_by_name(payload: dict) -> dict[str, dict]:
 
 def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     root = make_root(tmp_path)
+    (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n")
+    (root / "tests" / "test_proof_ok.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.proof\n"
+        "\n"
+        "def test_proof_ok():\n"
+        "    assert True\n"
+    )
 
     result, payload = run_json(root, "--scope", "full")
 
@@ -97,7 +105,8 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     assert {check["name"] for check in payload["checks"]} == STABLE_CHECKS
     by_name = checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
-    for name in ("shell-syntax", "proof", "doc-layout", "python-standards"):
+    assert by_name["proof"]["status"] == "passed"
+    for name in ("shell-syntax", "doc-layout", "python-standards"):
         assert by_name[name]["status"] == "skipped"
         assert by_name[name]["reason"]
 
@@ -107,9 +116,11 @@ def test_proof_scope_selects_only_the_proof_check(tmp_path: Path) -> None:
 
     result, payload = run_json(root, "--scope", "proof")
 
-    assert result.returncode == 0, result.stdout + result.stderr
     assert [check["name"] for check in payload["checks"]] == ["proof"]
-    assert payload["checks"][0]["status"] == "skipped"
+    # No proof tests collected is a failed proof check, never green.
+    assert result.returncode != 0
+    assert payload["checks"][0]["status"] == "failed"
+    assert "no proof" in payload["checks"][0]["reason"]
 
 
 def test_ticket_scope_runs_only_targeted_tests(tmp_path: Path) -> None:
@@ -403,3 +414,16 @@ def test_repository_proof_marker_selects_only_proof_audits() -> None:
     )
     assert ordinary.returncode == 0, ordinary.stdout + ordinary.stderr
     assert "tests/audit/test_frontier_" not in ordinary.stdout
+
+
+def test_proof_check_fails_when_no_proof_tests_are_collected(tmp_path: Path) -> None:
+    root = make_root(tmp_path)
+    (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
+    (root / "tests" / "test_plain.py").write_text("def test_plain():\n    assert True\n")
+
+    result, payload = run_json(root, "--scope", "proof")
+
+    assert result.returncode != 0
+    assert payload["checks"][0]["name"] == "proof"
+    assert payload["checks"][0]["status"] == "failed"
+    assert "no proof" in payload["checks"][0]["reason"]
