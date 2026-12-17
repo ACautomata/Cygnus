@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts.prepare_proofs import prepare_proofs  # noqa: E402
+from scripts.prepare_proofs import ProofPreparer  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -23,4 +23,4 @@ def frontier_build():
     raises when a test calls ``require_success()``, so proof audits never pass
     on an unbuilt or failed build.
     """
-    return prepare_proofs(ROOT / "proofs")
+    return ProofPreparer(ROOT / "proofs").prepare()
