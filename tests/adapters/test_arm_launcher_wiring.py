@@ -120,6 +120,38 @@ def test_the_arm_record_goes_to_the_shared_directory():
     assert 'ARM_RECORD_ARGS+=(--reward-tau "${REWARD_TAU}")' in text
 
 
+def test_the_old_arm_pins_the_health_manager_class():
+    text = LAUNCHER.read_text(encoding="utf-8")
+
+    assert (
+        "AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-"
+        "cygnus.adapters.health.HealthAgentLoopManager}" in text
+    )
+    assert (
+        '"${AGENT_LOOP_MANAGER_CLASS}" != '
+        '"cygnus.adapters.health.HealthAgentLoopManager"' in text
+    )
+
+
+def test_the_resume_guard_freezes_the_manager_class_and_mini_batch():
+    text = LAUNCHER.read_text(encoding="utf-8")
+
+    assert 'FROZEN_MANAGER_CLASS=$(sed -n "s/^AGENT_LOOP_MANAGER_CLASS=//p"' in text
+    assert 'FROZEN_MINI_BATCH=$(sed -n "s/^PPO_MINI_BATCH_SIZE=//p"' in text
+    assert "was frozen with AGENT_LOOP_MANAGER_CLASS=" in text
+    assert "was frozen with PPO_MINI_BATCH_SIZE=" in text
+
+
+def test_the_frozen_launch_script_pins_the_manager_class():
+    text = LAUNCHER.read_text(encoding="utf-8")
+
+    assert (
+        r'sed -i "s|^AGENT_LOOP_MANAGER_CLASS=.*|'
+        r'AGENT_LOOP_MANAGER_CLASS=\"${AGENT_LOOP_MANAGER_CLASS}\"|"'
+        in text
+    )
+
+
 def test_the_default_run_pins_the_paper_shape():
     text = LAUNCHER.read_text(encoding="utf-8")
 

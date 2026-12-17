@@ -15,6 +15,12 @@
 #
 # One step: 64 prompts x 32 rollouts = 2048 rollouts.
 # 0.5 epoch over the 30,000-problem train split = 15,000 problems ~= 234 steps.
+#
+# The launcher doubles actor_rollout_ref.actor.ppo_mini_batch_size to 128 for
+# this arm (the recipe keeps the shared 64). verl multiplies the mini batch by
+# rollout.n, so 128 x 32 = 4096 rows is one optimizer step over the 2048 solve
+# rows and 2048 scoring rows, matching the old arm's one optimizer step per
+# global step.
 
 trainer.total_epochs: 0.5
 trainer.total_training_steps: 234

@@ -198,7 +198,7 @@ def test_the_sync_launcher_records_the_st_arm_provenance():
     assert "segment_loss_integration=pilot_validation_required" in text
 
 
-def test_the_sync_launcher_uses_the_dual_segment_manager_only_for_the_st_arm():
+def test_the_sync_launcher_pins_the_manager_class_per_arm():
     text = SYNC_LAUNCHER.read_text(encoding="utf-8")
 
     assert (
@@ -215,6 +215,92 @@ def test_the_sync_launcher_uses_the_dual_segment_manager_only_for_the_st_arm():
         '+actor_rollout_ref.rollout.agent.agent_loop_manager_class='
         '"${AGENT_LOOP_MANAGER_CLASS}"' in text
     )
+    # The full-mode wiring check rejects any other manager class per arm.
+    assert (
+        '"${AGENT_LOOP_MANAGER_CLASS}" != '
+        '"cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager"'
+        in text
+    )
+    assert (
+        '"${AGENT_LOOP_MANAGER_CLASS}" != '
+        '"cygnus.adapters.health.HealthAgentLoopManager"'
+        in text
+    )
+    # The manager class is recorded and frozen for resume consistency.
+    assert "AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS}" in text
+    assert 'FROZEN_MANAGER_CLASS=$(sed -n "s/^AGENT_LOOP_MANAGER_CLASS=//p"' in text
+    assert (
+        r'sed -i "s|^AGENT_LOOP_MANAGER_CLASS=.*|'
+        r'AGENT_LOOP_MANAGER_CLASS=\"${AGENT_LOOP_MANAGER_CLASS}\"|"'
+        in text
+    )
+
+
+def test_the_old_arm_rejects_an_ambient_manager_class(tmp_path):
+    result = run_sync(tmp_path, AGENT_LOOP_MANAGER_CLASS="evil.Manager")
+
+    assert result.returncode == 2
+    assert "AGENT_LOOP_MANAGER_CLASS" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_st_arm_rejects_the_old_arm_manager_class(tmp_path):
+    result = run_sync(
+        tmp_path,
+        SCORING_ARM="rubric-rlcr-st",
+        AGENT_LOOP_MANAGER_CLASS="cygnus.adapters.health.HealthAgentLoopManager",
+    )
+
+    assert result.returncode == 2
+    assert "AGENT_LOOP_MANAGER_CLASS" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_old_arm_rejects_the_dual_segment_manager_class(tmp_path):
+    result = run_sync(
+        tmp_path,
+        AGENT_LOOP_MANAGER_CLASS=(
+            "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager"
+        ),
+    )
+
+    assert result.returncode == 2
+    assert "AGENT_LOOP_MANAGER_CLASS" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_the_st_arm_doubles_the_ppo_mini_batch_for_one_optimizer_step():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    # verl multiplies ppo_mini_batch_size by rollout.n; the st arm's rows
+    # double (2048 -> 4096), so the mini batch doubles to keep one optimizer
+    # step per global step like the old arm.
+    assert "PPO_MINI_BATCH_SIZE=$((MINI_BATCH * 2))" in text
+    assert "PPO_MINI_BATCH_SIZE=${MINI_BATCH}" in text
+    assert (
+        'actor_rollout_ref.actor.ppo_mini_batch_size="${PPO_MINI_BATCH_SIZE}"'
+        in text
+    )
+    assert '"${PPO_MINI_BATCH_SIZE}" != "128"' in text
+    assert '"${PPO_MINI_BATCH_SIZE}" != "64"' in text
+    assert "PPO_MINI_BATCH_SIZE=${PPO_MINI_BATCH_SIZE}" in text
+    assert "ppo_mini_batch_size=${PPO_MINI_BATCH_SIZE}" in text
+    assert 'FROZEN_MINI_BATCH=$(sed -n "s/^PPO_MINI_BATCH_SIZE=//p"' in text
+
+
+def test_the_st_arm_provenance_ignores_ambient_provenance_values(tmp_path):
+    result = run_sync(
+        tmp_path,
+        SCORING_ARM="rubric-rlcr-st",
+        CYGNUS_SCORING_PROMPT_HASH="stale-hash",
+        CYGNUS_RUBRIC_VERSION="stale-version",
+        CYGNUS_REWARD_SHAPE="bimodal",
+    )
+
+    assert result.returncode == 2
+    assert "model path is not readable" in result.stderr
+    assert "provenance validation failed" not in result.stderr
+    assert not list(tmp_path.iterdir())
 
 
 def test_the_sync_launcher_keeps_the_old_arm_defaults():
