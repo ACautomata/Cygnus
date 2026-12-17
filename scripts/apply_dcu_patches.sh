@@ -10,6 +10,7 @@
 #                              M verl/workers/config/optimizer.py
 #                              M verl/workers/engine/fsdp/transformer_impl.py
 #                              M verl/workers/rollout/vllm_rollout/vllm_async_server.py
+#                              M verl/workers/utils/losses.py
 #   verl-das root:             M hcu_verl/adaptor/verl_adaptor.py
 #                              (plus the dirty submodule marker for third_party/verl)
 set -eo pipefail
@@ -54,6 +55,7 @@ sub_patches=(
     "${PATCH_DIR_VERL}/0004-linear-lr-scheduler.patch"
     "${PATCH_DIR_VERL}/0005-truncated-rollout-mask.patch"
     "${PATCH_DIR_VERL}/0006-rollout-corr-distribution.patch"
+    "${PATCH_DIR_VERL}/0007-segment-token-mean-loss.patch"
 )
 root_patches=("${PATCH_DIR}/0002-hcu-adaptor-optional-megatron.patch")
 inspect_patches "${VERL_SUBMODULE}" sub_state "${sub_patches[@]}"

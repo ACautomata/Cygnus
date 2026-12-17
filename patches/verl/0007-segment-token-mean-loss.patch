@@ -1,0 +1,219 @@
+diff --git a/verl/workers/utils/losses.py b/verl/workers/utils/losses.py
+index ebaa4e4..9b5bdec 100644
+--- a/verl/workers/utils/losses.py
++++ b/verl/workers/utils/losses.py
+@@ -13,6 +13,9 @@
+ # limitations under the License.
+ 
+ 
++import math
++import os
++
+ import torch
+ from tensordict import TensorDict
+ 
+@@ -24,6 +27,14 @@ from verl.utils.torch_functional import masked_mean, masked_sum
+ from verl.workers.config import ActorConfig, CriticConfig
+ from verl.workers.utils.padding import no_padding_2_padding
+ 
++# rubric-rlcr-st joint segment loss (Cygnus). The mode is enabled only when the
++# launcher exports CYGNUS_SEGMENT_LOSS_MODE=joint_token_mean; every other arm
++# keeps the default merged token-mean loss unchanged.
++SEGMENT_LOSS_MODE_ENV = "CYGNUS_SEGMENT_LOSS_MODE"
++SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN = "joint_token_mean"
++SCORING_LOSS_WEIGHT_ENV = "CYGNUS_SCORING_LOSS_WEIGHT"
++SEGMENT_TYPES = ("solve", "scoring")
++
+ 
+ def sft_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None):
+     pad_mode = tu.get_non_tensor_data(data=data, key="pad_mode", default=DatasetPadMode.NO_PADDING)
+@@ -54,6 +65,113 @@ def sft_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None)
+     return loss, {}
+ 
+ 
++def _read_segment_types(data: TensorDict) -> list[str] | None:
++    """Read the per-row ``segment_type`` non-tensor field of a micro-batch."""
++    value = data.get("segment_type", None)
++    if value is None:
++        return None
++    if hasattr(value, "tolist"):
++        value = value.tolist()
++    return [str(item) for item in value]
++
++
++def _segment_token_mean_policy_loss(
++    policy_loss_fn,
++    old_log_prob,
++    log_prob,
++    advantages,
++    response_mask,
++    segment_types,
++    config,
++    rollout_is_weights,
++    dp_group,
++    metric_aggregation,
++):
++    """Joint solve/scoring token-mean policy loss of the rubric-rlcr-st arm.
++
++    Each segment is normalized by its own global effective-token count and the
++    two segment losses combine as ``L_solve + lambda * L_scoring``. Both
++    segments keep their own old logprob, ratio, PPO clip, and rollout
++    correction weights through the configured policy loss function. A segment
++    with zero effective tokens contributes zero loss. Per-segment gradient
++    norms are not reported here: the actor accumulates one joint backward, so
++    the Cygnus segment update telemetry records that evidence gap explicitly.
++    """
++    batch_size = response_mask.shape[0]
++    if len(segment_types) != batch_size:
++        raise ValueError(
++            f"segment_type has {len(segment_types)} rows but the micro-batch has {batch_size}"
++        )
++    unknown = sorted(set(segment_types) - set(SEGMENT_TYPES))
++    if unknown:
++        raise ValueError(f"unsupported segment_type values: {unknown}")
++    scoring_weight = float(os.environ.get(SCORING_LOSS_WEIGHT_ENV, "1.0"))
++    if not math.isfinite(scoring_weight) or scoring_weight < 0.0:
++        raise ValueError(
++            f"{SCORING_LOSS_WEIGHT_ENV} must be a non-negative finite number, got {scoring_weight!r}"
++        )
++
++    device = response_mask.device
++    solve_rows = torch.tensor([item == "solve" for item in segment_types], dtype=torch.bool, device=device)
++    scoring_rows = torch.tensor([item == "scoring" for item in segment_types], dtype=torch.bool, device=device)
++    solve_mask = response_mask & solve_rows.unsqueeze(-1)
++    scoring_mask = response_mask & scoring_rows.unsqueeze(-1)
++
++    # "token-sum" returns the local segment surrogate sum scaled by dp_size, so
++    # dividing by the global segment token count gives the global token-mean.
++    solve_sum, solve_metrics = policy_loss_fn(
++        old_log_prob=old_log_prob,
++        log_prob=log_prob,
++        advantages=advantages,
++        response_mask=solve_mask,
++        loss_agg_mode="token-sum",
++        config=config,
++        rollout_is_weights=rollout_is_weights,
++    )
++    scoring_sum, scoring_metrics = policy_loss_fn(
++        old_log_prob=old_log_prob,
++        log_prob=log_prob,
++        advantages=advantages,
++        response_mask=scoring_mask,
++        loss_agg_mode="token-sum",
++        config=config,
++        rollout_is_weights=rollout_is_weights,
++    )
++
++    local_counts = torch.stack([solve_mask.sum(), scoring_mask.sum()])
++    global_counts = local_counts.to(device=device, dtype=torch.float32)
++    dp_size = config.global_batch_info["dp_size"]
++    if dp_size > 1 and dp_group is not None and torch.distributed.is_initialized():
++        torch.distributed.all_reduce(global_counts, op=torch.distributed.ReduceOp.SUM, group=dp_group)
++    solve_tokens, scoring_tokens = global_counts[0], global_counts[1]
++    # clamp keeps a zero-token segment at zero loss instead of producing NaN
++    solve_loss = solve_sum / solve_tokens.clamp(min=1.0)
++    scoring_loss = scoring_sum / scoring_tokens.clamp(min=1.0)
++    joint_loss = solve_loss + scoring_weight * scoring_loss
++
++    local_count_values = local_counts.tolist()
++    global_count_values = global_counts.tolist()
++    segment_metrics = {}
++    for segment, raw_metrics, local_count, global_count, loss in (
++        ("solve", solve_metrics, local_count_values[0], global_count_values[0], solve_loss),
++        ("scoring", scoring_metrics, local_count_values[1], global_count_values[1], scoring_loss),
++    ):
++        if local_count > 0:
++            for key, value in raw_metrics.items():
++                name = key.removeprefix("actor/")
++                segment_metrics[f"segment/{segment}/{name}"] = Metric(
++                    value=value, aggregation=AggregationType.MEAN
++                )
++        segment_metrics[f"segment/{segment}/loss"] = Metric(value=loss, aggregation=metric_aggregation)
++        segment_metrics[f"segment/{segment}/effective_tokens"] = Metric(
++            value=global_count, aggregation=AggregationType.MEAN
++        )
++    segment_metrics["segment/joint/scoring_weight"] = Metric(
++        value=scoring_weight, aggregation=AggregationType.MEAN
++    )
++    return joint_loss, segment_metrics
++
++
+ def ppo_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None):
+     """Computes ppo loss from model output (log_prob, entropy, values, etc. ) and old_log_probs from data."""
+     log_prob = no_padding_2_padding(model_output["log_probs"], data)
+@@ -82,6 +200,15 @@ def ppo_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None)
+ 
+     metrics = {}
+ 
++    segment_types = None
++    if os.environ.get(SEGMENT_LOSS_MODE_ENV, "") == SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN:
++        segment_types = _read_segment_types(data)
++        if segment_types is None:
++            raise ValueError(
++                f"{SEGMENT_LOSS_MODE_ENV}={SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN} requires a per-row "
++                "segment_type field in the actor batch"
++            )
++
+     # select fields and convert to padded tensor
+     fields = ["response_mask", "old_log_probs", "advantages"]
+     if "rollout_is_weights" in data:
+@@ -101,21 +228,46 @@ def ppo_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None)
+     loss_mode = config.policy_loss.get("loss_mode", "vanilla")
+ 
+     policy_loss_fn = get_policy_loss_fn(loss_mode)
+-    pg_loss, pg_metrics = policy_loss_fn(
+-        old_log_prob=old_log_prob,
+-        log_prob=log_prob,
+-        advantages=advantages,
+-        response_mask=response_mask,
+-        loss_agg_mode=loss_agg_mode,
+-        config=config,
+-        rollout_is_weights=rollout_is_weights,
+-    )
++    if segment_types is not None:
++        if loss_agg_mode != "token-mean":
++            raise ValueError(
++                f"{SEGMENT_LOSS_MODE_ENV}={SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN} fixes loss_agg_mode "
++                f"at token-mean, got {loss_agg_mode!r}"
++            )
++        if loss_mode != "vanilla":
++            raise ValueError(
++                f"{SEGMENT_LOSS_MODE_ENV}={SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN} supports only the "
++                f"vanilla policy loss, got loss_mode={loss_mode!r}"
++            )
++        pg_loss, segment_metrics = _segment_token_mean_policy_loss(
++            policy_loss_fn=policy_loss_fn,
++            old_log_prob=old_log_prob,
++            log_prob=log_prob,
++            advantages=advantages,
++            response_mask=response_mask,
++            segment_types=segment_types,
++            config=config,
++            rollout_is_weights=rollout_is_weights,
++            dp_group=dp_group,
++            metric_aggregation=metric_aggregation,
++        )
++        metrics.update(segment_metrics)
++    else:
++        pg_loss, pg_metrics = policy_loss_fn(
++            old_log_prob=old_log_prob,
++            log_prob=log_prob,
++            advantages=advantages,
++            response_mask=response_mask,
++            loss_agg_mode=loss_agg_mode,
++            config=config,
++            rollout_is_weights=rollout_is_weights,
++        )
+ 
+-    # AggregationType.MEAN for pg metrics: assumes policy_loss_fn normalizes by local_bsz/local_tokens
+-    # Ex: in compute_policy_loss_vanilla, pg_metrics are pg_clipfrac, ppo_kl, pg_clipfrac_lower
+-    pg_metrics = Metric.from_dict(pg_metrics, aggregation=AggregationType.MEAN)
++        # AggregationType.MEAN for pg metrics: assumes policy_loss_fn normalizes by local_bsz/local_tokens
++        # Ex: in compute_policy_loss_vanilla, pg_metrics are pg_clipfrac, ppo_kl, pg_clipfrac_lower
++        pg_metrics = Metric.from_dict(pg_metrics, aggregation=AggregationType.MEAN)
+ 
+-    metrics.update(pg_metrics)
++        metrics.update(pg_metrics)
+     metrics["actor/pg_loss"] = Metric(value=pg_loss, aggregation=metric_aggregation)
+     policy_loss = pg_loss
+ 

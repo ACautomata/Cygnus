@@ -12,6 +12,7 @@ SUBMODULE_PATCHES = (
     ROOT / "patches" / "verl" / "0004-linear-lr-scheduler.patch",
     ROOT / "patches" / "verl" / "0005-truncated-rollout-mask.patch",
     ROOT / "patches" / "verl" / "0006-rollout-corr-distribution.patch",
+    ROOT / "patches" / "verl" / "0007-segment-token-mean-loss.patch",
 )
 ROOT_PATCH = ROOT / "patches" / "dcu" / "0002-hcu-adaptor-optional-megatron.patch"
 
