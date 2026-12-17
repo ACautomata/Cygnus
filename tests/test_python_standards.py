@@ -34,6 +34,9 @@ class StandardsRepo:
         (root / "tests").mkdir(parents=True, exist_ok=True)
         shutil.copy(VALIDATE, root / "scripts" / "validate.py")
         shutil.copy(CHECK_MODULE, root / "scripts" / "python_standards.py")
+        shutil.copy(
+            ROOT / "scripts" / "doc_layout.py", root / "scripts" / "doc_layout.py"
+        )
 
     def git(self, *args: str) -> None:
         subprocess.run(
