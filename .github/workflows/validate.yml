@@ -37,13 +37,54 @@ jobs:
   proof:
     name: proof
     runs-on: ubuntu-latest
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
       - name: Install dependencies
         run: uv sync
+      - name: Install pinned Lean toolchain
+        working-directory: proofs
+        run: |
+          curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
+          sh "$RUNNER_TEMP/elan-init.sh" -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+          "$HOME/.elan/bin/elan" toolchain install
+          "$HOME/.elan/bin/elan" show
+      - name: Restore Lean dependency cache
+        id: lean-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.cache/cygnus-lean
+          key: cygnus-lean-${{ runner.os }}-${{ hashFiles('proofs/lean-toolchain', 'proofs/lake-manifest.json') }}
+          restore-keys: |
+            cygnus-lean-${{ runner.os }}-
+      - name: Record proof start time
+        run: echo "PROOF_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - name: Run proof
+        id: proof
         run: uv run python scripts/validate.py --scope full --check proof
+      - name: Save Lean dependency cache
+        if: success() && steps.lean-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.cache/cygnus-lean
+          key: cygnus-lean-${{ runner.os }}-${{ hashFiles('proofs/lean-toolchain', 'proofs/lake-manifest.json') }}
+      - name: Record proof build evidence
+        if: always()
+        run: |
+          end_epoch=$(date +%s)
+          start_epoch="${PROOF_START_EPOCH:-$end_epoch}"
+          elapsed=$((end_epoch - start_epoch))
+          {
+            echo "### Proof build evidence"
+            echo ""
+            echo "- cache restored: ${{ steps.lean-cache.outputs.cache-hit }}"
+            echo "- proof outcome: ${{ steps.proof.outcome }}"
+            echo "- proof elapsed seconds: ${elapsed}"
+            echo "- toolchain: $(cat proofs/lean-toolchain)"
+            echo "- manifest sha256: $(sha256sum proofs/lake-manifest.json | cut -d' ' -f1)"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   doc-layout:
     name: doc-layout
