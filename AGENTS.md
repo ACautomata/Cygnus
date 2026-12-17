@@ -13,3 +13,7 @@ The five canonical triage roles keep their default label strings (`needs-triage`
 ### Domain docs
 
 single-context — one root `GLOSSARY.md` and root `docs/adr/`. See `docs/agents/domain.md`.
+
+### Python standards gate
+
+Mechanical Python-standard rules, exemptions, and the incremental baseline. See `docs/agents/python-standards.md`.

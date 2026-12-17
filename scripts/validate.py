@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal
 
+from python_standards import PythonStandardsCheck
+
 ROOT = Path(__file__).resolve().parents[1]
 
 SCOPES = ("ticket", "merge", "full", "proof")
@@ -301,7 +303,7 @@ register(
     Check(
         "python-standards",
         frozenset({"ticket", "merge", "full"}),
-        _not_implemented("python-standards", 160),
+        PythonStandardsCheck().run,
     )
 )
 
