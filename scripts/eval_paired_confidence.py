@@ -14,7 +14,7 @@ The command writes ``solve_segments.jsonl``, ``confidence_records.jsonl``, and
 
     vllm serve <checkpoint> --served-model-name rubric-rlcr-st --port 8000
     uv run python scripts/eval_paired_confidence.py \
-        --config configs/eval/math-paper.json \
+        --config configs/eval/rubric-rlcr-st-paired.json \
         --model rubric-rlcr-st \
         --base-url http://127.0.0.1:8000/v1 \
         --output runs/paired/rubric-rlcr-st
@@ -98,7 +98,7 @@ class PairedConfidenceEvalCommand:
         )
         parser.add_argument(
             "--config",
-            default="configs/eval/math-paper.json",
+            default="configs/eval/rubric-rlcr-st-paired.json",
             help="evaluation config JSON",
         )
         parser.add_argument(
@@ -202,6 +202,7 @@ class PairedConfidenceEvalCommand:
                 run_metadata=self.run_metadata(
                     args, urls, served_model, needs_llm_judge, config
                 ),
+                concurrency=config.concurrency,
             )
         except (OSError, ValueError, KeyError) as error:
             print(f"error: {error}", file=sys.stderr)
@@ -222,6 +223,7 @@ class PairedConfidenceEvalCommand:
             "base_url": args.base_url,
             "base_urls": list(urls),
             "served_model": served_model,
+            "concurrency": config.concurrency,
             "resume": args.resume,
             "judge_base_url": args.judge_base_url,
             "judge_served_model": (
