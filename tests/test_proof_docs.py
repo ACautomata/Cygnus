@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / "scripts" / "validate.py"
 SCRIPTS = (
     "validate.py",
+    "check_support.py",
     "doc_layout.py",
     "python_standards.py",
     "proof_counts.py",

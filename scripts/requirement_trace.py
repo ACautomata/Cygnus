@@ -26,8 +26,10 @@ from __future__ import annotations
 
 import ast
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
+
+from check_support import CheckOutcome, FencedBlock
 
 TRACE_PATH = "docs/agents/requirement-to-runtime-trace.md"
 TRACE_FENCE = "json requirement-runtime-trace"
@@ -39,23 +41,6 @@ SKIPPED_DIRECTORIES = frozenset({"__pycache__", ".git", ".venv", ".lake"})
 
 class TraceError(Exception):
     """The trace document is missing a required field or is malformed."""
-
-
-@dataclass
-class TraceResult:
-    status: str
-    reason: str = ""
-    output: str = ""
-
-
-@dataclass
-class TraceOutcome:
-    name: str
-    status: str
-    reason: str = ""
-    command: list[str] = field(default_factory=list)
-    returncode: int | None = None
-    output: str = ""
 
 
 @dataclass(frozen=True)
@@ -110,15 +95,12 @@ class TraceDocument:
 
     @staticmethod
     def _extract_block(text: str) -> str:
-        marker = f"```{TRACE_FENCE}"
-        start = text.find(marker)
-        if start == -1:
-            raise TraceError(f"trace block ```{TRACE_FENCE} not found")
-        start += len(marker)
-        end = text.find("```", start)
-        if end == -1:
-            raise TraceError(f"trace block ```{TRACE_FENCE} is not closed")
-        return text[start:end]
+        return FencedBlock.extract(
+            text,
+            TRACE_FENCE,
+            error_type=TraceError,
+            label="trace block",
+        )
 
     @classmethod
     def _from_payload(cls, payload: object) -> "TraceDocument":
@@ -231,7 +213,7 @@ class TraceValidator:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def validate(self, document: TraceDocument) -> TraceResult:
+    def validate(self, document: TraceDocument) -> CheckOutcome:
         lines: list[str] = []
         violations: list[str] = []
         for requirement in document.requirements:
@@ -242,12 +224,16 @@ class TraceValidator:
                 lines.append(f"ok: {requirement.id}")
         output = "\n".join(lines + violations)
         if violations:
-            return TraceResult(
-                status="failed",
+            return CheckOutcome(
+                "requirement-trace",
+                "failed",
                 reason=f"{len(violations)} requirement-trace violation(s)",
+                returncode=1,
                 output=output,
             )
-        return TraceResult(status="passed", output=output)
+        return CheckOutcome(
+            "requirement-trace", "passed", returncode=0, output=output
+        )
 
     def _validate_requirement(self, requirement: RequirementEntry) -> list[str]:
         violations: list[str] = []
@@ -388,9 +374,108 @@ class TraceValidator:
                 found.append(path)
         return sorted(found)
 
+    @staticmethod
+    def _module_name(relative: str) -> str:
+        parts = list(Path(relative).with_suffix("").parts)
+        if parts and parts[-1] == "__init__":
+            parts = parts[:-1]
+        return ".".join(parts)
+
+    @staticmethod
+    def _python_references_module(source: str, module: str) -> bool:
+        """True when Python source imports the module (never a comment/string)."""
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return False
+        parent, _, leaf = module.rpartition(".")
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == module or alias.name.startswith(
+                        module + "."
+                    ):
+                        return True
+            elif isinstance(node, ast.ImportFrom):
+                if node.level:
+                    continue
+                imported = node.module or ""
+                if imported == module or imported.startswith(module + "."):
+                    return True
+                if (
+                    parent
+                    and imported == parent
+                    and any(alias.name == leaf for alias in node.names)
+                ):
+                    return True
+        return False
+
+    @staticmethod
+    def _python_references_path(source: str, relative: str) -> bool:
+        """True when Python code carries the path in a non-docstring string."""
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            return False
+        docstrings: set[int] = set()
+        for node in ast.walk(tree):
+            if isinstance(
+                node,
+                (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+            ):
+                body = getattr(node, "body", [])
+                if (
+                    body
+                    and isinstance(body[0], ast.Expr)
+                    and isinstance(body[0].value, ast.Constant)
+                    and isinstance(body[0].value.value, str)
+                ):
+                    docstrings.add(id(body[0].value))
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and id(node) not in docstrings
+                and relative in node.value
+            ):
+                return True
+        return False
+
+    @staticmethod
+    def _shell_code_lines(text: str) -> list[str]:
+        """Shell lines with full-line and trailing comments removed."""
+        lines: list[str] = []
+        for line in text.splitlines():
+            stripped = line.lstrip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            cut = len(line)
+            for index, character in enumerate(line):
+                if character == "#" and (
+                    index == 0 or line[index - 1].isspace()
+                ):
+                    cut = index
+                    break
+            code = line[:cut].strip()
+            if code:
+                lines.append(code)
+        return lines
+
+    @classmethod
+    def _shell_references(
+        cls, text: str, relative: str, module: str | None
+    ) -> bool:
+        needles = [relative]
+        needles.append(module if module is not None else Path(relative).name)
+        for line in cls._shell_code_lines(text):
+            if any(needle in line for needle in needles):
+                return True
+        return False
+
     def _has_production_caller(self, relative: str) -> bool:
-        stem = Path(relative).stem
         target = (self.root / relative).resolve()
+        is_python = Path(relative).suffix == ".py"
+        module = self._module_name(relative) if is_python else None
         for path in self._production_files():
             if path.resolve() == target:
                 continue
@@ -398,8 +483,15 @@ class TraceValidator:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            if stem in text:
-                return True
+            if path.suffix == ".py":
+                if module is not None:
+                    if self._python_references_module(text, module):
+                        return True
+                elif self._python_references_path(text, relative):
+                    return True
+            elif path.suffix == ".sh":
+                if self._shell_references(text, relative, module):
+                    return True
         return False
 
     @staticmethod
@@ -424,12 +516,12 @@ class RequirementTraceCheck:
 
     name = "requirement-trace"
 
-    def run(self, ctx: object) -> TraceOutcome:
+    def run(self, ctx: object) -> CheckOutcome:
         root = Path(getattr(ctx, "root"))
         try:
             document = TraceDocument.load(root)
         except TraceError as error:
-            return TraceOutcome(
+            return CheckOutcome(
                 self.name,
                 "failed",
                 reason="invalid requirement trace",
@@ -437,23 +529,9 @@ class RequirementTraceCheck:
                 output=str(error),
             )
         if document is None:
-            return TraceOutcome(
+            return CheckOutcome(
                 self.name,
                 "skipped",
                 reason=f"no requirement trace document found at {TRACE_PATH}",
             )
-        result = TraceValidator(root).validate(document)
-        if result.status == "failed":
-            return TraceOutcome(
-                self.name,
-                "failed",
-                reason=result.reason,
-                returncode=1,
-                output=result.output,
-            )
-        return TraceOutcome(
-            self.name,
-            "passed",
-            returncode=0,
-            output=result.output,
-        )
+        return TraceValidator(root).validate(document)

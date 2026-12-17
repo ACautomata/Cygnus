@@ -29,9 +29,11 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from check_support import CheckOutcome
 
 CHECK_NAME = "proof-docs"
 CLASSIFICATION_PATH = "proofs/theorem-classification.json"
@@ -59,16 +61,6 @@ CATEGORY_LABELS = {
 TEX_KINDS = ("theorem", "lemma", "proposition")
 JOB_TOTAL_PATTERN = re.compile(r"(?i)\b\d[\d,]*\s*jobs?\b")
 JOB_HISTORY_PATTERN = re.compile(r"job\s*总数[^。\n]*\d")
-
-
-@dataclass
-class ProofDocsResult:
-    name: str
-    status: str
-    reason: str = ""
-    command: list[str] = field(default_factory=list)
-    returncode: int | None = None
-    output: str = ""
 
 
 @dataclass(frozen=True)
@@ -102,10 +94,10 @@ class ProofCounts:
 class ProofDocsCheck:
     """Recompute derived proof-documentation facts and compare them to the README."""
 
-    def run(self, ctx: Any) -> ProofDocsResult:
+    def run(self, ctx: Any) -> CheckOutcome:
         root = Path(ctx.root)
         if not (root / "proofs").is_dir():
-            return ProofDocsResult(
+            return CheckOutcome(
                 name=CHECK_NAME,
                 status="skipped",
                 reason="no proofs package found",
@@ -130,7 +122,7 @@ class ProofDocsCheck:
             self._check_build_job_total(readme, errors)
         if errors:
             output = "\n".join(f"- {error}" for error in errors)
-            return ProofDocsResult(
+            return CheckOutcome(
                 name=CHECK_NAME,
                 status="failed",
                 reason=f"{len(errors)} inconsistency(ies)",
@@ -144,7 +136,7 @@ class ProofDocsCheck:
             f"{len(counts.leaf_modules)} leaf modules; "
             f"{tex_total} TeX labels"
         )
-        return ProofDocsResult(
+        return CheckOutcome(
             name=CHECK_NAME,
             status="passed",
             returncode=0,

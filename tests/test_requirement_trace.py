@@ -44,6 +44,7 @@ class TraceRepo:
         (self.root / "tests").mkdir(parents=True)
         for name in (
             "validate.py",
+            "check_support.py",
             "doc_layout.py",
             "python_standards.py",
             "proof_counts.py",
@@ -281,6 +282,52 @@ def test_a_call_chain_component_with_only_test_callers_fails_the_trace_check(
     assert check["status"] == "failed"
     assert "orphan_component.py" in check["output"]
     assert "production caller" in check["output"]
+
+
+def test_a_comment_mention_does_not_count_as_a_production_caller(
+    tmp_path: Path,
+) -> None:
+    repo = TraceRepo(tmp_path)
+    repo.replace(
+        "cygnus/adapters/verl_reward.py",
+        "from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory",
+        "# from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory",
+    )
+    repo.write(
+        "scripts/comment_only.py",
+        "# cygnus.adapters.reward_entry\n"
+        "# reward_entry.py\n",
+    )
+
+    result, check = repo.run_check()
+
+    assert result.returncode != 0
+    assert check["status"] == "failed"
+    assert "cygnus/adapters/reward_entry.py" in check["output"]
+    assert "no production caller" in check["output"]
+
+
+def test_a_shell_comment_mention_does_not_count_as_a_production_caller(
+    tmp_path: Path,
+) -> None:
+    repo = TraceRepo(tmp_path)
+    repo.replace(
+        "scripts/launch_rubric_rlcr_cygnus.sh",
+        'reward.reward_manager.module.path="${REPO_ROOT}/cygnus/adapters/verl_reward.py"',
+        '# reward.reward_manager.module.path="${REPO_ROOT}/cygnus/adapters/verl_reward.py"',
+    )
+    repo.replace(
+        "scripts/launch_rubric_rlcr_cygnus.sh",
+        "import cygnus.adapters.verl_reward",
+        "pass  # cygnus.adapters.verl_reward",
+    )
+
+    result, check = repo.run_check()
+
+    assert result.returncode != 0
+    assert check["status"] == "failed"
+    assert "cygnus/adapters/verl_reward.py" in check["output"]
+    assert "no production caller" in check["output"]
 
 
 def test_the_two_arm_requirement_is_fully_traced() -> None:
