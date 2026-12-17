@@ -31,7 +31,9 @@
 #     experiment, including each tau of a scan, its own directory),
 #   SCORING_ARM (empty = the existing rubric-rlcr arm; rubric-rlcr-st selects
 #     the synchronous dual-segment scoring-gradient arm; it cannot be combined
-#     with REWARD_ARM or deferred scoring)
+#     with REWARD_ARM or deferred scoring). AGENT_LOOP_MANAGER_CLASS is pinned
+#     per arm (the health manager for the old arm, the dual segment manager
+#     for the st arm); any other value is rejected in full mode.
 # Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
@@ -75,6 +77,16 @@ RESUME_MODE=${RESUME_MODE:-auto}
 TRAIN_BATCH=${TRAIN_BATCH:-64}
 ROLLOUT_N=${ROLLOUT_N:-32}
 MINI_BATCH=${MINI_BATCH:-${TRAIN_BATCH}}
+# verl multiplies ppo_mini_batch_size by rollout.n to get the number of
+# samples in one optimizer step. The st arm expands each rollout into a solve
+# row and a scoring row (2048 -> 4096 rows), so it doubles the mini batch to
+# keep one optimizer step per global step like the old arm. The old arm's
+# default stays the recipe's 64.
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    PPO_MINI_BATCH_SIZE=$((MINI_BATCH * 2))
+else
+    PPO_MINI_BATCH_SIZE=${MINI_BATCH}
+fi
 MICRO_BATCH=${MICRO_BATCH:-1}
 MAX_PROMPT_LEN=${MAX_PROMPT_LEN:-1024}
 MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-4096}
@@ -124,13 +136,23 @@ if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
         exit 2
     fi
     if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
-        if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "scoring_training_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+        if [[ "${AGENT_LOOP_MANAGER_CLASS}" != "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager" ]]; then
+            echo "ERROR: rubric-rlcr-st pins AGENT_LOOP_MANAGER_CLASS to cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager, got '${AGENT_LOOP_MANAGER_CLASS}'" >&2
+            exit 2
+        fi
+        if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "scoring_training_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml" || "${PPO_MINI_BATCH_SIZE}" != "128" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
             echo "ERROR: the full rubric-rlcr-st method wiring is fixed; the complete Math settings cannot be changed" >&2
             exit 2
         fi
-    elif [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "rubric_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
-        echo "ERROR: the full rubric-rlcr method wiring is fixed; the complete Math settings cannot be changed" >&2
-        exit 2
+    else
+        if [[ "${AGENT_LOOP_MANAGER_CLASS}" != "cygnus.adapters.health.HealthAgentLoopManager" ]]; then
+            echo "ERROR: the rubric-rlcr arm pins AGENT_LOOP_MANAGER_CLASS to cygnus.adapters.health.HealthAgentLoopManager, got '${AGENT_LOOP_MANAGER_CLASS}'" >&2
+            exit 2
+        fi
+        if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "rubric_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml" || "${PPO_MINI_BATCH_SIZE}" != "64" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+            echo "ERROR: the full rubric-rlcr method wiring is fixed; the complete Math settings cannot be changed" >&2
+            exit 2
+        fi
     fi
     if [[ "${HEALTH_ENABLED}" != "1" || "${RESUME_MODE}" != "auto" ]]; then
         echo "ERROR: the full Math experiment requires HEALTH_ENABLED=1 and RESUME_MODE=auto" >&2
@@ -232,7 +254,22 @@ SCORING_TEMPERATURE=""
 SCORING_TOP_P=""
 SCORING_LOSS_WEIGHT=""
 if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
-    if ! SCORING_PROVENANCE=$(PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 "${REPO_ROOT}/scripts/scoring_arm_provenance.py"); then
+    # Read the provenance from the versioned rubric in code, never from an
+    # ambient environment that could carry a stale hash or version.
+    if ! SCORING_PROVENANCE=$(env \
+        -u CYGNUS_SCORING_ARM \
+        -u CYGNUS_RUBRIC_VERSION \
+        -u CYGNUS_SCORING_PROMPT_HASH \
+        -u CYGNUS_SCORING_TEMPERATURE \
+        -u CYGNUS_SCORING_TOP_P \
+        -u CYGNUS_SCORING_LOSS_WEIGHT \
+        -u CYGNUS_TRAINER_MODE \
+        PYTHONPATH="${REPO_ROOT}" \
+        CYGNUS_SCORING_ARM="${SCORING_ARM}" \
+        CYGNUS_REWARD_SHAPE=paper \
+        CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}" \
+        CYGNUS_DEFERRED_SCORING="" \
+        /usr/bin/python3 "${REPO_ROOT}/scripts/scoring_arm_provenance.py"); then
         echo "ERROR: rubric-rlcr-st provenance validation failed" >&2
         exit 2
     fi
@@ -241,6 +278,10 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
     SCORING_TEMPERATURE=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_temperature=//p')
     SCORING_TOP_P=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_top_p=//p')
     SCORING_LOSS_WEIGHT=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_loss_weight=//p')
+    if [[ -z "${RUBRIC_VERSION}" || -z "${SCORING_PROMPT_HASH}" ]]; then
+        echo "ERROR: rubric-rlcr-st provenance is missing the rubric version or prompt hash" >&2
+        exit 2
+    fi
 fi
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
@@ -427,6 +468,7 @@ if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" 
     if [[ -n "${SCORING_ARM}" ]]; then
         sed -i "s|^SCORING_ARM=.*|SCORING_ARM=\"${SCORING_ARM}\"|" "${RUN_DIR}/launch.sh"
     fi
+    sed -i "s|^AGENT_LOOP_MANAGER_CLASS=.*|AGENT_LOOP_MANAGER_CLASS=\"${AGENT_LOOP_MANAGER_CLASS}\"|" "${RUN_DIR}/launch.sh"
     chmod +x "${RUN_DIR}/launch.sh"
 fi
 
@@ -445,6 +487,18 @@ if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
     FROZEN_SCORING_ARM=$(sed -n "s/^SCORING_ARM=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
     if [[ "${FROZEN_SCORING_ARM}" != "${SCORING_ARM}" ]]; then
         echo "ERROR: this run directory was frozen with SCORING_ARM='${FROZEN_SCORING_ARM}' but this launch sets '${SCORING_ARM}'; use a new RUN_NAME for another arm" >&2
+        exit 2
+    fi
+    # A run frozen before these keys were recorded keeps resuming; the full
+    # mode check above already pins both values for this launch.
+    FROZEN_MANAGER_CLASS=$(sed -n "s/^AGENT_LOOP_MANAGER_CLASS=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+    if [[ -n "${FROZEN_MANAGER_CLASS}" && "${FROZEN_MANAGER_CLASS}" != "${AGENT_LOOP_MANAGER_CLASS}" ]]; then
+        echo "ERROR: this run directory was frozen with AGENT_LOOP_MANAGER_CLASS='${FROZEN_MANAGER_CLASS}' but this launch sets '${AGENT_LOOP_MANAGER_CLASS}'; use a new RUN_NAME for another arm" >&2
+        exit 2
+    fi
+    FROZEN_MINI_BATCH=$(sed -n "s/^PPO_MINI_BATCH_SIZE=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+    if [[ -n "${FROZEN_MINI_BATCH}" && "${FROZEN_MINI_BATCH}" != "${PPO_MINI_BATCH_SIZE}" ]]; then
+        echo "ERROR: this run directory was frozen with PPO_MINI_BATCH_SIZE='${FROZEN_MINI_BATCH}' but this launch sets '${PPO_MINI_BATCH_SIZE}'; use a new RUN_NAME for another arm" >&2
         exit 2
     fi
 fi
@@ -474,6 +528,7 @@ DIAG_DIR=${DIAG_DIR}
 RECIPE_PATH=${RECIPE_PATH}
 AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG}
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP}
+AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS}
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE}
 REWARD_ARM=${REWARD_ARM}
 REWARD_SHAPE=${REWARD_SHAPE}
@@ -486,6 +541,7 @@ RESUME_MODE=${RESUME_MODE}
 TRAIN_BATCH=${TRAIN_BATCH}
 ROLLOUT_N=${ROLLOUT_N}
 MINI_BATCH=${MINI_BATCH}
+PPO_MINI_BATCH_SIZE=${PPO_MINI_BATCH_SIZE}
 MICRO_BATCH=${MICRO_BATCH}
 MAX_PROMPT_LEN=${MAX_PROMPT_LEN}
 MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN}
@@ -612,7 +668,7 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
     # empty, so env.txt records the effective shape.
     echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE:-paper} reward_tau=${REWARD_TAU}"
     if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
-        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT} segment_loss_mode=${SEGMENT_LOSS_MODE} segment_loss_integration=pilot_validation_required agent_loop_manager=${AGENT_LOOP_MANAGER_CLASS}"
+        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT} segment_loss_mode=${SEGMENT_LOSS_MODE} segment_loss_integration=pilot_validation_required agent_loop_manager=${AGENT_LOOP_MANAGER_CLASS} ppo_mini_batch_size=${PPO_MINI_BATCH_SIZE}"
     fi
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
@@ -743,7 +799,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     actor_rollout_ref.model.path="${MODEL_PATH}" \
     actor_rollout_ref.model.enable_gradient_checkpointing=True \
     actor_rollout_ref.model.use_remove_padding=True \
-    actor_rollout_ref.actor.ppo_mini_batch_size="${MINI_BATCH}" \
+    actor_rollout_ref.actor.ppo_mini_batch_size="${PPO_MINI_BATCH_SIZE}" \
     actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu="${MICRO_BATCH}" \
     actor_rollout_ref.actor.use_dynamic_bsz=false \
     actor_rollout_ref.actor.fsdp_config.param_offload=false \

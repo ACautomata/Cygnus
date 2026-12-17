@@ -31,7 +31,7 @@ tags: [terminology, glossary, mapping]
 | **RLCR reward function**（Eq. 8 `c − (q−c)²`） | **奖励形状 (Reward Shape)** / **奖励** | Cygnus ADR-0002 决定按**论文代码**而非正文 Eq. 8：代码奖励是 `0.5·format + 0.5·c + 0.5·(1 − (c−q)²)`，即 `1 + ½·Eq8`（格式有效时）。引用论文数字时必须说明用哪种写法 |
 | **Brier reward / calibration term** `−(q−c)²`（负号方向） | **Brier 项 (Brier Term)** | Cygnus 定义为 `1 − (c − q)²`（越大越好，取 0 到 1 范围）。论文 Eq. 8 中是 `−(q−c)²`（≤0）。两者差 1 的平移，需说明方向 |
 | **always-on confidence**（每次响应都带 `<analysis>`、`<confidence>`） | **按需置信度 (On-demand Confidence)** | 直接冲突：ADR-0005 决定 rubric-rlcr 的常规解题响应不新增任何标签，置信度只在调用方显式请求时由单独一轮 rubric 打分产生；论文协议会把输出协议改写，违反 Cygnus 的 **协议兼容** |
-| **analysis**（响应内、由 RL 训练出的不确定性推理段） | **打分段 (Scoring Segment)** | 论文的 analysis 是同一响应内的一部分、与解题一起被 RL 优化；Cygnus 打分段是解题之后由同一 policy 单独生成的一轮 rubric 打分，不进入解题段，且打分段 token 不进入训练响应掩码（ADR-0001）。语义相近但结构、训练路径不同 |
+| **analysis**（响应内、由 RL 训练出的不确定性推理段） | **打分段 (Scoring Segment)** | 论文的 analysis 是同一响应内的一部分、与解题一起被 RL 优化；Cygnus 打分段是解题之后由同一 policy 单独生成的一轮 rubric 打分，不进入解题段。旧 `rubric-rlcr` 臂（ADR-0001）中打分段 token 不进入训练响应掩码；新 `rubric-rlcr-st` 臂（ADR-0008）把打分段作为独立训练行、以纯 Brier 奖励进入共享 actor 更新的 loss。语义相近但结构、训练路径不同 |
 | **uncertainty reasoning prompt** | **rubric 打分 (Rubric Scoring)** | 论文是所有题共用一份长 prompt（含 7 条 guidelines）；Cygnus 是固定全局 rubric 四条检查项 + 四条规则（ADR-0003），且打分器就是 policy 自己（与论文一致） |
 | **confidence** 在论文是口头概率估计；Cygnus 区分 | **概率型置信度** vs **判定型置信度** | 论文奖励形状的最优置信度是 `q*=p`，对应 Cygnus **概率型置信度**；Cygnus 双峰奖励（ADR-0007）训练 **判定型置信度**，与论文目标不同类 |
 | **「well-calibrated」** | **校准能力 (Calibration Ability)** | Cygnus 定义限定在 rubric 打分路径下的概率型置信度能力；不能直接用于双峰臂 |
