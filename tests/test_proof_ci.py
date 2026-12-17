@@ -51,15 +51,42 @@ def test_proof_job_installs_pinned_toolchain_from_repository() -> None:
     runs = "\n".join(ProofWorkflow.run_steps(job))
 
     assert "elan" in runs
-    assert "toolchain install" in runs
-    assert "lean-toolchain" in runs or any(
-        step.get("working-directory") == "proofs" for step in job["steps"]
-    )
-    # The toolchain comes from the repository file, never a hardcoded version.
-    assert "v4.36.0" not in yaml.safe_dump(job)
     assert "lake update" not in runs
     assert "lake build" not in runs
     assert "lake exe cache get" not in runs
+
+    install_steps = [
+        step
+        for step in job["steps"]
+        if "elan" in step.get("run", "")
+        and "toolchain install" in step.get("run", "")
+    ]
+    assert len(install_steps) == 1
+    install = install_steps[0]
+    command = install["run"]
+
+    # The toolchain is read from proofs/lean-toolchain, never hardcoded.
+    assert "v4.36.0" not in yaml.safe_dump(job)
+    assert "lean-toolchain" in command
+    assert install.get("working-directory") == "proofs"
+
+    # `elan toolchain install` requires an explicit toolchain argument; it
+    # must not be invoked bare (which fails with a missing <toolchain> error).
+    install_lines = [
+        line for line in command.splitlines() if "toolchain install" in line
+    ]
+    assert len(install_lines) == 1
+    match = re.search(r"toolchain install\s+(\S+)\s*$", install_lines[0])
+    assert match, install_lines[0]
+    argument = match.group(1).strip("\"'")
+    assert argument, install_lines[0]
+    assert not re.fullmatch(r"v?\d+\.\d+\.\d+", argument), argument
+    assert argument.startswith("$"), argument
+    # The argument is a shell variable assigned from lean-toolchain in the step.
+    variable = argument.lstrip("$")
+    assert re.search(
+        rf"(?m)^\s*{re.escape(variable)}\s*=.*lean-toolchain", command
+    ), command
 
 
 def test_proof_job_does_not_depend_on_personal_paths_or_runner_mathlib() -> None:
