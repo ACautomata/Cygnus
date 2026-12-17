@@ -62,10 +62,11 @@ from __future__ import annotations
 
 import ast
 import json
-import subprocess
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from check_support import CheckOutcome, GitFiles
 
 BASELINE_RELATIVE_PATH = "scripts/python_standards_baseline.json"
 
@@ -255,27 +256,14 @@ class GitRepository:
     def __init__(self, root: Path) -> None:
         self.root = root
 
-    def _run(self, *args: str) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(
-            ["git", "-C", str(self.root), *args],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-    def _lines(self, *args: str) -> list[str]:
-        completed = self._run(*args)
-        if completed.returncode != 0:
-            raise GitError(completed.stderr.strip() or f"git {' '.join(args)} failed")
-        return [line for line in completed.stdout.splitlines() if line.strip()]
-
     def changed_files(self, base: str) -> list[str]:
-        tracked = self._lines("diff", "--name-only", "--diff-filter=ACMR", base)
-        untracked = self._lines("ls-files", "--others", "--exclude-standard")
-        return sorted(set(tracked) | set(untracked))
+        try:
+            return GitFiles.changed(self.root, base)
+        except RuntimeError as error:
+            raise GitError(str(error)) from error
 
     def show_file(self, base: str, relative: str) -> str | None:
-        completed = self._run("show", f"{base}:{relative}")
+        completed = GitFiles.run(self.root, "show", f"{base}:{relative}")
         if completed.returncode != 0:
             return None
         return completed.stdout
@@ -534,16 +522,6 @@ class SourceScanner:
                     )
             directory = directory.parent
         return violations
-
-
-@dataclass
-class CheckOutcome:
-    name: str
-    status: str
-    reason: str = ""
-    command: list[str] = field(default_factory=list)
-    returncode: int | None = None
-    output: str = ""
 
 
 @dataclass

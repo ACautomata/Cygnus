@@ -43,7 +43,12 @@ CACHE_ENV = "CYGNUS_LEAN_CACHE_DIR"
 BUILD_MARKER = "cygnus-build-success.json"
 READY_MARKER = "ready.json"
 
-_EXCLUDED_DIRS = {".lake", ".git", "__pycache__"}
+_LEAN_INPUT_FILES = (
+    "lean-toolchain",
+    "lakefile.toml",
+    "lake-manifest.json",
+    "Frontier.lean",
+)
 
 
 @dataclass
@@ -110,15 +115,29 @@ class ProofCache:
 
     @staticmethod
     def source_fingerprint(proofs_dir: Path) -> str:
-        """Fingerprint the worktree's project sources (excluding build outputs)."""
+        """Fingerprint the Lean project inputs that affect the Frontier build.
+
+        Documentation and derived artifacts under ``proofs/`` (README, TeX
+        writeups, theorem classification) do not change the build output, so
+        editing them must not invalidate the build marker.
+        """
+        candidates: list[Path] = []
+        for name in _LEAN_INPUT_FILES:
+            path = proofs_dir / name
+            if path.is_file():
+                candidates.append(path)
+        frontier = proofs_dir / "Frontier"
+        if frontier.is_dir():
+            candidates.extend(
+                path for path in frontier.rglob("*.lean") if path.is_file()
+            )
         digest = hashlib.sha256()
-        for path in sorted(proofs_dir.rglob("*")):
-            relative = path.relative_to(proofs_dir)
-            if any(part in _EXCLUDED_DIRS for part in relative.parts):
-                continue
-            if not path.is_file():
-                continue
-            digest.update(str(relative).encode() + b"\0")
+        for path in sorted(
+            candidates,
+            key=lambda item: item.relative_to(proofs_dir).as_posix(),
+        ):
+            relative = path.relative_to(proofs_dir).as_posix()
+            digest.update(relative.encode() + b"\0")
             digest.update(path.read_bytes())
             digest.update(b"\0")
         return digest.hexdigest()

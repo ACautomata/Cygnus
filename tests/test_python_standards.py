@@ -32,18 +32,15 @@ class StandardsRepo:
         self.root = root
         (root / "scripts").mkdir(parents=True, exist_ok=True)
         (root / "tests").mkdir(parents=True, exist_ok=True)
-        shutil.copy(VALIDATE, root / "scripts" / "validate.py")
-        shutil.copy(CHECK_MODULE, root / "scripts" / "python_standards.py")
-        shutil.copy(
-            ROOT / "scripts" / "doc_layout.py", root / "scripts" / "doc_layout.py"
-        )
-        shutil.copy(
-            ROOT / "scripts" / "requirement_trace.py",
-            root / "scripts" / "requirement_trace.py",
-        )
-        shutil.copy(
-            ROOT / "scripts" / "proof_counts.py", root / "scripts" / "proof_counts.py"
-        )
+        for name in (
+            "validate.py",
+            "check_support.py",
+            "python_standards.py",
+            "doc_layout.py",
+            "requirement_trace.py",
+            "proof_counts.py",
+        ):
+            shutil.copy(ROOT / "scripts" / name, root / "scripts" / name)
 
     def git(self, *args: str) -> None:
         subprocess.run(
