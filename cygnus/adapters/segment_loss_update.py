@@ -37,6 +37,7 @@ from cygnus.reward.segment_loss import (
     SegmentUpdateAssembler,
     SegmentUpdatePlan,
 )
+from cygnus.reward.segment_training import SegmentGroupTelemetry
 
 if TYPE_CHECKING:
     from cygnus.adapters.dual_segment_training import ExpandedSegmentBatch
@@ -224,6 +225,25 @@ class SegmentUpdateTelemetryFormatter:
         metrics["segment/joint/scoring_weight"] = plan.joint.scoring_weight
         return metrics
 
+    def format_group(self, group: SegmentGroupTelemetry) -> dict[str, Any]:
+        """Flatten one expanded GRPO group's telemetry into a JSON record."""
+        return {
+            "uid": group.uid,
+            "question_group": group.question_group,
+            "segment_type": group.segment_type.value,
+            "rows": group.total,
+            "effective_tokens": group.effective_tokens,
+            "reward_mean": group.reward_mean,
+            "advantage_mean": group.advantage_mean,
+            "nonzero_advantage_proportion": (
+                group.nonzero_advantage_proportion
+            ),
+            "unique_confidences": group.unique_confidences,
+            "accepted": group.accepted,
+            "parse_failures": group.parse_failures,
+            "truncated": group.truncated,
+        }
+
     def _optional(
         self, metrics: dict[str, Any], key: str, value: Any
     ) -> None:
@@ -331,6 +351,10 @@ class SegmentLossUpdateSeam:
             "rows": len(expanded.rows),
             "missing_pairs": list(expanded.missing_pairs),
             "segments": segments,
+            "telemetry": [
+                self.formatter.format_group(group)
+                for group in expanded.telemetry
+            ],
         }
         self.telemetry_log.append(payload)
         return payload
