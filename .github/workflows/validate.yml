@@ -68,3 +68,14 @@ jobs:
         run: uv sync
       - name: Run python-standards
         run: uv run python scripts/validate.py --scope full --check python-standards --base "${{ github.event.pull_request.base.sha }}"
+
+  requirement-trace:
+    name: requirement-trace
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run requirement-trace
+        run: uv run python scripts/validate.py --scope full --check requirement-trace

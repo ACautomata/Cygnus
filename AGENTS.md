@@ -22,6 +22,10 @@ Fixed ticket worktrees, serialized coordinator merges, handoff contents, and lay
 
 Mechanical Python-standard rules, exemptions, and the incremental baseline. See `docs/agents/python-standards.md`.
 
+### Completion and review
+
+Four completion states, ready-for-review limits, closing conditions, and the requirement-to-runtime trace: see `docs/agents/completion-protocol.md` and `docs/agents/requirement-to-runtime-trace.md`.
+
 ## Document policy
 
 Document categories, admission criteria, and out-of-tree rules: see `docs/agents/document-policy.md`.
