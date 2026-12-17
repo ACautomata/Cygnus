@@ -228,11 +228,7 @@ class SegmentTrainingRowBuilder:
             else None
         )
         composition = self.shape.compose(format_valid, outcome, confidence)
-        solve_loss_mask = (
-            (0,) * len(sample.solve.response_ids)
-            if sample.solve.truncated
-            else sample.solve.response_mask
-        )
+        solve_loss_mask = sample.solve.response_mask
         solve_row = SegmentTrainingRow(
             trajectory=sample.solve,
             reward=composition.reward,

@@ -111,10 +111,14 @@ class DualSegmentTrajectoryFactory:
         return DualSegmentSample(solve=solve, scoring=scoring)
 
     @staticmethod
-    def _solve_logprobs(solve_output: Any) -> tuple[float, ...] | None:
+    def _solve_logprobs(solve_output: Any) -> tuple[float, ...]:
         raw = getattr(solve_output, "response_logprobs", None)
         if raw is None:
-            return None
+            raise ValueError(
+                "solve segment has no behavior-policy old logprobs; the solve "
+                "generation must request logprobs=True so both segments carry "
+                "their own old logprobs for the ratio"
+            )
         return tuple(float(value) for value in raw)
 
     @staticmethod
@@ -183,7 +187,9 @@ class ScoringTrainingAgentLoop:
 
     async def run(self, sampling_params: dict[str, Any], **kwargs: Any) -> Any:
         """Run the solve segment and its one sampled scoring segment."""
-        output = await self.solve_loop.run(sampling_params, **kwargs)
+        solve_sampling_params = dict(sampling_params)
+        solve_sampling_params["logprobs"] = True
+        output = await self.solve_loop.run(solve_sampling_params, **kwargs)
         extra_fields = getattr(output, "extra_fields", None)
         if extra_fields is None:
             extra_fields = {}
@@ -207,7 +213,19 @@ class ScoringTrainingAgentLoop:
             )
         except Exception as error:
             extra_fields.update(
-                self._failure_fields(solve, request, error)
+                self._failure_fields(
+                    solve,
+                    request,
+                    f"{type(error).__name__}: {error}",
+                    "generation_error",
+                )
+            )
+            return output
+        weight_step_failure = self._weight_step_failure(solve, generation)
+        if weight_step_failure is not None:
+            reason, message = weight_step_failure
+            extra_fields.update(
+                self._failure_fields(solve, request, message, reason)
             )
             return output
         scoring = self.trajectories.scoring(
@@ -224,7 +242,8 @@ class ScoringTrainingAgentLoop:
         self,
         solve: SegmentTrajectory,
         request: ReflectiveScoringRequest,
-        error: Exception,
+        error: str,
+        failure: str,
     ) -> dict[str, Any]:
         """Keep the solve trajectory and mark the scoring pair as missing."""
         return {
@@ -233,9 +252,31 @@ class ScoringTrainingAgentLoop:
             "scoring_prompt_hash": request.prompt_hash,
             "scoring_loss_weight": self.config.scoring_loss_weight,
             "solve_trajectory": solve.to_dict(),
-            "scoring_error": f"{type(error).__name__}: {error}",
-            "scoring_failure": "generation_error",
+            "scoring_error": error,
+            "scoring_failure": failure,
         }
+
+    def _weight_step_failure(
+        self,
+        solve: SegmentTrajectory,
+        generation: TextGeneration,
+    ) -> tuple[str, str] | None:
+        """Reject a scoring pair that lacks one shared behavior-policy step."""
+        if solve.weight_step is None or generation.weight_step is None:
+            return (
+                "weight_step_missing",
+                "solve and scoring segments must both record the behavior "
+                "policy weight step: "
+                f"{solve.weight_step!r} and {generation.weight_step!r}",
+            )
+        if solve.weight_step != generation.weight_step:
+            return (
+                "weight_step_mismatch",
+                "solve and scoring segments must come from the same behavior "
+                f"policy step: {solve.weight_step!r} != "
+                f"{generation.weight_step!r}",
+            )
+        return None
 
     def _fields(
         self,
