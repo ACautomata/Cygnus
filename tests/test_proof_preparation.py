@@ -66,12 +66,21 @@ case "$cmd" in
     echo prepared > .lake/packages/mathlib/.lake/build/fake.olean
     ;;
   build)
-    if [ "${FAKE_LAKE_FAIL_BUILD:-0}" = "1" ]; then
-      echo "fake build failed" >&2
-      exit 1
+    if [ "${2:-}" = "Mathlib" ]; then
+      if [ "${FAKE_LAKE_FAIL_DEPS_BUILD:-0}" = "1" ]; then
+        echo "fake Mathlib build failed" >&2
+        exit 1
+      fi
+      mkdir -p .lake/packages/mathlib/.lake/build
+      echo built > .lake/packages/mathlib/.lake/build/widget.hash
+    else
+      if [ "${FAKE_LAKE_FAIL_BUILD:-0}" = "1" ]; then
+        echo "fake build failed" >&2
+        exit 1
+      fi
+      mkdir -p .lake/build/lib/lean
+      echo built > .lake/build/lib/lean/fake.olean
     fi
-    mkdir -p .lake/build/lib/lean
-    echo built > .lake/build/lib/lean/fake.olean
     ;;
   env)
     probe=""
@@ -150,6 +159,10 @@ class LakeLog:
     def matching(cls, tmp_path: Path, prefix: str) -> list[tuple[str, str]]:
         return [call for call in cls.calls(tmp_path) if call[1].startswith(prefix)]
 
+    @classmethod
+    def exact(cls, tmp_path: Path, args: str) -> list[tuple[str, str]]:
+        return [call for call in cls.calls(tmp_path) if call[1] == args]
+
 
 class PrepareScript:
     """Run ``scripts/prepare_proofs.py`` as a subprocess."""
@@ -223,14 +236,21 @@ def test_cold_preparation_prepares_dependencies_into_shared_read_only_cache(
     packages = cache_entry / "packages"
     assert (packages / "mathlib" / ".lake" / "build" / "fake.olean").is_file()
 
-    # Dependencies are prepared in a staging directory, never the worktree.
+    # Dependencies are prepared and built in a staging directory, never the
+    # worktree, before the packages tree is published read-only.
     prep_calls = LakeLog.matching(tmp_path, "exe cache get")
     assert len(prep_calls) == 1
     assert str(proofs) not in prep_calls[0][0]
     assert str(tmp_path / "cache") in prep_calls[0][0]
+    deps_build_calls = LakeLog.matching(tmp_path, "build Mathlib")
+    assert len(deps_build_calls) == 1
+    assert deps_build_calls[0][0] == prep_calls[0][0]
+    assert str(proofs) not in deps_build_calls[0][0]
+    assert str(tmp_path / "cache") in deps_build_calls[0][0]
+    assert (packages / "mathlib" / ".lake" / "build" / "widget.hash").is_file()
 
     # Frontier is built exactly once, inside the invoking worktree.
-    build_calls = LakeLog.matching(tmp_path, "build")
+    build_calls = LakeLog.exact(tmp_path, "build")
     assert len(build_calls) == 1
     assert Path(build_calls[0][0]) == proofs
     assert LakeLog.matching(tmp_path, "update") == []
@@ -261,7 +281,8 @@ def test_second_preparation_reuses_successful_result(tmp_path: Path) -> None:
 
     assert first.success and second.success
     assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build")) == 1
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog.exact(tmp_path, "build")) == 1
     assert second.reused_build is True
 
 
@@ -276,7 +297,7 @@ def test_failed_build_is_visible_and_never_cached_as_success(tmp_path: Path) -> 
     assert "fake build failed" in (first.reason + first.output)
     assert second.success is False
     # Within one process the failed attempt is not retried.
-    assert len(LakeLog.matching(tmp_path, "build")) == 1
+    assert len(LakeLog.exact(tmp_path, "build")) == 1
     marker = proofs / ".lake" / "cygnus-build-success.json"
     assert not marker.exists()
 
@@ -284,27 +305,61 @@ def test_failed_build_is_visible_and_never_cached_as_success(tmp_path: Path) -> 
     cli = PrepareScript.run(proofs, env)
     assert cli.returncode == 1
     assert "fake build failed" in cli.stdout + cli.stderr
-    assert len(LakeLog.matching(tmp_path, "build")) == 2
+    assert len(LakeLog.exact(tmp_path, "build")) == 2
     assert not marker.exists()
+
+
+def test_failed_dependency_build_is_reported_and_not_cached(tmp_path: Path) -> None:
+    proofs = LeanProject.create(tmp_path)
+    env = FakeLake.environment(tmp_path, FAKE_LAKE_FAIL_DEPS_BUILD="1")
+    with EnvironmentPatch(env).applied():
+        first = prepare_proofs.ProofPreparer(proofs).prepare()
+        second = prepare_proofs.ProofPreparer(proofs).prepare()
+
+    assert first.success is False
+    assert "dependency build failed" in first.reason
+    assert "fake Mathlib build failed" in first.output
+    assert second.success is False
+    # Within one process the failed attempt is not retried.
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    # The failed dependency preparation is never published or cached.
+    entry = tmp_path / "cache" / first.identity
+    assert not (entry / "ready.json").exists()
+    assert not (entry / "packages").exists()
+    # Frontier is not built when dependency preparation fails.
+    assert LakeLog.exact(tmp_path, "build") == []
+
+    # A new process retries instead of trusting a success cache, and still fails.
+    cli = PrepareScript.run(proofs, env)
+    assert cli.returncode == 1
+    assert "dependency build failed" in cli.stdout + cli.stderr
+    assert "fake Mathlib build failed" in cli.stdout + cli.stderr
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 2
+    assert not (entry / "ready.json").exists()
+    assert not (entry / "packages").exists()
+    assert LakeLog.exact(tmp_path, "build") == []
 
 
 def test_clean_build_escape_hatch_rebuilds_project_and_cache(tmp_path: Path) -> None:
     proofs = LeanProject.create(tmp_path)
     env = FakeLake.environment(tmp_path)
     assert PrepareScript.run(proofs, env).returncode == 0
-    assert len(LakeLog.matching(tmp_path, "build")) == 1
+    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
     assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
 
     clean = PrepareScript.run(proofs, env, "--clean")
     assert clean.returncode == 0, clean.stdout + clean.stderr
-    assert len(LakeLog.matching(tmp_path, "build")) == 2
+    assert len(LakeLog.exact(tmp_path, "build")) == 2
     # Clean project build still reuses prepared dependencies.
     assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
 
     clean_cache = PrepareScript.run(proofs, env, "--clean-cache")
     assert clean_cache.returncode == 0, clean_cache.stdout + clean_cache.stderr
     assert len(LakeLog.matching(tmp_path, "exe cache get")) == 2
-    assert len(LakeLog.matching(tmp_path, "build")) == 3
+    assert len(LakeLog.exact(tmp_path, "build")) == 3
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 2
 
 
 def test_changed_toolchain_or_manifest_uses_a_new_dependency_identity(
@@ -409,7 +464,8 @@ def test_in_process_concurrent_calls_share_one_build(tmp_path: Path) -> None:
     assert len(results) == 3
     assert all(result.success for result in results)
     assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build")) == 1
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog.exact(tmp_path, "build")) == 1
 
 
 def test_concurrent_workers_serialize_first_preparation(tmp_path: Path) -> None:
@@ -429,7 +485,8 @@ def test_concurrent_workers_serialize_first_preparation(tmp_path: Path) -> None:
 
     assert all(process.returncode == 0 for process in processes), outputs
     assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build")) == 1
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog.exact(tmp_path, "build")) == 1
 
 
 def test_fresh_git_worktree_reuses_prepared_dependencies(tmp_path: Path) -> None:
@@ -450,15 +507,17 @@ def test_fresh_git_worktree_reuses_prepared_dependencies(tmp_path: Path) -> None
     first = PrepareScript.run(proofs, env)
     assert first.returncode == 0, first.stdout + first.stderr
     assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build")) == 1
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog.exact(tmp_path, "build")) == 1
 
     (tmp_path / "lake.log").write_text("", encoding="utf-8")
     second = PrepareScript.run(worktree / "proofs", env)
 
     assert second.returncode == 0, second.stdout + second.stderr
     assert LakeLog.matching(tmp_path, "exe cache get") == []
+    assert LakeLog.matching(tmp_path, "build Mathlib") == []
     assert LakeLog.matching(tmp_path, "update") == []
-    builds = LakeLog.matching(tmp_path, "build")
+    builds = LakeLog.exact(tmp_path, "build")
     assert len(builds) == 1
     assert Path(builds[0][0]).resolve() == (worktree / "proofs").resolve()
 
@@ -481,7 +540,8 @@ def test_full_proof_session_runs_one_frontier_build(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "10 passed" in result.stdout, result.stdout
-    assert len(LakeLog.matching(tmp_path, "build")) == 1
+    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog.exact(tmp_path, "build")) == 1
     assert LakeLog.matching(tmp_path, "update") == []
     assert len(LakeLog.matching(tmp_path, "env lean")) == 5
     assert (repo / "proofs" / ".lake" / "cygnus-build-success.json").is_file()

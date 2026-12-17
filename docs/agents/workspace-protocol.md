@@ -70,9 +70,14 @@ A skipped check is evidence of a limited run and is never reported as passed.
 Lean dependency preparation and Frontier compilation are separate steps, both
 implemented by `scripts/prepare_proofs.py` (ticket #156):
 
-- Dependency artifacts are fetched with `lake exe cache get` into a shared,
-  read-only cache entry keyed by the exact `proofs/lean-toolchain` and
-  `proofs/lake-manifest.json` contents. Preparation never runs `lake update`.
+- Dependency artifacts are fetched with `lake exe cache get` and then completed
+  with `lake build Mathlib` in a writable staging directory, so dependency
+  package artifacts (including package build targets such as proofwidgets'
+  widget) are finished before publication. The resulting packages tree is
+  published read-only into a shared cache entry keyed by the exact
+  `proofs/lean-toolchain` and `proofs/lake-manifest.json` contents.
+  Preparation never runs `lake update`, and a failure at either step is
+  reported and never cached.
 - Frontier build outputs stay in the invoking worktree's `proofs/.lake/build`.
 - The pytest session-scoped `frontier_build` fixture prepares once per session;
   proof audits consume that result and fail when preparation fails.

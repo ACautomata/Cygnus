@@ -3,9 +3,10 @@
 
 Dependency preparation and project compilation are separate:
 
-* Dependency artifacts are fetched into a shared, read-only cache directory
-  keyed by the exact ``proofs/lean-toolchain`` and ``proofs/lake-manifest.json``
-  contents.  A fresh worktree links ``proofs/.lake/packages`` to that cache.
+* Dependency artifacts are fetched and built into a shared, read-only cache
+  directory keyed by the exact ``proofs/lean-toolchain`` and
+  ``proofs/lake-manifest.json`` contents.  A fresh worktree links
+  ``proofs/.lake/packages`` to that cache.
 * Frontier build outputs stay in the invoking worktree's own
   ``proofs/.lake/build`` directory.
 * Preparation never runs ``lake update`` and fails if the manifest changes.
@@ -230,6 +231,25 @@ class ProofCache:
                 return (
                     False,
                     "dependency preparation modified lake-manifest.json",
+                    "".join(output_parts),
+                )
+            # Complete dependency package artifacts (including package build
+            # targets such as proofwidgets' widget) while the staging tree is
+            # still writable, so published packages need no further writes.
+            command = [lake, "build", "Mathlib"]
+            commands.append(command)
+            completed = ProofCache.run(command, staging)
+            output_parts.append(completed.stdout + completed.stderr)
+            if completed.returncode != 0:
+                return (
+                    False,
+                    f"dependency build failed (exit {completed.returncode})",
+                    "".join(output_parts),
+                )
+            if ProofCache.manifest_digest(staging) != manifest_before:
+                return (
+                    False,
+                    "dependency build modified lake-manifest.json",
                     "".join(output_parts),
                 )
             staged_packages = staging / ".lake" / "packages"
