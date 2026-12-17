@@ -37,6 +37,9 @@ class StandardsRepo:
         shutil.copy(
             ROOT / "scripts" / "doc_layout.py", root / "scripts" / "doc_layout.py"
         )
+        shutil.copy(
+            ROOT / "scripts" / "proof_counts.py", root / "scripts" / "proof_counts.py"
+        )
 
     def git(self, *args: str) -> None:
         subprocess.run(
