@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from cygnus.adapters.datasets import DatasetSpec, EvalExample
+from cygnus.adapters.eval import EvaluationConfigLoader
 from cygnus.adapters.judge import JudgeCatalog
 from cygnus.reward.reflective import ReflectiveRubric
 from scripts.eval_paired_confidence import PairedConfidenceEvalCommand
@@ -13,6 +14,7 @@ from tests.adapters.fakes import StaticDatasetLoader
 from tests.adapters.test_paired_eval import (
     AnswerJudge,
     ScriptedResponseGenerator,
+    scoring_response,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -31,7 +33,7 @@ EXAMPLES = [
 ]
 SCRIPT = [
     "Let me add. 3 + 4 = 7. <answer>7</answer>",
-    "The arithmetic is sound. <confidence>0.8</confidence>",
+    scoring_response(0.8),
     "I checked the addition. <confidence>0.6</confidence>",
 ]
 
@@ -131,7 +133,32 @@ def test_cli_writes_both_paths_artifacts_and_the_summary(tmp_path):
     )
     assert provenance["user_followup"]["rubric_version"] is None
     assert summary["pairing"]["complete_pairs"] == 1
+    assert summary["metadata"]["concurrency"] == 1
     assert len(harness.generator.requests) == 3
+
+
+def test_cli_defaults_to_the_rubric_rlcr_st_paired_config(tmp_path):
+    parser = PairedConfidenceEvalCommand(environment={}).build_parser()
+
+    args = parser.parse_args(["--model", "rubric-rlcr-st"])
+
+    assert args.config == "configs/eval/rubric-rlcr-st-paired.json"
+
+
+def test_paired_config_declares_the_rubric_rlcr_st_model_and_concurrency():
+    config = EvaluationConfigLoader().load(
+        ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
+    )
+
+    assert [
+        (model.name, model.prompt_name, model.confidence_source)
+        for model in config.models
+    ] == [("rubric-rlcr-st", "gen", "rubric")]
+    assert config.concurrency == 32
+    assert config.generation.temperature == 0.0
+    assert config.generation.seed == 42
+    assert {dataset.domain for dataset in config.datasets} == {"id", "ood"}
+    assert len(config.datasets) == 8
 
 
 def test_cli_rejects_an_unknown_model_with_a_clear_error(tmp_path):

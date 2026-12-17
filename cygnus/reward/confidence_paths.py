@@ -102,13 +102,19 @@ class UserFollowupRequestBuilder:
         "Do not solve the problem again, do not change your previous answer, "
         "and write nothing after the confidence tag."
     )
+    PROBLEM_USER_TEMPLATE = "\n\nPROBLEM: {question}\n\n"
 
     def build(
         self, record: RolloutRecord, system_prompt: str
     ) -> ConfidenceRequest:
         messages = (
             ChatTurn(role="system", content=system_prompt),
-            ChatTurn(role="user", content=record.question),
+            ChatTurn(
+                role="user",
+                content=self.PROBLEM_USER_TEMPLATE.format(
+                    question=record.question
+                ),
+            ),
             ChatTurn(role="assistant", content=record.solve_segment),
             ChatTurn(role="user", content=self.INSTRUCTION),
         )

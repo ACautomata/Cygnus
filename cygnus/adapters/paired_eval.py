@@ -18,9 +18,10 @@ validated before reuse; a mismatch is refused instead of silently mixing runs.
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Mapping, Sequence
+from typing import Iterator, Mapping, Sequence
 
 from cygnus.adapters.datasets import (
     DatasetLoader,
@@ -31,11 +32,13 @@ from cygnus.adapters.eval import GenerationSettings, ModelSpec
 from cygnus.adapters.generator import (
     ChatMessage,
     GenerationRequest,
+    GenerationResponse,
     Generator,
 )
 from cygnus.adapters.judge import (
     CorrectnessJudge,
     JudgeCatalog,
+    Judgement,
 )
 from cygnus.adapters.paired_records import (
     ConfidencePairing,
@@ -45,7 +48,7 @@ from cygnus.adapters.paired_records import (
     QuestionIdentity,
     SolveSegmentRecord,
 )
-from cygnus.adapters.prompts import PaperPromptCatalog
+from cygnus.adapters.prompts import EvalPrompt, PaperPromptCatalog
 from cygnus.evaluation.paired_confidence import (
     PairedConfidenceReporter,
     PathObservation,
@@ -61,6 +64,7 @@ from cygnus.reward.confidence_paths import (
     UserFollowupRequestBuilder,
 )
 from cygnus.reward.model import ParseStatus, RolloutRecord
+from cygnus.reward.reflective import ScoringTrainingGate
 
 TRUNCATED_FAILURE = "truncated"
 LENGTH_FINISH_REASON = "length"
@@ -68,6 +72,112 @@ REQUEST_PATH_ORDER = (
     ConfidenceRequestPath.TRAINING_PROMPT,
     ConfidenceRequestPath.USER_FOLLOWUP,
 )
+
+
+@dataclass(frozen=True)
+class ConfidenceInterpretation:
+    """One raw confidence response read under its request path's protocol."""
+
+    confidence: float | None
+    parse_status: ParseStatus
+    parse_failure: str | None
+    truncated: bool
+
+
+class ConfidenceResponseInterpreter:
+    """Reads a confidence response under the protocol of its request path.
+
+    The training-prompt path reproduces the training-time scoring request, so
+    it is judged by the same ``ScoringTrainingGate`` protocol the training arm
+    uses: an ``<analysis>`` block with four numbered checks, one terminal
+    confidence tag, and no truncation. The user-followup path carries no
+    four-check rubric, so it uses the strict confidence parser only. Both
+    paths never re-ask and never impute.
+    """
+
+    def __init__(
+        self,
+        strict_parser: StrictConfidenceParser | None = None,
+        training_gate: ScoringTrainingGate | None = None,
+    ) -> None:
+        self.strict_parser = strict_parser or StrictConfidenceParser()
+        self.training_gate = training_gate or ScoringTrainingGate()
+
+    def interpret(
+        self,
+        path: ConfidenceRequestPath,
+        response: GenerationResponse,
+    ) -> ConfidenceInterpretation:
+        truncated = response.finish_reason == LENGTH_FINISH_REASON
+        if path is ConfidenceRequestPath.TRAINING_PROMPT:
+            return self._interpret_training(response.text, truncated)
+        return self._interpret_followup(response.text, truncated)
+
+    def _interpret_training(
+        self, text: str, truncated: bool
+    ) -> ConfidenceInterpretation:
+        judgement = self.training_gate.judge(text, truncated=truncated)
+        if judgement.accepted:
+            return ConfidenceInterpretation(
+                confidence=judgement.confidence,
+                parse_status=ParseStatus.SUCCESS,
+                parse_failure=None,
+                truncated=False,
+            )
+        failure = judgement.failure_reason
+        return ConfidenceInterpretation(
+            confidence=None,
+            parse_status=ParseStatus.FAILED,
+            parse_failure=None if failure is None else failure.value,
+            truncated=truncated,
+        )
+
+    def _interpret_followup(
+        self, text: str, truncated: bool
+    ) -> ConfidenceInterpretation:
+        if truncated:
+            return ConfidenceInterpretation(
+                confidence=None,
+                parse_status=ParseStatus.FAILED,
+                parse_failure=TRUNCATED_FAILURE,
+                truncated=True,
+            )
+        parsed = self.strict_parser.parse(text)
+        return ConfidenceInterpretation(
+            confidence=parsed.confidence,
+            parse_status=(
+                ParseStatus.SUCCESS
+                if parsed.confidence is not None
+                else ParseStatus.FAILED
+            ),
+            parse_failure=(
+                None if parsed.failure is None else parsed.failure.value
+            ),
+            truncated=False,
+        )
+
+
+@dataclass(frozen=True)
+class PendingSolve:
+    """One raw solve generation, produced off the main thread."""
+
+    model: ModelSpec
+    dataset: DatasetSpec
+    example: EvalExample
+    response: GenerationResponse
+
+
+@dataclass(frozen=True)
+class PendingConfidence:
+    """One confidence request and its raw generation, awaiting journalling."""
+
+    model: ModelSpec
+    dataset: DatasetSpec
+    example: EvalExample
+    solve: SolveSegmentRecord
+    path: ConfidenceRequestPath
+    request: ConfidenceRequest
+    response: GenerationResponse
 
 
 class PairedSummaryAssembler:
@@ -210,7 +320,9 @@ class PairedEvaluationRun:
             training_prompt_builder or ReflectiveTrainingPromptBuilder()
         )
         self.output_dir = Path(output_dir)
-        self.confidence_parser = confidence_parser or StrictConfidenceParser()
+        self.confidence_interpreter = ConfidenceResponseInterpreter(
+            strict_parser=confidence_parser
+        )
         self.solve_log = JsonlRecordLog(
             self.output_dir / "solve_segments.jsonl"
         )
@@ -228,8 +340,11 @@ class PairedEvaluationRun:
         settings: GenerationSettings,
         resume: bool = True,
         run_metadata: Mapping[str, object] | None = None,
+        concurrency: int = 1,
     ) -> list[PairedExample]:
         self._validate_settings(settings)
+        if concurrency < 1:
+            raise ValueError("concurrency must be at least 1")
         examples_by_dataset = {
             dataset.name: dataset_loader.load(
                 dataset, limit=dataset.limit
@@ -278,43 +393,65 @@ class PairedEvaluationRun:
             prompt = self.prompt_catalog.eval_prompt(model.prompt_name)
             for dataset in datasets:
                 judge = self.judge_catalog.judge_for(dataset.correctness)
-                for example in examples_by_dataset[dataset.name]:
-                    key = (model.name, dataset.name, example.example_id)
-                    solve = solves.get(key)
-                    if solve is None:
-                        solve = self._generate_solve(
-                            model,
-                            dataset,
-                            example,
-                            judge,
-                            settings,
+                examples = examples_by_dataset[dataset.name]
+                if concurrency == 1:
+                    for example in examples:
+                        key = (model.name, dataset.name, example.example_id)
+                        if key not in solves:
+                            self._record_solve(
+                                self._generate_solve_pending(
+                                    model,
+                                    dataset,
+                                    example,
+                                    prompt,
+                                    settings,
+                                ),
+                                judge,
+                                settings,
+                                solves,
+                            )
+                        for path in REQUEST_PATH_ORDER:
+                            if (*key, path) in confidences:
+                                continue
+                            self._record_confidence(
+                                self._generate_confidence_pending(
+                                    model,
+                                    dataset,
+                                    example,
+                                    solves[key],
+                                    path,
+                                    prompt,
+                                    settings,
+                                ),
+                                settings,
+                                confidences,
+                            )
+                else:
+                    for pending in self._pending_solves(
+                        model,
+                        dataset,
+                        examples,
+                        prompt,
+                        solves,
+                        settings,
+                        concurrency,
+                    ):
+                        self._record_solve(
+                            pending, judge, settings, solves
                         )
-                        self.solve_log.append(solve.as_dict())
-                        solves[key] = solve
-                    rollout = RolloutRecord(
-                        rollout_id=example.example_id,
-                        group_id=dataset.name,
-                        question=solve.question,
-                        solve_segment=solve.solve_segment,
-                        gold_answer=solve.gold_answer,
-                    )
-                    for path in REQUEST_PATH_ORDER:
-                        path_key = (*key, path)
-                        if path_key in confidences:
-                            continue
-                        request = self._request_for_path(
-                            path, rollout, prompt.system_prompt
+                    for pending in self._pending_confidences(
+                        model,
+                        dataset,
+                        examples,
+                        prompt,
+                        solves,
+                        confidences,
+                        settings,
+                        concurrency,
+                    ):
+                        self._record_confidence(
+                            pending, settings, confidences
                         )
-                        record = self._generate_confidence(
-                            model,
-                            dataset,
-                            example,
-                            solve,
-                            request,
-                            settings,
-                        )
-                        self.confidence_log.append(record.as_dict())
-                        confidences[path_key] = record
                 pairs = ConfidencePairing().pair(
                     list(solves.values()), list(confidences.values())
                 )
@@ -327,6 +464,213 @@ class PairedEvaluationRun:
                     run_metadata,
                 )
         return pairs
+
+    def _record_solve(
+        self,
+        pending: PendingSolve,
+        judge: CorrectnessJudge,
+        settings: GenerationSettings,
+        solves: dict[tuple[str, str, str], SolveSegmentRecord],
+    ) -> None:
+        judgement = judge.judge(
+            pending.example.question,
+            pending.example.gold_answer,
+            pending.response.text,
+        )
+        solve = self._solve_record(
+            pending.model,
+            pending.dataset,
+            pending.example,
+            pending.response,
+            judgement,
+            settings,
+        )
+        self.solve_log.append(solve.as_dict())
+        solves[(solve.model, solve.dataset, solve.example_id)] = solve
+
+    def _record_confidence(
+        self,
+        pending: PendingConfidence,
+        settings: GenerationSettings,
+        confidences: dict[
+            tuple[str, str, str, ConfidenceRequestPath], ConfidenceRecord
+        ],
+    ) -> None:
+        record = self._confidence_record(pending, settings)
+        self.confidence_log.append(record.as_dict())
+        confidences[
+            (
+                record.model,
+                record.dataset,
+                record.example_id,
+                record.request_path,
+            )
+        ] = record
+
+    def _pending_solves(
+        self,
+        model: ModelSpec,
+        dataset: DatasetSpec,
+        examples: Sequence[EvalExample],
+        prompt: EvalPrompt,
+        solves: Mapping[tuple[str, str, str], SolveSegmentRecord],
+        settings: GenerationSettings,
+        concurrency: int,
+    ) -> Iterator[PendingSolve]:
+        """Yield raw solve generations for one dataset in dataset order.
+
+        Generation runs in a thread pool; judgement and journalling stay on
+        the calling thread because math-verify's timeout uses
+        ``signal.alarm``, which only works in the main thread. Each solve is
+        yielded as soon as it is ready so an interrupted run keeps the solves
+        it already journalled.
+        """
+        missing = [
+            example
+            for example in examples
+            if (model.name, dataset.name, example.example_id) not in solves
+        ]
+        with ThreadPoolExecutor(max_workers=concurrency) as executor:
+            futures: list[Future[PendingSolve]] = [
+                executor.submit(
+                    self._generate_solve_pending,
+                    model,
+                    dataset,
+                    example,
+                    prompt,
+                    settings,
+                )
+                for example in missing
+            ]
+            completed = 0
+            try:
+                for future in futures:
+                    yield future.result()
+                    completed += 1
+            finally:
+                self._cancel_pending(futures[completed:])
+
+    def _pending_confidences(
+        self,
+        model: ModelSpec,
+        dataset: DatasetSpec,
+        examples: Sequence[EvalExample],
+        prompt: EvalPrompt,
+        solves: Mapping[tuple[str, str, str], SolveSegmentRecord],
+        confidences: Mapping[
+            tuple[str, str, str, ConfidenceRequestPath], ConfidenceRecord
+        ],
+        settings: GenerationSettings,
+        concurrency: int,
+    ) -> Iterator[PendingConfidence]:
+        """Yield raw confidence generations for one dataset in dataset order.
+
+        Each ``(example, request path)`` pair is one unit of work, so results
+        are journalled in dataset order even when generations finish out of
+        order in the thread pool.
+        """
+        work: list[
+            tuple[EvalExample, SolveSegmentRecord, ConfidenceRequestPath]
+        ] = []
+        for example in examples:
+            key = (model.name, dataset.name, example.example_id)
+            solve = solves[key]
+            for path in REQUEST_PATH_ORDER:
+                if (*key, path) in confidences:
+                    continue
+                work.append((example, solve, path))
+        with ThreadPoolExecutor(max_workers=concurrency) as executor:
+            futures: list[Future[PendingConfidence]] = [
+                executor.submit(
+                    self._generate_confidence_pending,
+                    model,
+                    dataset,
+                    example,
+                    solve,
+                    path,
+                    prompt,
+                    settings,
+                )
+                for example, solve, path in work
+            ]
+            completed = 0
+            try:
+                for future in futures:
+                    yield future.result()
+                    completed += 1
+            finally:
+                self._cancel_pending(futures[completed:])
+
+    @staticmethod
+    def _cancel_pending(
+        futures: Sequence[Future[object]],
+    ) -> None:
+        for future in futures:
+            future.cancel()
+
+    def _generate_solve_pending(
+        self,
+        model: ModelSpec,
+        dataset: DatasetSpec,
+        example: EvalExample,
+        prompt: EvalPrompt,
+        settings: GenerationSettings,
+    ) -> PendingSolve:
+        response = self.generator.generate(
+            GenerationRequest(
+                messages=prompt.messages(example.question),
+                temperature=settings.temperature,
+                max_tokens=settings.max_tokens,
+                seed=settings.seed,
+            )
+        )
+        return PendingSolve(
+            model=model,
+            dataset=dataset,
+            example=example,
+            response=response,
+        )
+
+    def _generate_confidence_pending(
+        self,
+        model: ModelSpec,
+        dataset: DatasetSpec,
+        example: EvalExample,
+        solve: SolveSegmentRecord,
+        path: ConfidenceRequestPath,
+        prompt: EvalPrompt,
+        settings: GenerationSettings,
+    ) -> PendingConfidence:
+        rollout = RolloutRecord(
+            rollout_id=example.example_id,
+            group_id=dataset.name,
+            question=solve.question,
+            solve_segment=solve.solve_segment,
+            gold_answer=solve.gold_answer,
+        )
+        request = self._request_for_path(
+            path, rollout, prompt.system_prompt
+        )
+        response = self.generator.generate(
+            GenerationRequest(
+                messages=tuple(
+                    ChatMessage(role=turn.role, content=turn.content)
+                    for turn in request.messages
+                ),
+                temperature=settings.temperature,
+                max_tokens=settings.rubric_max_tokens,
+                seed=settings.seed,
+            )
+        )
+        return PendingConfidence(
+            model=model,
+            dataset=dataset,
+            example=example,
+            solve=solve,
+            path=path,
+            request=request,
+            response=response,
+        )
 
     @staticmethod
     def _validate_settings(settings: GenerationSettings) -> None:
@@ -493,27 +837,15 @@ class PairedEvaluationRun:
             )
         return request
 
-    def _generate_solve(
+    def _solve_record(
         self,
         model: ModelSpec,
         dataset: DatasetSpec,
         example: EvalExample,
-        judge: CorrectnessJudge,
+        response: GenerationResponse,
+        judgement: Judgement,
         settings: GenerationSettings,
     ) -> SolveSegmentRecord:
-        response = self.generator.generate(
-            GenerationRequest(
-                messages=self.prompt_catalog.eval_prompt(
-                    model.prompt_name
-                ).messages(example.question),
-                temperature=settings.temperature,
-                max_tokens=settings.max_tokens,
-                seed=settings.seed,
-            )
-        )
-        judgement = judge.judge(
-            example.question, example.gold_answer, response.text
-        )
         return SolveSegmentRecord(
             model=model.name,
             model_id=model.model_id,
@@ -533,58 +865,30 @@ class PairedEvaluationRun:
             seed=settings.seed,
         )
 
-    def _generate_confidence(
+    def _confidence_record(
         self,
-        model: ModelSpec,
-        dataset: DatasetSpec,
-        example: EvalExample,
-        solve: SolveSegmentRecord,
-        request: ConfidenceRequest,
+        pending: PendingConfidence,
         settings: GenerationSettings,
     ) -> ConfidenceRecord:
-        response = self.generator.generate(
-            GenerationRequest(
-                messages=tuple(
-                    ChatMessage(role=turn.role, content=turn.content)
-                    for turn in request.messages
-                ),
-                temperature=settings.temperature,
-                max_tokens=settings.rubric_max_tokens,
-                seed=settings.seed,
-            )
+        interpretation = self.confidence_interpreter.interpret(
+            pending.path, pending.response
         )
-        truncated = response.finish_reason == LENGTH_FINISH_REASON
-        if truncated:
-            confidence = None
-            parse_status = ParseStatus.FAILED
-            parse_failure = TRUNCATED_FAILURE
-        else:
-            parsed = self.confidence_parser.parse(response.text)
-            confidence = parsed.confidence
-            parse_status = (
-                ParseStatus.SUCCESS
-                if confidence is not None
-                else ParseStatus.FAILED
-            )
-            parse_failure = (
-                None if parsed.failure is None else parsed.failure.value
-            )
         return ConfidenceRecord(
-            model=model.name,
-            model_id=model.model_id,
-            dataset=dataset.name,
-            example_id=example.example_id,
-            question_hash=solve.question_hash,
-            request_path=request.path,
-            rubric_version=request.rubric_version,
-            prompt_hash=request.prompt_hash,
-            confidence_target=request.confidence_target,
-            confidence=confidence,
-            parse_status=parse_status,
-            parse_failure=parse_failure,
-            truncated=truncated,
-            finish_reason=response.finish_reason,
-            response=response.text,
+            model=pending.model.name,
+            model_id=pending.model.model_id,
+            dataset=pending.dataset.name,
+            example_id=pending.example.example_id,
+            question_hash=pending.solve.question_hash,
+            request_path=pending.request.path,
+            rubric_version=pending.request.rubric_version,
+            prompt_hash=pending.request.prompt_hash,
+            confidence_target=pending.request.confidence_target,
+            confidence=interpretation.confidence,
+            parse_status=interpretation.parse_status,
+            parse_failure=interpretation.parse_failure,
+            truncated=interpretation.truncated,
+            finish_reason=pending.response.finish_reason,
+            response=pending.response.text,
             temperature=settings.temperature,
             max_tokens=settings.rubric_max_tokens,
             seed=settings.seed,
