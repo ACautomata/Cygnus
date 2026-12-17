@@ -13,3 +13,15 @@ The five canonical triage roles keep their default label strings (`needs-triage`
 ### Domain docs
 
 single-context — one root `GLOSSARY.md` and root `docs/adr/`. See `docs/agents/domain.md`.
+
+### Workspace and validation
+
+Fixed ticket worktrees, serialized coordinator merges, handoff contents, and layered validation scopes: see `docs/agents/workspace-protocol.md`. The shared validation entry point is `scripts/validate.py`.
+
+### Python standards gate
+
+Mechanical Python-standard rules, exemptions, and the incremental baseline. See `docs/agents/python-standards.md`.
+
+## Document policy
+
+Document categories, admission criteria, and out-of-tree rules: see `docs/agents/document-policy.md`.

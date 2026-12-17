@@ -6,8 +6,12 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PROOFS = ROOT / "proofs"
+
+pytestmark = pytest.mark.proof
 PUBLIC_THEOREMS = (
     "Frontier.audit_brier_extra_weight_static_low_rate_reversal",
     "Frontier.audit_brier_extra_weight_one_low_rate_witness",
@@ -15,24 +19,20 @@ PUBLIC_THEOREMS = (
 )
 
 
-def test_frontier_t3_sources_avoid_unsound_shortcuts() -> None:
+def test_frontier_t3_sources_avoid_unsound_shortcuts(frontier_build) -> None:
     for relative in ("Frontier/Audit/RewardComparison.lean", "Frontier/Grid/RewardComparisonGrid.lean"):
         source = (PROOFS / relative).read_text(encoding="utf-8")
         assert re.findall(r"\b(sorry|admit|native_decide|axiom)\b", source) == []
     umbrella = (PROOFS / "Frontier.lean").read_text(encoding="utf-8")
     assert "import Frontier.Audit.RewardComparison" in umbrella
     assert "import Frontier.Grid.RewardComparisonGrid" in umbrella
-    build = subprocess.run(
-        ["lake", "build", "Frontier.Audit.RewardComparison", "Frontier.Grid.RewardComparisonGrid"],
-        cwd=PROOFS,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert build.returncode == 0, build.stdout + build.stderr
+    frontier_build.require_success()
 
 
-def test_frontier_t3_public_theorems_use_only_standard_axioms(tmp_path: Path) -> None:
+def test_frontier_t3_public_theorems_use_only_standard_axioms(
+    tmp_path: Path, frontier_build
+) -> None:
+    frontier_build.require_success()
     probe = tmp_path / "t3_axioms.lean"
     probe.write_text(
         "import Frontier.Audit.RewardComparison\nimport Frontier.Grid.RewardComparisonGrid\n"

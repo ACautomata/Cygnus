@@ -1,0 +1,489 @@
+"""Lean dependency preparation and per-session Frontier build boundary.
+
+These tests drive ``scripts/prepare_proofs.py`` and the pytest proof fixture
+through observable behavior: fake ``lake`` executables in temporary
+directories count dependency-preparation and project-build invocations, and a
+real temporary Git worktree demonstrates cross-worktree dependency reuse.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import threading
+from contextlib import contextmanager
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PREPARE = ROOT / "scripts" / "prepare_proofs.py"
+
+TOOLCHAIN = "leanprover/lean4:v4.36.0\n"
+MANIFEST = json.dumps(
+    {
+        "version": "1.3.0",
+        "packagesDir": ".lake/packages",
+        "packages": [
+            {
+                "url": "https://github.com/leanprover-community/mathlib4",
+                "type": "git",
+                "rev": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
+                "name": "mathlib",
+                "manifestFile": "lake-manifest.json",
+                "inputRev": "v4.36.0",
+                "inherited": False,
+            }
+        ],
+        "name": "frontier",
+        "lakeDir": ".lake",
+    },
+    indent=1,
+) + "\n"
+
+FAKE_LAKE = """#!/usr/bin/env bash
+set -u
+log="${FAKE_LAKE_LOG:?FAKE_LAKE_LOG is required}"
+printf '%s\\t%s\\n' "$PWD" "$*" >> "$log"
+if [ -n "${FAKE_LAKE_SLEEP:-}" ]; then sleep "$FAKE_LAKE_SLEEP"; fi
+cmd="${1:-}"
+case "$cmd" in
+  exe)
+    if [ "${FAKE_LAKE_FAIL_PREP:-0}" = "1" ]; then
+      echo "fake cache get failed" >&2
+      exit 1
+    fi
+    mkdir -p .lake/packages/mathlib/.lake/build
+    echo prepared > .lake/packages/mathlib/.lake/build/fake.olean
+    ;;
+  build)
+    if [ "${FAKE_LAKE_FAIL_BUILD:-0}" = "1" ]; then
+      echo "fake build failed" >&2
+      exit 1
+    fi
+    mkdir -p .lake/build/lib/lean
+    echo built > .lake/build/lib/lean/fake.olean
+    ;;
+  env)
+    probe=""
+    for arg in "$@"; do probe="$arg"; done
+    grep '^#print axioms ' "$probe" | while read -r _ _ name; do
+      printf "'%s' depends on axioms: [propext, Classical.choice, Quot.sound]\\n" "$name"
+    done
+    ;;
+  update)
+    echo "lake update must not be called" >&2
+    exit 99
+    ;;
+esac
+exit 0
+"""
+
+
+def write_fake_lake(bin_dir: Path) -> Path:
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    lake = bin_dir / "lake"
+    lake.write_text(FAKE_LAKE, encoding="utf-8")
+    lake.chmod(lake.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    return lake
+
+
+def make_lean_project(root: Path) -> Path:
+    proofs = root / "proofs"
+    (proofs / "Frontier").mkdir(parents=True, exist_ok=True)
+    (proofs / "lean-toolchain").write_text(TOOLCHAIN, encoding="utf-8")
+    (proofs / "lake-manifest.json").write_text(MANIFEST, encoding="utf-8")
+    (proofs / "lakefile.toml").write_text(
+        'name = "frontier"\nversion = "0.1.0"\n\n[[lean_lib]]\nname = "Frontier"\n',
+        encoding="utf-8",
+    )
+    (proofs / "Frontier.lean").write_text("import Frontier.Basic\n", encoding="utf-8")
+    (proofs / "Frontier" / "Basic.lean").write_text("theorem basic : True := trivial\n", encoding="utf-8")
+    return proofs
+
+
+def lake_env(tmp_path: Path, **extra: str) -> dict[str, str]:
+    bin_dir = tmp_path / "fakebin"
+    write_fake_lake(bin_dir)
+    env = dict(os.environ)
+    env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
+    env["FAKE_LAKE_LOG"] = str(tmp_path / "lake.log")
+    env["CYGNUS_LEAN_CACHE_DIR"] = str(tmp_path / "cache")
+    env.update(extra)
+    return env
+
+
+def lake_calls(tmp_path: Path) -> list[tuple[str, str]]:
+    log = tmp_path / "lake.log"
+    if not log.exists():
+        return []
+    calls: list[tuple[str, str]] = []
+    for line in log.read_text(encoding="utf-8").splitlines():
+        cwd, _, args = line.partition("\t")
+        calls.append((cwd, args))
+    return calls
+
+
+def calls_matching(tmp_path: Path, prefix: str) -> list[tuple[str, str]]:
+    return [call for call in lake_calls(tmp_path) if call[1].startswith(prefix)]
+
+
+def run_prepare(
+    proofs: Path, env: dict[str, str], *args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(PREPARE), "--proofs", str(proofs), *args],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+@contextmanager
+def patched_env(env: dict[str, str]):
+    monkeypatch = pytest.MonkeyPatch()
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    try:
+        yield
+    finally:
+        monkeypatch.undo()
+
+
+def import_prepare():
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from scripts import prepare_proofs
+
+    return prepare_proofs
+
+
+def test_cache_identity_tracks_exact_toolchain_and_manifest(tmp_path: Path) -> None:
+    prepare_proofs = import_prepare()
+    proofs = tmp_path / "proofs"
+    proofs.mkdir()
+    (proofs / "lean-toolchain").write_text(TOOLCHAIN, encoding="utf-8")
+    (proofs / "lake-manifest.json").write_text(MANIFEST, encoding="utf-8")
+
+    baseline = prepare_proofs.cache_identity(proofs)
+    assert baseline == prepare_proofs.cache_identity(proofs)
+
+    (proofs / "lean-toolchain").write_text("leanprover/lean4:v4.37.0\n", encoding="utf-8")
+    changed_toolchain = prepare_proofs.cache_identity(proofs)
+    assert changed_toolchain != baseline
+
+    (proofs / "lean-toolchain").write_text(TOOLCHAIN, encoding="utf-8")
+    (proofs / "lake-manifest.json").write_text(
+        MANIFEST.replace("fc4f59e577feb1a4956671bc04ac18aaaf8cd842", "0" * 40),
+        encoding="utf-8",
+    )
+    changed_manifest = prepare_proofs.cache_identity(proofs)
+    assert changed_manifest != baseline
+    assert changed_manifest != changed_toolchain
+
+
+def test_cold_preparation_prepares_dependencies_into_shared_read_only_cache(
+    tmp_path: Path,
+) -> None:
+    proofs = make_lean_project(tmp_path)
+    env = lake_env(tmp_path)
+    with patched_env(env):
+        prepare_proofs = import_prepare()
+        result = prepare_proofs.prepare_proofs(proofs)
+
+    assert result.success, result.reason + result.output
+    identity = result.identity
+    cache_entry = tmp_path / "cache" / identity
+    assert result.cache_dir == cache_entry
+    assert (cache_entry / "ready.json").is_file()
+    packages = cache_entry / "packages"
+    assert (packages / "mathlib" / ".lake" / "build" / "fake.olean").is_file()
+
+    # Dependencies are prepared in a staging directory, never the worktree.
+    prep_calls = calls_matching(tmp_path, "exe cache get")
+    assert len(prep_calls) == 1
+    assert str(proofs) not in prep_calls[0][0]
+    assert str(tmp_path / "cache") in prep_calls[0][0]
+
+    # Frontier is built exactly once, inside the invoking worktree.
+    build_calls = calls_matching(tmp_path, "build")
+    assert len(build_calls) == 1
+    assert Path(build_calls[0][0]) == proofs
+    assert calls_matching(tmp_path, "update") == []
+
+    link = proofs / ".lake" / "packages"
+    assert link.is_symlink()
+    assert link.resolve() == packages.resolve()
+    build_dir = proofs / ".lake" / "build"
+    assert build_dir.is_dir() and not build_dir.is_symlink()
+    assert (build_dir / "lib" / "lean" / "fake.olean").is_file()
+    assert not str(build_dir.resolve()).startswith(str((tmp_path / "cache").resolve()))
+
+    # Published dependency artifacts are read-only to ticket builds.
+    for path in [packages, *packages.rglob("*")]:
+        mode = path.stat().st_mode
+        assert not mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH), path
+
+    # Preparation never mutates the manifest.
+    assert (proofs / "lake-manifest.json").read_text(encoding="utf-8") == MANIFEST
+
+
+def test_second_preparation_reuses_successful_result(tmp_path: Path) -> None:
+    proofs = make_lean_project(tmp_path)
+    env = lake_env(tmp_path)
+    with patched_env(env):
+        prepare_proofs = import_prepare()
+        first = prepare_proofs.prepare_proofs(proofs)
+        second = prepare_proofs.prepare_proofs(proofs)
+
+    assert first.success and second.success
+    assert len(calls_matching(tmp_path, "exe cache get")) == 1
+    assert len(calls_matching(tmp_path, "build")) == 1
+    assert second.reused_build is True
+
+
+def test_failed_build_is_visible_and_never_cached_as_success(tmp_path: Path) -> None:
+    proofs = make_lean_project(tmp_path)
+    env = lake_env(tmp_path, FAKE_LAKE_FAIL_BUILD="1")
+    with patched_env(env):
+        prepare_proofs = import_prepare()
+        first = prepare_proofs.prepare_proofs(proofs)
+        second = prepare_proofs.prepare_proofs(proofs)
+
+    assert first.success is False
+    assert "fake build failed" in (first.reason + first.output)
+    assert second.success is False
+    # Within one process the failed attempt is not retried.
+    assert len(calls_matching(tmp_path, "build")) == 1
+    marker = proofs / ".lake" / "cygnus-build-success.json"
+    assert not marker.exists()
+
+    # A new process retries instead of trusting a success cache, and still fails.
+    cli = run_prepare(proofs, env)
+    assert cli.returncode == 1
+    assert "fake build failed" in cli.stdout + cli.stderr
+    assert len(calls_matching(tmp_path, "build")) == 2
+    assert not marker.exists()
+
+
+def test_clean_build_escape_hatch_rebuilds_project_and_cache(tmp_path: Path) -> None:
+    proofs = make_lean_project(tmp_path)
+    env = lake_env(tmp_path)
+    assert run_prepare(proofs, env).returncode == 0
+    assert len(calls_matching(tmp_path, "build")) == 1
+    assert len(calls_matching(tmp_path, "exe cache get")) == 1
+
+    clean = run_prepare(proofs, env, "--clean")
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert len(calls_matching(tmp_path, "build")) == 2
+    # Clean project build still reuses prepared dependencies.
+    assert len(calls_matching(tmp_path, "exe cache get")) == 1
+
+    clean_cache = run_prepare(proofs, env, "--clean-cache")
+    assert clean_cache.returncode == 0, clean_cache.stdout + clean_cache.stderr
+    assert len(calls_matching(tmp_path, "exe cache get")) == 2
+    assert len(calls_matching(tmp_path, "build")) == 3
+
+
+def test_changed_toolchain_or_manifest_uses_a_new_dependency_identity(
+    tmp_path: Path,
+) -> None:
+    proofs = make_lean_project(tmp_path)
+    env = lake_env(tmp_path)
+    assert run_prepare(proofs, env).returncode == 0
+    identity_a = json.loads(run_prepare(proofs, env, "--json").stdout)["identity"]
+
+    (proofs / "lean-toolchain").write_text("leanprover/lean4:v4.37.0\n", encoding="utf-8")
+    assert run_prepare(proofs, env).returncode == 0
+    identity_b = json.loads(run_prepare(proofs, env, "--json").stdout)["identity"]
+    assert identity_b != identity_a
+    assert len(calls_matching(tmp_path, "exe cache get")) == 2
+
+    (proofs / "lake-manifest.json").write_text(
+        MANIFEST.replace("fc4f59e577feb1a4956671bc04ac18aaaf8cd842", "1" * 40),
+        encoding="utf-8",
+    )
+    assert run_prepare(proofs, env).returncode == 0
+    identity_c = json.loads(run_prepare(proofs, env, "--json").stdout)["identity"]
+    assert identity_c not in {identity_a, identity_b}
+    assert len(calls_matching(tmp_path, "exe cache get")) == 3
+    assert (tmp_path / "cache" / identity_a / "ready.json").is_file()
+    assert (tmp_path / "cache" / identity_b / "ready.json").is_file()
+
+
+PROOF_AUDIT_FILES = sorted((ROOT / "tests" / "audit").glob("test_frontier_*.py"))
+
+
+def copy_proof_repo(tmp_path: Path) -> Path:
+    """A temporary repository carrying the real proof audits and preparation code."""
+    repo = tmp_path / "repo"
+    (repo / "tests" / "audit").mkdir(parents=True)
+    (repo / "scripts").mkdir()
+    shutil.copy(ROOT / "pyproject.toml", repo / "pyproject.toml")
+    shutil.copy(ROOT / "tests" / "conftest.py", repo / "tests" / "conftest.py")
+    (repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy(PREPARE, repo / "scripts" / "prepare_proofs.py")
+    for source in PROOF_AUDIT_FILES:
+        shutil.copy(source, repo / "tests" / "audit" / source.name)
+    shutil.copytree(
+        ROOT / "proofs",
+        repo / "proofs",
+        ignore=shutil.ignore_patterns(".lake", "*.pdf"),
+    )
+    return repo
+
+
+def run_pytest(
+    repo: Path, env: dict[str, str], *args: str
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+
+
+def git(root: Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-C", str(root), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_in_process_concurrent_calls_share_one_build(tmp_path: Path) -> None:
+    proofs = make_lean_project(tmp_path)
+    env = lake_env(tmp_path, FAKE_LAKE_SLEEP="0.3")
+    prepare_proofs = import_prepare()
+    results = []
+    with patched_env(env):
+        threads = [
+            threading.Thread(target=lambda: results.append(prepare_proofs.prepare_proofs(proofs)))
+            for _ in range(3)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+    assert len(results) == 3
+    assert all(result.success for result in results)
+    assert len(calls_matching(tmp_path, "exe cache get")) == 1
+    assert len(calls_matching(tmp_path, "build")) == 1
+
+
+def test_concurrent_workers_serialize_first_preparation(tmp_path: Path) -> None:
+    proofs = make_lean_project(tmp_path)
+    env = lake_env(tmp_path, FAKE_LAKE_SLEEP="0.5")
+    processes = [
+        subprocess.Popen(
+            [sys.executable, str(PREPARE), "--proofs", str(proofs)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        for _ in range(2)
+    ]
+    outputs = [process.communicate() for process in processes]
+
+    assert all(process.returncode == 0 for process in processes), outputs
+    assert len(calls_matching(tmp_path, "exe cache get")) == 1
+    assert len(calls_matching(tmp_path, "build")) == 1
+
+
+def test_fresh_git_worktree_reuses_prepared_dependencies(tmp_path: Path) -> None:
+    main = tmp_path / "main"
+    proofs = make_lean_project(main)
+    (main / "scripts").mkdir()
+    shutil.copy(PREPARE, main / "scripts" / "prepare_proofs.py")
+    git(main, "init", "-q")
+    git(main, "config", "user.email", "test@example.com")
+    git(main, "config", "user.name", "Test")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "base")
+
+    worktree = tmp_path / "fresh-worktree"
+    git(main, "worktree", "add", "-q", str(worktree), "-b", "ticket/fresh")
+    env = lake_env(tmp_path)
+
+    first = run_prepare(proofs, env)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert len(calls_matching(tmp_path, "exe cache get")) == 1
+    assert len(calls_matching(tmp_path, "build")) == 1
+
+    (tmp_path / "lake.log").write_text("", encoding="utf-8")
+    second = run_prepare(worktree / "proofs", env)
+
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert calls_matching(tmp_path, "exe cache get") == []
+    assert calls_matching(tmp_path, "update") == []
+    builds = calls_matching(tmp_path, "build")
+    assert len(builds) == 1
+    assert Path(builds[0][0]).resolve() == (worktree / "proofs").resolve()
+
+    link = worktree / "proofs" / ".lake" / "packages"
+    assert link.is_symlink()
+    assert str((tmp_path / "cache").resolve()) in str(link.resolve())
+    assert not link.resolve().stat().st_mode & stat.S_IWUSR
+
+    build_dir = worktree / "proofs" / ".lake" / "build"
+    assert build_dir.is_dir() and not build_dir.is_symlink()
+    assert str(worktree.resolve()) in str(build_dir.resolve())
+    assert (build_dir / "lib" / "lean" / "fake.olean").is_file()
+
+
+def test_full_proof_session_runs_one_frontier_build(tmp_path: Path) -> None:
+    repo = copy_proof_repo(tmp_path)
+    env = lake_env(tmp_path)
+
+    result = run_pytest(repo, env, "-m", "proof")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "10 passed" in result.stdout, result.stdout
+    assert len(calls_matching(tmp_path, "build")) == 1
+    assert calls_matching(tmp_path, "update") == []
+    assert len(calls_matching(tmp_path, "env lean")) == 5
+    assert (repo / "proofs" / ".lake" / "cygnus-build-success.json").is_file()
+
+
+def test_failed_build_fails_proof_audits(tmp_path: Path) -> None:
+    repo = copy_proof_repo(tmp_path)
+    env = lake_env(tmp_path, FAKE_LAKE_FAIL_BUILD="1")
+
+    result = run_pytest(repo, env, "-m", "proof")
+
+    assert result.returncode != 0
+    assert "10 passed" not in result.stdout
+    assert "fake build failed" in result.stdout + result.stderr
+    assert not (repo / "proofs" / ".lake" / "cygnus-build-success.json").exists()
+
+
+def test_forbidden_shortcut_still_fails_proof_audit(tmp_path: Path) -> None:
+    repo = copy_proof_repo(tmp_path)
+    env = lake_env(tmp_path)
+    module = repo / "proofs" / "Frontier" / "Audit" / "JointPolicy.lean"
+    module.write_text(
+        module.read_text(encoding="utf-8") + "\ntheorem shortcut : True := by sorry\n",
+        encoding="utf-8",
+    )
+
+    result = run_pytest(repo, env, "tests/audit/test_frontier_joint_policy.py")
+
+    assert result.returncode != 0
+    assert "sorry" in result.stdout + result.stderr
+
+
+def test_prepare_script_does_not_reference_personal_worktrees() -> None:
+    source = PREPARE.read_text(encoding="utf-8")
+    for forbidden in ("/Users/", "spec-154", "openbayes", "http://", "https://"):
+        assert forbidden not in source
