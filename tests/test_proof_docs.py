@@ -18,7 +18,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / "scripts" / "validate.py"
-SCRIPTS = ("validate.py", "doc_layout.py", "python_standards.py", "proof_counts.py")
+SCRIPTS = (
+    "validate.py",
+    "doc_layout.py",
+    "python_standards.py",
+    "proof_counts.py",
+    "requirement_trace.py",
+)
 CLASSIFICATION = "proofs/theorem-classification.json"
 README = "proofs/README.md"
 

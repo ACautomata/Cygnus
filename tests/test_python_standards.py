@@ -38,6 +38,10 @@ class StandardsRepo:
             ROOT / "scripts" / "doc_layout.py", root / "scripts" / "doc_layout.py"
         )
         shutil.copy(
+            ROOT / "scripts" / "requirement_trace.py",
+            root / "scripts" / "requirement_trace.py",
+        )
+        shutil.copy(
             ROOT / "scripts" / "proof_counts.py", root / "scripts" / "proof_counts.py"
         )
 

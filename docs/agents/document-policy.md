@@ -55,6 +55,7 @@ research to shrink the tree. Every tracked document is classified as follows:
 | `AGENTS.md`, `README.md`, `GLOSSARY.md` | `agent-navigation` | Repository entry point, always-loaded navigation, and shared domain vocabulary. |
 | `docs/agents/**` (including this policy) | `agent-navigation` | Navigation pointers and agent operating rules. |
 | `.claude/skills/**` | `agent-navigation` | Durable agent procedures and feature map. |
+| `.github/pull_request_template.md` | `agent-navigation` | Durable pull-request completion checklist for authors and reviewers, pointing to the completion protocol and requirement-to-runtime trace. |
 | `docs/adr/**` | `adr` | Architectural decision records. |
 | `docs/research/**` | `research` | Durable research conclusions and source audits (see below). |
 | `docs/wiki/**` | `paper-wiki` | RLCR paper wiki pages and their extracted data. |
@@ -106,7 +107,8 @@ demonstrably transient document, record its source path and destination
         "README.md",
         "GLOSSARY.md",
         "docs/agents/**",
-        ".claude/skills/**"
+        ".claude/skills/**",
+        ".github/pull_request_template.md"
       ],
       "admission": "navigation pointers to operative rules, shared domain vocabulary, and agent procedures; no status or task history"
     },

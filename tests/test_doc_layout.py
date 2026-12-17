@@ -44,6 +44,10 @@ def make_root(tmp_path: Path, *, with_policy: bool = True) -> Path:
         root / "scripts" / "python_standards.py",
     )
     shutil.copy(
+        ROOT / "scripts" / "requirement_trace.py",
+        root / "scripts" / "requirement_trace.py",
+    )
+    shutil.copy(
         ROOT / "scripts" / "proof_counts.py",
         root / "scripts" / "proof_counts.py",
     )

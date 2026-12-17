@@ -25,6 +25,7 @@ STABLE_CHECKS = {
     "proof",
     "doc-layout",
     "python-standards",
+    "requirement-trace",
     "proof-docs",
 }
 SHARED_CONTRACT_TESTS = (
@@ -46,6 +47,10 @@ def make_root(tmp_path: Path) -> Path:
     shutil.copy(
         ROOT / "scripts" / "python_standards.py",
         root / "scripts" / "python_standards.py",
+    )
+    shutil.copy(
+        ROOT / "scripts" / "requirement_trace.py",
+        root / "scripts" / "requirement_trace.py",
     )
     shutil.copy(
         ROOT / "scripts" / "proof_counts.py",
@@ -111,7 +116,13 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     by_name = checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     assert by_name["proof"]["status"] == "passed"
-    for name in ("shell-syntax", "doc-layout", "python-standards", "proof-docs"):
+    for name in (
+        "shell-syntax",
+        "doc-layout",
+        "python-standards",
+        "proof-docs",
+        "requirement-trace",
+    ):
         assert by_name[name]["status"] == "skipped"
         assert by_name[name]["reason"]
 

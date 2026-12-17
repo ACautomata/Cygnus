@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from doc_layout import check_document_layout  # noqa: E402
 from proof_counts import ProofDocsCheck  # noqa: E402
 from python_standards import PythonStandardsCheck  # noqa: E402
+from requirement_trace import RequirementTraceCheck  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -303,6 +304,13 @@ register(
         "python-standards",
         frozenset({"ticket", "merge", "full"}),
         PythonStandardsCheck().run,
+    )
+)
+register(
+    Check(
+        "requirement-trace",
+        frozenset({"ticket", "merge", "full"}),
+        RequirementTraceCheck().run,
     )
 )
 register(
