@@ -124,7 +124,7 @@ def test_solve_row_format_failure_zeroes_the_paper_reward():
     assert solve.diagnostics.accepted is False
 
 
-def test_truncated_solve_row_keeps_zero_loss_mask_and_truncation_audit():
+def test_truncated_solve_row_keeps_its_response_mask_and_truncation_audit():
     solve = make_trajectory(truncated=True)
     sample = SegmentSampleInput(
         solve=solve,
@@ -138,8 +138,8 @@ def test_truncated_solve_row_keeps_zero_loss_mask_and_truncation_audit():
     batch = builder().build([sample])
 
     (solve_row,) = batch.solve_rows
-    assert solve_row.loss_mask == (0, 0, 0)
-    assert solve_row.effective_tokens == 0
+    assert solve_row.loss_mask == solve.response_mask == (1, 1, 1)
+    assert solve_row.effective_tokens == 3
     assert solve_row.diagnostics.truncated is True
 
 
