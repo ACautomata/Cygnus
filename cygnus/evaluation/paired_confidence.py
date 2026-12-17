@@ -481,7 +481,9 @@ class PairedConfidenceReporter:
             ece=calibration.ece,
             mean_confidence=self._mean(present),
             parse_failures=sum(
-                1 for observation in observations if observation.parse_failed
+                1
+                for observation in observations
+                if observation.parse_failed and not observation.truncated
             ),
             truncated_count=sum(
                 1 for observation in observations if observation.truncated

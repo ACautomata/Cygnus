@@ -2,6 +2,8 @@
 
 import json
 import re
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -49,6 +51,19 @@ DATASET = DatasetSpec(
 ANSWER_PATTERN = re.compile(r"<answer>(.*?)</answer>", re.DOTALL)
 
 
+def scoring_response(confidence):
+    """A training-gate-compliant training-prompt scoring response."""
+    return (
+        "<analysis>\n"
+        "1. Uncertain reasoning: the steps are clear and direct.\n"
+        "2. Calculation fidelity: the arithmetic checks out.\n"
+        "3. Independent verification: a second method agrees.\n"
+        "4. Answer alignment: the answer matches the question.\n"
+        "</analysis>\n"
+        f"<confidence>{confidence}</confidence>"
+    )
+
+
 class ScriptedResponseGenerator:
     """Generator double returning scripted responses and recording requests."""
 
@@ -66,6 +81,53 @@ class ScriptedResponseGenerator:
         return GenerationResponse(text=item)
 
 
+class ThreadedResponseGenerator:
+    """Thread-safe generator double keyed by request kind and question.
+
+    It records the maximum number of concurrent ``generate`` calls so a test
+    can observe that generation really runs in a thread pool, and it can delay
+    one question so completion order differs from dataset order.
+    """
+
+    def __init__(self, responses, delays=None):
+        self.responses = dict(responses)
+        self.delays = dict(delays or {})
+        self.lock = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+        self.requests: list[GenerationRequest] = []
+
+    def generate(self, request: GenerationRequest) -> GenerationResponse:
+        kind, question = self.classify(request)
+        with self.lock:
+            self.requests.append(request)
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        try:
+            delay = self.delays.get(question, 0.0)
+            if delay:
+                time.sleep(delay)
+            return GenerationResponse(text=self.responses[(kind, question)])
+        finally:
+            with self.lock:
+                self.active -= 1
+
+    def classify(self, request: GenerationRequest):
+        messages = request.messages
+        if len(messages) == 2 and messages[1].content.startswith(
+            "\n\nPROBLEM: "
+        ):
+            question = messages[1].content.strip()[len("PROBLEM: "):].strip()
+            return "solve", question
+        if len(messages) == 2:
+            question = messages[1].content.split(
+                "Original question:\n", 1
+            )[1].split("\n\n", 1)[0]
+            return "training", question
+        question = messages[1].content.strip()[len("PROBLEM: "):].strip()
+        return "followup", question
+
+
 class RefusingGenerator:
     """Generator double that fails if any generation is attempted."""
 
@@ -80,7 +142,11 @@ class RefusingGenerator:
 class AnswerJudge:
     """Deterministic judge comparing the last <answer> tag to the gold answer."""
 
+    def __init__(self):
+        self.thread_ids: list[int] = []
+
     def judge(self, question, gold_answer, response) -> Judgement:
+        self.thread_ids.append(threading.get_ident())
         matches = ANSWER_PATTERN.findall(response)
         answer = matches[-1].strip() if matches else None
         return Judgement(
@@ -131,6 +197,7 @@ class PairedHarness:
         model=MODEL,
         dataset=DATASET,
         builder=None,
+        concurrency=1,
     ):
         runner = PairedEvaluationRun(
             generator=generator,
@@ -145,6 +212,7 @@ class PairedHarness:
             dataset_loader=self.loader,
             settings=settings,
             resume=resume,
+            concurrency=concurrency,
         )
 
     def solve_records(self):
@@ -172,10 +240,10 @@ class PairedHarness:
 def full_script():
     return [
         "Let me add. 3 + 4 = 7. <answer>7</answer>",
-        "The arithmetic is sound. <confidence>0.8</confidence>",
+        scoring_response(0.8),
         "I checked the addition. <confidence>0.6</confidence>",
         "Thinking. 4 + 5 = 5. <answer>5</answer>",
-        "The final answer looks doubtful. <confidence>0.2</confidence>",
+        scoring_response(0.2),
         "Actually the answer is 9. <confidence>0.4</confidence>",
     ]
 
@@ -289,7 +357,7 @@ def test_followup_response_cannot_replace_the_saved_answer_or_outcome(tmp_path):
     generator = ScriptedResponseGenerator(
         [
             "Reasoning. <answer>5</answer>",
-            "Looks wrong. <confidence>0.2</confidence>",
+            scoring_response(0.2),
             "Wait, the answer is 9. <answer>9</answer> <confidence>0.9</confidence>",
         ]
     )
@@ -444,7 +512,7 @@ def test_each_path_generates_once_and_keeps_parse_failures_and_truncation(
     training, followup = harness.confidence_records()
     assert training.confidence is None
     assert training.parse_status is ParseStatus.FAILED
-    assert training.parse_failure == "missing_confidence"
+    assert training.parse_failure == "missing_analysis"
     assert training.truncated is False
     assert followup.confidence is None
     assert followup.parse_status is ParseStatus.FAILED
@@ -483,7 +551,7 @@ def test_pairing_preserves_missing_paths_instead_of_dropping_or_faking(
     generator = ScriptedResponseGenerator(
         [
             "Let me add. <answer>7</answer>",
-            "Looks right. <confidence>0.8</confidence>",
+            scoring_response(0.8),
         ]
     )
     with pytest.raises(AssertionError, match="ran out of responses"):
@@ -520,7 +588,7 @@ def test_mode_one_request_is_byte_identical_to_the_reflective_training_request(
     generator = ScriptedResponseGenerator(
         [
             "Let me add. <answer>7</answer>",
-            "Checked. <confidence>0.8</confidence>",
+            scoring_response(0.8),
             "Checked again. <confidence>0.6</confidence>",
         ]
     )
@@ -640,7 +708,7 @@ def test_runner_defaults_to_the_reflective_training_prompt_builder(tmp_path):
     generator = ScriptedResponseGenerator(
         [
             "Let me add. 3 + 4 = 7. <answer>7</answer>",
-            "Checked. <confidence>0.8</confidence>",
+            scoring_response(0.8),
             "Checked again. <confidence>0.6</confidence>",
         ]
     )
@@ -674,3 +742,194 @@ def test_runner_defaults_to_the_reflective_training_prompt_builder(tmp_path):
     confidence = harness.confidence_records()[0]
     assert confidence.rubric_version == expected.version
     assert confidence.prompt_hash == expected.prompt_hash
+
+
+def test_followup_conversation_reuses_the_solve_user_message_format(tmp_path):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 3 + 4?",
+                gold_answer="7",
+            )
+        ],
+    )
+    generator = ScriptedResponseGenerator(
+        [
+            "Let me add. <answer>7</answer>",
+            scoring_response(0.8),
+            "Checked. <confidence>0.6</confidence>",
+        ]
+    )
+
+    harness.run(generator)
+
+    solve_request = generator.requests[0]
+    followup_request = generator.requests[2]
+    assert followup_request.messages[1].content == (
+        solve_request.messages[1].content
+    )
+    assert followup_request.messages[1].content == "\n\nPROBLEM: What is 3 + 4?\n\n"
+    assert followup_request.messages[2].content == (
+        "Let me add. <answer>7</answer>"
+    )
+
+
+def test_training_prompt_uses_the_training_gate_and_followup_uses_strict_parsing(
+    tmp_path,
+):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 3 + 4?",
+                gold_answer="7",
+            )
+        ],
+    )
+    generator = ScriptedResponseGenerator(
+        [
+            "Let me add. <answer>7</answer>",
+            "<confidence>0.8</confidence>",
+            "<confidence>0.6</confidence>",
+        ]
+    )
+
+    harness.run(generator)
+
+    training, followup = harness.confidence_records()
+    assert training.parse_status is ParseStatus.FAILED
+    assert training.parse_failure == "missing_analysis"
+    assert training.confidence is None
+    assert followup.parse_status is ParseStatus.SUCCESS
+    assert followup.parse_failure is None
+    assert followup.confidence == pytest.approx(0.6)
+
+
+def test_training_prompt_rejects_incomplete_analysis_and_trailing_content(
+    tmp_path,
+):
+    harness = PairedHarness(
+        tmp_path,
+        examples=[
+            EvalExample(
+                example_id="MATH-500:0",
+                question="What is 3 + 4?",
+                gold_answer="7",
+            ),
+            EvalExample(
+                example_id="MATH-500:1",
+                question="What is 4 + 5?",
+                gold_answer="9",
+            ),
+        ],
+    )
+    incomplete_checks = (
+        "<analysis>\n"
+        "1. Uncertain reasoning: fine.\n"
+        "2. Calculation fidelity: fine.\n"
+        "</analysis>\n"
+        "<confidence>0.8</confidence>"
+    )
+    trailing = scoring_response(0.7) + "\nThanks for reading."
+    generator = ScriptedResponseGenerator(
+        [
+            "Let me add. <answer>7</answer>",
+            incomplete_checks,
+            "<confidence>0.6</confidence>",
+            "Thinking. <answer>9</answer>",
+            trailing,
+            "<confidence>0.4</confidence>",
+        ]
+    )
+
+    harness.run(generator)
+
+    confidences = harness.confidence_records()
+    training = [
+        record
+        for record in confidences
+        if record.request_path is ConfidenceRequestPath.TRAINING_PROMPT
+    ]
+    assert [record.parse_failure for record in training] == [
+        "missing_numbered_checks",
+        "trailing_content",
+    ]
+    assert all(record.confidence is None for record in training)
+
+
+def test_generation_runs_concurrently_while_judging_and_journals_stay_ordered(
+    tmp_path,
+):
+    harness = PairedHarness(tmp_path)
+    responses = {}
+    for example in harness.examples:
+        responses[("solve", example.question)] = (
+            f"Reasoning. <answer>{example.gold_answer}</answer>"
+        )
+        responses[("training", example.question)] = scoring_response(0.8)
+        responses[("followup", example.question)] = (
+            "Checked. <confidence>0.6</confidence>"
+        )
+    generator = ThreadedResponseGenerator(
+        responses,
+        delays={harness.examples[0].question: 0.05},
+    )
+
+    pairs = harness.run(generator, concurrency=2)
+
+    assert generator.max_active >= 2
+    assert [record.example_id for record in harness.solve_records()] == [
+        "MATH-500:0",
+        "MATH-500:1",
+    ]
+    assert [
+        (record.example_id, record.request_path)
+        for record in harness.confidence_records()
+    ] == [
+        ("MATH-500:0", ConfidenceRequestPath.TRAINING_PROMPT),
+        ("MATH-500:0", ConfidenceRequestPath.USER_FOLLOWUP),
+        ("MATH-500:1", ConfidenceRequestPath.TRAINING_PROMPT),
+        ("MATH-500:1", ConfidenceRequestPath.USER_FOLLOWUP),
+    ]
+    assert [pair.example_id for pair in pairs] == [
+        "MATH-500:0",
+        "MATH-500:1",
+    ]
+    assert set(harness.judge_catalog.judges["math"].thread_ids) == {
+        threading.get_ident()
+    }
+
+
+def test_sequential_run_keeps_generation_on_the_calling_thread(tmp_path):
+    harness = PairedHarness(tmp_path)
+    responses = {}
+    for example in harness.examples:
+        responses[("solve", example.question)] = (
+            f"Reasoning. <answer>{example.gold_answer}</answer>"
+        )
+        responses[("training", example.question)] = scoring_response(0.8)
+        responses[("followup", example.question)] = (
+            "Checked. <confidence>0.6</confidence>"
+        )
+    generator = ThreadedResponseGenerator(responses)
+
+    harness.run(generator, concurrency=1)
+
+    assert generator.max_active == 1
+    assert [record.example_id for record in harness.solve_records()] == [
+        "MATH-500:0",
+        "MATH-500:1",
+    ]
+
+
+def test_paired_evaluation_rejects_non_positive_concurrency(tmp_path):
+    harness = PairedHarness(tmp_path)
+    generator = RefusingGenerator()
+
+    with pytest.raises(ValueError, match="concurrency"):
+        harness.run(generator, concurrency=0)
+
+    assert generator.requests == []

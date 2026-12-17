@@ -49,7 +49,7 @@ def test_user_followup_request_continues_the_saved_solve_conversation():
         "user",
     ]
     assert request.messages[0].content == "SYSTEM PROMPT"
-    assert request.messages[1].content == RECORD.question
+    assert request.messages[1].content == "\n\nPROBLEM: What is 3 + 4?\n\n"
     assert request.messages[2].content == RECORD.solve_segment
     followup = request.messages[3].content
     assert "<confidence>" in followup
@@ -74,6 +74,15 @@ def test_user_followup_request_hashes_the_complete_message_list():
 
     assert request.prompt_hash == expected_hash(request.messages)
     assert request.prompt_hash == RequestPromptHash().messages(request.messages)
+
+
+def test_user_followup_first_user_turn_matches_the_solve_prompt_format():
+    request = UserFollowupRequestBuilder().build(RECORD, "SYSTEM PROMPT")
+
+    assert request.messages[1].content == f"\n\nPROBLEM: {RECORD.question}\n\n"
+    assert request.messages[1].content == (
+        "\n\nPROBLEM: What is 3 + 4?\n\n"
+    )
 
 
 def test_reflective_training_prompt_reuses_the_training_request_verbatim():

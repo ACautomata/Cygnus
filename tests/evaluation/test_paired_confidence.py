@@ -99,8 +99,35 @@ def test_each_path_reports_calibration_counts_and_failure_totals(examples):
     assert followup.auroc == pytest.approx(0.5)
     assert followup.ece == pytest.approx(1.0 / 6.0)
     assert followup.mean_confidence == pytest.approx(0.5)
+    assert followup.parse_failures == 0
+    assert followup.truncated_count == 1
+
+
+def test_parse_failures_exclude_truncated_responses(examples):
+    solves = [
+        examples.solve("MATH-500:0", "q1", 1),
+        examples.solve("MATH-500:1", "q2", 0),
+    ]
+    observations = [
+        examples.observe(solves[0], TRAINING, None, parse_failed=True),
+        examples.observe(solves[0], FOLLOWUP, None, parse_failed=True, truncated=True),
+        examples.observe(solves[1], TRAINING, None, parse_failed=True, truncated=True),
+        examples.observe(solves[1], FOLLOWUP, None, parse_failed=True),
+    ]
+
+    report = PairedConfidenceReporter().report(solves, observations)
+
+    rows = {
+        (row.request_path, row.dataset): row for row in report.path_rows
+    }
+    training = rows[(TRAINING, "MATH-500")]
+    followup = rows[(FOLLOWUP, "MATH-500")]
+    assert training.parse_failures == 1
+    assert training.truncated_count == 1
     assert followup.parse_failures == 1
     assert followup.truncated_count == 1
+    for row in (training, followup):
+        assert row.parse_failures + row.truncated_count == row.n
 
 
 def test_partition_averages_keep_id_and_ood_and_never_merge_paths(examples):
