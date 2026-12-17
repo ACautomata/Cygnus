@@ -123,12 +123,6 @@
     },
     {
       "file": "scripts/validate.py",
-      "line": 165,
-      "rule": "free-function",
-      "symbol": "_frontier_tests"
-    },
-    {
-      "file": "scripts/validate.py",
       "line": 172,
       "rule": "free-function",
       "symbol": "run_python_tests"
