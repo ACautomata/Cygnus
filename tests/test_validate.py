@@ -32,6 +32,7 @@ SHARED_CONTRACT_TESTS = (
     "tests/adapters/test_arm_delegation.py",
     "tests/adapters/test_arm_deployment_file.py",
     "tests/adapters/test_two_arms.py",
+    "tests/adapters/test_launcher_plan_contract.py",
 )
 
 

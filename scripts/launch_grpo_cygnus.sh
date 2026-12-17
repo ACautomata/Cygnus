@@ -40,12 +40,28 @@ GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.40}
 TENSOR_PARALLEL=${TENSOR_PARALLEL:-2}
 OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
 FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-false}
+PLAN_ONLY=${PLAN_ONLY:-0}
 CKPT_ROOT=${CKPT_ROOT:-${PROJECT_ROOT}/checkpoints}
+
+export_reward_shape() {
+    # Pin the reward shape: these baselines use the paper reward, and an ambient
+    # CYGNUS_REWARD_SHAPE / CYGNUS_REWARD_TAU (for example left over from a bimodal
+    # arm launch) must not silently change their reward.
+    export CYGNUS_REWARD_SHAPE=paper
+    unset CYGNUS_REWARD_TAU
+}
 
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
 if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
     echo "ERROR: TRAIN_BATCH * ROLLOUT_N = ${SEQUENCES_PER_STEP}; verl requires a positive multiple of the 8 GPUs" >&2
     exit 1
+fi
+
+if [[ "${PLAN_ONLY}" == "1" ]]; then
+    export_reward_shape
+    echo "PLAN reward_shape=${CYGNUS_REWARD_SHAPE}"
+    echo "PLAN reward_tau=${CYGNUS_REWARD_TAU-}"
+    exit 0
 fi
 
 RUN_DIR="${PROJECT_ROOT}/runs/${RUN_NAME}"
@@ -83,11 +99,7 @@ export PYTORCH_ALLOC_CONF=${PYTORCH_ALLOC_CONF:-expandable_segments:True}
 export TOKENIZERS_PARALLELISM=true
 export TRANSFORMERS_VERBOSITY=error
 export CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"
-# Pin the reward shape: these baselines use the paper reward, and an ambient
-# CYGNUS_REWARD_SHAPE / CYGNUS_REWARD_TAU (for example left over from a bimodal
-# arm launch) must not silently change their reward.
-export CYGNUS_REWARD_SHAPE=paper
-unset CYGNUS_REWARD_TAU
+export_reward_shape
 export CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}"
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
