@@ -42,6 +42,10 @@ def make_root(tmp_path: Path) -> Path:
     (root / "tests").mkdir(parents=True)
     shutil.copy(VALIDATE, root / "scripts" / "validate.py")
     shutil.copy(ROOT / "scripts" / "doc_layout.py", root / "scripts" / "doc_layout.py")
+    shutil.copy(
+        ROOT / "scripts" / "python_standards.py",
+        root / "scripts" / "python_standards.py",
+    )
     return root
 
 

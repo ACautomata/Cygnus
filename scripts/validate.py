@@ -28,6 +28,7 @@ from typing import Callable, Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from doc_layout import check_document_layout  # noqa: E402
+from python_standards import PythonStandardsCheck  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -315,7 +316,7 @@ register(
     Check(
         "python-standards",
         frozenset({"ticket", "merge", "full"}),
-        _not_implemented("python-standards", 160),
+        PythonStandardsCheck().run,
     )
 )
 

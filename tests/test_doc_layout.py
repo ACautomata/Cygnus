@@ -39,6 +39,10 @@ def make_root(tmp_path: Path, *, with_policy: bool = True) -> Path:
     (root / "tests").mkdir(parents=True)
     shutil.copy(VALIDATE, root / "scripts" / "validate.py")
     shutil.copy(DOC_LAYOUT, root / "scripts" / "doc_layout.py")
+    shutil.copy(
+        ROOT / "scripts" / "python_standards.py",
+        root / "scripts" / "python_standards.py",
+    )
     if with_policy:
         target = root / "docs" / "agents" / "document-policy.md"
         target.parent.mkdir(parents=True, exist_ok=True)

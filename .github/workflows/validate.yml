@@ -61,8 +61,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v5
       - name: Install dependencies
         run: uv sync
       - name: Run python-standards
-        run: uv run python scripts/validate.py --scope full --check python-standards
+        run: uv run python scripts/validate.py --scope full --check python-standards --base "${{ github.event.pull_request.base.sha }}"
