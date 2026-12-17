@@ -97,6 +97,17 @@ jobs:
       - name: Run doc-layout
         run: uv run python scripts/validate.py --scope full --check doc-layout
 
+  proof-docs:
+    name: proof-docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run proof-docs
+        run: uv run python scripts/validate.py --scope full --check proof-docs
+
   python-standards:
     name: python-standards
     runs-on: ubuntu-latest
