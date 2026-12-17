@@ -26,6 +26,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Literal
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from doc_layout import check_document_layout  # noqa: E402
+
 ROOT = Path(__file__).resolve().parents[1]
 
 SCOPES = ("ticket", "merge", "full", "proof")
@@ -262,6 +265,17 @@ def run_proof(ctx: Context) -> CheckResult:
     return result
 
 
+def run_doc_layout(ctx: Context) -> CheckResult:
+    name = "doc-layout"
+    result = check_document_layout(ctx.root)
+    return CheckResult(
+        name=name,
+        status=result.status,
+        reason=result.reason,
+        output=result.output,
+    )
+
+
 def _not_implemented(name: str, ticket: int) -> Callable[[Context], CheckResult]:
     def run(ctx: Context) -> CheckResult:
         return CheckResult(name, "skipped", reason=f"not yet implemented (ticket {ticket})")
@@ -276,7 +290,7 @@ register(
     Check(
         "doc-layout",
         frozenset({"ticket", "merge", "full"}),
-        _not_implemented("doc-layout", 158),
+        run_doc_layout,
     )
 )
 register(
