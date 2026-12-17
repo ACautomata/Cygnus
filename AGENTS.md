@@ -13,3 +13,7 @@ The five canonical triage roles keep their default label strings (`needs-triage`
 ### Domain docs
 
 single-context — one root `GLOSSARY.md` and root `docs/adr/`. See `docs/agents/domain.md`.
+
+## Document policy
+
+Document categories, admission criteria, and out-of-tree rules: see `docs/agents/document-policy.md`.
