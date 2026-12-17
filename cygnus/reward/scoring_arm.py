@@ -149,15 +149,39 @@ class ScoringTrainingConfig:
             scoring_loss_weight=float(
                 environ.get("CYGNUS_SCORING_LOSS_WEIGHT", "1.0")
             ),
-            rubric_version=environ.get(
-                "CYGNUS_RUBRIC_VERSION", ReflectiveRubric.VERSION
-            ),
-            prompt_hash=environ.get("CYGNUS_SCORING_PROMPT_HASH", ""),
+            rubric_version=cls._rubric_version(environ),
+            prompt_hash=cls._prompt_hash(environ),
             reward_shape=cls._reward_shape(environ),
             confidence_source=cls._confidence_source(environ),
             asynchronous=trainer_mode != "sync",
             deferred_scoring=deferred in {"1", "true", "yes", "on"},
         )
+
+    @staticmethod
+    def _rubric_version(environ: Mapping[str, str]) -> str:
+        expected = ReflectiveRubric.VERSION
+        raw = environ.get("CYGNUS_RUBRIC_VERSION")
+        if raw is None:
+            return expected
+        if raw != expected:
+            raise ValueError(
+                "CYGNUS_RUBRIC_VERSION must match the reflective rubric "
+                f"version {expected!r}; got {raw!r}"
+            )
+        return raw
+
+    @staticmethod
+    def _prompt_hash(environ: Mapping[str, str]) -> str:
+        expected = ReflectiveRubric().template_hash()
+        raw = environ.get("CYGNUS_SCORING_PROMPT_HASH")
+        if raw is None:
+            return expected
+        if raw != expected:
+            raise ValueError(
+                "CYGNUS_SCORING_PROMPT_HASH must match the reflective rubric "
+                f"template hash {expected!r}; got {raw!r}"
+            )
+        return raw
 
     @staticmethod
     def _reward_shape(environ: Mapping[str, str]) -> RewardShapeKind:

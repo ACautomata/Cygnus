@@ -59,9 +59,10 @@ class ReflectiveRubric:
         "probability that the final answer is correct.",
     )
     OUTPUT_FORMAT = (
-        "Write one <analysis>...</analysis> block containing exactly four "
-        "numbered items, 1. through 4., in the order of the checks above, with "
-        "at most two sentences per item. Then write exactly one "
+        "Start the analysis directly with <analysis>: write one "
+        "<analysis>...</analysis> block containing exactly four numbered "
+        "items, 1. through 4., in the order of the checks above, with at most "
+        "two sentences per item. Then write exactly one "
         "<confidence>...</confidence> tag containing a single finite number "
         "between 0 and 1: "
         f"{CONFIDENCE_TARGET}. End your response immediately after the closing "
@@ -149,6 +150,7 @@ class ScoringGateJudgement:
     confidence: float | None
     failure_reason: ScoringGateFailure | None
     truncated: bool
+    stripped_leading_think: bool = False
 
 
 @dataclass(frozen=True)
@@ -161,6 +163,7 @@ class ScoringGateVerdict:
     confidence: float | None
     failure_reason: ScoringGateFailure | None
     truncated: bool
+    stripped_leading_think: bool = False
 
 
 class ScoringTrainingGate:
@@ -174,6 +177,8 @@ class ScoringTrainingGate:
 
     ANALYSIS_OPEN = "<analysis>"
     ANALYSIS_CLOSE = "</analysis>"
+    THINK_OPEN = "<" + "think" + ">"
+    THINK_CLOSE = "</" + "think" + ">"
     CONFIDENCE_PATTERN = re.compile(
         r"<confidence>(.*?)</confidence>", re.DOTALL | re.MULTILINE
     )
@@ -186,8 +191,9 @@ class ScoringTrainingGate:
         self, response_text: str, *, truncated: bool
     ) -> ScoringGateJudgement:
         """Decide protocol acceptance without needing the solve outcome."""
-        confidence = self._best_effort_confidence(response_text)
-        failure = self._failure(response_text)
+        text, stripped_leading_think = self._strip_leading_think(response_text)
+        confidence = self._best_effort_confidence(text)
+        failure = self._failure(text)
         if truncated:
             failure = ScoringGateFailure.TRUNCATED
         if failure is not None:
@@ -196,6 +202,7 @@ class ScoringTrainingGate:
                 confidence=confidence,
                 failure_reason=failure,
                 truncated=truncated,
+                stripped_leading_think=stripped_leading_think,
             )
         assert confidence is not None
         return ScoringGateJudgement(
@@ -203,6 +210,7 @@ class ScoringTrainingGate:
             confidence=confidence,
             failure_reason=None,
             truncated=False,
+            stripped_leading_think=stripped_leading_think,
         )
 
     def evaluate(
@@ -218,6 +226,7 @@ class ScoringTrainingGate:
                 confidence=judgement.confidence,
                 failure_reason=judgement.failure_reason,
                 truncated=judgement.truncated,
+                stripped_leading_think=judgement.stripped_leading_think,
             )
         assert judgement.confidence is not None
         return ScoringGateVerdict(
@@ -229,7 +238,24 @@ class ScoringTrainingGate:
             confidence=judgement.confidence,
             failure_reason=None,
             truncated=False,
+            stripped_leading_think=judgement.stripped_leading_think,
         )
+
+    def _strip_leading_think(self, text: str) -> tuple[str, bool]:
+        """Strip one leading ``<think>...</think>`` block when present.
+
+        Reused dataset system prompts ask the policy to think before it
+        answers, so a real scoring segment can open with a think block. Only a
+        complete think block at the very start is stripped; the remaining text
+        still goes through the full output protocol.
+        """
+        leading = text.lstrip()
+        if not leading.startswith(self.THINK_OPEN):
+            return text, False
+        close = leading.find(self.THINK_CLOSE, len(self.THINK_OPEN))
+        if close < 0:
+            return text, False
+        return leading[close + len(self.THINK_CLOSE) :], True
 
     def _failure(self, text: str) -> ScoringGateFailure | None:
         analysis_start = text.find(self.ANALYSIS_OPEN)
