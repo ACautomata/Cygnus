@@ -6,8 +6,13 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PROOFS = ROOT / "proofs"
+
+pytestmark = pytest.mark.proof
+
 PUBLIC_THEOREMS = (
     "Frontier.audit_joint_bayes_second_moment_eq_variance_add_accuracy_sq",
     "Frontier.audit_joint_bayes_gap_eq_variance_sub_marginal_bernoulli_variance",
@@ -18,16 +23,18 @@ PUBLIC_THEOREMS = (
 )
 
 
-def test_frontier_t2_builds_without_unsound_shortcuts() -> None:
+def test_frontier_t2_builds_without_unsound_shortcuts(frontier_build) -> None:
     for relative in ("Frontier/Audit/JointPolicy.lean", "Frontier/Grid/JointPolicyGrid.lean"):
         source = (PROOFS / relative).read_text(encoding="utf-8")
         assert re.findall(r"\b(sorry|admit|native_decide|axiom)\b", source) == []
     assert "import Frontier.Audit.JointPolicy" in (PROOFS / "Frontier.lean").read_text(encoding="utf-8")
-    build = subprocess.run(["lake", "build"], cwd=PROOFS, capture_output=True, text=True, check=False)
-    assert build.returncode == 0, build.stdout + build.stderr
+    frontier_build.require_success()
 
 
-def test_frontier_t2_public_theorems_have_no_extra_axioms(tmp_path: Path) -> None:
+def test_frontier_t2_public_theorems_have_no_extra_axioms(
+    tmp_path: Path, frontier_build
+) -> None:
+    frontier_build.require_success()
     probe = tmp_path / "t2_axioms.lean"
     probe.write_text(
         "import Frontier.Audit.JointPolicy\nimport Frontier.Grid.JointPolicyGrid\n"
