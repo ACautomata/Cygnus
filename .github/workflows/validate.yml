@@ -1,0 +1,68 @@
+name: Validate
+
+# Deterministic repository validation. Every job invokes the same facade that
+# maintainers run locally (scripts/validate.py) with the full scope and one
+# stable check name. No AI model is called here, and this workflow is
+# independent of the Claude Code and PR Agent review workflows.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  python-tests:
+    name: python-tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run python-tests
+        run: uv run python scripts/validate.py --scope full --check python-tests
+
+  shell-syntax:
+    name: shell-syntax
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run shell-syntax
+        run: uv run python scripts/validate.py --scope full --check shell-syntax
+
+  proof:
+    name: proof
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run proof
+        run: uv run python scripts/validate.py --scope full --check proof
+
+  doc-layout:
+    name: doc-layout
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run doc-layout
+        run: uv run python scripts/validate.py --scope full --check doc-layout
+
+  python-standards:
+    name: python-standards
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run python-standards
+        run: uv run python scripts/validate.py --scope full --check python-standards
