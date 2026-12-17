@@ -311,3 +311,90 @@ def test_facade_does_not_reference_remote_or_personal_paths() -> None:
     source = VALIDATE.read_text(encoding="utf-8")
     for forbidden in ("/Users/", "openbayes", "ssh ", "http://", "https://"):
         assert forbidden not in source
+
+
+PROOF_MARKER_CONFIG = (
+    "[tool.pytest.ini_options]\n"
+    'markers = ["proof: Lean proof audit tests"]\n'
+)
+
+
+def test_python_tests_check_excludes_proof_marked_tests(tmp_path: Path) -> None:
+    root = make_root(tmp_path)
+    (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
+    (root / "tests" / "test_plain.py").write_text("def test_plain():\n    assert True\n")
+    (root / "tests" / "test_proof_marked.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.proof\n"
+        "\n"
+        "def test_proof():\n"
+        "    assert False\n"
+    )
+
+    result, payload = run_json(root, "--scope", "full", "--check", "python-tests")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert payload["checks"][0]["status"] == "passed"
+    command = payload["checks"][0]["command"]
+    assert any("not proof" in part for part in command)
+
+
+def test_proof_check_runs_only_proof_marked_tests(tmp_path: Path) -> None:
+    root = make_root(tmp_path)
+    (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
+    (root / "tests" / "test_plain.py").write_text("def test_plain():\n    assert False\n")
+    (root / "tests" / "test_proof_marked.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.proof\n"
+        "\n"
+        "def test_proof():\n"
+        "    assert True\n"
+    )
+
+    result, payload = run_json(root, "--scope", "proof")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert payload["checks"][0]["status"] == "passed"
+    command = payload["checks"][0]["command"]
+    assert any("proof" in part for part in command)
+
+
+def test_proof_check_fails_when_a_proof_marked_test_fails(tmp_path: Path) -> None:
+    root = make_root(tmp_path)
+    (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
+    (root / "tests" / "test_proof_marked.py").write_text(
+        "import pytest\n"
+        "pytestmark = pytest.mark.proof\n"
+        "\n"
+        "def test_proof():\n"
+        "    assert False\n"
+    )
+
+    result, payload = run_json(root, "--scope", "proof")
+
+    assert result.returncode != 0
+    assert payload["checks"][0]["status"] == "failed"
+
+
+def test_repository_proof_marker_selects_only_proof_audits() -> None:
+    proof = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "proof"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proof.returncode == 0, proof.stdout + proof.stderr
+    collected = [line for line in proof.stdout.splitlines() if "::test_" in line]
+    assert collected, proof.stdout
+    assert all("tests/audit/test_frontier_" in line for line in collected), collected
+
+    ordinary = subprocess.run(
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-m", "not proof"],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ordinary.returncode == 0, ordinary.stdout + ordinary.stderr
+    assert "tests/audit/test_frontier_" not in ordinary.stdout

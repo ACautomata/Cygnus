@@ -6,11 +6,15 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 PROOFS = ROOT / "proofs"
 
+pytestmark = pytest.mark.proof
 
-def test_frontier_t1_module_builds_without_unsound_shortcuts() -> None:
+
+def test_frontier_t1_module_builds_without_unsound_shortcuts(frontier_build) -> None:
     for relative in (
         "Frontier/Audit/InformationState.lean",
         "Frontier/Grid/InformationStateGrid.lean",
@@ -23,17 +27,13 @@ def test_frontier_t1_module_builds_without_unsound_shortcuts() -> None:
     assert "import Frontier.Audit.InformationState" in umbrella
     assert "import Frontier.Grid.InformationStateGrid" in umbrella
 
-    build = subprocess.run(
-        ["lake", "build"],
-        cwd=PROOFS,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert build.returncode == 0, build.stderr
+    frontier_build.require_success()
 
 
-def test_frontier_t1_public_theorems_have_only_standard_axioms(tmp_path: Path) -> None:
+def test_frontier_t1_public_theorems_have_only_standard_axioms(
+    tmp_path: Path, frontier_build
+) -> None:
+    frontier_build.require_success()
     probe = tmp_path / "t1_axioms.lean"
     probe.write_text(
         "\n".join(
