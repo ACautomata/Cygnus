@@ -267,13 +267,71 @@ def test_truncated_scoring_segment_gets_a_zero_response_mask():
     assert scoring.effective_tokens == 0
 
 
-def test_solve_and_scoring_weight_steps_must_match():
+def test_solve_generation_requests_logprobs_without_mutating_caller_params():
+    loop, solve_loop, _, _ = Harness().make()
+    caller_params = {"temperature": 1.0, "max_tokens": 16}
+
+    asyncio.run(loop.run(caller_params, **make_kwargs()))
+
+    sent_params, _ = solve_loop.requests[0]
+    assert sent_params["logprobs"] is True
+    assert sent_params["temperature"] == 1.0
+    assert sent_params["max_tokens"] == 16
+    assert "logprobs" not in caller_params
+
+
+def test_solve_output_without_logprobs_is_an_explicit_error():
+    solve_output = make_solve_output()
+    solve_output.response_logprobs = None
+    loop, _, _, _ = Harness().make(solve_outputs=[solve_output])
+
+    with pytest.raises(ValueError, match="old logprobs"):
+        run_rollouts(loop)
+
+
+def test_mismatched_weight_step_records_a_missing_scoring_pair():
     loop, _, _, _ = Harness().make(
         generations=[make_generation(weight_step=8)]
     )
 
-    with pytest.raises(ValueError, match="behavior policy"):
-        run_rollouts(loop)
+    output = run_rollouts(loop)[0]
+
+    assert "scoring_trajectory" not in output.extra_fields
+    assert output.extra_fields["scoring_failure"] == "weight_step_mismatch"
+    assert "behavior policy" in output.extra_fields["scoring_error"]
+    solve = SegmentTrajectory.from_dict(
+        output.extra_fields["solve_trajectory"]
+    )
+    assert solve.segment_type is SegmentType.SOLVE
+    assert solve.response_ids == (2, 3, 4)
+    assert solve.weight_step == 7
+
+
+def test_missing_scoring_weight_step_records_a_missing_scoring_pair():
+    loop, _, _, _ = Harness().make(
+        generations=[make_generation(weight_step=None)]
+    )
+
+    output = run_rollouts(loop)[0]
+
+    assert "scoring_trajectory" not in output.extra_fields
+    assert output.extra_fields["scoring_failure"] == "weight_step_missing"
+    assert "weight step" in output.extra_fields["scoring_error"]
+    assert "solve_trajectory" in output.extra_fields
+
+
+def test_missing_solve_weight_step_records_a_missing_scoring_pair():
+    solve_output = make_solve_output()
+    solve_output.extra_fields = {}
+    kwargs = make_kwargs()
+    kwargs.pop("global_steps")
+    loop, _, _, _ = Harness().make(solve_outputs=[solve_output])
+
+    output = asyncio.run(loop.run({}, **kwargs))
+
+    assert "scoring_trajectory" not in output.extra_fields
+    assert output.extra_fields["scoring_failure"] == "weight_step_missing"
+    assert "solve_trajectory" in output.extra_fields
 
 
 class FailingGenerator:
