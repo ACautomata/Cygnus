@@ -16,6 +16,8 @@ from cygnus.reward.rubric import QaRubric, Rubric
 from cygnus.reward.rules import NormalizedExactMatchJudge
 from tests.reward.fakes import FakeScorer, ForbiddenMathVerify
 
+TRACED_DOMAIN_POLICY = "cygnus/reward/policy.py"
+
 
 class QaRollouts:
     """Builds HotPotQA rollout records for the QA domain tests."""

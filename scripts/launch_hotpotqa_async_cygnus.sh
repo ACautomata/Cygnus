@@ -33,90 +33,47 @@ PYTHON_EXECUTABLE=${PYTHON_EXECUTABLE:-/usr/bin/python3}
 RUN_SHA=${RUN_SHA:-$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo nogit)}
 RUN_NAME=${RUN_NAME:-hotpotqa-${EXPERIMENT_MODE}-$(date +%Y%m%d-%H%M%S)-${RUN_SHA}}
 
-ROLLOUT_N=${ROLLOUT_N:-32}
-MICRO_BATCH=${MICRO_BATCH:-1}
-MAX_PROMPT_LEN=${MAX_PROMPT_LEN:-3072}
-MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-1536}
-MAX_MODEL_LEN=${MAX_MODEL_LEN:-7168}
-CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-none}
-REWARD_DOMAIN=${REWARD_DOMAIN:-qa}
-REWARD_SHAPE=${REWARD_SHAPE:-paper}
-REWARD_TAU=${REWARD_TAU:-}
-DEFERRED_SCORING=${DEFERRED_SCORING:-1}
-SCORING_MAX_TOKENS=${SCORING_MAX_TOKENS:-512}
-SCORING_REASK_MAX_TOKENS=${SCORING_REASK_MAX_TOKENS:-20}
-SCORING_CONCURRENCY=${SCORING_CONCURRENCY:-64}
-REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-8}
-HEALTH_ENABLED=${HEALTH_ENABLED:-0}
-GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.35}
-TENSOR_PARALLEL=${TENSOR_PARALLEL:-1}
-OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
-FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-true}
+if [[ "${EXPERIMENT_MODE}" != "full" && "${EXPERIMENT_MODE}" != "smoke" ]]; then
+    echo "ERROR: EXPERIMENT_MODE must be full or smoke, got '${EXPERIMENT_MODE}'" >&2
+    exit 2
+fi
 
-case "${EXPERIMENT_MODE}" in
-    full)
-        TOTAL_STEPS=${TOTAL_STEPS:-312}
-        TRAIN_BATCH=${TRAIN_BATCH:-64}
-        MINI_BATCH=${MINI_BATCH:-64}
-        SAVE_FREQ=${SAVE_FREQ:-60}
-        RESUME_MODE=${RESUME_MODE:-auto}
-        ;;
-    smoke)
-        TOTAL_STEPS=${TOTAL_STEPS:-4}
-        TRAIN_BATCH=${TRAIN_BATCH:-2}
-        MINI_BATCH=${MINI_BATCH:-2}
-        SAVE_FREQ=${SAVE_FREQ:-4}
-        RESUME_MODE=${RESUME_MODE:-disable}
-        ;;
-    *)
-        echo "ERROR: EXPERIMENT_MODE must be full or smoke, got '${EXPERIMENT_MODE}'" >&2
-        exit 2
-        ;;
-esac
+# The inner contract is the only source of full/smoke and scoring budgets.
+CONTRACT_DEFAULTS=$(env -u RUN_NAME -u RUN_SHA -u PRECHECK_ONLY \
+    PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+    "${HOTPOTQA_SMOKE_GATE_PYTHON:-${PYTHON_EXECUTABLE}}" \
+    "${REPO_ROOT}/scripts/launch_hotpotqa_async_cygnus.py" "${EXPERIMENT_MODE}")
+if ! source /dev/stdin <<< "${CONTRACT_DEFAULTS}"; then
+    echo "ERROR: cannot apply the fixed HotPotQA contract" >&2
+    exit 2
+fi
 
 if [[ "${PRECHECK_ONLY}" != "0" && "${PRECHECK_ONLY}" != "1" ]]; then
     echo "ERROR: PRECHECK_ONLY must be 0 or 1" >&2
     exit 2
 fi
 
+CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-none}
+REWARD_DOMAIN=${REWARD_DOMAIN:-qa}
+REWARD_SHAPE=${REWARD_SHAPE:-paper}
+REWARD_TAU=${REWARD_TAU:-}
+DEFERRED_SCORING=${DEFERRED_SCORING:-1}
+HEALTH_ENABLED=${HEALTH_ENABLED:-0}
+
+# New full launches require a distinct, passing smoke at the same revision.
+# The already-running frozen revision 7212a94 is not altered or restarted.
 if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
-    if (( TOTAL_STEPS != 312 || TRAIN_BATCH != 64 || ROLLOUT_N != 32 || MINI_BATCH != 64 || MICRO_BATCH != 1 || MAX_PROMPT_LEN != 3072 || MAX_RESPONSE_LEN != 1536 || SAVE_FREQ != 60 )); then
-        echo "ERROR: the full HotPotQA recipe is fixed; the complete 312-step settings cannot be reduced or changed" >&2
-        exit 2
-    fi
-    if (( MAX_MODEL_LEN < 7168 )); then
-        echo "ERROR: the full HotPotQA scoring context budget must be at least 7168" >&2
-        exit 2
-    fi
-    if [[ "${RESUME_MODE}" != "auto" ]]; then
-        echo "ERROR: the full HotPotQA run requires RESUME_MODE=auto" >&2
-        exit 2
-    fi
-else
-    if (( TOTAL_STEPS != 4 || TRAIN_BATCH != 2 || ROLLOUT_N != 32 || MINI_BATCH != 2 || MICRO_BATCH != 1 || MAX_PROMPT_LEN != 3072 || MAX_RESPONSE_LEN != 1536 || SAVE_FREQ != 4 )); then
-        echo "ERROR: the smoke HotPotQA run only scales to 4 steps and 2 prompts x 32 rollouts; other settings cannot change" >&2
-        exit 2
-    fi
-    if (( MAX_MODEL_LEN < 7168 )); then
-        echo "ERROR: the smoke HotPotQA scoring context budget must be at least 7168" >&2
-        exit 2
-    fi
-    if [[ "${RESUME_MODE}" != "disable" ]]; then
-        echo "ERROR: smoke HotPotQA runs forbid automatic resume; set RESUME_MODE=disable" >&2
+    if ! PYTHONPATH="${REPO_ROOT}${PYTHONPATH:+:${PYTHONPATH}}" \
+        HOTPOTQA_SOURCE_REVISION=$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo nogit) \
+        "${HOTPOTQA_SMOKE_GATE_PYTHON:-${PYTHON_EXECUTABLE}}" "${REPO_ROOT}/scripts/precheck_hotpotqa_smoke.py" \
+        "${PERSISTENT_ROOT}/cygnus" --exclude-run "${RUN_NAME}"; then
+        echo "ERROR: full requires an independent passing smoke at the current source revision; no run directory, Ray process, or training resource was created" >&2
         exit 2
     fi
 fi
 
-if [[ "${CONFIDENCE_SOURCE}" != "none" || "${REWARD_DOMAIN}" != "qa" || "${REWARD_SHAPE}" != "paper" || -n "${REWARD_TAU}" || "${DEFERRED_SCORING}" != "1" || "${SCORING_MAX_TOKENS}" != "512" || "${SCORING_REASK_MAX_TOKENS}" != "20" || "${SCORING_CONCURRENCY}" != "64" || "${REWARD_NUM_WORKERS}" != "8" ]]; then
-    echo "ERROR: HotPotQA requires deferred QA scoring with confidence source none, paper reward shape, no tau, and 512/20/64 scoring budgets" >&2
-    exit 2
-fi
-if [[ "${HEALTH_ENABLED}" != "0" ]]; then
-    echo "ERROR: HotPotQA training health generation is disabled for the async path" >&2
-    exit 2
-fi
-if [[ "${GPU_MEM_UTIL}" != "0.35" || "${TENSOR_PARALLEL}" != "1" || "${OPTIMIZER_OFFLOAD}" != "false" || "${FSDP_OFFLOAD_POLICY}" != "true" || "${PYTHON_EXECUTABLE}" != "/usr/bin/python3" ]]; then
-    echo "ERROR: HotPotQA memory and Python contract fixes GPU_MEM_UTIL=0.35, TENSOR_PARALLEL=1, OPTIMIZER_OFFLOAD=false, FSDP_OFFLOAD_POLICY=true and PYTHON_EXECUTABLE=/usr/bin/python3" >&2
+if [[ "${CONFIDENCE_SOURCE}" != "none" || "${REWARD_DOMAIN}" != "qa" || "${REWARD_SHAPE}" != "paper" || -n "${REWARD_TAU}" || "${DEFERRED_SCORING}" != "1" || "${HEALTH_ENABLED}" != "0" || "${PYTHON_EXECUTABLE}" != "/usr/bin/python3" ]]; then
+    echo "ERROR: HotPotQA requires deferred QA scoring with confidence source none, paper reward shape, no tau, health disabled and fixed /usr/bin/python3" >&2
     exit 2
 fi
 
@@ -124,14 +81,11 @@ if [[ -z "${RUN_NAME}" || "${RUN_NAME}" == *"/"* || "${RUN_NAME}" == *".."* ]]; 
     echo "ERROR: invalid run name '${RUN_NAME}'" >&2
     exit 2
 fi
-if [[ "${EXPERIMENT_MODE}" == "full" && "${RUN_NAME}" != hotpotqa-full-* ]]; then
-    echo "ERROR: full HotPotQA runs require a run name starting with hotpotqa-full-" >&2
+if [[ "${RUN_NAME}" != hotpotqa-${EXPERIMENT_MODE}-* ]]; then
+    echo "ERROR: HotPotQA run name must start with hotpotqa-${EXPERIMENT_MODE}-" >&2
     exit 2
 fi
-if [[ "${EXPERIMENT_MODE}" == "smoke" && "${RUN_NAME}" != hotpotqa-smoke-* ]]; then
-    echo "ERROR: smoke HotPotQA runs require an independent run name starting with hotpotqa-smoke-" >&2
-    exit 2
-fi
+
 
 MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
 DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}

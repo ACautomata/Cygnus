@@ -25,6 +25,10 @@ from cygnus.adapters.hotpot_qa_data import (
     ParquetRowReader,
     ParquetRowReaderPort,
 )
+from cygnus.hotpotqa.model import (
+    HotpotQaExperimentContract,
+    HotpotQaLaunchPolicy,
+)
 from cygnus.adapters.hotpotqa_resume import (
     HotpotQaCheckpointRecovery,
     HotpotQaCheckpointResolution,
@@ -37,19 +41,19 @@ from cygnus.adapters.verl_config import (
 )
 
 DEFAULT_PERSISTENT_ROOT = "/input2"
-DEFAULT_PYTHON_EXECUTABLE = "/usr/bin/python3"
-FIXED_GPU_MEM_UTIL = 0.35
-FIXED_TENSOR_PARALLEL = 1
-FIXED_OPTIMIZER_OFFLOAD = False
-FIXED_FSDP_OFFLOAD_POLICY = True
-FIXED_REWARD_NUM_WORKERS = 8
-FIXED_MAX_ACTOR_CKPT_TO_KEEP = 1000
-SAVE_CONTENTS = ("model", "optimizer", "extra")
-LOAD_CONTENTS = ("model", "optimizer", "extra")
-DEFAULT_SCORING_MAX_TOKENS = 512
-DEFAULT_SCORING_REASK_MAX_TOKENS = 20
-DEFAULT_SCORING_CONCURRENCY = 64
-MIN_SCORING_CONTEXT = 7168
+DEFAULT_PYTHON_EXECUTABLE = HotpotQaExperimentContract.PYTHON_EXECUTABLE
+FIXED_GPU_MEM_UTIL = HotpotQaExperimentContract.GPU_MEMORY_UTILIZATION
+FIXED_TENSOR_PARALLEL = HotpotQaExperimentContract.TENSOR_PARALLEL
+FIXED_OPTIMIZER_OFFLOAD = HotpotQaExperimentContract.OPTIMIZER_OFFLOAD
+FIXED_FSDP_OFFLOAD_POLICY = HotpotQaExperimentContract.FSDP_OFFLOAD_POLICY
+FIXED_REWARD_NUM_WORKERS = HotpotQaExperimentContract.REWARD_NUM_WORKERS
+FIXED_MAX_ACTOR_CKPT_TO_KEEP = HotpotQaExperimentContract.MAX_ACTOR_CHECKPOINTS
+SAVE_CONTENTS = HotpotQaExperimentContract.CHECKPOINT_CONTENTS
+LOAD_CONTENTS = HotpotQaExperimentContract.CHECKPOINT_CONTENTS
+DEFAULT_SCORING_MAX_TOKENS = HotpotQaExperimentContract.SCORING_MAX_TOKENS
+DEFAULT_SCORING_REASK_MAX_TOKENS = HotpotQaExperimentContract.SCORING_REASK_MAX_TOKENS
+DEFAULT_SCORING_CONCURRENCY = HotpotQaExperimentContract.SCORING_CONCURRENCY
+MIN_SCORING_CONTEXT = HotpotQaExperimentContract.MIN_SCORING_CONTEXT
 RUN_NAME_PATTERN = re.compile(r"^hotpotqa-(full|smoke)-[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 
@@ -107,14 +111,14 @@ class HotpotQaLaunchSettingsReader:
     """
 
     MODES = ("full", "smoke")
-    SMOKE_TOTAL_STEPS = 4
-    SMOKE_TRAIN_BATCH = 2
-    SMOKE_MINI_BATCH = 2
-    SMOKE_SAVE_FREQ = 4
-    FULL_TOTAL_STEPS = 312
-    FULL_TRAIN_BATCH = 64
-    FULL_MINI_BATCH = 64
-    FULL_SAVE_FREQ = 60
+    SMOKE_TOTAL_STEPS = HotpotQaLaunchPolicy().profile("smoke").total_steps
+    SMOKE_TRAIN_BATCH = HotpotQaLaunchPolicy().profile("smoke").train_batch
+    SMOKE_MINI_BATCH = HotpotQaLaunchPolicy().profile("smoke").mini_batch
+    SMOKE_SAVE_FREQ = HotpotQaLaunchPolicy().profile("smoke").save_frequency
+    FULL_TOTAL_STEPS = HotpotQaLaunchPolicy().profile("full").total_steps
+    FULL_TRAIN_BATCH = HotpotQaLaunchPolicy().profile("full").train_batch
+    FULL_MINI_BATCH = HotpotQaLaunchPolicy().profile("full").mini_batch
+    FULL_SAVE_FREQ = HotpotQaLaunchPolicy().profile("full").save_frequency
 
     def read(self, env: Mapping[str, str]) -> HotpotQaLaunchSettings:
         mode = str(env.get("EXPERIMENT_MODE", "full"))
@@ -272,32 +276,116 @@ class HotpotQaLaunchSettingsReader:
         raise ValueError(f"{key} must be a boolean, got {raw!r}")
 
 
+@dataclass(frozen=True)
+class HotpotQaRunRoots:
+    """Persistent run and checkpoint roots for one independent run identity."""
+
+    run_root: Path
+    run_dir: Path
+    ckpt_dir: Path
+
+
+@dataclass(frozen=True)
+class HotpotQaRunEvidencePaths:
+    """Diagnostics, deferred evidence, and actual device samples."""
+
+    diag_dir: Path
+    placeholder_diag_dir: Path
+    evidence_dir: Path
+    hy_smi_log: Path
+
+
+@dataclass(frozen=True)
+class HotpotQaFrozenRecordPaths:
+    """The write-once launch records and append-only launch history."""
+
+    launch_record: Path
+    launch_env: Path
+    recipe_overrides: Path
+    launch_script: Path
+    frozen_manifest: Path
+    launch_history: Path
+
+
 class HotpotQaRunLayout:
-    """The persistent checkout layout for one HotPotQA run name."""
+    """Composes roots, evidence, and frozen records without flattening state."""
 
     def __init__(self, settings: HotpotQaLaunchSettings) -> None:
         self.settings = settings
-        self.run_root = settings.persistent_root / "cygnus" / settings.run_name
-        self.run_dir = self.run_root / "runs"
-        self.ckpt_dir = self.run_root / "checkpoints"
-        self.diag_dir = self.run_dir / "reward_diagnostics"
-        self.placeholder_diag_dir = self.run_dir / "reward_diagnostics_rollout"
-        self.evidence_dir = self.run_dir / "deferred_scoring"
-        self.launch_record = self.run_dir / "launch_record.json"
-        self.launch_env = self.run_dir / "launch_env.txt"
-        self.recipe_overrides = self.run_dir / "recipe_overrides.txt"
-        self.launch_script = self.run_dir / "launch.sh"
-        self.frozen_manifest = self.run_dir / "frozen_artifacts.json"
-        self.launch_history = self.run_dir / "launch_history.jsonl"
+        run_root = settings.persistent_root / "cygnus" / settings.run_name
+        run_dir = run_root / "runs"
+        self.roots = HotpotQaRunRoots(run_root, run_dir, run_root / "checkpoints")
+        self.evidence = HotpotQaRunEvidencePaths(
+            run_dir / "reward_diagnostics",
+            run_dir / "reward_diagnostics_rollout",
+            run_dir / "deferred_scoring",
+            run_dir / "hy_smi.log",
+        )
+        self.frozen_records = HotpotQaFrozenRecordPaths(
+            run_dir / "launch_record.json",
+            run_dir / "launch_env.txt",
+            run_dir / "recipe_overrides.txt",
+            run_dir / "launch.sh",
+            run_dir / "frozen_artifacts.json",
+            run_dir / "launch_history.jsonl",
+        )
+
+    @property
+    def run_root(self) -> Path:
+        return self.roots.run_root
+
+    @property
+    def run_dir(self) -> Path:
+        return self.roots.run_dir
+
+    @property
+    def ckpt_dir(self) -> Path:
+        return self.roots.ckpt_dir
+
+    @property
+    def diag_dir(self) -> Path:
+        return self.evidence.diag_dir
+
+    @property
+    def placeholder_diag_dir(self) -> Path:
+        return self.evidence.placeholder_diag_dir
+
+    @property
+    def evidence_dir(self) -> Path:
+        return self.evidence.evidence_dir
+
+    @property
+    def launch_record(self) -> Path:
+        return self.frozen_records.launch_record
+
+    @property
+    def launch_env(self) -> Path:
+        return self.frozen_records.launch_env
+
+    @property
+    def recipe_overrides(self) -> Path:
+        return self.frozen_records.recipe_overrides
+
+    @property
+    def launch_script(self) -> Path:
+        return self.frozen_records.launch_script
+
+    @property
+    def frozen_manifest(self) -> Path:
+        return self.frozen_records.frozen_manifest
+
+    @property
+    def launch_history(self) -> Path:
+        return self.frozen_records.launch_history
 
     def required_directories(self) -> tuple[Path, ...]:
         return (
-            self.run_root,
-            self.run_dir,
-            self.ckpt_dir,
-            self.diag_dir,
-            self.placeholder_diag_dir,
-            self.evidence_dir,
+            self.roots.run_root,
+            self.roots.run_dir,
+            self.roots.ckpt_dir,
+            self.evidence.diag_dir,
+            self.evidence.placeholder_diag_dir,
+            self.evidence.evidence_dir,
         )
 
 
@@ -396,28 +484,13 @@ class HotpotQaLaunchContract:
         errors: list[str] = []
         self._validate_identity(errors)
         self._validate_paths(errors)
-        if settings.experiment_mode == "full":
-            self._check_expected(
-                errors,
-                {
-                    "training.total_steps": (settings.total_steps, 312),
-                    "training.train_batch": (settings.train_batch, 64),
-                    "training.mini_batch": (settings.mini_batch, 64),
-                    "training.save_freq": (settings.save_freq, 60),
-                    "training.resume_mode": (settings.resume_mode, "auto"),
-                },
-            )
-        elif settings.experiment_mode == "smoke":
-            self._check_expected(
-                errors,
-                {
-                    "training.total_steps": (settings.total_steps, 4),
-                    "training.train_batch": (settings.train_batch, 2),
-                    "training.mini_batch": (settings.mini_batch, 2),
-                    "training.save_freq": (settings.save_freq, 4),
-                    "training.resume_mode": (settings.resume_mode, "disable"),
-                },
-            )
+        if settings.experiment_mode in ("full", "smoke"):
+            expected = {
+                key: (getattr(settings, attribute), wanted)
+                for key, (attribute, wanted) in HotpotQaLaunchPolicy()
+                .expected_values(settings.experiment_mode).items()
+            }
+            self._check_expected(errors, expected)
         else:
             errors.append(
                 f"training.mode: unsupported experiment mode "
@@ -436,11 +509,7 @@ class HotpotQaLaunchContract:
         if self.settings.experiment_mode == "full":
             return GrpoRecipe(dict(recipe.values))
         values = dict(recipe.values)
-        values["trainer.total_training_steps"] = self.settings.total_steps
-        values["data.train_batch_size"] = self.settings.train_batch
-        values["actor_rollout_ref.actor.ppo_mini_batch_size"] = (
-            self.settings.mini_batch
-        )
+        values.update(HotpotQaLaunchPolicy().recipe_scale("smoke"))
         return GrpoRecipe(values)
 
     def overrides(
@@ -489,7 +558,7 @@ class HotpotQaLaunchContract:
             "trainer.project_name=cygnus-hotpotqa-rubric-rlcr-async",
             f"trainer.experiment_name={settings.run_name}",
             "trainer.nnodes=1",
-            "trainer.n_gpus_per_node=8",
+            f"trainer.n_gpus_per_node={HotpotQaExperimentContract.WORLD_SIZE}",
             "trainer.device=cuda",
             "trainer.val_before_train=False",
             "trainer.test_freq=-1",
@@ -498,7 +567,7 @@ class HotpotQaLaunchContract:
             f"trainer.resume_mode={settings.resume_mode}",
             "trainer.del_local_ckpt_after_load=False",
             f"trainer.default_local_dir={layout.ckpt_dir}",
-            "+ray_kwargs.ray_init.num_gpus=8",
+            f"+ray_kwargs.ray_init.num_gpus={HotpotQaExperimentContract.WORLD_SIZE}",
             "+ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_CLANG_PATH="
             "/opt/dtk/aillvm/bin/clang",
             "+ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_LLD_PATH="
@@ -686,7 +755,7 @@ class HotpotQaLaunchContract:
             },
             "resources": {
                 "instance": settings.instance_name,
-                "n_gpus_per_node": 8,
+                "n_gpus_per_node": HotpotQaExperimentContract.WORLD_SIZE,
                 "tensor_parallel": settings.tensor_parallel,
                 "gpu_mem_util": settings.gpu_mem_util,
                 "optimizer_offload": settings.optimizer_offload,
@@ -778,23 +847,23 @@ class HotpotQaLaunchContract:
         self._check_expected(
             errors,
             {
-                "training.rollout_n": (settings.rollout_n, 32),
-                "training.micro_batch": (settings.micro_batch, 1),
-                "training.max_prompt_len": (settings.max_prompt_len, 3072),
-                "training.max_response_len": (settings.max_response_len, 1536),
+                "training.rollout_n": (settings.rollout_n, HotpotQaExperimentContract.ROLLOUT_N),
+                "training.micro_batch": (settings.micro_batch, HotpotQaExperimentContract.MICRO_BATCH),
+                "training.max_prompt_len": (settings.max_prompt_len, HotpotQaExperimentContract.MAX_PROMPT_LENGTH),
+                "training.max_response_len": (settings.max_response_len, HotpotQaExperimentContract.MAX_RESPONSE_LENGTH),
                 "reward.domain": (settings.reward_domain, "qa"),
                 "reward.shape": (settings.reward_shape, "paper"),
                 "reward.tau": (settings.reward_tau, None),
                 "reward.confidence_source": (settings.confidence_source, "none"),
                 "reward.deferred_scoring": (settings.deferred_scoring, True),
-                "reward.scoring_max_tokens": (settings.scoring_max_tokens, 512),
+                "reward.scoring_max_tokens": (settings.scoring_max_tokens, DEFAULT_SCORING_MAX_TOKENS),
                 "reward.scoring_reask_max_tokens": (
                     settings.scoring_reask_max_tokens,
                     20,
                 ),
                 "reward.scoring_concurrency": (
                     settings.scoring_concurrency,
-                    64,
+                    DEFAULT_SCORING_CONCURRENCY,
                 ),
                 "reward.reward_num_workers": (
                     settings.reward_num_workers,

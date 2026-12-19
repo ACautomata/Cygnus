@@ -6,6 +6,8 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 from cygnus.adapters.hotpotqa_launch import (
     HotpotQaLaunchSettingsReader,
     HotpotQaRunPreparer,
@@ -17,7 +19,12 @@ from cygnus.adapters.hotpotqa_report import (
 from cygnus.adapters.metrics import ScoringCostReport
 from cygnus.adapters.verl_config import GrpoRecipe
 from cygnus.reward.calibration import Calibrator
+from scripts.precheck_hotpotqa_smoke import HotpotQaSmokeAdmission
 from scripts.report_hotpotqa_run import HotpotQaReportCommand
+
+TRACED_SMOKE_GATE = "scripts/precheck_hotpotqa_smoke.py"
+TRACED_REPORT = "cygnus/adapters/hotpotqa_report.py"
+TRACED_REPORT_CLI = "scripts/report_hotpotqa_run.py"
 
 ROOT = Path(__file__).resolve().parents[2]
 HOTPOTQA_RECIPE = ROOT / "configs" / "verl" / "hotpotqa-async.yaml"
@@ -148,8 +155,12 @@ class ReportRunFixture:
             "groups": self.expected_steps * 64,
             "trainer_steps": list(range(1, self.expected_steps + 1)),
             "solve_weight_steps": {"0": self.expected_steps * 2048},
-            "scoring_weight_steps": {"1": self.expected_steps * 2048},
-            "weight_step_pairs": {"0->1": self.expected_steps * 2048},
+            "scoring_weight_steps": {
+                str(step): 2048 for step in range(self.expected_steps)
+            },
+            "weight_step_pairs": {
+                f"0->{step}": 2048 for step in range(self.expected_steps)
+            },
             "rollouts_scored_after_generation_version": 1,
             "solve_staleness_versions": {"mean": 0.0, "max": 0.0, "min": 0.0},
             "version_gap_generation_to_scoring": {
@@ -162,13 +173,31 @@ class ReportRunFixture:
             "scoring_elapsed_sum_s": 1.0,
             "scoring_elapsed_mean_s": 1.0,
             "by_step": {
-                str(step): {"n": 2048} for step in range(1, self.expected_steps + 1)
+                str(step): {
+                    "n": 2048,
+                    "scoring_weight_steps": {str(step - 1): 2048},
+                }
+                for step in range(1, self.expected_steps + 1)
             },
         }
         self._write_json(self.run_dir / "deferred_scoring_summary.json", deferred)
 
     def write_exit_code(self, code: int = 0) -> None:
         (self.run_dir / "exit_code").write_text(f"{code}\n", encoding="utf-8")
+
+    def write_device_evidence(self) -> None:
+        cards = "".join(
+            f"HCU[{card}] : HCU util in last second : {card + 10}%\n"
+            f"HCU[{card}] : vram Total Used Memory (MiB): {32_000 + card}\n"
+            for card in range(8)
+        )
+        (self.run_dir / "hy_smi.log").write_text(
+            "=== 2026-12-16T12:00:00Z title=device_sample "
+            "command=hy-smi exit_code=0 ===\n"
+            + cards
+            + "=== 2026-12-16T12:00:00Z end_device_sample ===\n",
+            encoding="utf-8",
+        )
 
     def write_checkpoints(self, skip_step: int | None = None) -> None:
         steps = sorted(
@@ -219,14 +248,17 @@ class ReportRunFixture:
                 "dataset": "HotPotQA-Modified",
                 "example_id": example_id,
                 "question": f"question-{index}",
-                "response": f"response-{index}",
+                "response": (
+                    f"<answer>answer-{index}</answer>"
+                    if outcome else "<answer>wrong-answer</answer>"
+                ),
                 "gold_answer": f"answer-{index}",
                 "outcome": outcome,
                 "confidence": confidence,
                 "parse_status": parse_status,
                 "reask_response": reask_response,
                 "judge_status": judge_status,
-                "candidate_answer": f"answer-{index}",
+                "candidate_answer": f"answer-{index}" if outcome else "wrong-answer",
                 "answer_fallback": None,
             }
             if index == 7:
@@ -321,6 +353,7 @@ class ReportRunFixture:
         self.write_metrics()
         self.write_reward_and_deferred()
         self.write_exit_code(0)
+        self.write_device_evidence()
         self.write_checkpoints()
         if include_evaluation and self.mode == "full":
             self.write_held_out_evaluation()
@@ -604,3 +637,128 @@ def test_report_cli_writes_json_and_markdown_reports(tmp_path):
     assert "full 训练" in markdown
     assert "checkpoint 完整性" in markdown
     assert "held-out 评测" in markdown
+
+
+def test_smoke_rejects_scoring_weights_from_a_future_trainer_step(tmp_path):
+    fixture = ReportRunFixture(tmp_path, mode="smoke")
+    fixture.complete(include_evaluation=False)
+    path = fixture.run_dir / "deferred_scoring_summary.json"
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["by_step"] = {
+        str(step): {"n": 2048, "scoring_weight_steps": {str(step - 1): 2048}}
+        for step in range(1, 5)
+    }
+    payload["by_step"]["3"]["scoring_weight_steps"] = {"7": 2048}
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+
+    assert ReportSectionReader().statuses(report)["smoke_channel"] == "FAIL"
+    assert "7" in report["sections"][1]["evidence"]
+
+
+def test_held_out_rejects_synchronized_forged_outcome_and_accuracy(tmp_path):
+    fixture = ReportRunFixture(tmp_path, mode="full")
+    fixture.complete()
+    evaluation = fixture.run_dir / "evaluation" / "global_step_312"
+    path = evaluation / "generations.jsonl"
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    for record in records:
+        record["outcome"] = 1
+    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+    summary_path = evaluation / "summary.json"
+    summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    summary["results"][0]["accuracy"] = 1.0
+    summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+
+    assert ReportSectionReader().statuses(report)["held_out_evaluation"] == "FAIL"
+    assert report["held_out"]["recomputed"]["accuracy"] == 0.5
+
+
+def test_full_training_cannot_pass_without_recoverable_final_checkpoint(tmp_path):
+    fixture = ReportRunFixture(tmp_path, mode="full")
+    fixture.complete()
+    shutil.rmtree(fixture.ckpt_dir / "global_step_312")
+
+    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+    statuses = ReportSectionReader().statuses(report)
+
+    assert statuses["checkpoint_integrity"] == "INCOMPLETE"
+    assert statuses["full_training"] == "INCOMPLETE"
+    assert "checkpoint" in report["sections"][2]["evidence"]
+
+
+def test_smoke_requires_actual_samples_covering_all_eight_cards(tmp_path):
+    fixture = ReportRunFixture(tmp_path, mode="smoke")
+    fixture.complete(include_evaluation=False)
+    fixture.run_dir.joinpath("hy_smi.log").write_text(
+        "=== 2026-12-16T12:00:00Z title=device_sample_failure "
+        "command=hy-smi exit_code=None error=command not found ===\n",
+        encoding="utf-8",
+    )
+
+    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+    statuses = ReportSectionReader().statuses(report)
+
+    assert statuses["smoke_channel"] == "INCOMPLETE"
+    assert report["sections"][1]["details"]["device_evidence"]["failure_count"] == 1
+
+
+def test_smoke_accepts_a_real_complete_eight_card_sample(tmp_path):
+    fixture = ReportRunFixture(tmp_path, mode="smoke")
+    fixture.complete(include_evaluation=False)
+    cards = "".join(
+        f"HCU[{card}] : HCU util in last second : {card + 10}%\n"
+        f"HCU[{card}] : vram Total Used Memory (MiB): {32_000 + card}\n"
+        for card in range(8)
+    )
+    fixture.run_dir.joinpath("hy_smi.log").write_text(
+        "=== 2026-12-16T12:00:00Z title=device_sample "
+        "command=hy-smi exit_code=0 ===\n"
+        + cards
+        + "=== 2026-12-16T12:00:00Z end_device_sample ===\n",
+        encoding="utf-8",
+    )
+
+    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+
+    assert ReportSectionReader().statuses(report)["smoke_channel"] == "PASS"
+    assert report["sections"][1]["details"]["device_evidence"]["observed_cards"] == list(range(8))
+
+
+def test_full_admission_selects_only_an_independent_current_revision_smoke(tmp_path):
+    smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
+    smoke.complete(include_evaluation=False)
+    admission = HotpotQaSmokeAdmission()
+
+    selected = admission.select(
+        tmp_path / "smoke" / "input2" / "cygnus", "abcdef1", "hotpotqa-full-new"
+    )
+    assert selected == smoke.run_dir
+    with pytest.raises(ValueError, match="revision"):
+        admission.select(
+            tmp_path / "smoke" / "input2" / "cygnus", "different", "hotpotqa-full-new"
+        )
+    with pytest.raises(ValueError):
+        admission.select(
+            tmp_path / "smoke" / "input2" / "cygnus", "abcdef1", smoke.run_name
+        )
+
+
+def test_smoke_primary_with_full_run_audits_the_full_checkpoint(tmp_path):
+    smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
+    smoke.complete(include_evaluation=False)
+    full = ReportRunFixture(tmp_path / "full", mode="full")
+    full.complete()
+    shutil.rmtree(full.ckpt_dir / "global_step_312")
+
+    report = HotpotQaReportBuilder().build(
+        smoke.run_dir, full_run_dir=full.run_dir
+    ).as_dict()
+    statuses = ReportSectionReader().statuses(report)
+
+    assert statuses["smoke_channel"] == "PASS"
+    assert statuses["full_training"] == "INCOMPLETE"
+    assert statuses["checkpoint_integrity"] == "INCOMPLETE"

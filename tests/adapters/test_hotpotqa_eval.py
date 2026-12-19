@@ -25,11 +25,16 @@ from cygnus.adapters.hotpotqa_checkpoint import (
     SubprocessModelMerger,
 )
 from cygnus.adapters.hotpotqa_evaluation import (
+
     HotpotQaEvaluationLaunch,
     HotpotQaEvaluationBinding,
     HotpotQaHeldOutContract,
     HotpotQaTestDatasetLoader,
 )
+
+TRACED_EVAL = "scripts/eval_hotpotqa.py"
+TRACED_EXPORT = "scripts/export_hotpotqa_checkpoint.py"
+TRACED_CHECKPOINT = "cygnus/adapters/hotpotqa_checkpoint.py"
 
 RUN_NAME = "hotpotqa-full-20261216-abcdef1"
 
@@ -1085,3 +1090,21 @@ def test_exporter_rejects_invalid_fsdp_config_before_running_the_merger(
         HotpotQaCheckpointExporter(runner=merger).export(fixture.runs_dir)
 
     assert merger.calls == []
+
+
+def test_eval_cli_dry_run_binds_checkpoint_and_served_model_without_generation(tmp_path):
+    fixture = FullRunFixture(tmp_path)
+    fixture.complete_checkpoint()
+    fixture.write_launch_record()
+    with HeldOutEvalServer(fixture.checkpoint.resolve()) as server:
+        exit_code = HotpotQaEvalCommand().run(
+            [
+                str(fixture.runs_dir),
+                "--base-url", server.base_url,
+                "--served-model", "rubric-rlcr",
+                "--dry-run",
+            ]
+        )
+
+    assert exit_code == 0
+    assert not (fixture.runs_dir / "evaluation").exists()

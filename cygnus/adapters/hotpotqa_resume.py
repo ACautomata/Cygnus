@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
 
+from cygnus.hotpotqa.model import HotpotQaCheckpointContract
+
 FROZEN_MANIFEST_FILE = "frozen_artifacts.json"
 LAUNCH_HISTORY_FILE = "launch_history.jsonl"
 LATEST_CHECKPOINT_FILE = "latest_checkpointed_iteration.txt"
@@ -147,14 +149,9 @@ class HotpotQaCheckpointResolution:
 class HotpotQaCheckpointRecovery:
     """Selects the latest complete checkpoint and keeps verl's marker true."""
 
-    WORLD_SIZE = 8
-
     def __init__(self) -> None:
-        self.complete_rank_files = tuple(
-            Path("actor") / f"{prefix}_world_size_{self.WORLD_SIZE}_rank_{rank}.pt"
-            for prefix in ("model", "optim", "extra_state")
-            for rank in range(self.WORLD_SIZE)
-        )
+        self.contract = HotpotQaCheckpointContract()
+        self.complete_rank_files = self.contract.required_rank_files()
 
     def resolve(
         self, ckpt_dir: Path, total_steps: int
@@ -226,10 +223,8 @@ class HotpotQaCheckpointRecovery:
 
     def _is_complete(self, step_dir: Path) -> bool:
         required = [
-            step_dir / "data.pt",
-            step_dir / "actor" / "fsdp_config.json",
-            step_dir / "actor" / "huggingface" / "config.json",
-            *(step_dir / relative for relative in self.complete_rank_files),
+            step_dir / relative
+            for relative in self.contract.required_step_files(1)
         ]
         return all(
             path.is_file() and path.stat().st_size > 0 for path in required

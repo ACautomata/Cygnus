@@ -10,6 +10,11 @@ from typing import Any, Mapping
 import yaml
 
 from cygnus.reward.model import ConfidenceSource, RewardConfig, RewardShapeKind
+from cygnus.hotpotqa.model import (
+    HotpotQaExperimentContract,
+    HotpotQaLaunchPolicy,
+    HotpotQaTrainingContract,
+)
 
 
 class GrpoRecipe:
@@ -103,7 +108,7 @@ class PaperMathRecipe:
         "data.truncation": "error",
         "data.shuffle": True,
         "data.seed": 43,
-        "actor_rollout_ref.rollout.n": 32,
+        "actor_rollout_ref.rollout.n": HotpotQaExperimentContract.ROLLOUT_N,
         "actor_rollout_ref.rollout.temperature": 0.7,
         "actor_rollout_ref.rollout.seed": 43,
         "actor_rollout_ref.actor.optim.lr": 5.0e-6,
@@ -400,56 +405,21 @@ class ArmRecipeRenderer:
         return overrides
 
 
-HOTPOTQA_COMMON_EXPECTED: dict[str, Any] = {
-    "trainer.total_epochs": 1,
-    "data.max_prompt_length": 3072,
-    "data.max_response_length": 1536,
-    "data.filter_overlong_prompts": False,
-    "data.truncation": "left",
-    "data.shuffle": True,
-    "data.seed": 43,
-    "actor_rollout_ref.rollout.n": 32,
-    "actor_rollout_ref.rollout.temperature": 0.7,
-    "actor_rollout_ref.rollout.seed": 43,
-    "actor_rollout_ref.rollout.calculate_log_probs": True,
-    "actor_rollout_ref.actor.optim.lr": 1.0e-6,
-    "actor_rollout_ref.actor.optim.lr_scheduler_type": "constant",
-    "actor_rollout_ref.actor.optim.lr_warmup_steps_ratio": 0.05,
-    "actor_rollout_ref.actor.use_kl_loss": False,
-    "actor_rollout_ref.actor.kl_loss_coef": 0.0,
-    "actor_rollout_ref.actor.entropy_coeff": 0,
-    "actor_rollout_ref.actor.loss_agg_mode": "token-mean",
-    "actor_rollout_ref.actor.clip_ratio": 0.2,
-    "actor_rollout_ref.actor.ppo_epochs": 1,
-    "actor_rollout_ref.actor.data_loader_seed": 43,
-    "actor_rollout_ref.actor.fsdp_config.seed": 43,
-    "actor_rollout_ref.actor.strategy": "fsdp2",
-    "algorithm.adv_estimator": "grpo",
-    "algorithm.norm_adv_by_std_in_grpo": False,
-    "algorithm.use_kl_in_reward": False,
-    "algorithm.kl_ctrl.kl_coef": 0.0,
-    "trainer.v1.trainer_mode": "colocate_async",
-    "trainer.v1.colocate_async.num_warmup_batches": 1,
-    "trainer.v1.sampler.max_off_policy_threshold": 8,
-    "algorithm.rollout_correction.rollout_is": "token",
-    "algorithm.rollout_correction.rollout_is_threshold": 2.0,
-    "algorithm.rollout_correction.rollout_is_batch_normalize": False,
-    "+actor_rollout_ref.rollout.enable_sleep_mode": False,
-}
+HOTPOTQA_COMMON_EXPECTED: dict[str, Any] = dict(
+    HotpotQaTrainingContract.RECIPE_VALUES
+)
 HOTPOTQA_FULL_EXPECTED: dict[str, Any] = {
     **HOTPOTQA_COMMON_EXPECTED,
-    "trainer.total_training_steps": 312,
-    "data.train_batch_size": 64,
-    "actor_rollout_ref.actor.ppo_mini_batch_size": 64,
+    **HotpotQaLaunchPolicy().recipe_scale("full"),
 }
 HOTPOTQA_SMOKE_EXPECTED: dict[str, Any] = {
     **HOTPOTQA_COMMON_EXPECTED,
-    "trainer.total_training_steps": 4,
-    "data.train_batch_size": 2,
-    "actor_rollout_ref.actor.ppo_mini_batch_size": 2,
+    **HotpotQaLaunchPolicy().recipe_scale("smoke"),
 }
 HOTPOTQA_MINIMUM_VALUES: dict[str, int] = {
-    "actor_rollout_ref.rollout.max_model_len": 7168,
+    "actor_rollout_ref.rollout.max_model_len": (
+        HotpotQaExperimentContract.MIN_SCORING_CONTEXT
+    ),
 }
 
 

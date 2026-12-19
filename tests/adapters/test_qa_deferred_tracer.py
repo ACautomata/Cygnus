@@ -21,6 +21,8 @@ from cygnus.reward.rules import NormalizedExactMatchJudge
 from tests.adapters.fakes import RecordingParquetWriter
 from tests.reward.fakes import ForbiddenMathVerify
 
+TRACED_DEFERRED = "cygnus/adapters/deferred_scoring.py"
+
 QUESTION_ZERO = "What is 2 + 2? \n\nSupporting Information: two plus two is four."
 QUESTION_ONE = (
     "Which tower is in Paris? \n\nSupporting Information: The Eiffel Tower is in Paris."

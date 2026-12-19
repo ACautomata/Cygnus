@@ -11,12 +11,15 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
 from cygnus.adapters.hotpot_qa_data import HotpotQaInputContract
+from cygnus.adapters.hotpotqa_evaluation import HotpotQaHeldOutContract
+from cygnus.adapters.judge import ExactMatchJudge
 from cygnus.adapters.hotpotqa_launch import (
     DEFAULT_PYTHON_EXECUTABLE,
     DEFAULT_SCORING_CONCURRENCY,
@@ -37,6 +40,16 @@ from cygnus.evaluation.criteria import (
     CriterionStatusPolicy,
 )
 from cygnus.reward.calibration import Calibrator
+from cygnus.reward.policy import DomainPolicyCatalog
+from cygnus.reward.rules import AnswerExtractor
+from cygnus.hotpotqa.model import (
+    HotpotQaCheckpointContract,
+    HotpotQaExperimentContract,
+    HotpotQaLaunchPolicy,
+    HotpotQaFrozenRecordPolicy,
+    HotpotQaDeferredWeightPolicy,
+    HotpotQaDeviceContract,
+)
 
 SECTION_LOCAL_CONTRACT = "local_contract"
 SECTION_SMOKE_CHANNEL = "smoke_channel"
@@ -56,14 +69,12 @@ SCOPE_NOTES = (
     "异步 colocate_async 训练使用 token TIS 近似且没有同栈对照组，结论范围仅限本运行交付证据。",
     "full 的“训练交付 PASS”只表示完整步数、有效更新、奖励证据、可恢复 checkpoint 和产物齐全，不代表准确率、校准或相对基线的方法主张成立。",
 )
-FULL_STEPS = 312
-SMOKE_STEPS = 4
-FULL_SAVE_FREQ = 60
-SMOKE_SAVE_FREQ = 4
-FULL_SAVE_STEPS = tuple(
-    sorted(set(range(FULL_SAVE_FREQ, FULL_STEPS + 1, FULL_SAVE_FREQ)) | {FULL_STEPS})
-)
-SMOKE_SAVE_STEPS = (SMOKE_STEPS,)
+FULL_STEPS = HotpotQaLaunchPolicy().profile("full").total_steps
+SMOKE_STEPS = HotpotQaLaunchPolicy().profile("smoke").total_steps
+FULL_SAVE_FREQ = HotpotQaLaunchPolicy().profile("full").save_frequency
+SMOKE_SAVE_FREQ = HotpotQaLaunchPolicy().profile("smoke").save_frequency
+FULL_SAVE_STEPS = HotpotQaLaunchPolicy().experiment.scale("full").save_steps
+SMOKE_SAVE_STEPS = HotpotQaLaunchPolicy().experiment.scale("smoke").save_steps
 HELD_OUT_DATASET = "HotPotQA-Modified"
 HELD_OUT_COUNT = HotpotQaInputContract.TEST_COUNT
 HELD_OUT_EXPECTED_MODEL = "rubric-rlcr"
@@ -287,311 +298,11 @@ class HotpotQaComponent:
     details: dict[str, Any] = field(default_factory=dict)
 
 
-class HotpotQaFrozenRecordContract:
-    """Validates the frozen launch record against the fixed HotPotQA contract."""
-
-    COMMON_RECORD_FIELDS = (
-        ("task.domain", "qa"),
-        ("task.split_source", HotpotQaInputContract.DATA_SOURCE),
-        ("task.train_rows", HotpotQaInputContract.TRAIN_COUNT),
-        ("task.test_rows", HotpotQaInputContract.TEST_COUNT),
-        ("task.correctness", "exact"),
-        ("task.judge", "normalized_exact_match"),
-        ("task.rubric", "qa"),
-        ("task.scoring_enters_loss", False),
-        ("reward.domain", "qa"),
-        ("reward.shape", "paper"),
-        ("reward.tau", None),
-        ("reward.rubric", "qa"),
-        ("reward.outcome_judge", "normalized_exact_match"),
-        ("reward.confidence_source", "none"),
-        ("reward.deferred_scoring", True),
-        ("reward.scoring_source", "trainer_policy_deferred"),
-        ("reward.scoring_max_tokens", DEFAULT_SCORING_MAX_TOKENS),
-        ("reward.scoring_reask_max_tokens", DEFAULT_SCORING_REASK_MAX_TOKENS),
-        ("reward.scoring_concurrency", DEFAULT_SCORING_CONCURRENCY),
-        ("reward.reward_num_workers", FIXED_REWARD_NUM_WORKERS),
-        ("reward.scoring_enters_loss", False),
-        ("training.final_checkpoint_required", True),
-        ("training.final_step_save_mechanism", "verl.v1.is_last_step"),
-        ("training.rollout_n", 32),
-        ("training.micro_batch", 1),
-        ("training.max_prompt_len", 3072),
-        ("training.max_response_len", 1536),
-        ("training.del_local_ckpt_after_load", False),
-        ("training.optimizer.lr", 1e-6),
-        ("training.optimizer.lr_scheduler_type", "constant"),
-        ("training.optimizer.lr_warmup_steps_ratio", 0.05),
-        ("training.optimizer.clip_ratio", 0.2),
-        ("training.optimizer.ppo_epochs", 1),
-        ("training.optimizer.loss_agg_mode", "token-mean"),
-        ("training.optimizer.adv_estimator", "grpo"),
-        ("training.optimizer.norm_adv_by_std_in_grpo", False),
-        ("training.optimizer.use_kl_loss", False),
-        ("training.optimizer.kl_loss_coef", 0.0),
-        ("training.optimizer.seed", 43),
-        ("training.optimizer.temperature", 0.7),
-        ("training.optimizer.filter_overlong_prompts", False),
-        ("training.optimizer.truncation", "left"),
-        ("async.trainer_mode", "colocate_async"),
-        ("async.num_warmup_batches", 1),
-        ("async.max_off_policy_threshold", 8),
-        ("async.rollout_logprobs", True),
-        ("async.rollout_is", "token"),
-        ("async.rollout_is_threshold", 2.0),
-        ("async.rollout_is_batch_normalize", False),
-        ("resources.n_gpus_per_node", 8),
-        ("resources.tensor_parallel", FIXED_TENSOR_PARALLEL),
-        ("resources.gpu_mem_util", FIXED_GPU_MEM_UTIL),
-        ("resources.optimizer_offload", FIXED_OPTIMIZER_OFFLOAD),
-        ("resources.fsdp_offload_policy", FIXED_FSDP_OFFLOAD_POLICY),
-        ("resources.vllm_plugins", ""),
-        ("resources.vllm_sleep_mode", False),
-        ("resources.python_executable", DEFAULT_PYTHON_EXECUTABLE),
-        ("health.enabled", False),
-        ("health.training_health_generation", False),
-    )
-    MODE_FIELDS = {
-        "full": (
-            ("training.total_steps", FULL_STEPS),
-            ("training.final_step", FULL_STEPS),
-            ("training.save_freq", FULL_SAVE_FREQ),
-            ("training.resume_mode", "auto"),
-            ("training.train_batch", 64),
-            ("training.mini_batch", 64),
-        ),
-        "smoke": (
-            ("training.total_steps", SMOKE_STEPS),
-            ("training.final_step", SMOKE_STEPS),
-            ("training.save_freq", SMOKE_SAVE_FREQ),
-            ("training.resume_mode", "disable"),
-            ("training.train_batch", 2),
-            ("training.mini_batch", 2),
-        ),
-    }
-    REQUIRED_OVERRIDES = (
-        "trainer.max_actor_ckpt_to_keep=1000",
-        "trainer.del_local_ckpt_after_load=False",
-        "trainer.v1.trainer_mode=colocate_async",
-        "algorithm.rollout_correction.rollout_is=token",
-        "algorithm.rollout_correction.rollout_is_threshold=2.0",
-        "algorithm.rollout_correction.rollout_is_batch_normalize=false",
-        "+actor_rollout_ref.rollout.enable_sleep_mode=false",
-        "trainer.v1.sampler.custom_sampler.name=CygnusDeferredScoringReplayBuffer",
-    )
-
-    def errors(
-        self,
-        record: Mapping[str, Any],
-        environment: Mapping[str, str],
-        overrides_text: str,
-        run_dir: Path,
-    ) -> list[str]:
-        mode = record.get("experiment_mode")
-        if mode not in self.MODE_FIELDS:
-            return [f"experiment_mode 必须是 full 或 smoke，实际 {mode!r}"]
-        errors: list[str] = []
-        for path, expected in self.COMMON_RECORD_FIELDS + self.MODE_FIELDS[mode]:
-            self._expect(errors, record, path, expected)
-        if (
-            environment.get("EXPERIMENT_MODE") != mode
-            or record.get("run_name") != environment.get("RUN_NAME")
-            or record.get("run_name") != environment.get("CYGNUS_RUN_NAME")
-        ):
-            errors.append("run_name/experiment_mode 与冻结环境不一致")
-        run_name = str(record.get("run_name") or "")
-        if not run_name.startswith(f"hotpotqa-{mode}-"):
-            errors.append(f"run_name 必须以 hotpotqa-{mode}- 开头: {run_name!r}")
-        source = record.get("source_revision")
-        if not isinstance(source, Mapping):
-            errors.append("source_revision 缺失")
-        else:
-            run_sha = str(source.get("run_sha") or "")
-            description = str(source.get("description") or "")
-            if (
-                not run_sha
-                or run_sha == "nogit"
-                or not (
-                    description == run_sha
-                    or description.startswith(run_sha + "-")
-                )
-            ):
-                errors.append("source_revision 与固定源码 revision 不一致")
-        self._check_training_limits(errors, record)
-        self._check_paths(errors, record, run_dir)
-        self._check_environment(errors, environment, record, mode)
-        self._check_overrides(errors, overrides_text, record, mode)
-        return errors
-
-    def _expect(
-        self,
-        errors: list[str],
-        record: Mapping[str, Any],
-        path: str,
-        expected: Any,
-    ) -> None:
-        actual = record
-        for part in path.split("."):
-            if not isinstance(actual, Mapping) or part not in actual:
-                errors.append(f"{path}: 缺失，期望 {expected!r}")
-                return
-            actual = actual[part]
-        if type(actual) is not type(expected) or actual != expected:
-            errors.append(
-                f"{path}: 实际 {actual!r} ({type(actual).__name__})，"
-                f"期望 {expected!r} ({type(expected).__name__})"
-            )
-
-    def _check_training_limits(
-        self, errors: list[str], record: Mapping[str, Any]
-    ) -> None:
-        training = record.get("training")
-        if not isinstance(training, Mapping):
-            errors.append("training 记录缺失")
-            return
-        max_model_len = training.get("max_model_len")
-        if (
-            isinstance(max_model_len, bool)
-            or not isinstance(max_model_len, int)
-            or max_model_len < MIN_SCORING_CONTEXT
-        ):
-            errors.append(
-                f"training.max_model_len 必须 >= {MIN_SCORING_CONTEXT}，"
-                f"实际 {max_model_len!r}"
-            )
-        keep = training.get("max_actor_ckpt_to_keep")
-        if isinstance(keep, bool) or not isinstance(keep, int) or keep < 1000:
-            errors.append(
-                f"training.max_actor_ckpt_to_keep 必须 >= 1000，实际 {keep!r}"
-            )
-        for key, required in (
-            ("save_contents", SAVE_CONTENTS),
-            ("load_contents", LOAD_CONTENTS),
-        ):
-            values = training.get(key)
-            if not isinstance(values, list) or not all(
-                item in values for item in required
-            ):
-                errors.append(
-                    f"training.{key} 必须覆盖 {', '.join(required)}，实际 {values!r}"
-                )
-
-    def _check_paths(
-        self,
-        errors: list[str],
-        record: Mapping[str, Any],
-        run_dir: Path,
-    ) -> None:
-        paths = record.get("paths")
-        if not isinstance(paths, Mapping):
-            errors.append("paths 记录缺失")
-            return
-        persistent_root = str(paths.get("persistent_root") or "")
-        if (
-            not persistent_root.startswith("/")
-            or persistent_root in ("/", "/root", "/tmp")
-            or persistent_root.startswith("/root/")
-            or persistent_root.startswith("/tmp/")
-        ):
-            errors.append(f"paths.persistent_root 不是持久路径: {persistent_root!r}")
-        expected_run_dir = Path(run_dir).resolve()
-        recorded_run_dir = Path(str(paths.get("run_dir") or ""))
-        if recorded_run_dir.resolve() != expected_run_dir:
-            errors.append(
-                f"paths.run_dir 与报告运行目录不一致: {recorded_run_dir}"
-            )
-        recorded_ckpt = Path(str(paths.get("ckpt_dir") or ""))
-        expected_ckpt = (Path(run_dir).parent / "checkpoints").resolve()
-        if recorded_ckpt.resolve() != expected_ckpt:
-            errors.append(
-                f"paths.ckpt_dir 不在对应持久布局: {recorded_ckpt}"
-            )
-        if persistent_root:
-            expected_root = Path(persistent_root).resolve() / "cygnus"
-            if recorded_ckpt.resolve().parent.parent != expected_root:
-                errors.append(
-                    "paths.ckpt_dir 必须位于 <persistent_root>/cygnus/<run_name>/checkpoints"
-                )
-        for key in ("model_path", "data_dir"):
-            value = str(paths.get(key) or "")
-            if not value.startswith("/"):
-                errors.append(f"paths.{key} 必须是绝对路径: {value!r}")
-
-    def _check_environment(
-        self,
-        errors: list[str],
-        environment: Mapping[str, str],
-        record: Mapping[str, Any],
-        mode: str,
-    ) -> None:
-        training = record.get("training")
-        training_values = training if isinstance(training, Mapping) else {}
-        expected = {
-            "EXPERIMENT_MODE": mode,
-            "RUN_NAME": str(record.get("run_name") or ""),
-            "TOTAL_STEPS": str(training_values.get("total_steps", "")),
-            "TRAIN_BATCH": str(training_values.get("train_batch", "")),
-            "ROLLOUT_N": str(training_values.get("rollout_n", "")),
-            "MINI_BATCH": str(training_values.get("mini_batch", "")),
-            "MICRO_BATCH": str(training_values.get("micro_batch", "")),
-            "MAX_PROMPT_LEN": str(training_values.get("max_prompt_len", "")),
-            "MAX_RESPONSE_LEN": str(training_values.get("max_response_len", "")),
-            "MAX_MODEL_LEN": str(training_values.get("max_model_len", "")),
-            "SAVE_FREQ": str(training_values.get("save_freq", "")),
-            "RESUME_MODE": str(training_values.get("resume_mode", "")),
-            "VLLM_PLUGINS": "",
-            "CYGNUS_REWARD_DOMAIN": "qa",
-            "CYGNUS_REWARD_SHAPE": "paper",
-            "CYGNUS_CONFIDENCE_SOURCE": "none",
-            "CYGNUS_DEFERRED_SCORING": "1",
-            "CYGNUS_SCORING_MAX_TOKENS": str(DEFAULT_SCORING_MAX_TOKENS),
-            "CYGNUS_SCORING_REASK_MAX_TOKENS": str(
-                DEFAULT_SCORING_REASK_MAX_TOKENS
-            ),
-            "CYGNUS_SCORING_CONCURRENCY": str(DEFAULT_SCORING_CONCURRENCY),
-            "CYGNUS_HEALTH_ENABLED": "0",
-        }
-        for key, wanted in expected.items():
-            if environment.get(key) != wanted:
-                errors.append(
-                    f"environment.{key}: 实际 {environment.get(key)!r}，期望 {wanted!r}"
-                )
-        if environment.get("CYGNUS_REWARD_TAU"):
-            errors.append("environment.CYGNUS_REWARD_TAU 必须未设置")
-        if environment.get("HIP_VISIBLE_DEVICES"):
-            errors.append("environment.HIP_VISIBLE_DEVICES 不得被全局设置")
-
-    def _check_overrides(
-        self,
-        errors: list[str],
-        overrides_text: str,
-        record: Mapping[str, Any],
-        mode: str,
-    ) -> None:
-        lines = {line for line in overrides_text.splitlines() if line}
-        if not lines:
-            errors.append("recipe_overrides.txt 不能为空")
-            return
-        training = record.get("training")
-        training_values = training if isinstance(training, Mapping) else {}
-        required = set(self.REQUIRED_OVERRIDES) | {
-            f"trainer.total_training_steps={training_values.get('total_steps')}",
-            f"trainer.save_freq={training_values.get('save_freq')}",
-            f"trainer.resume_mode={training_values.get('resume_mode')}",
-            f"trainer.max_actor_ckpt_to_keep={training_values.get('max_actor_ckpt_to_keep')}",
-        }
-        if mode == "full":
-            required.add("trainer.total_training_steps=312")
-        missing = sorted(line for line in required if line not in lines)
-        if missing:
-            errors.append("recipe_overrides.txt 缺少关键覆盖: " + ", ".join(missing))
-
-
 class HotpotQaLocalContractAuditor:
     """Audits the frozen launch record, environment, overrides, and script."""
 
     def __init__(self) -> None:
-        self.contract = HotpotQaFrozenRecordContract()
+        self.contract = HotpotQaFrozenRecordPolicy()
 
     def evaluate(self, reader: HotpotQaArtifactReader) -> HotpotQaSection:
         title = SECTION_TITLES[SECTION_LOCAL_CONTRACT]
@@ -980,6 +691,9 @@ class HotpotQaDeferredEvidenceAuditor:
                 incomplete_reasons.append(
                     f"deferred by_step 缺少 step {missing_by_step[:5]}"
                 )
+        for issue in HotpotQaDeferredWeightPolicy().validate(payload, expected_steps):
+            target = incomplete_reasons if issue.missing else fail_reasons
+            target.append(issue.message)
         details.update(
             {
                 "deferred_n": n,
@@ -1000,7 +714,7 @@ class HotpotQaDeferredEvidenceAuditor:
 class HotpotQaCheckpointAuditor:
     """Audits actor, optimizer, scheduler, dataloader, and latest marker."""
 
-    WORLD_SIZE = 8
+    WORLD_SIZE = HotpotQaExperimentContract.WORLD_SIZE
 
     def evaluate(
         self,
@@ -1130,17 +844,9 @@ class HotpotQaCheckpointAuditor:
 
     def _missing_step_files(self, step_dir: Path) -> list[str]:
         required = [
-            step_dir / "data.pt",
-            step_dir / "actor" / "fsdp_config.json",
-            step_dir / "actor" / "huggingface" / "config.json",
+            step_dir / relative
+            for relative in HotpotQaCheckpointContract().required_step_files(1)
         ]
-        for rank in range(self.WORLD_SIZE):
-            for prefix in ("model", "optim", "extra_state"):
-                required.append(
-                    step_dir
-                    / "actor"
-                    / f"{prefix}_world_size_{self.WORLD_SIZE}_rank_{rank}.pt"
-                )
         return [
             str(path)
             for path in required
@@ -1188,7 +894,10 @@ class HotpotQaFullTrainingAuditor:
         self.deferred_auditor = deferred_auditor
 
     def evaluate(
-        self, reader: HotpotQaArtifactReader, mode: str
+        self,
+        reader: HotpotQaArtifactReader,
+        mode: str,
+        checkpoint: HotpotQaSection,
     ) -> HotpotQaSection:
         title = SECTION_TITLES[SECTION_FULL_TRAINING]
         if mode != "full":
@@ -1207,6 +916,16 @@ class HotpotQaFullTrainingAuditor:
         )
         components.append(
             ("deferred", self.deferred_auditor.check(reader, FULL_STEPS))
+        )
+        components.append(
+            (
+                "checkpoint",
+                HotpotQaComponent(
+                    checkpoint.result.status,
+                    checkpoint.result.evidence,
+                    checkpoint.details,
+                ),
+            )
         )
         return self._combine(
             components,
@@ -1294,6 +1013,50 @@ class HotpotQaFullTrainingAuditor:
                 evidence,
             ),
             details,
+        )
+
+
+class HotpotQaDeviceEvidenceAuditor:
+    """Adapts persistent device logs to the inner eight-card evidence policy."""
+
+    def check(self, reader: HotpotQaArtifactReader) -> HotpotQaComponent:
+        if not reader.exists("hy_smi.log"):
+            return HotpotQaComponent(
+                CriterionStatus.INCOMPLETE,
+                f"{MISSING_ARTIFACT_TEXT}: hy_smi.log，无法证明实际 8 卡使用",
+                {"device_evidence": None},
+            )
+        try:
+            evidence = HotpotQaDeviceContract().observe(reader.read_text("hy_smi.log"))
+        except ValueError as error:
+            return HotpotQaComponent(CriterionStatus.FAIL, str(error), {})
+        details = {
+            "device_evidence": {
+                "successful_samples": evidence.successful_samples,
+                "complete_eight_card_samples": evidence.complete_eight_card_samples,
+                "observed_cards": list(evidence.observed_cards),
+                "failure_count": evidence.failure_count,
+                "unterminated_samples": evidence.unterminated_samples,
+            }
+        }
+        if not evidence.successful_samples:
+            return HotpotQaComponent(
+                CriterionStatus.INCOMPLETE,
+                "hy_smi.log 没有 exit_code=0 的实际设备采样；"
+                f"失败记录 {evidence.failure_count} 条", details,
+            )
+        if not evidence.complete_eight_card_samples or evidence.unterminated_samples:
+            return HotpotQaComponent(
+                CriterionStatus.FAIL,
+                "hy-smi 成功采样未完整覆盖卡 0-7 或采样边界不完整；"
+                f"实际仅见 {list(evidence.observed_cards)}，"
+                f"未闭合 {evidence.unterminated_samples} 次", details,
+            )
+        return HotpotQaComponent(
+            CriterionStatus.PASS,
+            f"实际 hy-smi 成功采样 {evidence.successful_samples} 次，"
+            f"完整八卡样本 {evidence.complete_eight_card_samples} 次；"
+            f"失败记录 {evidence.failure_count} 条。", details,
         )
 
 
@@ -1429,6 +1192,9 @@ class HotpotQaSmokeChannelAuditor:
         )
         components.append(
             ("deferred", self.deferred_auditor.check(target, SMOKE_STEPS))
+        )
+        components.append(
+            ("devices", HotpotQaDeviceEvidenceAuditor().check(target))
         )
         checkpoint = self.checkpoint_auditor.evaluate(
             target, target.run_dir, "smoke"
@@ -1769,9 +1535,9 @@ class HotpotQaHeldOutEvaluator:
                 f"generation.max_tokens={max_tokens!r}，应至少为 1536"
             )
         for key, expected in (
-            ("confidence_max_tokens", 20),
-            ("rubric_max_tokens", 512),
-            ("rubric_reask_max_tokens", 20),
+            ("confidence_max_tokens", DEFAULT_SCORING_REASK_MAX_TOKENS),
+            ("rubric_max_tokens", DEFAULT_SCORING_MAX_TOKENS),
+            ("rubric_reask_max_tokens", DEFAULT_SCORING_REASK_MAX_TOKENS),
         ):
             if generation.get(key) != expected:
                 problems.append(
@@ -1781,10 +1547,10 @@ class HotpotQaHeldOutEvaluator:
         if (
             isinstance(max_model_len, bool)
             or not isinstance(max_model_len, int)
-            or max_model_len < 12288
+            or max_model_len < HotpotQaHeldOutContract.DEFAULT_MAX_MODEL_LEN
         ):
             problems.append(
-                f"generation.max_model_len={max_model_len!r}，应至少为 12288"
+                f"generation.max_model_len={max_model_len!r}，应至少为 {HotpotQaHeldOutContract.DEFAULT_MAX_MODEL_LEN}"
             )
         seed = generation.get("seed")
         if isinstance(seed, bool) or not isinstance(seed, int):
@@ -1838,6 +1604,29 @@ class HotpotQaHeldOutEvaluator:
             if isinstance(outcome, bool) or outcome not in (0, 1):
                 fail_reasons.append(f"第 {index + 1} 条 outcome={outcome!r}")
                 continue
+            if not isinstance(record.get("response"), str) or not isinstance(
+                record.get("question"), str
+            ) or not isinstance(record.get("gold_answer"), str):
+                fail_reasons.append(
+                    f"第 {index + 1} 条 question/response/gold_answer 非字符串"
+                )
+                continue
+            policy = DomainPolicyCatalog().for_domain("qa")
+            judgement = ExactMatchJudge(
+                AnswerExtractor(), policy.outcome_judge
+            ).judge(
+                record["question"], record["gold_answer"], record["response"]
+            )
+            recomputed_outcome = int(judgement.correct)
+            if judgement.candidate_answer != record.get("candidate_answer"):
+                fail_reasons.append(
+                    f"第 {index + 1} 条 candidate_answer 无法由 response 复算"
+                )
+            if recomputed_outcome != outcome:
+                fail_reasons.append(
+                    f"第 {index + 1} 条 outcome={outcome!r}，"
+                    f"normalized exact match 复算为 {recomputed_outcome}"
+                )
             confidence = record.get("confidence")
             if confidence is None:
                 confidences.append(None)
@@ -1852,7 +1641,7 @@ class HotpotQaHeldOutEvaluator:
                 continue
             else:
                 confidences.append(float(confidence))
-            outcomes.append(int(outcome))
+            outcomes.append(recomputed_outcome)
             parse_status = record.get("parse_status")
             if parse_status not in self.PARSE_STATUSES:
                 fail_reasons.append(
@@ -1863,13 +1652,6 @@ class HotpotQaHeldOutEvaluator:
             if judge_status not in self.JUDGE_STATUSES:
                 fail_reasons.append(
                     f"第 {index + 1} 条 judge_status={judge_status!r}"
-                )
-                continue
-            if not isinstance(record.get("response"), str) or not isinstance(
-                record.get("question"), str
-            ) or not isinstance(record.get("gold_answer"), str):
-                fail_reasons.append(
-                    f"第 {index + 1} 条 question/response/gold_answer 非字符串"
                 )
                 continue
             if parse_status == "failed":
@@ -2095,8 +1877,11 @@ class HotpotQaReportBuilder:
             full_reader = HotpotQaArtifactReader(full_run_dir)
             full_identity = self.identity_reader.read(full_reader)
         if full_reader is not None and full_identity is not None:
+            full_checkpoint = self.checkpoint_auditor.evaluate(
+                full_reader, full_reader.run_dir, full_identity.experiment_mode
+            )
             full_section = self.full_training_auditor.evaluate(
-                full_reader, full_identity.experiment_mode
+                full_reader, full_identity.experiment_mode, full_checkpoint
             )
             held_out_section = self.held_out_evaluator.evaluate(
                 full_reader, full_identity
@@ -2120,8 +1905,12 @@ class HotpotQaReportBuilder:
                 ),
                 {},
             )
+        checkpoint_reader = full_reader or primary_reader
+        checkpoint_identity = full_identity or identity
         checkpoint_section = self.checkpoint_auditor.evaluate(
-            primary_reader, Path(run_dir), identity.experiment_mode
+            checkpoint_reader,
+            checkpoint_reader.run_dir,
+            checkpoint_identity.experiment_mode,
         )
         sections = (
             local_section,

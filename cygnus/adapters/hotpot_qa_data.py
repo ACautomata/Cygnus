@@ -26,6 +26,9 @@ from cygnus.adapters.datasets import (
     HuggingFaceDatasetLibrary,
 )
 from cygnus.adapters.prompts import PaperPromptCatalog
+from cygnus.hotpotqa.model import (
+    HotpotQaDatasetContract as HotpotQaInputContract,
+)
 
 
 @dataclass(frozen=True)
@@ -185,150 +188,6 @@ class HotpotQaParquetExporter:
             data_source=spec.dataset_id,
             prompt_name=prompt_name,
         ).as_row()
-
-
-@dataclass(frozen=True)
-class RecoveredHotpotQaExample:
-    """Sample identity recovered from parquet metadata, never prompt text."""
-
-    question: str
-    gold_answer: str
-    split: str
-    index: int
-    task: str
-    correctness: str
-
-
-@dataclass(frozen=True)
-class HotpotQaDatasetSummary:
-    train_count: int
-    test_count: int
-
-
-class HotpotQaInputContract:
-    """Validates the 20,000 train / 500 held-out test HotPotQA-Modified input."""
-
-    TRAIN_COUNT = 20_000
-    TEST_COUNT = 500
-    DATA_SOURCE = "mehuldamani/hotpot_qa"
-
-    def validate_full(
-        self,
-        train_rows: Sequence[Mapping[str, Any]],
-        test_rows: Sequence[Mapping[str, Any]],
-    ) -> HotpotQaDatasetSummary:
-        if len(train_rows) != self.TRAIN_COUNT:
-            raise ValueError(
-                f"full HotPotQA-Modified train split must have exactly "
-                f"{self.TRAIN_COUNT:,} rows, got {len(train_rows)}"
-            )
-        if len(test_rows) != self.TEST_COUNT:
-            raise ValueError(
-                f"full HotPotQA-Modified held-out test split must have exactly "
-                f"{self.TEST_COUNT} rows, got {len(test_rows)}"
-            )
-
-        train_keys: set[tuple[str, str]] = set()
-        for index, row in enumerate(train_rows):
-            self._validate_row(row, "train", index)
-            train_keys.add(self._identity_key(row))
-
-        test_keys: set[tuple[str, str]] = set()
-        for index, row in enumerate(test_rows):
-            self._validate_row(row, "test", index)
-            key = self._identity_key(row)
-            if key in train_keys or key in test_keys:
-                raise ValueError(
-                    f"held-out test row {index} overlaps train or test identity: {key}"
-                )
-            test_keys.add(key)
-
-        return HotpotQaDatasetSummary(
-            train_count=len(train_rows),
-            test_count=len(test_rows),
-        )
-
-    def recover_example(self, row: Mapping[str, Any]) -> RecoveredHotpotQaExample:
-        extra_info = row.get("extra_info")
-        reward_model = row.get("reward_model")
-        if not isinstance(extra_info, Mapping):
-            raise ValueError("row extra_info must be a mapping")
-        if not isinstance(reward_model, Mapping):
-            raise ValueError("row reward_model must be a mapping")
-        question = extra_info.get("question")
-        gold_answer = reward_model.get("ground_truth")
-        if not isinstance(question, str) or not question.strip():
-            raise ValueError("row extra_info.question must be non-empty")
-        if not isinstance(gold_answer, str) or not gold_answer.strip():
-            raise ValueError("row reward_model.ground_truth must be non-empty")
-        if not isinstance(extra_info.get("answer"), str) or not str(
-            extra_info.get("answer")
-        ).strip():
-            raise ValueError("row extra_info.answer must be non-empty")
-        task = extra_info.get("task")
-        correctness = extra_info.get("correctness")
-        if task != "qa":
-            raise ValueError(f"row task must be 'qa', got {task!r}")
-        if correctness != "exact" or extra_info.get("judge") != "normalized_exact_match":
-            raise ValueError(
-                "row correctness/judge must select exact normalized_exact_match, "
-                f"got {correctness!r}/{extra_info.get('judge')!r}"
-            )
-        split = extra_info.get("split")
-        if split not in ("train", "test"):
-            raise ValueError(f"row split must be 'train' or 'test', got {split!r}")
-        index = extra_info.get("index")
-        if not isinstance(index, int) or isinstance(index, bool) or index < 0:
-            raise ValueError(f"row index must be a non-negative int, got {index!r}")
-        return RecoveredHotpotQaExample(
-            question=question,
-            gold_answer=gold_answer,
-            split=split,
-            index=index,
-            task=task,
-            correctness=correctness,
-        )
-
-    def _validate_row(
-        self, row: Mapping[str, Any], split: str, position: int
-    ) -> None:
-        if row.get("data_source") != self.DATA_SOURCE:
-            raise ValueError(
-                f"{split} row {position} data_source must be {self.DATA_SOURCE!r}, "
-                f"got {row.get('data_source')!r}"
-            )
-        if row.get("ability") != "qa":
-            raise ValueError(
-                f"{split} row {position} ability must be 'qa', got {row.get('ability')!r}"
-            )
-        recovered = self.recover_example(row)
-        if recovered.split != split:
-            raise ValueError(
-                f"{split} row {position} declares split {recovered.split!r}"
-            )
-        if recovered.index != position:
-            raise ValueError(
-                f"{split} row {position} has unstable index {recovered.index}; "
-                f"expected {position}"
-            )
-        prompt = row.get("prompt")
-        if not isinstance(prompt, Sequence) or not prompt:
-            raise ValueError(f"{split} row {position} has an empty prompt")
-        extra_info = row["extra_info"]
-        assert isinstance(extra_info, Mapping)
-        if extra_info.get("answer") != recovered.gold_answer:
-            raise ValueError(
-                f"{split} row {position} extra_info.answer disagrees with ground_truth"
-            )
-
-    def _identity_key(self, row: Mapping[str, Any]) -> tuple[str, str]:
-        extra_info = row["extra_info"]
-        assert isinstance(extra_info, Mapping)
-        source_id = str(extra_info.get("source_id") or "")
-        return (
-            source_id,
-            str(extra_info["question"]),
-        )
 
 
 class ParquetRowReaderPort(Protocol):

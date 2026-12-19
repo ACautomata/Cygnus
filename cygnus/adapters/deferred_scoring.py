@@ -510,6 +510,12 @@ class DeferredScoringSummary:
                 "scoring_weight_steps": self._counts(
                     step_rows, "scoring_weight_step"
                 ),
+                "reask_weight_steps": self._counts(
+                    step_rows, "reask_weight_step"
+                ),
+                "reask_count": sum(
+                    row.get("reask_weight_step") is not None for row in step_rows
+                ),
                 "kernel_parse_status_counts": self._status_counts(
                     step_rows, "kernel_parse_status"
                 ),

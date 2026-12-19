@@ -20,8 +20,11 @@ from cygnus.adapters.verl_reward import (
     RolloutScoreRecording,
     VerlRolloutRow,
 )
+from cygnus.hotpotqa.model import HotpotQaDeferredWeightPolicy
 from cygnus.reward.entry import RolloutReward
 from cygnus.reward.model import Diagnostic, ParseStatus
+
+TRACED_DEFERRED = "cygnus/adapters/deferred_scoring.py"
 
 
 def test_config_reader_is_off_by_default():
@@ -483,6 +486,7 @@ def test_evidence_summary_counts_stale_rollouts_and_pairs(tmp_path):
     assert summary["weight_step_pairs"] == {"3->4": 1, "2->4": 1}
     assert summary["by_step"]["5"]["n"] == 2
     assert summary["by_step"]["5"]["rollouts_scored_after_generation_version"] == 2
+    assert summary["by_step"]["5"]["reask_weight_steps"] == {}
 
 
 class FakeInnerBuffer:
@@ -664,3 +668,42 @@ def test_custom_sampler_entry_point_reexports_the_same_class():
 
 
 
+
+
+def test_summary_keeps_reask_weight_next_to_its_trainer_step(tmp_path):
+    scored = [EvidenceHarness().scored_row("g1", 0, solve_weight=3, score_weight=4)]
+    scored[0] = ScoredRow(
+        deferred=scored[0].deferred,
+        recording=scored[0].recording,
+        weight_step=4,
+        reask_weight_step=4,
+    )
+    DeferredScoringEvidence(tmp_path / "scoring_weights-1.jsonl").append(
+        scored, [EvidenceHarness().reward("g1:0")]
+    )
+
+    summary = DeferredScoringSummary(tmp_path).compute()
+
+    assert summary["by_step"]["5"]["scoring_weight_steps"] == {"4": 1}
+    assert summary["by_step"]["5"]["reask_weight_steps"] == {"4": 1}
+
+
+def test_reask_weight_from_another_step_fails_the_inner_version_policy(tmp_path):
+    scored = [EvidenceHarness().scored_row("g1", 0, solve_weight=3, score_weight=4)]
+    scored[0] = ScoredRow(
+        deferred=scored[0].deferred,
+        recording=scored[0].recording,
+        weight_step=4,
+        reask_weight_step=9,
+    )
+    DeferredScoringEvidence(tmp_path / "scoring_weights-1.jsonl").append(
+        scored, [EvidenceHarness().reward("g1:0")]
+    )
+    summary = DeferredScoringSummary(tmp_path).compute()
+
+    problems = HotpotQaDeferredWeightPolicy().validate(summary, 5)
+
+    assert any(
+        "reask_weight_steps='9'" in problem.message and "trainer policy 4" in problem.message
+        for problem in problems
+    )

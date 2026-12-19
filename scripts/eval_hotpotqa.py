@@ -115,6 +115,9 @@ class HotpotQaEvalCommand:
             raise SystemExit(str(error)) from error
 
         generator = self.build_generator(urls, served_model, args.timeout)
+        if args.dry_run:
+            print(f"BOUND_EVAL {binding.checkpoint_dir} rows=500")
+            return 0
         evaluator = self.build_evaluator(
             generator, model_name=model.name, settings=settings
         )
@@ -263,6 +266,11 @@ class HotpotQaEvalCommand:
             type=float,
             default=3600.0,
             help="per-request HTTP timeout in seconds",
+        )
+        parser.add_argument(
+            "--dry-run",
+            action="store_true",
+            help="verify the bound run and served checkpoint without generating",
         )
         parser.add_argument(
             "--no-resume",

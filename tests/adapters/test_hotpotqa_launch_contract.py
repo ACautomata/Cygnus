@@ -19,6 +19,8 @@ from cygnus.adapters.hotpotqa_launch import (
 )
 from cygnus.adapters.verl_config import GrpoRecipe
 
+TRACED_LAUNCH = "cygnus/adapters/hotpotqa_launch.py"
+
 ROOT = Path(__file__).resolve().parents[2]
 HOTPOTQA_RECIPE = ROOT / "configs" / "verl" / "hotpotqa-async.yaml"
 
@@ -581,3 +583,16 @@ def test_resume_appends_launch_history_and_preserves_existing_run_artifacts(
     assert resumed_event["previous_exit_code"] == 1
     assert resumed_event["instance"] == "instance-1"
     assert resumed_event["source_revision"]["run_sha"] == "abcdef1"
+
+
+def test_layout_composes_roots_evidence_and_frozen_records(tmp_path):
+    fixture = LaunchFixture(tmp_path)
+    layout = HotpotQaRunLayout(fixture.settings("full"))
+
+    assert layout.roots.run_dir == layout.run_dir
+    assert layout.evidence.hy_smi_log == layout.run_dir / "hy_smi.log"
+    assert layout.frozen_records.launch_record == layout.launch_record
+    assert len([
+        name for name in vars(layout) if not name.startswith("_")
+    ]) <= 4
+    assert len(layout.required_directories()) == 6

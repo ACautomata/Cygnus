@@ -15,6 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from cygnus.adapters.datasets import DatasetSpec, EvalExample
+from cygnus.hotpotqa.model import (
+    HotpotQaDatasetContract,
+    HotpotQaExperimentContract,
+    HotpotQaFullRunPolicy,
+    HotpotQaLaunchPolicy,
+)
 from cygnus.adapters.eval import GenerationSettings, ModelSpec
 from cygnus.adapters.hotpot_qa_data import (
     HotpotQaInputContract,
@@ -37,7 +43,7 @@ class HotpotQaFullRunPaths:
 class HotpotQaFullRunResolver:
     """Validates a full-run launch environment and frozen launch record."""
 
-    FINAL_STEP = 312
+    FINAL_STEP = HotpotQaLaunchPolicy().profile("full").total_steps
     FULL_MODE = "full"
     RUN_NAME_PREFIX = "hotpotqa-full-"
     LAUNCH_ENV = "launch_env.txt"
@@ -46,35 +52,10 @@ class HotpotQaFullRunResolver:
     def resolve(self, run_dir: Path) -> HotpotQaFullRunPaths:
         run_directory = self._resolve_run_directory(run_dir)
         environment = self._read_environment(run_directory)
-        if environment.get("EXPERIMENT_MODE") != self.FULL_MODE:
-            raise ValueError(
-                "held-out evaluation requires a complete HotPotQA full training "
-                "run (EXPERIMENT_MODE=full)"
-            )
-        step = self._total_steps(environment)
-        if step != self.FINAL_STEP:
-            raise ValueError(
-                "held-out evaluation requires the final HotPotQA checkpoint at "
-                f"step {self.FINAL_STEP}"
-            )
-        run_name = str(environment.get("RUN_NAME", "")).strip()
-        if not run_name or not run_name.startswith(self.RUN_NAME_PREFIX):
-            raise ValueError(
-                "HotPotQA full run launch environment has an invalid RUN_NAME: "
-                f"{run_name!r}"
-            )
-        raw_ckpt = str(environment.get("CKPT_DIR", "")).strip()
-        if not raw_ckpt:
-            raise ValueError(
-                "HotPotQA full launch environment is missing checkpoint root (CKPT_DIR)"
-            )
-        ckpt_dir = Path(raw_ckpt).expanduser().resolve()
-        expected_ckpt = (run_directory.parent / "checkpoints").resolve()
-        if ckpt_dir != expected_ckpt:
-            raise ValueError(
-                "HotPotQA checkpoint root does not belong to this run: "
-                f"{ckpt_dir} (expected {expected_ckpt})"
-            )
+        binding = HotpotQaFullRunPolicy().bind(run_directory, environment)
+        run_name = binding.run_name
+        step = binding.checkpoint_step
+        ckpt_dir = binding.ckpt_dir
         self._validate_launch_record(run_directory, run_name, ckpt_dir, environment)
         return HotpotQaFullRunPaths(
             run_dir=run_directory,
@@ -186,7 +167,7 @@ class HotpotQaFullRunResolver:
 class HotpotQaEvaluationBinding:
     """Auditable full-run identity carried by the held-out summary."""
 
-    FINAL_STEP = 312
+    FINAL_STEP = HotpotQaLaunchPolicy().profile("full").total_steps
     CONFIG_FILE = "config.json"
     WEIGHT_INDEX = "model.safetensors.index.json"
     WEIGHT_FILE = "model.safetensors"
@@ -416,12 +397,12 @@ class HotpotQaHeldOutContract:
         return GenerationSettings(
             temperature=0.0,
             max_tokens=resolved_max_tokens,
-            confidence_max_tokens=20,
-            rubric_max_tokens=512,
-            rubric_reask_max_tokens=20,
+            confidence_max_tokens=HotpotQaExperimentContract.SCORING_REASK_MAX_TOKENS,
+            rubric_max_tokens=HotpotQaExperimentContract.SCORING_MAX_TOKENS,
+            rubric_reask_max_tokens=HotpotQaExperimentContract.SCORING_REASK_MAX_TOKENS,
             answer_max_tokens=50,
             seed=resolved_seed,
-            max_model_len=resolved_model_len,
+            max_model_len=max(resolved_model_len, self.DEFAULT_MAX_MODEL_LEN),
         )
 
     def test_parquet_path(self, override: str | Path | None = None) -> Path:
@@ -431,7 +412,7 @@ class HotpotQaHeldOutContract:
 class HotpotQaTestDatasetLoader:
     """Loads the frozen 500-row HotPotQA-Modified held-out test split."""
 
-    EXPECTED_ROWS = 500
+    EXPECTED_ROWS = HotpotQaDatasetContract.TEST_COUNT
     REQUIRED_SPLIT = "test"
     REQUIRED_CORRECTNESS = "exact"
 

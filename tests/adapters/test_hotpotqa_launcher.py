@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+from cygnus.adapters.hotpotqa_resume import HotpotQaFrozenArtifactManifest
+from scripts.launch_hotpotqa_async_cygnus import HotpotQaShellContract
+from tests.adapters.test_hotpotqa_report import ReportRunFixture
+
+TRACED_SHELL_CONTRACT = "scripts/launch_hotpotqa_async_cygnus.py"
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts" / "launch_hotpotqa_async_cygnus.sh"
@@ -40,6 +48,7 @@ class LauncherInvocation:
             "VERL_DAS_ROOT": str(self.verl_das),
             "PRECHECK_ONLY": "1",
             "HOTPOTQA_LOG_TEE": "0",
+            "HOTPOTQA_SMOKE_GATE_PYTHON": os.environ.get("HOTPOTQA_TEST_PYTHON", sys.executable),
         }
         env.update(overrides)
         return subprocess.run(
@@ -103,10 +112,10 @@ def test_full_launcher_rejects_every_downgrade_before_any_run_site_or_ray(
 ):
     invocation = LauncherInvocation(tmp_path)
 
-    result = invocation.run(**{key: value})
+    result = invocation.run(PRECHECK_ONLY="1", **{key: value})
 
     assert result.returncode == 2
-    assert not (invocation.persistent / "cygnus").exists()
+    assert not (invocation.persistent / "cygnus" / "hotpotqa-full-20261216-abcdef1").exists()
     assert list(invocation.persistent.iterdir()) == []
     assert "ray stop" not in result.stdout
 
@@ -318,3 +327,70 @@ def test_launcher_device_sampler_does_not_block_or_fail_training():
     assert "&" in start
     assert "exit" not in start
     assert "set -e" not in start
+
+
+def test_full_launch_requires_independent_smoke_before_any_run_or_ray(tmp_path):
+    invocation = LauncherInvocation(tmp_path)
+    invocation.persistent.mkdir(parents=True, exist_ok=True)
+    precheck = tmp_path / "precheck-stamp"
+    python = tmp_path / "python"
+    python.write_text(
+        "#!/usr/bin/env python3\n"
+        "import pathlib, sys\n"
+        f"pathlib.Path({str(precheck)!r}).touch()\n"
+        "print(sys.argv)\n",
+        encoding="utf-8",
+    )
+    python.chmod(0o755)
+
+    result = invocation.run(
+        PYTHON_EXECUTABLE=str(python),
+        PRECHECK_ONLY="1",
+    )
+
+    assert result.returncode == 2
+    assert "smoke" in result.stderr.lower()
+    assert not precheck.exists()
+    assert not (invocation.persistent / "cygnus").exists()
+
+
+def test_full_launcher_uses_shared_contract_values_and_smoke_gate(tmp_path):
+    assert HotpotQaShellContract().defaults("full")["TOTAL_STEPS"] == "312"
+    assert HotpotQaShellContract().defaults("smoke")["TOTAL_STEPS"] == "4"
+    assert HotpotQaShellContract().defaults("full")["MAX_MODEL_LEN"] == "7168"
+
+
+def test_valid_smoke_allows_full_to_reach_read_only_host_precheck(tmp_path):
+    smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
+    smoke.complete(include_evaluation=False)
+    source = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", "--short", "HEAD"],
+        capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    record = smoke.layout.launch_record
+    launch = json.loads(record.read_text(encoding="utf-8"))
+    launch["source_revision"] = {"run_sha": source, "description": source}
+    record.write_text(json.dumps(launch), encoding="utf-8")
+    lines = []
+    for line in smoke.layout.launch_env.read_text(encoding="utf-8").splitlines():
+        key = line.split("=", 1)[0]
+        if key in {"RUN_SHA", "CYGNUS_SOURCE_REVISION"}:
+            line = f"{key}={source}"
+        lines.append(line)
+    smoke.layout.launch_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    smoke.layout.frozen_manifest.unlink()
+    HotpotQaFrozenArtifactManifest().write(smoke.run_dir)
+    invocation = LauncherInvocation(tmp_path / "smoke" / "full")
+    invocation.persistent = smoke.persistent
+    marker = tmp_path / "host-precheck-reached"
+    dtk = tmp_path / "dtk-env.sh"
+    dtk.write_text(f"touch {marker}\n", encoding="utf-8")
+
+    result = invocation.run(
+        PRECHECK_ONLY="1",
+        DTK_ENV_PATH=str(dtk),
+    )
+
+    assert "SMOKE_GATE PASS" in result.stdout, result.stdout + result.stderr
+    assert marker.exists(), result.stdout + result.stderr
+    assert sorted(path.name for path in (invocation.persistent / "cygnus").iterdir()) == [smoke.run_name]
