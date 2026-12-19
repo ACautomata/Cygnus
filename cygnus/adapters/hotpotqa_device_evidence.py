@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,18 +41,14 @@ class DeviceSampleResult:
 class DeviceSamplerRunner(Protocol):
     """Runs the device query command and captures combined output."""
 
-    def run(
-        self, argv: Sequence[str], timeout_seconds: float
-    ) -> DeviceCommandResult:
+    def run(self, argv: Sequence[str], timeout_seconds: float) -> DeviceCommandResult:
         """Execute ``argv`` and return exit code and combined output."""
 
 
 class SubprocessDeviceSamplerRunner:
     """Production runner backed by ``subprocess.run``."""
 
-    def run(
-        self, argv: Sequence[str], timeout_seconds: float
-    ) -> DeviceCommandResult:
+    def run(self, argv: Sequence[str], timeout_seconds: float) -> DeviceCommandResult:
         result = subprocess.run(
             list(argv),
             capture_output=True,
@@ -142,8 +139,7 @@ class HotpotQaDeviceSampler:
             )
         return self._record_failure(
             moment,
-            f"command exited with {result.returncode}: "
-            f"{self._tail(result.output)}",
+            f"command exited with {result.returncode}: {self._tail(result.output)}",
             returncode=result.returncode,
         )
 
@@ -186,8 +182,6 @@ class HotpotQaDeviceSampler:
         return stripped[-limit:]
 
     def _sleep(self, seconds: float) -> None:
-        import time
-
         time.sleep(seconds)
 
     def _timestamp(self) -> str:

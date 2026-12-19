@@ -49,37 +49,57 @@ class FakePostprocessRunner:
         )
 
 
-def _postprocessor(
-    tmp_path: Path, runner: FakePostprocessRunner
-) -> HotpotQaPostprocessor:
-    scripts = tmp_path / "scripts"
-    scripts.mkdir(exist_ok=True)
-    run_dir = tmp_path / "runs"
-    run_dir.mkdir(exist_ok=True)
-    runner.run_dir = run_dir
-    return HotpotQaPostprocessor(
-        run_dir=run_dir,
-        python_executable="/usr/bin/python3",
-        scripts_dir=scripts,
-        runner=runner,
-    )
+class PostprocessFixture:
+    """Builds a postprocessor and reads its observable status."""
 
+    def postprocessor(
+        self, tmp_path: Path, runner: FakePostprocessRunner
+    ) -> HotpotQaPostprocessor:
+        scripts = tmp_path / "scripts"
+        scripts.mkdir(exist_ok=True)
+        run_dir = tmp_path / "runs"
+        run_dir.mkdir(exist_ok=True)
+        runner.run_dir = run_dir
+        return HotpotQaPostprocessor(
+            run_dir=run_dir,
+            python_executable="/usr/bin/python3",
+            scripts_dir=scripts,
+            runner=runner,
+        )
 
-def _status(run_dir: Path) -> dict:
-    return json.loads(
-        (run_dir / "postprocess_status.json").read_text(encoding="utf-8")
-    )
+    def status(self, run_dir: Path) -> dict:
+        return json.loads(
+            (run_dir / "postprocess_status.json").read_text(encoding="utf-8")
+        )
+
+    def run_finalize_cli(
+        self, run_dir: Path, training_exit_code: int
+    ) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(FINALIZE_SCRIPT),
+                str(run_dir),
+                "--training-exit-code",
+                str(training_exit_code),
+            ],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
 
 def test_postprocessing_success_records_all_steps_and_zero_exit(tmp_path):
     runner = FakePostprocessRunner()
-    processor = _postprocessor(tmp_path, runner)
+    processor = PostprocessFixture().postprocessor(tmp_path, runner)
 
     result = processor.process(training_exit_code=0)
 
     assert result == 0
     assert (processor.run_dir / "exit_code").read_text(encoding="utf-8").strip() == "0"
-    status = _status(processor.run_dir)
+    status = PostprocessFixture().status(processor.run_dir)
     assert status["ok"] is True
     assert status["training_exit_code"] == 0
     assert status["postprocess_exit_code"] == 0
@@ -102,13 +122,13 @@ def test_summary_failure_records_diagnostics_and_nonzero_exit(tmp_path):
             )
         }
     )
-    processor = _postprocessor(tmp_path, runner)
+    processor = PostprocessFixture().postprocessor(tmp_path, runner)
 
     result = processor.process(training_exit_code=0)
 
     assert result == 1
     assert (processor.run_dir / "exit_code").read_text(encoding="utf-8").strip() == "1"
-    status = _status(processor.run_dir)
+    status = PostprocessFixture().status(processor.run_dir)
     assert status["ok"] is False
     assert status["training_exit_code"] == 0
     assert status["postprocess_exit_code"] == 1
@@ -135,13 +155,13 @@ def test_report_failure_marks_postprocessing_failed_and_nonzero_exit(tmp_path):
             )
         }
     )
-    processor = _postprocessor(tmp_path, runner)
+    processor = PostprocessFixture().postprocessor(tmp_path, runner)
 
     result = processor.process(training_exit_code=0)
 
     assert result == 1
     assert (processor.run_dir / "exit_code").read_text(encoding="utf-8").strip() == "1"
-    status = _status(processor.run_dir)
+    status = PostprocessFixture().status(processor.run_dir)
     assert status["ok"] is False
     assert status["failed_steps"] == ["report_hotpotqa_run"]
     assert "StrEnum" in status["failures"][0]["error_tail"]
@@ -152,13 +172,13 @@ def test_report_failure_marks_postprocessing_failed_and_nonzero_exit(tmp_path):
 
 def test_training_failure_status_is_preserved_when_postprocessing_succeeds(tmp_path):
     runner = FakePostprocessRunner()
-    processor = _postprocessor(tmp_path, runner)
+    processor = PostprocessFixture().postprocessor(tmp_path, runner)
 
     result = processor.process(training_exit_code=3)
 
     assert result == 0
     assert (processor.run_dir / "exit_code").read_text(encoding="utf-8").strip() == "3"
-    status = _status(processor.run_dir)
+    status = PostprocessFixture().status(processor.run_dir)
     assert status["ok"] is True
     assert status["training_exit_code"] == 3
     assert status["postprocess_exit_code"] == 0
@@ -174,46 +194,29 @@ def test_training_failure_status_is_preserved_when_postprocessing_also_fails(tmp
             )
         }
     )
-    processor = _postprocessor(tmp_path, runner)
+    processor = PostprocessFixture().postprocessor(tmp_path, runner)
 
     result = processor.process(training_exit_code=3)
 
     assert result == 1
     assert (processor.run_dir / "exit_code").read_text(encoding="utf-8").strip() == "3"
-    status = _status(processor.run_dir)
+    status = PostprocessFixture().status(processor.run_dir)
     assert status["ok"] is False
     assert status["training_exit_code"] == 3
     assert status["postprocess_exit_code"] == 1
     assert status["final_exit_code"] == 3
 
 
-def _run_finalize_cli(run_dir: Path, training_exit_code: int) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [
-            sys.executable,
-            str(FINALIZE_SCRIPT),
-            str(run_dir),
-            "--training-exit-code",
-            str(training_exit_code),
-        ],
-        cwd=ROOT,
-        env={**os.environ, "PYTHONPATH": str(ROOT)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-
 def test_finalize_cli_fails_loudly_when_a_summary_cannot_be_generated(tmp_path):
     run_dir = tmp_path / "runs"
     run_dir.mkdir()
 
-    result = _run_finalize_cli(run_dir, 0)
+    result = PostprocessFixture().run_finalize_cli(run_dir, 0)
 
     assert result.returncode == 1
     assert "summarize_scoring_costs" in result.stderr
     assert (run_dir / "exit_code").read_text(encoding="utf-8").strip() == "1"
-    status = _status(run_dir)
+    status = PostprocessFixture().status(run_dir)
     assert status["ok"] is False
     assert status["failed_steps"] == ["summarize_scoring_costs"]
     log = (run_dir / "postprocess.log").read_text(encoding="utf-8")
@@ -226,11 +229,11 @@ def test_finalize_cli_succeeds_when_summaries_and_report_run(tmp_path):
     run_dir.mkdir()
     (run_dir / "metrics.jsonl").write_text("", encoding="utf-8")
 
-    result = _run_finalize_cli(run_dir, 0)
+    result = PostprocessFixture().run_finalize_cli(run_dir, 0)
 
     assert result.returncode == 0, result.stderr
     assert (run_dir / "exit_code").read_text(encoding="utf-8").strip() == "0"
-    status = _status(run_dir)
+    status = PostprocessFixture().status(run_dir)
     assert status["ok"] is True
     assert status["failed_steps"] == []
     assert (run_dir / "reward_summary.json").is_file()
@@ -245,18 +248,18 @@ def test_finalize_cli_preserves_nonzero_training_exit_code(tmp_path):
     run_dir.mkdir()
     (run_dir / "metrics.jsonl").write_text("", encoding="utf-8")
 
-    result = _run_finalize_cli(run_dir, 2)
+    result = PostprocessFixture().run_finalize_cli(run_dir, 2)
 
     assert result.returncode == 0
     assert (run_dir / "exit_code").read_text(encoding="utf-8").strip() == "2"
-    status = _status(run_dir)
+    status = PostprocessFixture().status(run_dir)
     assert status["training_exit_code"] == 2
     assert status["final_exit_code"] == 2
     assert status["ok"] is True
 
 
 def test_finalize_cli_rejects_a_missing_run_directory(tmp_path):
-    result = _run_finalize_cli(tmp_path / "missing", 0)
+    result = PostprocessFixture().run_finalize_cli(tmp_path / "missing", 0)
 
     assert result.returncode != 0
     assert "run" in result.stderr.lower()

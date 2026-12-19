@@ -42,6 +42,7 @@ MATH_DATASET = DatasetSpec(
     domain="id",
 )
 
+
 class EvaluationHarness:
     """Builds the evaluation use case with its real collaborators."""
 
@@ -53,9 +54,7 @@ class EvaluationHarness:
             settings=JudgeSettings(),
         )
         judge_catalog = JudgeCatalog(
-            math_judge=MathCorrectnessJudge(
-                AnswerExtractor(), OutcomeJudge()
-            ),
+            math_judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
             exact_judge=ExactMatchJudge(AnswerExtractor()),
             llm_judge=llm_judge,
         )
@@ -241,9 +240,7 @@ def test_result_row_reuses_the_calibration_metrics(
     assert row.judge_parse_failures == 0
 
 
-def test_records_keep_the_inputs_needed_for_audit(
-    evaluation_harness, example_datasets
-):
+def test_records_keep_the_inputs_needed_for_audit(evaluation_harness, example_datasets):
     response = (
         "<think>3 + 4 = 7</think><answer>7</answer>"
         "<analysis>checked</analysis><confidence>0.8</confidence>"
@@ -268,12 +265,7 @@ def test_rubric_confidence_uses_the_policy_scoring_segment(
 ):
     solve_response = "<think>3 + 4 = 7</think><answer>7</answer>"
     scorer_script = {
-        "e1": {
-            "score": (
-                "<analysis>checked</analysis>"
-                "<confidence>0.6</confidence>"
-            )
-        }
+        "e1": {"score": ("<analysis>checked</analysis><confidence>0.6</confidence>")}
     }
     generator, outcome = evaluation_harness.evaluate(
         [solve_response],
@@ -319,9 +311,7 @@ def test_llm_judged_dataset_counts_a_parse_failure(
     assert len(generator.requests) == 2
     judge_request = generator.requests[1]
     assert "private reasoning" not in judge_request.messages[1].content
-    assert judge_request.messages[1].content.endswith(
-        "Model Generated Answer: 7\n"
-    )
+    assert judge_request.messages[1].content.endswith("Model Generated Answer: 7\n")
     assert outcome.records[0].judge_status is JudgeStatus.FAILED
     assert outcome.records[0].outcome == 0
     assert outcome.row.judge_parse_failures == 1
@@ -379,8 +369,7 @@ def test_evaluate_stream_keeps_dataset_order_and_judges_under_concurrency(
     evaluation_harness, example_datasets
 ):
     examples = [
-        example_datasets.make(f"e{index}", gold_answer="7")
-        for index in range(8)
+        example_datasets.make(f"e{index}", gold_answer="7") for index in range(8)
     ]
     generator = DelayedGenerator(delay=0.02)
     evaluator = evaluation_harness.make_evaluator(generator)
@@ -465,3 +454,90 @@ def test_present_answer_does_not_trigger_the_answer_fallback(
 
     assert len(generator.requests) == 2
     assert outcome.records[0].answer_fallback is None
+
+
+class FinishReasonGenerator:
+    """Generator double that reports a finish reason for each completion."""
+
+    def __init__(self, text, finish_reason):
+        self.text = text
+        self.finish_reason = finish_reason
+        self.requests = []
+
+    def generate(self, request):
+        self.requests.append(request)
+        return GenerationResponse(
+            text=self.text,
+            finish_reason=self.finish_reason,
+        )
+
+
+def test_truncated_completion_is_recorded_without_dropping_the_example(
+    evaluation_harness, example_datasets
+):
+    example = example_datasets.make("h1", question="q", gold_answer="Paris")
+    dataset = DatasetSpec(
+        "HotPotQA-Modified",
+        "mehuldamani/hotpot_qa",
+        correctness="exact",
+        domain="ood",
+    )
+    generator = FinishReasonGenerator("<think>cut off", finish_reason="length")
+    evaluator = evaluation_harness.make_evaluator(generator)
+
+    records = list(
+        evaluator.evaluate_stream(
+            ModelSpec(
+                name="rubric-rlcr",
+                model_id="checkpoint",
+                prompt_name="gen",
+                confidence_source="reask",
+            ),
+            dataset,
+            [example],
+            SETTINGS,
+        )
+    )
+
+    assert len(records) == 1
+    record = records[0]
+    assert record.finish_reason == "length"
+    assert record.truncated is True
+    payload = record.as_dict()
+    assert payload["finish_reason"] == "length"
+    assert payload["truncated"] is True
+
+
+def test_untruncated_completion_records_the_chosen_stop_reason(
+    evaluation_harness, example_datasets
+):
+    example = example_datasets.make("h1", question="q", gold_answer="Paris")
+    dataset = DatasetSpec(
+        "HotPotQA-Modified",
+        "mehuldamani/hotpot_qa",
+        correctness="exact",
+        domain="ood",
+    )
+    generator = FinishReasonGenerator(
+        "<think>ok</think><answer>Paris</answer>",
+        finish_reason="stop",
+    )
+    evaluator = evaluation_harness.make_evaluator(generator)
+
+    record = next(
+        evaluator.evaluate_stream(
+            ModelSpec(
+                name="rubric-rlcr",
+                model_id="checkpoint",
+                prompt_name="gen",
+                confidence_source="reask",
+            ),
+            dataset,
+            [example],
+            SETTINGS,
+        )
+    )
+
+    assert record.finish_reason == "stop"
+    assert record.truncated is False
+    assert record.as_dict()["truncated"] is False

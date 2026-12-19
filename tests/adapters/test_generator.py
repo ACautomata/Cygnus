@@ -93,9 +93,7 @@ class ChatCompletionHandler(BaseHTTPRequestHandler):
         length = int(self.headers["Content-Length"])
         payload = json.loads(self.rfile.read(length))
         self.server.payloads.append(payload)
-        body = json.dumps(
-            {"choices": [{"message": {"content": "ok"}}]}
-        ).encode("utf-8")
+        body = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -110,13 +108,9 @@ class FakeChatServer:
     """A local OpenAI-compatible endpoint for adapter tests."""
 
     def __init__(self):
-        self.server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), ChatCompletionHandler
-        )
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), ChatCompletionHandler)
         self.server.payloads = []
-        self.thread = threading.Thread(
-            target=self.server.serve_forever, daemon=True
-        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
     def base_url(self):
@@ -145,9 +139,9 @@ class FlakyChatHandler(BaseHTTPRequestHandler):
         self.server.attempts += 1
         status = self.server.statuses.pop(0) if self.server.statuses else 200
         if status == 200:
-            body = json.dumps(
-                {"choices": [{"message": {"content": "ok"}}]}
-            ).encode("utf-8")
+            body = json.dumps({"choices": [{"message": {"content": "ok"}}]}).encode(
+                "utf-8"
+            )
         else:
             body = json.dumps({"error": "boom"}).encode("utf-8")
         self.send_response(status)
@@ -164,14 +158,10 @@ class FlakyChatServer:
     """A local endpoint that fails with scripted status codes first."""
 
     def __init__(self, statuses):
-        self.server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), FlakyChatHandler
-        )
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), FlakyChatHandler)
         self.server.statuses = list(statuses)
         self.server.attempts = 0
-        self.thread = threading.Thread(
-            target=self.server.serve_forever, daemon=True
-        )
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
 
     @property
     def base_url(self):
@@ -252,3 +242,46 @@ def test_openai_generator_asks_for_a_new_assistant_message_by_default():
         generator.generate(REQUEST)
 
     assert server.payloads[0]["add_generation_prompt"] is True
+
+
+class FinishReasonHandler(BaseHTTPRequestHandler):
+    """Serves one completion with an explicit finish reason."""
+
+    def do_POST(self):
+        length = int(self.headers["Content-Length"])
+        self.rfile.read(length)
+        body = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {"content": "partial"},
+                        "finish_reason": self.server.finish_reason,
+                    }
+                ]
+            }
+        ).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        return
+
+
+def test_openai_generator_records_finish_reason_from_the_server():
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FinishReasonHandler)
+    server.finish_reason = "length"
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        host, port = server.server_address
+        generator = OpenAICompatibleGenerator(f"http://{host}:{port}/v1", "model")
+        response = generator.generate(REQUEST)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert response.text == "partial"
+    assert response.finish_reason == "length"

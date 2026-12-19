@@ -162,8 +162,7 @@ class ReportRunFixture:
             "scoring_elapsed_sum_s": 1.0,
             "scoring_elapsed_mean_s": 1.0,
             "by_step": {
-                str(step): {"n": 2048}
-                for step in range(1, self.expected_steps + 1)
+                str(step): {"n": 2048} for step in range(1, self.expected_steps + 1)
             },
         }
         self._write_json(self.run_dir / "deferred_scoring_summary.json", deferred)
@@ -185,9 +184,9 @@ class ReportRunFixture:
             (step_dir / "data.pt").write_bytes(b"dataloader-state")
             for rank in range(8):
                 for prefix in ("model", "optim", "extra_state"):
-                    (
-                        actor / f"{prefix}_world_size_8_rank_{rank}.pt"
-                    ).write_bytes(b"state")
+                    (actor / f"{prefix}_world_size_8_rank_{rank}.pt").write_bytes(
+                        b"state"
+                    )
             (actor / "fsdp_config.json").write_text("{}", encoding="utf-8")
             huggingface = actor / "huggingface"
             huggingface.mkdir(parents=True, exist_ok=True)
@@ -246,20 +245,14 @@ class ReportRunFixture:
             "metadata": {
                 "training_run_name": self.run_name,
                 "checkpoint_dir": str(
-                    self.ckpt_dir
-                    / "global_step_312"
-                    / "actor"
-                    / "huggingface"
+                    self.ckpt_dir / "global_step_312" / "actor" / "huggingface"
                 ),
                 "checkpoint_step": checkpoint_step,
                 "models": [
                     {
                         "name": "rubric-rlcr",
                         "model_id": str(
-                            self.ckpt_dir
-                            / "global_step_312"
-                            / "actor"
-                            / "huggingface"
+                            self.ckpt_dir / "global_step_312" / "actor" / "huggingface"
                         ),
                         "prompt_name": "gen",
                         "confidence_source": "rubric",
@@ -312,14 +305,10 @@ class ReportRunFixture:
                         1 for record in records if record["parse_status"] == "failed"
                     ),
                     "reask_count": sum(
-                        1
-                        for record in records
-                        if record["reask_response"] is not None
+                        1 for record in records if record["reask_response"] is not None
                     ),
                     "judge_parse_failures": sum(
-                        1
-                        for record in records
-                        if record["judge_status"] == "failed"
+                        1 for record in records if record["judge_status"] == "failed"
                     ),
                 }
             ],
@@ -351,11 +340,14 @@ class ReportRunFixture:
         )
 
 
-def _statuses(report: dict[str, object]) -> dict[str, str]:
-    return {
-        str(section["criterion_id"]): str(section["status"])
-        for section in report["sections"]
-    }
+class ReportSectionReader:
+    """Reads report statuses by criterion id."""
+
+    def statuses(self, report: dict[str, object]) -> dict[str, str]:
+        return {
+            str(section["criterion_id"]): str(section["status"])
+            for section in report["sections"]
+        }
 
 
 def test_empty_run_dir_marks_all_five_sections_incomplete(tmp_path):
@@ -366,10 +358,12 @@ def test_empty_run_dir_marks_all_five_sections_incomplete(tmp_path):
 
     payload = report.as_dict()
     assert [section["criterion_id"] for section in payload["sections"]] == SECTION_IDS
-    assert set(_statuses(payload).values()) == {"INCOMPLETE"}
+    assert set(ReportSectionReader().statuses(payload).values()) == {"INCOMPLETE"}
     assert payload["overall_status"] == "INCOMPLETE"
     assert payload["persistent_paths"]["run_dir"] == str(run_dir)
-    assert payload["persistent_paths"]["ckpt_dir"] == str(run_dir.parent / "checkpoints")
+    assert payload["persistent_paths"]["ckpt_dir"] == str(
+        run_dir.parent / "checkpoints"
+    )
     assert not (run_dir.parent / "checkpoints").exists()
 
 
@@ -379,7 +373,7 @@ def test_complete_smoke_run_judges_only_its_channel_and_not_quality(tmp_path):
 
     report = HotpotQaReportBuilder().build(fixture.run_dir)
     payload = report.as_dict()
-    statuses = _statuses(payload)
+    statuses = ReportSectionReader().statuses(payload)
 
     assert statuses == {
         "local_contract": "PASS",
@@ -415,7 +409,9 @@ def test_complete_full_run_with_smoke_channel_passes_all_five_sections(tmp_path)
     )
     payload = report.as_dict()
 
-    assert _statuses(payload) == {section_id: "PASS" for section_id in SECTION_IDS}
+    assert ReportSectionReader().statuses(payload) == {
+        section_id: "PASS" for section_id in SECTION_IDS
+    }
     assert payload["overall_status"] == "PASS"
     assert payload["run_name"] == full.run_name
     assert payload["experiment_mode"] == "full"
@@ -427,9 +423,7 @@ def test_complete_full_run_with_smoke_channel_passes_all_five_sections(tmp_path)
         "https://github.com/org/repo/releases/tag/run-1"
     )
     assert payload["persistent_paths"]["ckpt_dir"] == str(full.ckpt_dir)
-    assert payload["persistent_paths"]["evidence_dir"] == str(
-        full.layout.evidence_dir
-    )
+    assert payload["persistent_paths"]["evidence_dir"] == str(full.layout.evidence_dir)
     held_out = payload["held_out"]
     assert held_out["recomputed"]["n"] == 500
     assert held_out["counts"]["missing_examples"] == 0
@@ -448,7 +442,7 @@ def test_nonzero_exit_code_fails_the_run_sections(tmp_path):
     fixture.write_exit_code(1)
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    statuses = _statuses(payload)
+    statuses = ReportSectionReader().statuses(payload)
 
     assert statuses["full_training"] == "FAIL"
     assert statuses["checkpoint_integrity"] == "FAIL"
@@ -463,7 +457,7 @@ def test_missing_exit_code_keeps_the_run_incomplete(tmp_path):
     (fixture.run_dir / "exit_code").unlink()
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    statuses = _statuses(payload)
+    statuses = ReportSectionReader().statuses(payload)
 
     assert statuses["local_contract"] == "PASS"
     assert statuses["full_training"] == "INCOMPLETE"
@@ -480,7 +474,9 @@ def test_missing_final_checkpoint_keeps_checkpoint_section_incomplete(tmp_path):
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
 
-    assert _statuses(payload)["checkpoint_integrity"] == "INCOMPLETE"
+    assert (
+        ReportSectionReader().statuses(payload)["checkpoint_integrity"] == "INCOMPLETE"
+    )
     checkpoint = next(
         section
         for section in payload["sections"]
@@ -499,7 +495,7 @@ def test_local_contract_rejects_tampered_frozen_record(tmp_path):
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
 
-    assert _statuses(payload)["local_contract"] == "FAIL"
+    assert ReportSectionReader().statuses(payload)["local_contract"] == "FAIL"
     assert payload["overall_status"] == "FAIL"
 
 
@@ -509,12 +505,12 @@ def test_held_out_evaluation_requires_500_unique_bound_examples(tmp_path):
     evaluation_dir = fixture.run_dir / "evaluation" / "global_step_312"
     generations_path = evaluation_dir / "generations.jsonl"
     lines = generations_path.read_text(encoding="utf-8").splitlines()
-    generations_path.write_text(
-        "\n".join(lines[:-1]) + "\n", encoding="utf-8"
-    )
+    generations_path.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert _statuses(payload)["held_out_evaluation"] == "INCOMPLETE"
+    assert (
+        ReportSectionReader().statuses(payload)["held_out_evaluation"] == "INCOMPLETE"
+    )
     assert payload["held_out"]["counts"]["missing_examples"] == 1
 
 
@@ -527,7 +523,7 @@ def test_held_out_evaluation_rejects_duplicate_examples(tmp_path):
     fixture.write_held_out_evaluation(duplicate_last=True)
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert _statuses(payload)["held_out_evaluation"] == "FAIL"
+    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
     assert payload["overall_status"] == "FAIL"
 
 
@@ -544,7 +540,7 @@ def test_held_out_evaluation_rejects_wrong_checkpoint_binding(tmp_path):
     summary_path.write_text(json.dumps(summary), encoding="utf-8")
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert _statuses(payload)["held_out_evaluation"] == "FAIL"
+    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
     assert "234" in str(payload["sections"][4]["evidence"])
 
 
@@ -561,7 +557,7 @@ def test_held_out_evaluation_rejects_mismatched_recomputed_metrics(tmp_path):
     summary_path.write_text(json.dumps(summary), encoding="utf-8")
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert _statuses(payload)["held_out_evaluation"] == "FAIL"
+    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
 
 
 def test_held_out_evaluation_rejects_incomplete_generation_protocol(tmp_path):
@@ -577,7 +573,7 @@ def test_held_out_evaluation_rejects_incomplete_generation_protocol(tmp_path):
     summary_path.write_text(json.dumps(summary), encoding="utf-8")
 
     payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert _statuses(payload)["held_out_evaluation"] == "FAIL"
+    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
 
 
 def test_report_cli_writes_json_and_markdown_reports(tmp_path):

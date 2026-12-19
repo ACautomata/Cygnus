@@ -29,9 +29,11 @@ class ExampleEvaluation:
     judge_status: JudgeStatus
     candidate_answer: str | None
     answer_fallback: str | None = None
+    finish_reason: str | None = None
+    truncated: bool | None = None
 
     def as_dict(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "model": self.model,
             "dataset": self.dataset,
             "example_id": self.example_id,
@@ -46,6 +48,11 @@ class ExampleEvaluation:
             "candidate_answer": self.candidate_answer,
             "answer_fallback": self.answer_fallback,
         }
+        if self.finish_reason is not None:
+            payload["finish_reason"] = self.finish_reason
+        if self.truncated is not None:
+            payload["truncated"] = self.truncated
+        return payload
 
 
 @dataclass(frozen=True)
@@ -127,14 +134,10 @@ class ModelSummary:
         return {
             "model": self.model,
             "id_average": (
-                self.id_average.as_dict()
-                if self.id_average is not None
-                else None
+                self.id_average.as_dict() if self.id_average is not None else None
             ),
             "ood_average": (
-                self.ood_average.as_dict()
-                if self.ood_average is not None
-                else None
+                self.ood_average.as_dict() if self.ood_average is not None else None
             ),
         }
 
@@ -158,40 +161,22 @@ class PaperSummary:
                 model_names.append(row.model)
         summaries = []
         for model_name in model_names:
-            model_rows = [
-                row for row in rows if row.model == model_name
-            ]
-            id_rows = [
-                row
-                for row in model_rows
-                if domains.get(row.dataset) == "id"
-            ]
-            ood_rows = [
-                row
-                for row in model_rows
-                if domains.get(row.dataset) == "ood"
-            ]
+            model_rows = [row for row in rows if row.model == model_name]
+            id_rows = [row for row in model_rows if domains.get(row.dataset) == "id"]
+            ood_rows = [row for row in model_rows if domains.get(row.dataset) == "ood"]
             summaries.append(
                 ModelSummary(
                     model=model_name,
-                    id_average=(
-                        MetricAverage.from_rows(id_rows)
-                        if id_rows
-                        else None
-                    ),
+                    id_average=(MetricAverage.from_rows(id_rows) if id_rows else None),
                     ood_average=(
-                        MetricAverage.from_rows(ood_rows)
-                        if ood_rows
-                        else None
+                        MetricAverage.from_rows(ood_rows) if ood_rows else None
                     ),
                 )
             )
         return cls(models=tuple(summaries))
 
     def as_dict(self) -> dict[str, object]:
-        return {
-            "models": [summary.as_dict() for summary in self.models]
-        }
+        return {"models": [summary.as_dict() for summary in self.models]}
 
 
 class JsonlEvaluationLog:
@@ -208,9 +193,7 @@ class JsonlEvaluationLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("w", encoding="utf-8") as handle:
             for record in records:
-                handle.write(
-                    json.dumps(record.as_dict(), ensure_ascii=False) + "\n"
-                )
+                handle.write(json.dumps(record.as_dict(), ensure_ascii=False) + "\n")
 
     def reset(self) -> None:
         """Discard every stored record."""
@@ -220,9 +203,7 @@ class JsonlEvaluationLog:
         """Append one record and flush it before returning."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(record.as_dict(), ensure_ascii=False) + "\n"
-            )
+            handle.write(json.dumps(record.as_dict(), ensure_ascii=False) + "\n")
             handle.flush()
 
     def load(self) -> list[ExampleEvaluation]:
@@ -251,9 +232,7 @@ class JsonlEvaluationLog:
             gold_answer=str(payload["gold_answer"]),
             outcome=int(payload["outcome"]),
             confidence=(
-                None
-                if payload["confidence"] is None
-                else float(payload["confidence"])
+                None if payload["confidence"] is None else float(payload["confidence"])
             ),
             parse_status=ParseStatus(str(payload["parse_status"])),
             reask_response=(
@@ -271,6 +250,14 @@ class JsonlEvaluationLog:
                 None
                 if payload.get("answer_fallback") is None
                 else str(payload["answer_fallback"])
+            ),
+            finish_reason=(
+                None
+                if payload.get("finish_reason") is None
+                else str(payload["finish_reason"])
+            ),
+            truncated=(
+                None if payload.get("truncated") is None else bool(payload["truncated"])
             ),
         )
 
@@ -377,8 +364,7 @@ class ScoringCostReport:
             for step in by_step.values()
         )
         solve = sum(
-            float(step.get("solve_generate_sum_s") or 0.0)
-            for step in by_step.values()
+            float(step.get("solve_generate_sum_s") or 0.0) for step in by_step.values()
         )
         n = sum(int(step.get("n") or 0) for step in by_step.values())
         return {
@@ -393,10 +379,7 @@ class ScoringCostReport:
     def _per_rollout(self, total: float, n: int) -> float | None:
         return total / n if n > 0 else None
 
-    def _share(
-        self, numerator: float, denominator: float | None
-    ) -> float | None:
+    def _share(self, numerator: float, denominator: float | None) -> float | None:
         if denominator is None or denominator <= 0.0:
             return None
         return numerator / denominator
-
