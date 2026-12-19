@@ -67,6 +67,10 @@ A skipped check is evidence of a limited run and is never reported as passed.
 
 ## Proof-build protocol and CI cache
 
+Gradient-policy research must also satisfy the claim-to-theorem and trust-base
+requirements in `docs/agents/gradient-policy-formalization.md`; a successful build alone
+does not discharge those research obligations.
+
 Lean dependency preparation and Frontier compilation are separate steps, both
 implemented by `scripts/prepare_proofs.py` (ticket #156):
 
