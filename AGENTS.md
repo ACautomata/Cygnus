@@ -26,6 +26,10 @@ Mechanical Python-standard rules, exemptions, and the incremental baseline. See 
 
 Mandatory Lean 4 formalization, claim-to-theorem traceability, trust boundaries, and proof completion gates for gradient-policy research: see `docs/agents/gradient-policy-formalization.md`.
 
+### RLCR paper wiki
+
+RLCR paper claims, reward theory, methods, and experiment comparisons: see `docs/wiki/rlcr/README.md`.
+
 ### Completion and review
 
 Four completion states, ready-for-review limits, closing conditions, and the requirement-to-runtime trace: see `docs/agents/completion-protocol.md` and `docs/agents/requirement-to-runtime-trace.md`.
