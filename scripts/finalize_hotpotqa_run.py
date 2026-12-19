@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Sequence
@@ -19,8 +21,6 @@ class HotpotQaFinalizeCommand:
         self.scripts_dir = scripts_dir
 
     def build_parser(self):
-        import argparse
-
         parser = argparse.ArgumentParser(
             description=(
                 "Run the HotPotQA reward/cost/deferred summaries and report, "
@@ -80,8 +80,6 @@ class HotpotQaFinalizeCommand:
         return result
 
     def _status_payload(self, run_dir: Path) -> dict[str, object]:
-        import json
-
         try:
             payload = json.loads(
                 (run_dir / "postprocess_status.json").read_text(encoding="utf-8")

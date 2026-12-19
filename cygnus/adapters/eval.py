@@ -146,6 +146,8 @@ class GeneratedSolution:
     response: str
     confidence: ConfidenceReadout
     answer_fallback: str | None
+    finish_reason: str | None = None
+    truncated: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -197,8 +199,7 @@ class PaperConfidenceStrategy:
             ChatMessage(
                 role="assistant",
                 content=(
-                    record.solve_segment
-                    + self.reader.confidence_parser.REASK_PROMPT
+                    record.solve_segment + self.reader.confidence_parser.REASK_PROMPT
                 ),
             ),
         )
@@ -360,45 +361,30 @@ class EvaluationConfigLoader:
         concurrency = int(payload.get("concurrency", 1))
         if concurrency < 1:
             raise ValueError("concurrency must be at least 1")
-        models = tuple(
-            self.model_spec(entry, catalog)
-            for entry in payload["models"]
-        )
-        datasets = tuple(
-            self.dataset_spec(entry) for entry in payload["datasets"]
-        )
+        models = tuple(self.model_spec(entry, catalog) for entry in payload["models"])
+        datasets = tuple(self.dataset_spec(entry) for entry in payload["datasets"])
         return EvaluationConfig(
             models=models,
             datasets=datasets,
-            generation=GenerationSettings(
-                **payload.get("generation", {})
-            ),
+            generation=GenerationSettings(**payload.get("generation", {})),
             output_dir=payload.get("output_dir", "runs/t8-eval"),
             judge=JudgeSettings(**payload.get("judge", {})),
             concurrency=concurrency,
         )
 
-    def resolve_external_paths(
-        self, payload: dict[str, object]
-    ) -> dict[str, object]:
+    def resolve_external_paths(self, payload: dict[str, object]) -> dict[str, object]:
         """Resolve only fields that can point at an external artifact."""
         resolved = dict(payload)
         if "output_dir" in resolved:
-            resolved["output_dir"] = self.expand_path(
-                str(resolved["output_dir"])
-            )
+            resolved["output_dir"] = self.expand_path(str(resolved["output_dir"]))
         resolved["models"] = [
-            self.expand_entry_path(entry, "model_id")
-            for entry in payload["models"]
+            self.expand_entry_path(entry, "model_id") for entry in payload["models"]
         ]
         resolved["datasets"] = [
-            self.expand_entry_path(entry, "local_path")
-            for entry in payload["datasets"]
+            self.expand_entry_path(entry, "local_path") for entry in payload["datasets"]
         ]
         if "judge" in payload:
-            resolved["judge"] = self.expand_entry_path(
-                payload["judge"], "model_id"
-            )
+            resolved["judge"] = self.expand_entry_path(payload["judge"], "model_id")
         return resolved
 
     def expand_entry_path(
@@ -419,10 +405,7 @@ class EvaluationConfigLoader:
             ) from error
         for match in Template.pattern.finditer(value):
             variable = match.group("named") or match.group("braced")
-            if (
-                variable is not None
-                and not self.environment.get(variable, "").strip()
-            ):
+            if variable is not None and not self.environment.get(variable, "").strip():
                 raise ValueError(
                     f"evaluation config requires environment variable "
                     f"{variable!r} to be non-empty"
@@ -436,11 +419,7 @@ class EvaluationConfigLoader:
         prompt = catalog.eval_prompt(prompt_name)
         requested = str(entry.get("confidence_source", "auto"))
         if requested == "auto":
-            requested = (
-                "response"
-                if prompt.confidence_in_response
-                else "reask"
-            )
+            requested = "response" if prompt.confidence_in_response else "reask"
         if requested not in self.CONFIDENCE_SOURCES:
             raise ValueError(
                 f"unknown confidence source {requested!r} for model "
@@ -502,9 +481,7 @@ class PaperEvaluation:
         self.confidence_strategies = confidence_strategies
         self.calibrator = calibrator
         self.prompt_catalog = prompt_catalog
-        self.answer_fallback = answer_fallback or PaperAnswerFallback(
-            AnswerExtractor()
-        )
+        self.answer_fallback = answer_fallback or PaperAnswerFallback(AnswerExtractor())
 
     def evaluate(
         self,
@@ -584,9 +561,7 @@ class PaperEvaluation:
             finally:
                 self._cancel_pending(futures[completed:])
 
-    def _cancel_pending(
-        self, futures: Sequence[Future[PendingEvaluation]]
-    ) -> None:
+    def _cancel_pending(self, futures: Sequence[Future[PendingEvaluation]]) -> None:
         for future in futures:
             future.cancel()
 
@@ -622,21 +597,21 @@ class PaperEvaluation:
         judge: CorrectnessJudge,
         settings: GenerationSettings,
     ) -> PendingEvaluation:
-        response = self.generator.generate(
+        completion = self.generator.generate(
             GenerationRequest(
                 messages=prompt.messages(example.question),
                 temperature=settings.temperature,
                 max_tokens=settings.max_tokens,
                 seed=settings.seed,
             )
-        ).text
+        )
+        response = completion.text
+        finish_reason = getattr(completion, "finish_reason", None)
         answer_fallback = self._generate_answer_fallback(
             prompt, example.question, response, settings
         )
         if answer_fallback is not None:
-            response = self.answer_fallback.augment(
-                response, answer_fallback
-            )
+            response = self.answer_fallback.augment(response, answer_fallback)
         record = RolloutRecord(
             rollout_id=example.example_id,
             group_id=dataset.name,
@@ -644,9 +619,7 @@ class PaperEvaluation:
             solve_segment=response,
             gold_answer=example.gold_answer,
         )
-        readout = strategy.resolve(
-            self.generator, prompt, record, settings
-        )
+        readout = strategy.resolve(self.generator, prompt, record, settings)
         return PendingEvaluation(
             model=model,
             dataset=dataset,
@@ -655,13 +628,19 @@ class PaperEvaluation:
                 response=response,
                 confidence=readout,
                 answer_fallback=answer_fallback,
+                finish_reason=(
+                    finish_reason if isinstance(finish_reason, str) else None
+                ),
+                truncated=(
+                    finish_reason == "length"
+                    if isinstance(finish_reason, str)
+                    else None
+                ),
             ),
             judge=judge,
         )
 
-    def _judge_example(
-        self, pending: PendingEvaluation
-    ) -> ExampleEvaluation:
+    def _judge_example(self, pending: PendingEvaluation) -> ExampleEvaluation:
         example = pending.example
         solution = pending.solution
         judgement = pending.judge.judge(
@@ -683,6 +662,8 @@ class PaperEvaluation:
             judge_status=judgement.status,
             candidate_answer=judgement.candidate_answer,
             answer_fallback=solution.answer_fallback,
+            finish_reason=solution.finish_reason,
+            truncated=solution.truncated,
         )
 
     def _generate_answer_fallback(
@@ -723,17 +704,13 @@ class PaperEvaluation:
         )
         outcomes = [record.outcome for record in records]
         confidences = [
-            record.confidence
-            for record in records
-            if record.confidence is not None
+            record.confidence for record in records if record.confidence is not None
         ]
         return EvaluationRow(
             model=model_name,
             dataset=dataset_name,
             n=len(records),
-            accuracy=(
-                sum(outcomes) / len(outcomes) if outcomes else None
-            ),
+            accuracy=(sum(outcomes) / len(outcomes) if outcomes else None),
             auroc=report.auroc,
             brier_score=report.brier_score,
             ece=report.ece,
@@ -741,17 +718,13 @@ class PaperEvaluation:
                 sum(confidences) / len(confidences) if confidences else None
             ),
             parse_failures=sum(
-                1
-                for record in records
-                if record.parse_status is ParseStatus.FAILED
+                1 for record in records if record.parse_status is ParseStatus.FAILED
             ),
             reask_count=sum(
                 1 for record in records if record.reask_response is not None
             ),
             judge_parse_failures=sum(
-                1
-                for record in records
-                if record.judge_status is JudgeStatus.FAILED
+                1 for record in records if record.judge_status is JudgeStatus.FAILED
             ),
         )
 
@@ -808,9 +781,7 @@ class EvaluationRun:
         rows: list[EvaluationRow] = []
         for model in models:
             for dataset in datasets:
-                examples = self.dataset_loader.load(
-                    dataset, limit=dataset.limit
-                )
+                examples = self.dataset_loader.load(dataset, limit=dataset.limit)
                 records = self._records_for(stored, model, dataset)
                 completed = {record.example_id for record in records}
                 pending = [

@@ -9,7 +9,13 @@ from cygnus.adapters.hotpot_qa_data import (
     HotpotQaParquetExporter,
 )
 from cygnus.adapters.prompts import GEN_PROMPT
-from tests.adapters.fakes import RecordingParquetWriter
+from cygnus.adapters.verl_reward import VerlRolloutReader
+from tests.adapters.fakes import (
+    FakeDataProto,
+    FakeTensor,
+    RecordingParquetWriter,
+    TokenTableTokenizer,
+)
 from tests.adapters.test_cli import ScriptModuleLoader
 
 MODIFIED_PROBLEM = (
@@ -20,30 +26,69 @@ MODIFIED_PROBLEM = (
 )
 
 
-def _spec(split: str = "train") -> DatasetSpec:
-    return DatasetSpec(
-        name="hotpot-qa-modified",
-        dataset_id="mehuldamani/hotpot_qa",
-        split=split,
-        question_field="problem",
-        answer_field="answer",
-        correctness="exact",
-    )
+class HotpotQaDataFixture:
+    """Builds upstream rows, exported rows, and data specifications."""
 
+    def spec(self, split: str = "train") -> DatasetSpec:
+        return DatasetSpec(
+            name="hotpot-qa-modified",
+            dataset_id="mehuldamani/hotpot_qa",
+            split=split,
+            question_field="problem",
+            answer_field="answer",
+            correctness="exact",
+        )
 
-def _upstream_row(problem: str = MODIFIED_PROBLEM, answer: str = "Film Y"):
-    return {
-        "id": "5a7a06995542990198eaf1b3",
-        "problem": problem,
-        "answer": answer,
-        "source": "hotpot",
-        "type": "bridge",
-        "level": "medium",
-        "gold_removed": 1,
-        "removed_titles": ["Distract 1"],
-        "supporting_facts": {"title": ["Support 1"], "sent_id": [0]},
-        "context": {"title": ["Support 1"], "sentences": [["Support 1 text."]]},
-    }
+    def upstream_row(self, problem: str = MODIFIED_PROBLEM, answer: str = "Film Y"):
+        return {
+            "id": "5a7a06995542990198eaf1b3",
+            "problem": problem,
+            "answer": answer,
+            "source": "hotpot",
+            "type": "bridge",
+            "level": "medium",
+            "gold_removed": 1,
+            "removed_titles": ["Distract 1"],
+            "supporting_facts": {"title": ["Support 1"], "sent_id": [0]},
+            "context": {"title": ["Support 1"], "sentences": [["Support 1 text."]]},
+        }
+
+    def valid_rows(self, split: str, count: int) -> list[dict]:
+        return [
+            {
+                "data_source": "mehuldamani/hotpot_qa",
+                "prompt": [
+                    {"role": "system", "content": GEN_PROMPT},
+                    {
+                        "role": "user",
+                        "content": f"\n\nPROBLEM: {MODIFIED_PROBLEM}{i}\n\n",
+                    },
+                ],
+                "ability": "qa",
+                "reward_model": {"style": "rule", "ground_truth": "Film Y"},
+                "extra_info": {
+                    "split": split,
+                    "index": i,
+                    "question": f"{MODIFIED_PROBLEM}{i}",
+                    "answer": "Film Y",
+                    "source": "hotpot",
+                    "source_id": f"id-{split}-{i}",
+                    "task": "qa",
+                    "correctness": "exact",
+                    "judge": "normalized_exact_match",
+                },
+            }
+            for i in range(count)
+        ]
+
+    def upstream_dataset_rows(self, count: int, prefix: str) -> list[dict]:
+        return [
+            self.upstream_row(
+                problem=f"Question: q {prefix} {i}?\n\nSupporting Information: ctx {i}",
+                answer=f"answer-{prefix}-{i}",
+            )
+            for i in range(count)
+        ]
 
 
 class UpstreamHotpotLibrary:
@@ -58,15 +103,19 @@ class UpstreamHotpotLibrary:
         return self.splits[split]
 
 
-def test_exporter_preserves_modified_problem_without_vanilla_removal(tmp_path, monkeypatch):
+def test_exporter_preserves_modified_problem_without_vanilla_removal(
+    tmp_path, monkeypatch
+):
     def forbidden_map(self, row, example_id):
         raise AssertionError("vanilla HotpotQaRowMapper must not run on modified data")
 
     monkeypatch.setattr(HotpotQaRowMapper, "map", forbidden_map)
-    library = UpstreamHotpotLibrary({"train": [_upstream_row()]})
+    library = UpstreamHotpotLibrary({"train": [HotpotQaDataFixture().upstream_row()]})
     writer = RecordingParquetWriter()
 
-    path = HotpotQaParquetExporter(library, writer).export(_spec("train"), tmp_path)
+    path = HotpotQaParquetExporter(library, writer).export(
+        HotpotQaDataFixture().spec("train"), tmp_path
+    )
 
     assert path == tmp_path / "train.parquet"
     assert library.calls == [("mehuldamani/hotpot_qa", None, "train")]
@@ -92,10 +141,12 @@ def test_exporter_preserves_modified_problem_without_vanilla_removal(tmp_path, m
 
 
 def test_exporter_selects_qa_and_normalized_exact_match_metadata(tmp_path):
-    library = UpstreamHotpotLibrary({"test": [_upstream_row()]})
+    library = UpstreamHotpotLibrary({"test": [HotpotQaDataFixture().upstream_row()]})
     writer = RecordingParquetWriter()
 
-    HotpotQaParquetExporter(library, writer).export(_spec("test"), tmp_path)
+    HotpotQaParquetExporter(library, writer).export(
+        HotpotQaDataFixture().spec("test"), tmp_path
+    )
 
     rows, _ = writer.calls[0]
     row = rows[0]
@@ -109,11 +160,13 @@ def test_exporter_selects_qa_and_normalized_exact_match_metadata(tmp_path):
 def test_exporter_keeps_source_order_and_sequential_indices(tmp_path):
     problems = [MODIFIED_PROBLEM + f" row {i}" for i in range(3)]
     library = UpstreamHotpotLibrary(
-        {"train": [_upstream_row(problem=p) for p in problems]}
+        {"train": [HotpotQaDataFixture().upstream_row(problem=p) for p in problems]}
     )
     writer = RecordingParquetWriter()
 
-    HotpotQaParquetExporter(library, writer).export(_spec("train"), tmp_path)
+    HotpotQaParquetExporter(library, writer).export(
+        HotpotQaDataFixture().spec("train"), tmp_path
+    )
 
     rows, _ = writer.calls[0]
     assert [r["extra_info"]["index"] for r in rows] == [0, 1, 2]
@@ -125,12 +178,17 @@ def test_exporter_keeps_source_order_and_sequential_indices(tmp_path):
 
 def test_exporter_supports_test_only_limit_without_touching_source_order(tmp_path):
     library = UpstreamHotpotLibrary(
-        {"train": [_upstream_row(MODIFIED_PROBLEM + str(i)) for i in range(5)]}
+        {
+            "train": [
+                HotpotQaDataFixture().upstream_row(MODIFIED_PROBLEM + str(i))
+                for i in range(5)
+            ]
+        }
     )
     writer = RecordingParquetWriter()
 
     HotpotQaParquetExporter(library, writer).export(
-        _spec("train"), tmp_path, limit=2
+        HotpotQaDataFixture().spec("train"), tmp_path, limit=2
     )
 
     rows, _ = writer.calls[0]
@@ -139,7 +197,7 @@ def test_exporter_supports_test_only_limit_without_touching_source_order(tmp_pat
 
 
 def test_exporter_rejects_non_exact_or_shuffled_spec(tmp_path):
-    library = UpstreamHotpotLibrary({"train": [_upstream_row()]})
+    library = UpstreamHotpotLibrary({"train": [HotpotQaDataFixture().upstream_row()]})
     writer = RecordingParquetWriter()
 
     with pytest.raises(ValueError, match="correctness"):
@@ -165,36 +223,10 @@ def test_exporter_rejects_non_exact_or_shuffled_spec(tmp_path):
     assert writer.calls == []
 
 
-def _valid_rows(split: str, count: int) -> list[dict]:
-    return [
-        {
-            "data_source": "mehuldamani/hotpot_qa",
-            "prompt": [
-                {"role": "system", "content": GEN_PROMPT},
-                {"role": "user", "content": f"\n\nPROBLEM: {MODIFIED_PROBLEM}{i}\n\n"},
-            ],
-            "ability": "qa",
-            "reward_model": {"style": "rule", "ground_truth": "Film Y"},
-            "extra_info": {
-                "split": split,
-                "index": i,
-                "question": f"{MODIFIED_PROBLEM}{i}",
-                "answer": "Film Y",
-                "source": "hotpot",
-                "source_id": f"id-{split}-{i}",
-                "task": "qa",
-                "correctness": "exact",
-                "judge": "normalized_exact_match",
-            },
-        }
-        for i in range(count)
-    ]
-
-
 def test_full_input_contract_accepts_20000_train_and_500_test():
     contract = HotpotQaInputContract()
-    train_rows = _valid_rows("train", 20_000)
-    test_rows = _valid_rows("test", 500)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
+    test_rows = HotpotQaDataFixture().valid_rows("test", 500)
 
     summary = contract.validate_full(train_rows, test_rows)
 
@@ -206,31 +238,40 @@ def test_full_input_contract_rejects_small_sample_exports():
     contract = HotpotQaInputContract()
 
     with pytest.raises(ValueError, match="20,000"):
-        contract.validate_full(_valid_rows("train", 10), _valid_rows("test", 500))
+        contract.validate_full(
+            HotpotQaDataFixture().valid_rows("train", 10),
+            HotpotQaDataFixture().valid_rows("test", 500),
+        )
 
     with pytest.raises(ValueError, match="500"):
-        contract.validate_full(_valid_rows("train", 20_000), _valid_rows("test", 20))
+        contract.validate_full(
+            HotpotQaDataFixture().valid_rows("train", 20_000),
+            HotpotQaDataFixture().valid_rows("test", 20),
+        )
 
 
 def test_full_input_contract_rejects_train_test_mixing():
     contract = HotpotQaInputContract()
-    train_rows = _valid_rows("train", 20_000)
-    test_rows = _valid_rows("test", 500)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
+    test_rows = HotpotQaDataFixture().valid_rows("test", 500)
     test_rows[0]["extra_info"]["split"] = "train"
 
     with pytest.raises(ValueError, match="split"):
         contract.validate_full(train_rows, test_rows)
 
-    test_rows = _valid_rows("test", 500)
+    test_rows = HotpotQaDataFixture().valid_rows("test", 500)
     test_rows[0]["extra_info"]["index"] = 0
-    train_rows[0] = {**train_rows[0], "extra_info": dict(test_rows[0]["extra_info"], split="train")}
+    train_rows[0] = {
+        **train_rows[0],
+        "extra_info": dict(test_rows[0]["extra_info"], split="train"),
+    }
     with pytest.raises(ValueError, match="overlap|held-out"):
         contract.validate_full(train_rows, test_rows)
 
 
 def test_full_input_contract_rejects_missing_or_wrong_judge_metadata():
     contract = HotpotQaInputContract()
-    test_rows = _valid_rows("test", 500)
+    test_rows = HotpotQaDataFixture().valid_rows("test", 500)
 
     for key, bad_value in (
         ("task", "math"),
@@ -238,7 +279,7 @@ def test_full_input_contract_rejects_missing_or_wrong_judge_metadata():
         ("correctness", None),
         ("judge", "math_verify"),
     ):
-        train_rows = _valid_rows("train", 20_000)
+        train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
         if bad_value is None:
             del train_rows[3]["extra_info"][key]
         else:
@@ -249,19 +290,19 @@ def test_full_input_contract_rejects_missing_or_wrong_judge_metadata():
 
 def test_full_input_contract_rejects_empty_problem_and_bad_fields():
     contract = HotpotQaInputContract()
-    test_rows = _valid_rows("test", 500)
+    test_rows = HotpotQaDataFixture().valid_rows("test", 500)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     train_rows[7]["extra_info"]["question"] = "   "
     with pytest.raises(ValueError, match="question"):
         contract.validate_full(train_rows, test_rows)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     train_rows[7]["reward_model"]["ground_truth"] = ""
     with pytest.raises(ValueError, match="ground_truth|answer"):
         contract.validate_full(train_rows, test_rows)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     train_rows[7]["extra_info"]["index"] = 9
     with pytest.raises(ValueError, match="index"):
         contract.validate_full(train_rows, test_rows)
@@ -269,7 +310,7 @@ def test_full_input_contract_rejects_empty_problem_and_bad_fields():
 
 def test_recovered_rollout_fields_do_not_depend_on_prompt_text():
     contract = HotpotQaInputContract()
-    row = _valid_rows("train", 1)[0]
+    row = HotpotQaDataFixture().valid_rows("train", 1)[0]
     row["prompt"] = [{"role": "user", "content": "garbled"}]
 
     recovered = contract.recover_example(row)
@@ -278,18 +319,6 @@ def test_recovered_rollout_fields_do_not_depend_on_prompt_text():
     assert recovered.gold_answer == "Film Y"
     assert recovered.split == "train"
     assert recovered.index == 0
-
-
-
-
-def _upstream_dataset_rows(count: int, prefix: str) -> list[dict]:
-    return [
-        _upstream_row(
-            problem=f"Question: q {prefix} {i}?\n\nSupporting Information: ctx {i}",
-            answer=f"answer-{prefix}-{i}",
-        )
-        for i in range(count)
-    ]
 
 
 class InMemoryParquetStore:
@@ -321,8 +350,8 @@ def test_build_command_exports_train_and_test_and_writes_manifest(tmp_path):
     store = InMemoryParquetStore()
     library = SplitDatasetLibrary(
         {
-            "train": _upstream_dataset_rows(3, "tr"),
-            "test": _upstream_dataset_rows(2, "te"),
+            "train": HotpotQaDataFixture().upstream_dataset_rows(3, "tr"),
+            "test": HotpotQaDataFixture().upstream_dataset_rows(2, "te"),
         }
     )
     command = module.HotpotQaBuild(
@@ -353,8 +382,8 @@ def test_build_command_full_validation_rejects_small_exports(tmp_path):
     store = InMemoryParquetStore()
     library = SplitDatasetLibrary(
         {
-            "train": _upstream_dataset_rows(3, "tr"),
-            "test": _upstream_dataset_rows(2, "te"),
+            "train": HotpotQaDataFixture().upstream_dataset_rows(3, "tr"),
+            "test": HotpotQaDataFixture().upstream_dataset_rows(2, "te"),
         }
     )
     command = module.HotpotQaBuild(
@@ -372,34 +401,34 @@ def test_build_command_full_validation_rejects_small_exports(tmp_path):
 
 def test_full_input_contract_rejects_duplicate_train_indices_and_missing_fields():
     contract = HotpotQaInputContract()
-    test_rows = _valid_rows("test", 500)
+    test_rows = HotpotQaDataFixture().valid_rows("test", 500)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     train_rows[5]["extra_info"]["index"] = 4
     with pytest.raises(ValueError, match="index"):
         contract.validate_full(train_rows, test_rows)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     train_rows[5]["extra_info"]["index"] = True
     with pytest.raises(ValueError, match="index"):
         contract.validate_full(train_rows, test_rows)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     del train_rows[5]["extra_info"]
     with pytest.raises(ValueError, match="extra_info"):
         contract.validate_full(train_rows, test_rows)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     del train_rows[5]["extra_info"]["answer"]
     with pytest.raises(ValueError, match="answer"):
         contract.validate_full(train_rows, test_rows)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     train_rows[5]["ability"] = "math"
     with pytest.raises(ValueError, match="ability"):
         contract.validate_full(train_rows, test_rows)
 
-    train_rows = _valid_rows("train", 20_000)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
     train_rows[5]["prompt"] = []
     with pytest.raises(ValueError, match="prompt"):
         contract.validate_full(train_rows, test_rows)
@@ -407,8 +436,8 @@ def test_full_input_contract_rejects_duplicate_train_indices_and_missing_fields(
 
 def test_full_input_contract_rejects_duplicate_source_ids_within_test():
     contract = HotpotQaInputContract()
-    train_rows = _valid_rows("train", 20_000)
-    test_rows = _valid_rows("test", 500)
+    train_rows = HotpotQaDataFixture().valid_rows("train", 20_000)
+    test_rows = HotpotQaDataFixture().valid_rows("test", 500)
     test_rows[3]["extra_info"]["source_id"] = test_rows[1]["extra_info"]["source_id"]
     test_rows[3]["extra_info"]["question"] = test_rows[1]["extra_info"]["question"]
 
@@ -417,12 +446,11 @@ def test_full_input_contract_rejects_duplicate_source_ids_within_test():
 
 
 def test_verl_reward_reader_recovers_question_and_answer_from_exported_row():
-    from cygnus.adapters.verl_reward import VerlRolloutReader
-    from tests.adapters.fakes import FakeDataProto, FakeTensor, TokenTableTokenizer
-
-    exported = _valid_rows("train", 1)[0]
+    exported = HotpotQaDataFixture().valid_rows("train", 1)[0]
     question = exported["extra_info"]["question"]
-    tokenizer = TokenTableTokenizer({1: "ignored", 2: "<think>t</think><answer>Film Y</answer>"})
+    tokenizer = TokenTableTokenizer(
+        {1: "ignored", 2: "<think>t</think><answer>Film Y</answer>"}
+    )
     batch = FakeDataProto(
         batch={
             "prompts": FakeTensor([[1]]),

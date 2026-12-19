@@ -39,16 +39,15 @@ class HotpotQaRecipeFixture:
         path.write_text(yaml.safe_dump(values, sort_keys=False), encoding="utf-8")
         return path
 
-
-def render(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [sys.executable, str(RENDERER), *args],
-        cwd=ROOT,
-        env={**os.environ, "PYTHONPATH": str(ROOT)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    def render(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, str(RENDERER), *args],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
 
 def test_full_hotpotqa_recipe_is_the_fixed_async_contract():
@@ -219,15 +218,19 @@ def test_math_and_hotpotqa_full_contracts_are_mutually_exclusive():
 
 
 def test_renderer_accepts_hotpotqa_full_contract_and_rejects_both_modes():
-    accepted = render(str(HOTPOTQA_RECIPE), "--require-full-hotpotqa")
+    accepted = HotpotQaRecipeFixture().render(
+        str(HOTPOTQA_RECIPE), "--require-full-hotpotqa"
+    )
     assert accepted.returncode == 0, accepted.stderr
     assert "data.max_prompt_length=3072" in accepted.stdout
     assert "trainer.v1.trainer_mode=colocate_async" in accepted.stdout
 
-    wrong_mode = render(str(HOTPOTQA_RECIPE), "--require-full-math")
+    wrong_mode = HotpotQaRecipeFixture().render(
+        str(HOTPOTQA_RECIPE), "--require-full-math"
+    )
     assert wrong_mode.returncode != 0
 
-    both = render(
+    both = HotpotQaRecipeFixture().render(
         str(HOTPOTQA_RECIPE),
         "--require-full-math",
         "--require-full-hotpotqa",
@@ -240,7 +243,7 @@ def test_renderer_rejects_a_recipe_that_downgrades_the_hotpotqa_contract(tmp_pat
     fixture = HotpotQaRecipeFixture()
     path = fixture.copy_file(tmp_path, **{"trainer.total_training_steps": 4})
 
-    result = render(str(path), "--require-full-hotpotqa")
+    result = HotpotQaRecipeFixture().render(str(path), "--require-full-hotpotqa")
 
     assert result.returncode != 0
     assert "trainer.total_training_steps" in result.stderr

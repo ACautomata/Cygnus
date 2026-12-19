@@ -150,7 +150,9 @@ def test_launcher_precheck_runs_before_any_directory_or_ray_creation():
     )
 
     assert 'if [[ "${PRECHECK_ONLY}" == "1" ]]' in code
-    assert code.index("precheck_hotpotqa.py") < code.index('if [[ "${PRECHECK_ONLY}" == "1" ]]')
+    assert code.index("precheck_hotpotqa.py") < code.index(
+        'if [[ "${PRECHECK_ONLY}" == "1" ]]'
+    )
     assert code.index('if [[ "${PRECHECK_ONLY}" == "1" ]]') < code.index(
         "prepare_hotpotqa_run.py"
     )
@@ -168,16 +170,12 @@ def test_launcher_helper_python_calls_use_the_frozen_pythonpath():
 
     assert (
         'export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:'
-        '${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl'
+        "${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl"
         '${PYTHONPATH:+:${PYTHONPATH}}"'
     ) in code
     assert 'PYTHONPATH="${REPO_ROOT}" "${PYTHON_EXECUTABLE}"' not in code
-    assert code.index("export PYTHONPATH=") < code.index(
-        "render_verl_recipe.py"
-    )
-    assert code.index("export PYTHONPATH=") < code.index(
-        "precheck_hotpotqa.py"
-    )
+    assert code.index("export PYTHONPATH=") < code.index("render_verl_recipe.py")
+    assert code.index("export PYTHONPATH=") < code.index("precheck_hotpotqa.py")
 
 
 def test_launcher_uses_the_persistent_input2_equivalent_layout():
@@ -198,20 +196,22 @@ def test_launcher_pins_the_q_async_wiring_and_no_global_hip_or_sleep_override():
         line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
 
-    assert "export CYGNUS_REWARD_DOMAIN=\"${REWARD_DOMAIN}\"" in code
+    assert 'export CYGNUS_REWARD_DOMAIN="${REWARD_DOMAIN}"' in code
     assert "REWARD_DOMAIN=${REWARD_DOMAIN:-qa}" in code
     assert "export CYGNUS_REWARD_SHAPE=paper" in code
     assert "unset CYGNUS_REWARD_TAU" in code
-    assert "export CYGNUS_CONFIDENCE_SOURCE=\"${CONFIDENCE_SOURCE}\"" in code
+    assert 'export CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"' in code
     assert "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-none}" in code
-    assert "export CYGNUS_DEFERRED_SCORING=\"${DEFERRED_SCORING}\"" in code
-    assert "export CYGNUS_DEFERRED_SCORING_DIR=\"${EVIDENCE_DIR}\"" in code
-    assert "export CYGNUS_DEFERRED_DIAGNOSTICS_DIR=\"${DIAG_DIR}\"" in code
-    assert "export CYGNUS_REWARD_DIAGNOSTICS_DIR=\"${PLACEHOLDER_DIAG_DIR}\"" in code
-    assert "export CYGNUS_SCORING_MAX_TOKENS=\"${SCORING_MAX_TOKENS}\"" in code
-    assert "export CYGNUS_SCORING_REASK_MAX_TOKENS=\"${SCORING_REASK_MAX_TOKENS}\"" in code
-    assert "export CYGNUS_SCORING_CONCURRENCY=\"${SCORING_CONCURRENCY}\"" in code
-    assert "export CYGNUS_HEALTH_ENABLED=\"${HEALTH_ENABLED}\"" in code
+    assert 'export CYGNUS_DEFERRED_SCORING="${DEFERRED_SCORING}"' in code
+    assert 'export CYGNUS_DEFERRED_SCORING_DIR="${EVIDENCE_DIR}"' in code
+    assert 'export CYGNUS_DEFERRED_DIAGNOSTICS_DIR="${DIAG_DIR}"' in code
+    assert 'export CYGNUS_REWARD_DIAGNOSTICS_DIR="${PLACEHOLDER_DIAG_DIR}"' in code
+    assert 'export CYGNUS_SCORING_MAX_TOKENS="${SCORING_MAX_TOKENS}"' in code
+    assert (
+        'export CYGNUS_SCORING_REASK_MAX_TOKENS="${SCORING_REASK_MAX_TOKENS}"' in code
+    )
+    assert 'export CYGNUS_SCORING_CONCURRENCY="${SCORING_CONCURRENCY}"' in code
+    assert 'export CYGNUS_HEALTH_ENABLED="${HEALTH_ENABLED}"' in code
     assert 'export VLLM_PLUGINS=""' in code
     assert "HIP_VISIBLE_DEVICES" not in code
     assert "+actor_rollout_ref.rollout.enable_sleep_mode=false" in code
@@ -233,7 +233,7 @@ def test_launcher_checks_checkpoint_completeness_and_writes_summaries():
     assert "finalize_hotpotqa_run.py" in text
     assert "trap finish_run EXIT" in text
     assert 'echo "${status}" > "${RUN_DIR}/exit_code"' in text
-    assert "rm -f \"${RUN_DIR}/exit_code\"" in text
+    assert 'rm -f "${RUN_DIR}/exit_code"' in text
     assert "launch_record.json" in text
     assert "recipe_overrides.txt" in text
     assert "launch_env.txt" in text
@@ -255,15 +255,18 @@ def test_launcher_never_mutates_the_existing_math_launchers_defaults():
     assert "REWARD_DOMAIN" not in math_async
 
 
-def _launcher_noncomment_code() -> str:
-    text = LAUNCHER.read_text(encoding="utf-8")
-    return "\n".join(
-        line for line in text.splitlines() if not line.lstrip().startswith("#")
-    )
+class LauncherSourceContract:
+    """Reads executable launcher lines without comments."""
+
+    def noncomment_code(self) -> str:
+        text = LAUNCHER.read_text(encoding="utf-8")
+        return "\n".join(
+            line for line in text.splitlines() if not line.lstrip().startswith("#")
+        )
 
 
 def test_finish_run_finalizes_without_swallowing_summary_or_report_failures():
-    code = _launcher_noncomment_code()
+    code = LauncherSourceContract().noncomment_code()
 
     assert "finalize_hotpotqa_run.py" in code
     assert '--training-exit-code "${status}"' in code
@@ -281,7 +284,7 @@ def test_finish_run_finalizes_without_swallowing_summary_or_report_failures():
 
 
 def test_launcher_samples_device_utilization_to_the_persistent_run_dir():
-    code = _launcher_noncomment_code()
+    code = LauncherSourceContract().noncomment_code()
 
     assert 'HY_SMI_LOG="${RUN_DIR}/hy_smi.log"' in code
     assert "HY_SMI_INTERVAL=${HY_SMI_INTERVAL:-10}" in code
@@ -296,7 +299,7 @@ def test_launcher_samples_device_utilization_to_the_persistent_run_dir():
     assert 'kill -TERM "${HY_SMI_SAMPLER_PID}"' in code
     assert "pkill" not in code
     assert "killall" not in code
-    assert "wait \"${HY_SMI_SAMPLER_PID}\"" in code
+    assert 'wait "${HY_SMI_SAMPLER_PID}"' in code
     finish = code.split("finish_run()", 1)[1]
     assert "stop_device_sampler" in finish
     assert "hy_smi.log" in code
@@ -304,7 +307,7 @@ def test_launcher_samples_device_utilization_to_the_persistent_run_dir():
 
 
 def test_launcher_device_sampler_does_not_block_or_fail_training():
-    code = _launcher_noncomment_code()
+    code = LauncherSourceContract().noncomment_code()
     start_lines = []
     for line in code.split("start_device_sampler()", 1)[1].splitlines():
         if line == "}":

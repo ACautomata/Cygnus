@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 from pathlib import Path
@@ -42,7 +43,7 @@ class LaunchFixture:
                     "EXPERIMENT_MODE=${EXPERIMENT_MODE:-}",
                     "RUN_NAME=${RUN_NAME:-default}",
                     "TOTAL_STEPS=${TOTAL_STEPS:-312}",
-                    "REPO_ROOT=$(cd \"$(dirname \"$0\")/..\" && pwd)",
+                    'REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)',
                     "MODEL_PATH=${MODEL_PATH:-}",
                     "",
                 ]
@@ -85,7 +86,10 @@ def test_full_contract_and_persistent_layout(tmp_path):
     layout = HotpotQaRunLayout(settings)
 
     assert layout.run_dir == fixture.persistent / "cygnus" / settings.run_name / "runs"
-    assert layout.ckpt_dir == fixture.persistent / "cygnus" / settings.run_name / "checkpoints"
+    assert (
+        layout.ckpt_dir
+        == fixture.persistent / "cygnus" / settings.run_name / "checkpoints"
+    )
     assert layout.diag_dir == layout.run_dir / "reward_diagnostics"
     assert layout.placeholder_diag_dir == layout.run_dir / "reward_diagnostics_rollout"
     assert layout.evidence_dir == layout.run_dir / "deferred_scoring"
@@ -102,7 +106,10 @@ def test_default_persistent_root_is_the_input2_layout(monkeypatch, tmp_path):
     layout = HotpotQaRunLayout(settings)
 
     assert layout.run_dir == Path("/input2") / "cygnus" / settings.run_name / "runs"
-    assert layout.ckpt_dir == Path("/input2") / "cygnus" / settings.run_name / "checkpoints"
+    assert (
+        layout.ckpt_dir
+        == Path("/input2") / "cygnus" / settings.run_name / "checkpoints"
+    )
 
 
 @pytest.mark.parametrize(
@@ -309,23 +316,23 @@ def test_prepare_freezes_record_script_and_overrides_once(tmp_path):
         "trainer.v1.sampler.custom_sampler.name=CygnusDeferredScoringReplayBuffer"
         in overrides
     )
-    assert "trainer.v1.sampler.custom_sampler.path=" + str(
-        ROOT / "cygnus" / "adapters" / "deferred_sampling.py"
-    ) in overrides
+    assert (
+        "trainer.v1.sampler.custom_sampler.path="
+        + str(ROOT / "cygnus" / "adapters" / "deferred_sampling.py")
+        in overrides
+    )
     assert "algorithm.rollout_correction.rollout_is=token" in overrides
     assert "algorithm.rollout_correction.rollout_is_threshold=2.0" in overrides
     assert "algorithm.rollout_correction.rollout_is_batch_normalize=false" in overrides
     assert "+actor_rollout_ref.rollout.enable_sleep_mode=false" in overrides
     assert any(
-        line.startswith("+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DOMAIN=qa")
+        line.startswith(
+            "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DOMAIN=qa"
+        )
         for line in overrides
     )
-    assert any(
-        "CYGNUS_REWARD_TAU" in line for line in overrides
-    ) is False
-    assert any(
-        "enable_sleep_mode=false" in line for line in overrides
-    )
+    assert any("CYGNUS_REWARD_TAU" in line for line in overrides) is False
+    assert any("enable_sleep_mode=false" in line for line in overrides)
     assert "HIP_VISIBLE_DEVICES" not in "\n".join(overrides)
 
     launch_env = layout.launch_env.read_text(encoding="utf-8")
@@ -364,8 +371,6 @@ def test_prepare_freezes_record_script_and_overrides_once(tmp_path):
 def test_resume_rejects_a_changed_frozen_configuration_without_rewriting(
     tmp_path, change, expected_fragment
 ):
-    import dataclasses
-
     fixture = LaunchFixture(tmp_path)
     settings = fixture.settings("full")
     HotpotQaRunPreparer(settings).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
@@ -392,9 +397,7 @@ def test_resume_rejects_a_changed_frozen_configuration_without_rewriting(
     changed = dataclasses.replace(settings, **replacements)
 
     with pytest.raises(ValueError) as raised:
-        HotpotQaRunPreparer(changed).prepare(
-            GrpoRecipe.load(HOTPOTQA_RECIPE)
-        )
+        HotpotQaRunPreparer(changed).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
 
     assert expected_fragment in str(raised.value)
     assert layout.launch_record.read_bytes() == record_before
@@ -432,7 +435,9 @@ def test_resume_rejects_a_changed_recipe_optimization_without_rewriting(tmp_path
 
     assert layout.launch_record.read_bytes() == record_before
     assert layout.launch_script.read_bytes() == script_before
-    assert json.loads(layout.launch_record.read_text())["training"]["total_steps"] == 312
+    assert (
+        json.loads(layout.launch_record.read_text())["training"]["total_steps"] == 312
+    )
 
 
 def test_invalid_launch_is_rejected_before_the_run_directory_is_created(tmp_path):
@@ -468,9 +473,7 @@ def test_frozen_launch_script_contains_finalization_and_device_sampling(tmp_path
     launcher = ROOT / "scripts" / "launch_hotpotqa_async_cygnus.sh"
     settings = fixture.settings("full", LAUNCHER_SCRIPT=str(launcher))
 
-    prepared = HotpotQaRunPreparer(settings).prepare(
-        GrpoRecipe.load(HOTPOTQA_RECIPE)
-    )
+    prepared = HotpotQaRunPreparer(settings).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
 
     frozen = prepared.layout.launch_script.read_text(encoding="utf-8")
     assert "finalize_hotpotqa_run.py" in frozen
@@ -484,8 +487,6 @@ def test_frozen_launch_script_contains_finalization_and_device_sampling(tmp_path
 def test_resume_rejects_tampered_frozen_launch_artifacts_without_rewriting(
     tmp_path,
 ):
-    import pytest
-
     for relative in (
         "launch_env.txt",
         "launch.sh",
@@ -511,9 +512,7 @@ def test_resume_rejects_tampered_frozen_launch_artifacts_without_rewriting(
         tampered_before = artifact.read_bytes()
 
         with pytest.raises(ValueError, match=relative):
-            HotpotQaRunPreparer(settings).prepare(
-                GrpoRecipe.load(HOTPOTQA_RECIPE)
-            )
+            HotpotQaRunPreparer(settings).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
 
         assert layout.launch_record.read_bytes() == record_before
         assert layout.launch_env.read_bytes() == env_before
@@ -523,13 +522,9 @@ def test_resume_rejects_tampered_frozen_launch_artifacts_without_rewriting(
 
 
 def test_resume_rejects_a_missing_frozen_artifact_manifest(tmp_path):
-    import pytest
-
     fixture = LaunchFixture(tmp_path)
     settings = fixture.settings("full")
-    prepared = HotpotQaRunPreparer(settings).prepare(
-        GrpoRecipe.load(HOTPOTQA_RECIPE)
-    )
+    prepared = HotpotQaRunPreparer(settings).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
     manifest = prepared.layout.run_dir / "frozen_artifacts.json"
     assert manifest.is_file()
     manifest.unlink()
@@ -543,35 +538,25 @@ def test_resume_appends_launch_history_and_preserves_existing_run_artifacts(
 ):
     fixture = LaunchFixture(tmp_path)
     settings = fixture.settings("full")
-    prepared = HotpotQaRunPreparer(settings).prepare(
-        GrpoRecipe.load(HOTPOTQA_RECIPE)
-    )
+    prepared = HotpotQaRunPreparer(settings).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
     layout = prepared.layout
     record_before = layout.launch_record.read_bytes()
     env_before = layout.launch_env.read_bytes()
     script_before = layout.launch_script.read_bytes()
     overrides_before = layout.recipe_overrides.read_bytes()
-    (layout.run_dir / "metrics.jsonl").write_text(
-        '{"step": 1}\n', encoding="utf-8"
-    )
-    (layout.run_dir / "train.log").write_text(
-        "attempt 1 log\n", encoding="utf-8"
-    )
+    (layout.run_dir / "metrics.jsonl").write_text('{"step": 1}\n', encoding="utf-8")
+    (layout.run_dir / "train.log").write_text("attempt 1 log\n", encoding="utf-8")
     diag_file = layout.diag_dir / "reward-diagnostics-1.jsonl"
     diag_file.write_text('{"reward": 1.0}\n', encoding="utf-8")
     (layout.run_dir / "exit_code").write_text("1\n", encoding="utf-8")
     history_path = layout.run_dir / "launch_history.jsonl"
     assert history_path.is_file()
-    first_event = json.loads(
-        history_path.read_text(encoding="utf-8").splitlines()[0]
-    )
+    first_event = json.loads(history_path.read_text(encoding="utf-8").splitlines()[0])
     assert first_event["event"] == "prepared"
     assert first_event["resumed"] is False
     assert first_event["source_revision"]["run_sha"] == "abcdef1"
 
-    resumed = HotpotQaRunPreparer(settings).prepare(
-        GrpoRecipe.load(HOTPOTQA_RECIPE)
-    )
+    resumed = HotpotQaRunPreparer(settings).prepare(GrpoRecipe.load(HOTPOTQA_RECIPE))
 
     assert resumed.resumed is True
     assert layout.launch_record.read_bytes() == record_before

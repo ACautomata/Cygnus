@@ -8,6 +8,7 @@ CI timings from the job summary after merge.
 from __future__ import annotations
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -58,8 +59,7 @@ def test_proof_job_installs_pinned_toolchain_from_repository() -> None:
     install_steps = [
         step
         for step in job["steps"]
-        if "elan" in step.get("run", "")
-        and "toolchain install" in step.get("run", "")
+        if "elan" in step.get("run", "") and "toolchain install" in step.get("run", "")
     ]
     assert len(install_steps) == 1
     install = install_steps[0]
@@ -84,9 +84,9 @@ def test_proof_job_installs_pinned_toolchain_from_repository() -> None:
     assert argument.startswith("$"), argument
     # The argument is a shell variable assigned from lean-toolchain in the step.
     variable = argument.lstrip("$")
-    assert re.search(
-        rf"(?m)^\s*{re.escape(variable)}\s*=.*lean-toolchain", command
-    ), command
+    assert re.search(rf"(?m)^\s*{re.escape(variable)}\s*=.*lean-toolchain", command), (
+        command
+    )
 
 
 def test_proof_job_does_not_depend_on_personal_paths_or_runner_mathlib() -> None:
@@ -134,7 +134,14 @@ def test_proof_job_has_timeout_and_no_ai_model_or_secrets() -> None:
     assert isinstance(timeout, int) and timeout > 0
 
     dumped = yaml.safe_dump(job).lower()
-    for forbidden in ("claude", "pr-agent", "secrets.", "api_key", "openai", "anthropic"):
+    for forbidden in (
+        "claude",
+        "pr-agent",
+        "secrets.",
+        "api_key",
+        "openai",
+        "anthropic",
+    ):
         assert forbidden not in dumped, forbidden
 
 
@@ -172,7 +179,7 @@ def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
     assert "warm" in document.lower()
 
 
-def test_build_outputs_and_dependency_caches_are_not_tracked() -> None:
+def test_build_outputs_and_dependency_caches_are_not_tracked(tmp_path: Path) -> None:
     ignored = [
         "proofs/.lake/build/lib/lean/Frontier.olean",
         "proofs/.lake/packages/mathlib/.lake/build/fake.olean",
@@ -180,15 +187,37 @@ def test_build_outputs_and_dependency_caches_are_not_tracked() -> None:
         ".venv/bin/python",
         ".cache/cygnus-lean/entry/ready.json",
     ]
+    # A prepared worktree links .lake/packages to the shared read-only cache.
+    # Query ignore semantics in a plain temporary checkout instead of asking
+    # Git to traverse that local symlink.
+    checkout = tmp_path / "ignore-contract"
+    checkout.mkdir()
+    shutil.copy(ROOT / ".gitignore", checkout / ".gitignore")
+    initialized = subprocess.run(
+        ["git", "-C", str(checkout), "init", "-q"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert initialized.returncode == 0, initialized.stderr
     for relative in ignored:
         result = subprocess.run(
-            ["git", "-C", str(ROOT), "check-ignore", "-q", relative],
+            ["git", "-C", str(checkout), "check-ignore", "-q", relative],
             check=False,
         )
         assert result.returncode == 0, relative
 
     tracked = subprocess.run(
-        ["git", "-C", str(ROOT), "ls-files", "proofs/.lake", ".lake", ".venv", ".cache"],
+        [
+            "git",
+            "-C",
+            str(ROOT),
+            "ls-files",
+            "proofs/.lake",
+            ".lake",
+            ".venv",
+            ".cache",
+        ],
         capture_output=True,
         text=True,
         check=False,

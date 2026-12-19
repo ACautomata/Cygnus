@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from cygnus.adapters.hotpotqa_device_evidence import (
     DeviceCommandResult,
     HotpotQaDeviceSampler,
@@ -32,7 +34,9 @@ class RecordingDeviceRunner:
         key = argv[-1]
         return self.results.get(
             key,
-            DeviceCommandResult(returncode=0, output="HCU[0] : HCU util in last second : 12%\n"),
+            DeviceCommandResult(
+                returncode=0, output="HCU[0] : HCU util in last second : 12%\n"
+            ),
         )
 
 
@@ -133,44 +137,44 @@ def test_sampler_run_sleeps_the_controllable_interval_between_samples(tmp_path):
 
 
 def test_sampler_rejects_non_positive_interval(tmp_path):
-    import pytest
-
     with pytest.raises(ValueError, match="interval"):
         HotpotQaDeviceSampler(log_path=tmp_path / "x.log", interval_seconds=0)
     with pytest.raises(ValueError, match="interval"):
         HotpotQaDeviceSampler(log_path=tmp_path / "x.log", interval_seconds=-1)
 
 
-def _fake_hy_smi(tmp_path: Path, body: str) -> Path:
-    path = tmp_path / "fake-hy-smi"
-    path.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
-    return path
+class DeviceSamplerCliFixture:
+    """Creates device sampler commands and a fake hy-smi executable."""
 
+    def fake_hy_smi(self, tmp_path: Path, body: str) -> Path:
+        path = tmp_path / "fake-hy-smi"
+        path.write_text(f"#!/usr/bin/env bash\n{body}\n", encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+        return path
 
-def _run_sampler_cli(*args: str) -> subprocess.CompletedProcess:
-    return subprocess.run(
-        [
-            sys.executable,
-            str(SAMPLER_SCRIPT),
-            *args,
-        ],
-        cwd=ROOT,
-        env={**os.environ, "PYTHONPATH": str(ROOT)},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    def run_sampler_cli(self, *args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(SAMPLER_SCRIPT),
+                *args,
+            ],
+            cwd=ROOT,
+            env={**os.environ, "PYTHONPATH": str(ROOT)},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
 
 def test_sampler_cli_writes_bounded_samples_from_hy_smi(tmp_path):
-    fake = _fake_hy_smi(
+    fake = DeviceSamplerCliFixture().fake_hy_smi(
         tmp_path,
         'echo "HCU[0] : HCU util in last second : 42%"',
     )
     log = tmp_path / "hy_smi.log"
 
-    result = _run_sampler_cli(
+    result = DeviceSamplerCliFixture().run_sampler_cli(
         "--log",
         str(log),
         "--interval",
@@ -190,7 +194,7 @@ def test_sampler_cli_writes_bounded_samples_from_hy_smi(tmp_path):
 def test_sampler_cli_records_missing_hy_smi_in_the_log(tmp_path):
     log = tmp_path / "hy_smi.log"
 
-    result = _run_sampler_cli(
+    result = DeviceSamplerCliFixture().run_sampler_cli(
         "--log",
         str(log),
         "--hy-smi",
@@ -208,7 +212,9 @@ def test_sampler_cli_records_missing_hy_smi_in_the_log(tmp_path):
 def test_sampler_cli_rejects_invalid_interval(tmp_path):
     log = tmp_path / "hy_smi.log"
 
-    result = _run_sampler_cli("--log", str(log), "--interval", "0", "--max-samples", "1")
+    result = DeviceSamplerCliFixture().run_sampler_cli(
+        "--log", str(log), "--interval", "0", "--max-samples", "1"
+    )
 
     assert result.returncode == 2
     assert "interval" in result.stderr

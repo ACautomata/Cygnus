@@ -36,6 +36,7 @@ class GenerationRequest:
 @dataclass(frozen=True)
 class GenerationResponse:
     text: str
+    finish_reason: str | None = None
 
 
 class Generator(Protocol):
@@ -59,9 +60,7 @@ class OpenAICompatibleGenerator:
     401 raise immediately. ``max_attempts`` counts the initial try.
     """
 
-    TRANSIENT_HTTP_STATUSES = frozenset(
-        {408, 409, 425, 429, 500, 502, 503, 504}
-    )
+    TRANSIENT_HTTP_STATUSES = frozenset({408, 409, 425, 429, 500, 502, 503, 504})
 
     def __init__(
         self,
@@ -148,10 +147,15 @@ class OpenAICompatibleGenerator:
             response_payload = json.loads(response.read().decode("utf-8"))
 
         try:
+            choice = response_payload["choices"][0]
+            finish_reason = choice.get("finish_reason")
             return GenerationResponse(
-                text=response_payload["choices"][0]["message"]["content"]
+                text=choice["message"]["content"],
+                finish_reason=(
+                    finish_reason if isinstance(finish_reason, str) else None
+                ),
             )
-        except (KeyError, IndexError, TypeError) as error:
+        except (AttributeError, KeyError, IndexError, TypeError) as error:
             raise RuntimeError(
                 f"unexpected generation response: {response_payload!r}"
             ) from error
@@ -242,9 +246,7 @@ class RoundRobinGenerator:
 
         last_error: Exception | None = None
         for offset in range(len(self.generators)):
-            generator = self.generators[
-                (start + offset) % len(self.generators)
-            ]
+            generator = self.generators[(start + offset) % len(self.generators)]
             try:
                 return generator.generate(request)
             except Exception as error:
