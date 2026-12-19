@@ -8,14 +8,10 @@ name: Claude Code
 # The fallback step runs inside the same job, so the job is green as soon as either
 # provider succeeds. A GLM outage therefore does not leave a red cross on the PR.
 #
-#   1. pull_request opened / synchronize / reopened / ready_for_review -> automatic review.
-#      Draft PRs are skipped; marking a draft ready for review fires ready_for_review,
-#      which runs the review for the first time.
-#   2. @claude in a comment, a review, or an issue -> the standard mention flow.
+#   @claude in a comment, a review, or an issue -> the standard mention flow.
+#   Automatic gated reviews live in pr-agent.yml + claude-review.yml.
 
 on:
-  pull_request:
-    types: [opened, synchronize, ready_for_review, reopened]
   issue_comment:
     types: [created]
   pull_request_review_comment:
@@ -33,89 +29,7 @@ permissions:
   actions: read # lets Claude read CI results on the PR
 
 jobs:
-  # ---- 1. Automatic review when a PR is opened or receives new commits ----
-  review:
-    name: Claude Code review (GLM, Kimi fallback)
-    # Bot-authored PRs (dependabot, renovate) would fail the actor check inside the action,
-    # so they are skipped here instead of producing a red check.
-    if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.user.type != 'Bot' &&
-      !github.event.pull_request.draft
-    runs-on: ubuntu-latest
-    concurrency:
-      group: claude-code-review-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 1
-
-      # Primary provider. continue-on-error keeps the job alive for the fallback step;
-      # the step outcome still reads 'failure', which is what gates the second step.
-      - name: Claude Code (GLM)
-        id: primary
-        continue-on-error: true
-        # anthropics/claude-code-action v1.0.290 plus one commit: inline-comment
-        # classification goes through ANTHROPIC_BASE_URL with the configured Haiku
-        # model (needed for gateways).
-        uses: ACAutomata/claude-code-action@b3b5706bb709b160de471d70a227b75160fbf522
-        with:
-          anthropic_api_key: ${{ secrets.GLM_CODING_PLAN_API_KEY }}
-          # Runs on the workflow token. The default path exchanges an OIDC token for a
-          # Claude GitHub App installation token and stops with "Claude Code is not
-          # installed on this repository" until https://github.com/apps/claude is
-          # installed on the repo. Remove this line after installing the app to post
-          # as claude[bot], the identity a direct @claude mention uses.
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          # Forces tag mode on pull_request events, i.e. the same pipeline as an @claude
-          # mention. Without a prompt, tag mode fires only when the PR title or body
-          # mentions @claude, so this prompt is what makes every PR trigger.
-          track_progress: true
-          claude_args: --permission-mode auto
-          prompt: |
-            Review this pull request. Compare the branch against the base branch and read the surrounding code before judging the diff. Report bugs, security issues, and regressions first, then missing tests and documentation. Do not commit or push changes unless the pull request explicitly asks for them.
-        env:
-          # [1m] is Claude Code's 1M-context selector; GLM-5.4 and GLM-5.3-Flash both support 1M.
-          ANTHROPIC_BASE_URL: "https://open.bigmodel.cn/api/anthropic"
-          ANTHROPIC_MODEL: "glm-5.4[1m]"
-          ANTHROPIC_DEFAULT_OPUS_MODEL: "glm-5.4[1m]"
-          ANTHROPIC_DEFAULT_SONNET_MODEL: "glm-5.3-flash[1m]"
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: "glm-5.3-flash[1m]"
-          CLAUDE_CODE_AUTO_COMPACT_WINDOW: "512000"
-          CLAUDE_CODE_MAX_CONTEXT_TOKENS: "1000000"
-          API_TIMEOUT_MS: "3000000"
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-          DISABLE_TELEMETRY: "1"
-
-      # Fallback provider. Runs only when the primary step failed, so this step decides
-      # the job result: green when Kimi succeeds, red only when both providers failed.
-      - name: Claude Code (Kimi fallback)
-        if: steps.primary.outcome == 'failure'
-        # Kimi Code (CN), Anthropic protocol. The 256K request limit is available on every
-        # tier that includes k3.1-pro; [1m] needs the Pro tier and is left out on purpose.
-        uses: ACAutomata/claude-code-action@b3b5706bb709b160de471d70a227b75160fbf522
-        with:
-          anthropic_api_key: ${{ secrets.KIMI_CODING_PLAN_API_KEY }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          track_progress: true
-          claude_args: --permission-mode auto
-          prompt: |
-            Review this pull request. Compare the branch against the base branch and read the surrounding code before judging the diff. Report bugs, security issues, and regressions first, then missing tests and documentation. Do not commit or push changes unless the pull request explicitly asks for them.
-        env:
-          ANTHROPIC_BASE_URL: "https://api.kimi.com/coding/"
-          ANTHROPIC_MODEL: "k3.1-pro"
-          ANTHROPIC_DEFAULT_OPUS_MODEL: "k3.1-pro"
-          ANTHROPIC_DEFAULT_SONNET_MODEL: "kimi-for-coding"
-          ANTHROPIC_DEFAULT_HAIKU_MODEL: "kimi-for-coding"
-          CLAUDE_CODE_AUTO_COMPACT_WINDOW: "262144"
-          CLAUDE_CODE_MAX_CONTEXT_TOKENS: "262144"
-          API_TIMEOUT_MS: "3000000"
-          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
-          DISABLE_TELEMETRY: "1"
-
-  # ---- 2. Direct @claude mentions (same triggers as the upstream example) ----
+  # ---- Direct @claude mentions (same triggers as the upstream example) ----
   mention:
     name: Claude Code (@claude)
     if: >-
@@ -135,7 +49,8 @@ jobs:
       - name: Claude Code (GLM)
         id: primary
         continue-on-error: true
-        uses: ACAutomata/claude-code-action@b3b5706bb709b160de471d70a227b75160fbf522
+        # Follow main for new features.
+        uses: ACAutomata/claude-code-action@main
         with:
           anthropic_api_key: ${{ secrets.GLM_CODING_PLAN_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
@@ -155,7 +70,8 @@ jobs:
 
       - name: Claude Code (Kimi fallback)
         if: steps.primary.outcome == 'failure'
-        uses: ACAutomata/claude-code-action@b3b5706bb709b160de471d70a227b75160fbf522
+        # Follow main for new features.
+        uses: ACAutomata/claude-code-action@main
         with:
           anthropic_api_key: ${{ secrets.KIMI_CODING_PLAN_API_KEY }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
