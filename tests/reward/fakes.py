@@ -2,6 +2,23 @@ from cygnus.reward.rubric import ScoringRequest
 from cygnus.reward.scorer import ReaskRequest
 
 
+class ForbiddenMathVerification(BaseException):
+    """Raised when the QA production path touches math verification."""
+
+
+class ForbiddenMathVerify:
+    """math-verify double that records and rejects every call."""
+
+    def __init__(self):
+        self.calls = 0
+
+    def __call__(self, *args, **kwargs):
+        self.calls += 1
+        raise ForbiddenMathVerification(
+            "QA production path must not call math-verify"
+        )
+
+
 class FakeScorer:
     """Scripted scorer at the reward-entry boundary."""
 

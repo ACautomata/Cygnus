@@ -25,7 +25,11 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Sequence
 
-from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory
+from cygnus.adapters.reward_entry import (
+    AbsentScorer,
+    RecordedReplayPolicy,
+    RewardEntryFactory,
+)
 from cygnus.reward.entry import RolloutReward, RewardEntry
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
 from cygnus.reward.recorded import (
@@ -415,8 +419,12 @@ class GroupScoreCoordinator:
         return slot.results[row.rollout_id]
 
     def _score_single(self, row: VerlRolloutRow) -> RolloutReward:
+        config = self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
         result = RecordedBatchScoring(
-            self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+            config,
+            policy=RecordedReplayPolicy().for_factory(
+                self.entry_factory, config
+            ),
         ).score(
             [row.record()],
             {row.rollout_id: row.recording},
@@ -435,8 +443,14 @@ class GroupScoreCoordinator:
         records = [row.record() for row in rows]
         recordings = {row.rollout_id: row.recording for row in rows}
         try:
+            config = self.entry_factory.config(
+                ConfidenceSource.SCORING_SEGMENT
+            )
             result = RecordedBatchScoring(
-                self.entry_factory.config(ConfidenceSource.SCORING_SEGMENT)
+                config,
+                policy=RecordedReplayPolicy().for_factory(
+                    self.entry_factory, config
+                ),
             ).score(records, recordings)
             penalties = [
                 self.overlong_penalty.adjust(row.response_length)

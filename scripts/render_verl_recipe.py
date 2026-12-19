@@ -10,6 +10,7 @@ from typing import Sequence
 from cygnus.adapters.verl_config import (
     ArmRecipeRenderer,
     GrpoRecipe,
+    HotpotQaFullRecipe,
     PaperMathRecipe,
     TwoArmRecipes,
 )
@@ -30,8 +31,22 @@ class RecipePrinter:
         if args.reward_tau is not None and args.arm != "b":
             parser.error("--reward-tau only applies to --arm b")
         recipe = GrpoRecipe.load(Path(args.recipe))
+        full_modes = [
+            name
+            for name, enabled in (
+                ("--require-full-math", args.require_full_math),
+                ("--require-full-hotpotqa", args.require_full_hotpotqa),
+            )
+            if enabled
+        ]
+        if len(full_modes) > 1:
+            parser.error(
+                "--require-full-math and --require-full-hotpotqa are mutually exclusive"
+            )
         if args.require_full_math:
             PaperMathRecipe(recipe).validate()
+        if args.require_full_hotpotqa:
+            HotpotQaFullRecipe(recipe).validate()
         for override in self.overrides(recipe, args):
             print(override)
         return 0
@@ -55,6 +70,11 @@ class RecipePrinter:
             "--require-full-math",
             action="store_true",
             help="reject every deviation from the complete synchronous Math recipe",
+        )
+        parser.add_argument(
+            "--require-full-hotpotqa",
+            action="store_true",
+            help="reject every deviation from the complete HotPotQA-Modified recipe",
         )
         parser.add_argument(
             "--arm",

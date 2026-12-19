@@ -47,6 +47,13 @@ def test_criterion_status_policy_prefers_fail_over_incomplete_and_pass():
     )
 
 
+def test_criterion_status_renders_as_its_value_on_supported_python_versions():
+    assert str(CriterionStatus.PASS) == "PASS"
+    assert str(CriterionStatus.INCOMPLETE) == "INCOMPLETE"
+    assert "{}".format(CriterionStatus.FAIL) == "FAIL"
+    assert CriterionStatus("REPORT") is CriterionStatus.REPORT
+
+
 def test_criterion_result_round_trips_the_shared_status_value():
     result = CriterionResult.from_dict(
         {

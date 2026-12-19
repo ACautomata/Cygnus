@@ -398,3 +398,154 @@ class ArmRecipeRenderer:
             # environment override in the launcher does.
             overrides.append(f'{self.TAU_OVERRIDE}="{arm.reward_tau}"')
         return overrides
+
+
+HOTPOTQA_COMMON_EXPECTED: dict[str, Any] = {
+    "trainer.total_epochs": 1,
+    "data.max_prompt_length": 3072,
+    "data.max_response_length": 1536,
+    "data.filter_overlong_prompts": False,
+    "data.truncation": "left",
+    "data.shuffle": True,
+    "data.seed": 43,
+    "actor_rollout_ref.rollout.n": 32,
+    "actor_rollout_ref.rollout.temperature": 0.7,
+    "actor_rollout_ref.rollout.seed": 43,
+    "actor_rollout_ref.rollout.calculate_log_probs": True,
+    "actor_rollout_ref.actor.optim.lr": 1.0e-6,
+    "actor_rollout_ref.actor.optim.lr_scheduler_type": "constant",
+    "actor_rollout_ref.actor.optim.lr_warmup_steps_ratio": 0.05,
+    "actor_rollout_ref.actor.use_kl_loss": False,
+    "actor_rollout_ref.actor.kl_loss_coef": 0.0,
+    "actor_rollout_ref.actor.entropy_coeff": 0,
+    "actor_rollout_ref.actor.loss_agg_mode": "token-mean",
+    "actor_rollout_ref.actor.clip_ratio": 0.2,
+    "actor_rollout_ref.actor.ppo_epochs": 1,
+    "actor_rollout_ref.actor.data_loader_seed": 43,
+    "actor_rollout_ref.actor.fsdp_config.seed": 43,
+    "actor_rollout_ref.actor.strategy": "fsdp2",
+    "algorithm.adv_estimator": "grpo",
+    "algorithm.norm_adv_by_std_in_grpo": False,
+    "algorithm.use_kl_in_reward": False,
+    "algorithm.kl_ctrl.kl_coef": 0.0,
+    "trainer.v1.trainer_mode": "colocate_async",
+    "trainer.v1.colocate_async.num_warmup_batches": 1,
+    "trainer.v1.sampler.max_off_policy_threshold": 8,
+    "algorithm.rollout_correction.rollout_is": "token",
+    "algorithm.rollout_correction.rollout_is_threshold": 2.0,
+    "algorithm.rollout_correction.rollout_is_batch_normalize": False,
+    "+actor_rollout_ref.rollout.enable_sleep_mode": False,
+}
+HOTPOTQA_FULL_EXPECTED: dict[str, Any] = {
+    **HOTPOTQA_COMMON_EXPECTED,
+    "trainer.total_training_steps": 312,
+    "data.train_batch_size": 64,
+    "actor_rollout_ref.actor.ppo_mini_batch_size": 64,
+}
+HOTPOTQA_SMOKE_EXPECTED: dict[str, Any] = {
+    **HOTPOTQA_COMMON_EXPECTED,
+    "trainer.total_training_steps": 4,
+    "data.train_batch_size": 2,
+    "actor_rollout_ref.actor.ppo_mini_batch_size": 2,
+}
+HOTPOTQA_MINIMUM_VALUES: dict[str, int] = {
+    "actor_rollout_ref.rollout.max_model_len": 7168,
+}
+
+
+class ExactRecipeContract:
+    """Checks one recipe against exact scalar values, types, and minimums."""
+
+    def __init__(
+        self,
+        label: str,
+        expected: Mapping[str, Any],
+        minimum_values: Mapping[str, int] | None = None,
+        reject_undeclared: bool = False,
+    ) -> None:
+        self.label = label
+        self.expected = dict(expected)
+        self.minimum_values = dict(minimum_values or {})
+        self.reject_undeclared = reject_undeclared
+
+    def validate(self, recipe: GrpoRecipe) -> None:
+        recipe.validate()
+        values = recipe.values
+        allowed = set(self.expected) | set(self.minimum_values)
+        mismatches: list[str] = []
+        for key, expected in self.expected.items():
+            if key not in values:
+                mismatches.append(f"{key}: missing, expected {expected!r}")
+                continue
+            actual = values[key]
+            if type(actual) is not type(expected) or actual != expected:
+                mismatches.append(
+                    f"{key}: got {actual!r} ({type(actual).__name__}), "
+                    f"expected {expected!r} ({type(expected).__name__})"
+                )
+        for key, minimum in self.minimum_values.items():
+            if key not in values:
+                mismatches.append(
+                    f"{key}: missing, expected integer >= {minimum!r}"
+                )
+                continue
+            actual = values[key]
+            if (
+                type(actual) is not int
+                or isinstance(actual, bool)
+                or actual < minimum
+            ):
+                mismatches.append(
+                    f"{key}: got {actual!r} ({type(actual).__name__}), "
+                    f"expected integer >= {minimum!r}"
+                )
+        if self.reject_undeclared:
+            for key in sorted(set(values) - allowed):
+                mismatches.append(
+                    f"{key}: undeclared key is not part of the {self.label}"
+                )
+        if mismatches:
+            raise ValueError(
+                f"recipe does not match the {self.label}: "
+                + "; ".join(mismatches)
+            )
+
+
+class HotpotQaFullRecipe:
+    """The exact 312-step HotPotQA-Modified asynchronous contract."""
+
+    EXPECTED = HOTPOTQA_FULL_EXPECTED
+    MINIMUM_VALUES = HOTPOTQA_MINIMUM_VALUES
+    LABEL = "full HotPotQA contract"
+
+    def __init__(self, recipe: GrpoRecipe) -> None:
+        self.recipe = recipe
+        self.contract = ExactRecipeContract(
+            self.LABEL,
+            self.EXPECTED,
+            self.MINIMUM_VALUES,
+            reject_undeclared=True,
+        )
+
+    def validate(self) -> None:
+        self.contract.validate(self.recipe)
+
+
+class HotpotQaSmokeRecipe:
+    """The fixed 4-step smoke scale of the HotPotQA contract."""
+
+    EXPECTED = HOTPOTQA_SMOKE_EXPECTED
+    MINIMUM_VALUES = HOTPOTQA_MINIMUM_VALUES
+    LABEL = "smoke HotPotQA contract"
+
+    def __init__(self, recipe: GrpoRecipe) -> None:
+        self.recipe = recipe
+        self.contract = ExactRecipeContract(
+            self.LABEL,
+            self.EXPECTED,
+            self.MINIMUM_VALUES,
+            reject_undeclared=True,
+        )
+
+    def validate(self) -> None:
+        self.contract.validate(self.recipe)
