@@ -10,6 +10,22 @@ Issues and specs live as GitHub issues, driven with the `gh` CLI. See `docs/agen
 
 The five canonical triage roles keep their default label strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`); `/wayfinder` adds the `wayfinder:` ticket-type labels. See `docs/agents/triage-labels.md`.
 
+### Contribution policy
+
+Git Flow branch model (`feature/*`, experiment-as-`release/*`, `hotfix/*`,
+plus the coordinator's `ticket/<n>` and `integration/<spec>`), Conventional
+Commits subjects and pull-request titles, and the requirement that every pull
+request references a real GitHub issue: see `docs/agents/contribution-policy.md`.
+
+**Issues come first.** Users may forget to create one. Create the issue as soon
+as the requirement is clear from the conversation, then implement, then open
+the pull request. Before opening a pull request, confirm the corresponding
+issue exists; if it does not, create it first and reference it (`Closes #N`,
+`Refs #N`, or `Part of #N` per the policy's base-branch rules).
+
+Local Git hooks give fast feedback only: `bash scripts/install_git_hooks.sh`.
+The pull-request `contribution-policy` check is the enforcement layer.
+
 ### Domain docs
 
 single-context — one root `GLOSSARY.md` and root `docs/adr/`. See `docs/agents/domain.md`.

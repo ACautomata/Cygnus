@@ -4,6 +4,25 @@ Single source of truth for how spec work is isolated, handed off, merged, and
 validated. Always-loaded agent instructions (`AGENTS.md`) only point here; they
 do not restate these rules.
 
+## Where this sits in Git Flow
+
+Branch naming, commit subjects, and issue-linked pull requests are owned by
+`docs/agents/contribution-policy.md`. This section only records how the
+coordinator's branches compose with them:
+
+- `ticket/<n>` (and `feature/<issue>-<slug>`) are development lines. The
+  coordinator merges them serially into `integration/<spec>`.
+- When a spec's integration is complete, `integration/<spec>` merges into the
+  experiment's `release/<issue>-<experiment>` branch. The release carries the
+  experiment's training, evaluation, and evidence.
+- When the experiment evidence is accepted, the release merges into `main`.
+- A change that is not part of an experiment (CI fix, documentation, small bug
+  fix) may go from `feature/<issue>-<slug>` directly to `main`; it does not
+  need an integration or release branch.
+
+Experiment logs and final run records are published to GitHub Releases and
+large artifacts stay on persistent mounted volumes; neither enters Git.
+
 ## Precedence
 
 Existing session-level worktree instructions take precedence over any generic
