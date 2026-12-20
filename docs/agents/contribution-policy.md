@@ -4,61 +4,70 @@ Single source of truth for branch naming, commit messages, and the requirement
 that every pull request references a real GitHub issue. `AGENTS.md` only
 navigates here. Decided in ticket #174.
 
-**Adoption.** The Git Flow model applies to **new branches from now on**.
-Branches created before this policy keep working under their existing names
-(see `grandfathered_patterns` in the policy block). No branch is renamed.
+**Adoption.** Standard Git Flow applies to **new branches from now on**. The
+older coordinator-specific names (`ticket/<n>`, `integration/<spec>`) are
+retired: new work uses `feature/*` and `develop`. Branches created before this
+policy keep working under their existing names (see `grandfathered_patterns`).
+No existing branch is renamed by this policy.
 
 ## Branch model
 
-| Kind | Pattern | Purpose | Lifetime |
-| --- | --- | --- | --- |
-| `main` | `main` | Accepted, merged work. The only permanent trunk. | Permanent |
-| Feature | `feature/<issue>-<slug>` or `feature/<slug>` | Development of one change. | Until merged |
-| Release (experiment) | `release/<issue>-<experiment>` | **One experiment**: implementation, training runs, evaluation, and the evidence that closes it. | Until the experiment is accepted |
-| Hotfix | `hotfix/<issue>-<slug>` or `hotfix/<slug>` | Urgent fix branched from `main`. | Until merged back |
-| Coordinator worktree | `ticket/<n>` | Fixed per-ticket isolation created by the coordinator. | Until the ticket is integrated |
-| Spec integration | `integration/<spec>` | Coordinator integration branch for one spec. | Until integrated into its release or `main` |
+Two long-lived branches, plus short-lived topic branches:
 
-There is **no `develop` branch**: `main` is the only permanent trunk and
-`release/*` carries the experiment-level integration fork.
+| Kind | Pattern | Branches from | Merges into | Purpose |
+| --- | --- | --- | --- | --- |
+| `main` | `main` | — | — | Accepted, released work. Only `release/*` and `hotfix/*` merge here. |
+| `develop` | `develop` | — | `release/*`, `main` | Integration line for all development. |
+| Feature | `feature/<issue>-<slug>` or `feature/<slug>` | `develop` | `develop` | One change. |
+| Release (experiment) | `release/<issue>-<experiment>` | `develop` | `main` **and** back to `develop` | One experiment: implementation, training, evaluation, evidence. |
+| Hotfix | `hotfix/<issue>-<slug>` or `hotfix/<slug>` | `main` | `main` **and** back to `develop` | Urgent fix. |
+
+There is no `ticket/<n>` or `integration/<spec>` in the new model. The
+coordinator creates per-ticket worktrees on **`feature/<issue>-<slug>`**
+branches and merges serially into **`develop`** (see `workspace-protocol.md`).
 
 `<slug>` is lowercase ASCII letters and digits with single inner `-` or `_`
-separators. `<issue>` is the ticket number and is preferred whenever a ticket
-exists, for example `feature/174-contribution-policy`.
+separators. `<issue>` is the ticket number, preferred whenever a ticket exists,
+for example `feature/174-contribution-policy`.
 
-### Hierarchy: how work reaches `main`
+### Hierarchy
 
 ```
-ticket/<n> / feature/<issue>-<slug>
-        │  coordinator merges serially
-        ▼
-integration/<spec>            (one spec's integration line)
-        │  spec integration complete
-        ▼
-release/<issue>-<experiment>  (one experiment: code + training + evaluation + evidence)
-        │  experiment evidence accepted
-        ▼
-      main
+feature/<issue>-<slug>  ──┐
+                          │  coordinator merges serially
+                          ▼
+                       develop ────────────────┐
+                          │                    │
+              release/<issue>-<experiment>     │  (cut from develop)
+                          │                    │
+              experiment evidence accepted     │
+                          │                    │
+                          ▼                    │
+                        main ◄──────────────────┘  (release merges back to develop)
+
+hotfix/<issue>-<slug>: main → fix → main + develop
 ```
 
-- An experiment change follows the full chain above. The coordinator still
-  owns every merge into `integration/<spec>`; see `workspace-protocol.md`.
-- A non-experiment change (CI fix, documentation, small bug fix) may go from
-  `feature/<issue>-<slug>` straight to `main` through its pull request.
-- `hotfix/<issue>-<slug>` branches from `main` and merges back to `main` and
-  to any open release that needs the fix.
+- Development: `feature/*` → `develop`.
+- An experiment: cut `release/<issue>-<experiment>` from `develop`, run its
+  training, evaluation, and evidence there. When accepted, merge the release
+  into `main` **and** back into `develop`.
+- A hotfix: branch from `main`, merge to `main` and back to `develop`.
+- Only `release/*` and `hotfix/*` ever target `main`. A `feature/*` pull
+  request targets `develop`.
 
 ### Why experiments are releases
 
 An experiment is not done when its code merges; it is done when its training,
 evaluation, and evidence exist. That lifecycle matches a release branch:
 
-1. Branch `release/<issue>-<experiment>` for the experiment ticket.
-2. Development tickets land in it through the coordinator's serialized merges.
+1. Cut `release/<issue>-<experiment>` from `develop` for the experiment ticket.
+2. Development features land in `develop`; the release carries the experiment.
 3. Training and evaluation run from that release. Logs and final run records
    are published to **GitHub Releases**; large artifacts stay on persistent
    mounted volumes. Neither enters Git (see `document-policy.md`).
-4. When the experiment evidence is accepted, merge the release into `main`.
+4. When the experiment evidence is accepted, merge the release into `main` and
+   back into `develop`.
 5. A code-only pull request inside an experiment references its ticket with
    `Refs #N` or `Part of #N` and must not auto-close it.
 
@@ -78,8 +87,8 @@ Conventional Commits:
   breaking change.
 - Git-generated merge and revert subjects are accepted as-is.
 
-**Squash merges make the pull-request title the commit that reaches `main`.**
-The pull-request title follows the same rule, and CI enforces it on
+**Squash merges make the pull-request title the commit that reaches the base
+branch.** The pull-request title follows the same rule, enforced on
 `pull_request` events including `edited`. A trailing `(#NNN)` suffix is
 tolerated to match existing history.
 
@@ -94,16 +103,16 @@ Every pull request body must name at least one real GitHub issue:
 A bare `#N` with no keyword does not count. The number must resolve to an
 **issue**, not to another pull request: GitHub shares one number space across
 both, so CI resolves each reference through the API and rejects references
-that are pull requests or do not exist. The check re-runs on `edited`, so
-adding and then deleting a reference does not bypass it.
+that are pull requests or do not exist. The check re-runs on `edited`.
 
 Strictness depends on the **base branch**:
 
-| Base | Requirement |
-| --- | --- |
-| `main` | At least one closing reference, or an explicit `Part of #N`. `Refs #N` alone is not enough. |
-| `release/<issue>-<experiment>` | Must not close the release's own experiment ticket (`Closes #<issue>` is rejected). Use `Refs #N` / `Part of #N` until the evidence is accepted. Other tickets may be closed. |
-| anything else | At least one resolvable issue reference. |
+| Base | Branch-source rule | Issue-reference rule |
+| --- | --- | --- |
+| `main` | Head must be `release/*` or `hotfix/*`. | At least one closing reference or explicit `Part of #N`. `Refs #N` alone is not enough. |
+| `develop` | Head must be `feature/*`, `release/*`, or `hotfix/*`. | At least one closing reference or explicit `Part of #N`. |
+| `release/<issue>-<experiment>` | Any. | Must not close the release's own experiment ticket (`Closes #<issue>` is rejected). Use `Refs #N` / `Part of #N`. |
+| anything else | Any. | At least one resolvable issue reference. |
 
 ## Agent rule: the issue comes first
 
@@ -125,9 +134,9 @@ requirement is clear from the conversation, then implement, then open the PR.
 Local hooks give fast feedback only; they are not the enforcement boundary.
 The only local override is Git's native `--no-verify`; there is no separate
 skip flag. After this lands, mark the `contribution-policy` job as a required
-status check on `main`. GitHub rulesets can additionally restrict branch
-creation to the patterns above; that is a maintainer action and is **not**
-performed by this change.
+status check on `main` and `develop`. GitHub rulesets can additionally restrict
+branch creation to the patterns above; that is a maintainer action and is
+**not** performed by this change.
 
 ### Installing the local hooks
 
@@ -147,7 +156,7 @@ a rule means editing it here.
 
 ```json contribution-policy
 {
-  "version": 1,
+  "version": 2,
   "commit": {
     "types": ["feat", "fix", "docs", "refactor", "test", "perf", "chore", "ci", "build", "style", "revert"],
     "description": "Conventional Commits subject; scope optional; Chinese or English description; optional (#NNN) suffix; PR titles follow the same rule",
@@ -155,10 +164,10 @@ a rule means editing it here.
     "merge_subject_prefixes": ["Merge ", "Revert \""]
   },
   "branches": {
-    "permanent": ["main"],
+    "permanent": ["main", "develop"],
     "prefixes": ["feature", "release", "hotfix"],
-    "coordinator_patterns": ["^ticket/[0-9]+$", "^integration/[A-Za-z0-9._-]+$"],
-    "grandfathered_patterns": ["^worktree-[a-z-]+$", "^docs/[A-Za-z0-9._/-]+$", "^review/[A-Za-z0-9._/-]+$", "^feat/[A-Za-z0-9._/-]+$", "^recovered/[A-Za-z0-9._/-]+$", "^recovery/[A-Za-z0-9._/-]+$"],
+    "coordinator_patterns": [],
+    "grandfathered_patterns": ["^worktree-[a-z-]+$", "^docs/[A-Za-z0-9._/-]+$", "^review/[A-Za-z0-9._/-]+$", "^feat/[A-Za-z0-9._/-]+$", "^recovered/[A-Za-z0-9._/-]+$", "^recovery/[A-Za-z0-9._/-]+$", "^ticket/[0-9]+$", "^integration/[A-Za-z0-9._/-]+$"],
     "slug_pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$",
     "examples": ["feature/174-contribution-policy", "release/125-bimodal-reward", "hotfix/173-ci-gate"]
   },
@@ -167,7 +176,10 @@ a rule means editing it here.
     "reference_keywords": ["refs", "references", "part of"],
     "body_required": true,
     "title_follows_commit_policy": true,
+    "main_head_prefixes": ["release", "hotfix"],
+    "develop_head_prefixes": ["feature", "release", "hotfix"],
     "main_requires": "closing or part-of reference",
+    "develop_requires": "closing or part-of reference",
     "release_base_forbids_closing_own_experiment": true
   }
 }

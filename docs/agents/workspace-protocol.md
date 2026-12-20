@@ -10,15 +10,17 @@ Branch naming, commit subjects, and issue-linked pull requests are owned by
 `docs/agents/contribution-policy.md`. This section only records how the
 coordinator's branches compose with them:
 
-- `ticket/<n>` (and `feature/<issue>-<slug>`) are development lines. The
-  coordinator merges them serially into `integration/<spec>`.
-- When a spec's integration is complete, `integration/<spec>` merges into the
-  experiment's `release/<issue>-<experiment>` branch. The release carries the
-  experiment's training, evaluation, and evidence.
-- When the experiment evidence is accepted, the release merges into `main`.
-- A change that is not part of an experiment (CI fix, documentation, small bug
-  fix) may go from `feature/<issue>-<slug>` directly to `main`; it does not
-  need an integration or release branch.
+- Development happens on `feature/<issue>-<slug>` branches. The coordinator
+  merges them serially into **`develop`**. There is no `ticket/<n>` or
+  `integration/<spec>` in the new model; those names are grandfathered for
+  pre-existing branches only.
+- An experiment cuts `release/<issue>-<experiment>` from `develop` and carries
+  its training, evaluation, and evidence.
+- When the experiment evidence is accepted, the release merges into `main`
+  **and** back into `develop`.
+- Only `release/*` and `hotfix/*` target `main`. A non-experiment change (CI
+  fix, documentation, small bug fix) goes from `feature/<issue>-<slug>` to
+  `develop`; it does not need a release branch.
 
 Experiment logs and final run records are published to GitHub Releases and
 large artifacts stay on persistent mounted volumes; neither enters Git.
@@ -33,17 +35,17 @@ switch worktrees itself.
 ## Coordinator
 
 - Before dispatch, the coordinator creates or assigns an isolated ticket worktree
-  at a fixed absolute path, on branch `ticket/<n>` based on the integration
-  branch (`integration/<spec>`).
-- Ordinary merges are performed serially by the coordinator in the integration
-  worktree. Only one writer touches the integration worktree at a time.
+  at a fixed absolute path, on branch `feature/<issue>-<slug>` based on
+  `develop`.
+- Ordinary merges are performed serially by the coordinator in the `develop`
+  worktree. Only one writer touches the `develop` worktree at a time.
 - A separate merger agent is used only when conflict resolution needs
   independently reviewable judgment. That agent receives a fixed worktree and
   no concurrent writers may touch it while it works.
 - After each merge, run the affected tests and the shared production-contract
   tests (the `merge` scope of `scripts/validate.py`).
-- Run full validation once at integration completion, and again only when later
-  integration changes invalidate that earlier full result.
+- Run full validation once at `develop` integration completion, and again only when later
+  `develop` changes invalidate that earlier full result.
 
 ## Implementer
 
@@ -79,7 +81,7 @@ pull-request CI. Its scopes are:
 - `merge`: affected tests plus shared production-contract tests after each
   merge.
 - `full`: complete Python regression plus every deterministic check, run once
-  at integration completion.
+  at `develop` integration completion.
 - `proof`: proof checks only.
 
 A skipped check is evidence of a limited run and is never reported as passed.

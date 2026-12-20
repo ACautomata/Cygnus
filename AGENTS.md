@@ -12,10 +12,10 @@ The five canonical triage roles keep their default label strings (`needs-triage`
 
 ### Contribution policy
 
-Git Flow branch model (`feature/*`, experiment-as-`release/*`, `hotfix/*`,
-plus the coordinator's `ticket/<n>` and `integration/<spec>`), Conventional
-Commits subjects and pull-request titles, and the requirement that every pull
-request references a real GitHub issue: see `docs/agents/contribution-policy.md`.
+Standard Git Flow: two long-lived branches `main` and `develop`, plus
+`feature/*`, experiment-as-`release/*`, and `hotfix/*`. Conventional Commits
+subjects and pull-request titles, and the requirement that every pull request
+references a real GitHub issue: see `docs/agents/contribution-policy.md`.
 
 **Issues come first.** Users may forget to create one. Create the issue as soon
 as the requirement is clear from the conversation, then implement, then open

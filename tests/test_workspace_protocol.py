@@ -43,7 +43,7 @@ class WorkspaceHarness:
         (path / "README.md").write_text("base\n")
         cls.git(path, "add", "-A")
         cls.git(path, "commit", "-q", "-m", "base")
-        cls.git(path, "branch", "integration/spec-154")
+        cls.git(path, "branch", "develop")
 
     @classmethod
     def add_worktree(
@@ -102,7 +102,7 @@ def test_protocol_document_states_the_required_rules() -> None:
 
     # Serialized coordinator merges; merger only for conflict judgment.
     assert "serially" in lowered
-    assert "integration worktree" in lowered
+    assert "`develop` worktree" in lowered
     assert "merger" in lowered
     assert "conflict" in lowered
     assert "no concurrent writers" in lowered or "no other writer" in lowered
@@ -110,7 +110,7 @@ def test_protocol_document_states_the_required_rules() -> None:
     # Layered validation.
     assert "after each merge" in lowered
     assert "shared production-contract tests" in lowered
-    assert "once at integration completion" in lowered
+    assert "once at `develop` integration completion" in lowered
     assert "invalidate" in lowered
     assert "scripts/validate.py" in text
     for scope in ("ticket", "merge", "full", "proof"):
@@ -146,20 +146,20 @@ def test_parallel_implementers_keep_independent_worktrees_and_serialized_merges(
 ) -> None:
     repo = tmp_path / "repo"
     WorkspaceHarness.init_repo(repo)
-    integration = tmp_path / "wt-integration"
+    integration = tmp_path / "wt-develop"
     ticket_a = tmp_path / "wt-ticket-161"
     ticket_b = tmp_path / "wt-ticket-162"
-    WorkspaceHarness.add_worktree(repo, integration, "integration/spec-154")
-    WorkspaceHarness.add_worktree(repo, ticket_a, "ticket/161", start_point="integration/spec-154")
-    WorkspaceHarness.add_worktree(repo, ticket_b, "ticket/162", start_point="integration/spec-154")
+    WorkspaceHarness.add_worktree(repo, integration, "develop")
+    WorkspaceHarness.add_worktree(repo, ticket_a, "feature/161-alpha", start_point="develop")
+    WorkspaceHarness.add_worktree(repo, ticket_b, "feature/162-beta", start_point="develop")
 
     # Two implementers work in their own fixed directories and branches.
     commit_a = WorkspaceHarness.commit_file(ticket_a, "a.txt", "from 161\n", "feat: 161")
     commit_b = WorkspaceHarness.commit_file(ticket_b, "b.txt", "from 162\n", "feat: 162")
 
-    assert WorkspaceHarness.git(ticket_a, "rev-parse", "--abbrev-ref", "HEAD") == "ticket/161"
-    assert WorkspaceHarness.git(ticket_b, "rev-parse", "--abbrev-ref", "HEAD") == "ticket/162"
-    assert WorkspaceHarness.git(integration, "rev-parse", "--abbrev-ref", "HEAD") == "integration/spec-154"
+    assert WorkspaceHarness.git(ticket_a, "rev-parse", "--abbrev-ref", "HEAD") == "feature/161-alpha"
+    assert WorkspaceHarness.git(ticket_b, "rev-parse", "--abbrev-ref", "HEAD") == "feature/162-beta"
+    assert WorkspaceHarness.git(integration, "rev-parse", "--abbrev-ref", "HEAD") == "develop"
     assert commit_a != commit_b
 
     # Branches and directories stay independent: no cross-visibility.
@@ -174,17 +174,17 @@ def test_parallel_implementers_keep_independent_worktrees_and_serialized_merges(
     ).returncode != 0
 
     # Coordinator merges serially in the integration worktree.
-    WorkspaceHarness.git(integration, "merge", "--no-ff", "-q", "-m", "merge 161", "ticket/161")
+    WorkspaceHarness.git(integration, "merge", "--no-ff", "-q", "-m", "merge 161", "feature/161-alpha")
     assert (integration / "a.txt").is_file() and not (integration / "b.txt").exists()
-    WorkspaceHarness.git(integration, "merge", "--no-ff", "-q", "-m", "merge 162", "ticket/162")
+    WorkspaceHarness.git(integration, "merge", "--no-ff", "-q", "-m", "merge 162", "feature/162-beta")
     assert (integration / "a.txt").is_file() and (integration / "b.txt").is_file()
 
     merge_log = WorkspaceHarness.git(integration, "log", "--merges", "--format=%s")
     assert merge_log.splitlines() == ["merge 162", "merge 161"]
 
     # Implementer worktrees are untouched by integration writes.
-    assert WorkspaceHarness.git(ticket_a, "rev-parse", "--abbrev-ref", "HEAD") == "ticket/161"
-    assert WorkspaceHarness.git(ticket_b, "rev-parse", "--abbrev-ref", "HEAD") == "ticket/162"
+    assert WorkspaceHarness.git(ticket_a, "rev-parse", "--abbrev-ref", "HEAD") == "feature/161-alpha"
+    assert WorkspaceHarness.git(ticket_b, "rev-parse", "--abbrev-ref", "HEAD") == "feature/162-beta"
     assert WorkspaceHarness.git(ticket_a, "rev-parse", "HEAD") == commit_a
     assert WorkspaceHarness.git(ticket_b, "rev-parse", "HEAD") == commit_b
     assert not (ticket_a / "b.txt").exists()

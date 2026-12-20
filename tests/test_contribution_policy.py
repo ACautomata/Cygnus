@@ -127,6 +127,7 @@ def test_invalid_subjects_explain_the_fix(policy, subject):
     "branch",
     [
         "main",
+        "develop",
         "feature/174-contribution-policy",
         "feature/contribution-policy",
         "release/125-bimodal-reward",
@@ -152,7 +153,6 @@ def test_valid_branches(policy, branch):
         "feature/174-",
         "feature/174-Bad",
         "release//x",
-        "develop",
         "random-branch",
         "bugfix/1-x",
         "HEAD",
@@ -375,7 +375,7 @@ def test_gateway_end_to_end_with_recorded_event(tmp_path, policy, monkeypatch):
             "number": 1,
             "title": "feat: add policy",
             "body": "Closes #174",
-            "base": {"ref": "main"},
+            "base": {"ref": "develop"},
             "head": {"ref": "feature/174-contribution-policy"},
         }
     }
@@ -432,3 +432,51 @@ def test_cross_repository_reference_is_resolved_against_its_own_repo(policy):
     assert client.requests == ["repos/ACautomata/other/issues/9"]
     assert records[0].is_issue
     assert records[0].repository == "ACautomata/other"
+
+
+def test_main_rejects_feature_head(policy):
+    records = [IssueRecord(number=174, is_issue=True)]
+    verdict = PullRequestGate(policy).evaluate(
+        "main", "Closes #174", records, head_branch="feature/174-x"
+    )
+    assert not verdict.accepted
+    assert "main" in verdict.message and "develop" in verdict.message
+
+
+def test_main_accepts_release_and_hotfix_heads(policy):
+    records = [IssueRecord(number=174, is_issue=True)]
+    for head in ("release/174-exp", "hotfix/174-fix"):
+        assert PullRequestGate(policy).evaluate(
+            "main", "Closes #174", records, head_branch=head
+        ).accepted, head
+
+
+def test_develop_rejects_non_topic_heads(policy):
+    records = [IssueRecord(number=174, is_issue=True)]
+    bad = PullRequestGate(policy).evaluate(
+        "develop", "Closes #174", records, head_branch="main"
+    )
+    assert not bad.accepted
+    for head in ("feature/174-x", "release/174-exp", "hotfix/174-fix"):
+        assert PullRequestGate(policy).evaluate(
+            "develop", "Closes #174", records, head_branch=head
+        ).accepted, head
+
+
+def test_develop_requires_closing_or_part_of(policy):
+    records = [IssueRecord(number=174, is_issue=True)]
+    assert not PullRequestGate(policy).evaluate(
+        "develop", "Refs #174", records, head_branch="feature/174-x"
+    ).accepted
+    assert PullRequestGate(policy).evaluate(
+        "develop", "Part of #174", records, head_branch="feature/174-x"
+    ).accepted
+
+
+def test_retired_ticket_and_integration_are_grandfathered_not_new(policy):
+    # Existing ticket/integration branches still resolve (grandfathered), but
+    # the model no longer lists them as a creation pattern.
+    branch = BranchRule(policy)
+    assert branch.evaluate("ticket/174").accepted
+    assert branch.evaluate("integration/spec-133").accepted
+    assert policy.coordinator_patterns == ()

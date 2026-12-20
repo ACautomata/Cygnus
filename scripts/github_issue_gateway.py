@@ -128,7 +128,9 @@ class PullRequestPolicyRunner:
         references = parser.parse(body)
         gateway = IssueGateway(self.repository)
         records = gateway.resolve_all(references)
-        verdicts["issues"] = PullRequestGate(policy).evaluate(base, body, records)
+        verdicts["issues"] = PullRequestGate(policy).evaluate(
+            base, body, records, head
+        )
         lines = [
             f"PR #{pull_request.get('number')}: {head} -> {base}",
             f"title: {title}",

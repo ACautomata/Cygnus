@@ -105,7 +105,7 @@ class ContributionPolicy:
         self.prefixes = tuple(self._strings("branches", "prefixes"))
         self.coordinator_patterns = tuple(
             re.compile(item)
-            for item in self._strings("branches", "coordinator_patterns")
+            for item in self._section("branches").get("coordinator_patterns", [])
         )
         self.grandfathered_patterns = tuple(
             re.compile(item)
@@ -119,6 +119,12 @@ class ContributionPolicy:
         )
         self.reference_keywords = frozenset(
             self._strings("pull_request", "reference_keywords")
+        )
+        self.main_head_prefixes = tuple(
+            self._strings("pull_request", "main_head_prefixes")
+        )
+        self.develop_head_prefixes = tuple(
+            self._strings("pull_request", "develop_head_prefixes")
         )
         escaped = "|".join(re.escape(item) for item in self.types)
         self.subject_pattern = re.compile(
@@ -293,9 +299,41 @@ class PullRequestGate:
     def _link(number: int, repository: str) -> str:
         return f"{repository}#{number}" if repository else f"#{number}"
 
+    def check_head(self, base_branch: str, head_branch: str) -> Verdict:
+        """Git Flow restricts which branches may target main and develop."""
+        if not head_branch:
+            return Verdict.ok()
+        prefix = head_branch.partition("/")[0]
+        if base_branch == "main" and prefix not in self.policy.main_head_prefixes:
+            allowed = ", ".join(f"{item}/*" for item in self.policy.main_head_prefixes)
+            return Verdict.reject(
+                f"only {allowed} may target main, but the head branch is "
+                f"{head_branch!r}. Features target develop; main takes releases "
+                "and hotfixes"
+            )
+        if (
+            base_branch == "develop"
+            and prefix not in self.policy.develop_head_prefixes
+        ):
+            allowed = ", ".join(
+                f"{item}/*" for item in self.policy.develop_head_prefixes
+            )
+            return Verdict.reject(
+                f"only {allowed} may target develop, but the head branch is "
+                f"{head_branch!r}"
+            )
+        return Verdict.ok()
+
     def evaluate(
-        self, base_branch: str, body: str, records: list[IssueRecord]
+        self,
+        base_branch: str,
+        body: str,
+        records: list[IssueRecord],
+        head_branch: str = "",
     ) -> Verdict:
+        source = self.check_head(base_branch, head_branch)
+        if not source.accepted:
+            return source
         references = self.parser.parse(body)
         if not references:
             return Verdict.reject(
@@ -332,14 +370,14 @@ class PullRequestGate:
             return Verdict.reject("; ".join(problems))
         if not issues:
             return Verdict.reject("no resolvable issue reference")
-        if base_branch == "main":
+        if base_branch in ("main", "develop"):
             if not any(item.reference.closing for item in issues) and not any(
                 item.reference.keyword == "part of" for item in issues
             ):
                 return Verdict.reject(
-                    "a pull request targeting main must complete a ticket "
-                    "('Closes #N') or explicitly continue one ('Part of #N'); "
-                    "'Refs #N' alone is not enough"
+                    f"a pull request targeting {base_branch} must complete a "
+                    "ticket ('Closes #N') or explicitly continue one "
+                    "('Part of #N'); 'Refs #N' alone is not enough"
                 )
         release = RELEASE_PREFIX.match(base_branch)
         if release:
