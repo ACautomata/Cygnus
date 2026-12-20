@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / "scripts" / "validate.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
 STABLE_CHECKS = {
+    "contribution-policy",
     "python-tests",
     "shell-syntax",
     "proof",
@@ -49,6 +50,7 @@ class FacadeHarness:
         for name in (
             "validate.py",
             "check_support.py",
+            "contribution_policy.py",
             "doc_layout.py",
             "python_standards.py",
             "requirement_trace.py",
@@ -58,6 +60,19 @@ class FacadeHarness:
                 ROOT / "scripts" / name, root / "scripts" / name
             )
         return root
+
+    @staticmethod
+    def install_contribution_policy(root: Path) -> None:
+        """Give a temporary root the real policy documents.
+
+        The document policy comes along because ``doc-layout`` classifies every
+        tracked Markdown file; without it the contribution policy document
+        itself would be reported as unclassified.
+        """
+        for name in ("contribution-policy.md", "document-policy.md"):
+            policy = root / "docs" / "agents" / name
+            policy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(ROOT / "docs" / "agents" / name, policy)
 
     @staticmethod
     def run_facade(
@@ -90,6 +105,7 @@ class FacadeHarness:
 
     @classmethod
     def init_git_repo(cls, root: Path) -> None:
+        cls.install_contribution_policy(root)
         cls.git(root, "init", "-q")
         cls.git(root, "config", "user.email", "test@example.com")
         cls.git(root, "config", "user.name", "Test")
@@ -103,6 +119,7 @@ class FacadeHarness:
 
 def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     root = FacadeHarness.make_root(tmp_path)
+    FacadeHarness.install_contribution_policy(root)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     (root / "tests" / "test_proof_ok.py").write_text(
@@ -121,9 +138,11 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     by_name = FacadeHarness.checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     assert by_name["proof"]["status"] == "passed"
+    # The policy documents are installed, so both policy checks really run.
+    assert by_name["doc-layout"]["status"] == "passed"
+    assert by_name["contribution-policy"]["status"] == "passed"
     for name in (
         "shell-syntax",
-        "doc-layout",
         "python-standards",
         "proof-docs",
         "requirement-trace",
