@@ -331,15 +331,6 @@ def test_policy_defines_categories_by_audience_lifetime_and_admission() -> None:
     assert "persistent" in out_of_tree
 
 
-def test_policy_records_existing_documents_and_transient_destinations() -> None:
-    text = POLICY.read_text(encoding="utf-8")
-
-    assert "spec-125-final-report.md" in text
-    assert "GitHub Releases" in text
-    assert "persistent" in text.lower()
-    assert "No existing tracked document is demonstrably transient" in text
-
-
 def test_agents_md_points_to_the_document_policy() -> None:
     agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 

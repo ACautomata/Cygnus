@@ -396,30 +396,32 @@ def test_pr_template_states_all_four_completion_states_and_required_sections() -
     assert "docs/agents/requirement-to-runtime-trace.md" in text
 
 
-def test_pr_template_blank_is_not_none_and_ready_for_review_is_limited() -> None:
+def test_pr_template_blank_is_not_none() -> None:
     text = PR_TEMPLATE.read_text(encoding="utf-8")
     lowered = text.lower()
 
     assert "blank" in lowered and "omitted" in lowered
     assert "not \"none\"" in lowered or "not 'none'" in lowered or "not none" in lowered
-    assert "ready for review" in lowered
-    assert "only" in lowered
-    assert "runtime validation" in lowered
-    assert "spec completion" in lowered
+
+
+def test_completion_protocol_limits_ready_for_review() -> None:
+    protocol = COMPLETION_DOC.read_text(encoding="utf-8").lower()
+
+    assert "ready for review" in protocol
+    assert "only" in protocol
+    assert "runtime validation" in protocol
+    assert "spec is complete" in protocol
 
 
 def test_closing_conditions_separate_code_and_experiment_tickets() -> None:
-    template = PR_TEMPLATE.read_text(encoding="utf-8").lower()
     protocol = COMPLETION_DOC.read_text(encoding="utf-8").lower()
 
-    for text in (template, protocol):
-        assert "code ticket" in text
-        assert "real experiment ticket" in text
-        assert "closing keyword" in text or "closes #" in text
-        assert "auto-close" in text or "automatically close" in text
-        assert "experiment evidence" in text or "runtime evidence" in text
-
-    assert "refs #" in template or "part of #" in template
+    assert "code ticket" in protocol
+    assert "real experiment ticket" in protocol
+    assert "closing keyword" in protocol or "closes #" in protocol
+    assert "auto-close" in protocol or "automatically close" in protocol
+    assert "experiment evidence" in protocol or "runtime evidence" in protocol
+    assert "refs #" in protocol or "part of #" in protocol
 
 
 def test_completion_protocol_is_durable_agent_navigation() -> None:

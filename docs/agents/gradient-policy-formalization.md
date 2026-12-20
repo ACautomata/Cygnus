@@ -66,13 +66,11 @@ Lean 4 工具链形式化其核心数学机制；每条可形式化的科研主�
 ## 可信基础
 
 - 使用 `proofs/lean-toolchain` 与 `proofs/lake-manifest.json` 固定的 Lean 4 和依赖版本。
-- 新增或修改的证明不得使用 `sorry`、`admit`、`native_decide` 或新增 `axiom`。
+- `sorry`、`admit`、`native_decide` 与 `axiom` 由 `tests/test_proof_sources.py` 扫描
+  `proofs/Frontier/**` 强制禁止。
 - 对每条新增或语义改变的公开主张定理执行 `#print axioms`。公理依赖只能包含
   `propext`、`Classical.choice`、`Quot.sound` 的子集；出现 `sorryAx` 或自定义公理即为失败。
-- 将构建、禁止项检查和公开定理的公理探针纳入 `proof` 标记测试，使 CI 能复现相同检查。
-  临时探针与构建输出不提交到 Git。
-- 新叶子模块加入 `proofs/Frontier.lean`；同步 `proofs/README.md` 的模块、定理计数、边界和
-  公理信息，以及 `proofs/theorem-classification.json`。公开文稿定理按现有规则同步 TeX。
+  公开主张定理的公理探针纳入 `proof` 标记测试；临时探针与构建输出不提交到 Git。
 - 不把 Lean 已编译表述为独立 kernel 重放、生产代码验证或实验验证。每项证据按实际执行的
   工具与范围命名。
 
