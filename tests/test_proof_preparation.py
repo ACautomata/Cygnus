@@ -599,11 +599,11 @@ def test_full_proof_session_runs_one_frontier_build(tmp_path: Path) -> None:
     result = PytestRunner.run(repo, env, "-m", "proof")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "10 passed" in result.stdout, result.stdout
+    assert "12 passed" in result.stdout, result.stdout
     assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
     assert len(LakeLog.exact(tmp_path, "build")) == 1
     assert LakeLog.matching(tmp_path, "update") == []
-    assert len(LakeLog.matching(tmp_path, "env lean")) == 5
+    assert len(LakeLog.matching(tmp_path, "env lean")) == 6
     assert (repo / "proofs" / ".lake" / "cygnus-build-success.json").is_file()
 
 

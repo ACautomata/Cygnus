@@ -1,6 +1,6 @@
 # Frontier：rubric-RLCR 估计器与机制层定理包
 
-本包是 spec #57 的可核验交付物，由 tickets #58–#63 增量建成，并由 ticket #126 增加 T1 信息状态见证、ticket #127 增加 T2 联合策略桥梁、ticket #128 增加 T3 奖励形状对照、ticket #129 增加 T4 冻结 rollout 估计器对照、ticket #130 增加 T5 有限策略优化定理。它把 rubric-rlcr
+本包是 spec #57 的可核验交付物，由 tickets #58–#63 增量建成，并由 ticket #126 增加 T1 信息状态见证、ticket #127 增加 T2 联合策略桥梁、ticket #128 增加 T3 奖励形状对照、ticket #129 增加 T4 冻结 rollout 估计器对照、ticket #130 增加 T5 有限策略优化定理；本次论文解读增加 T6 静态准确率审计。它把 rubric-rlcr
 相对 RLCR 在**估计器层**（单步策略梯度估计器的条件方差、基线与直接依赖项）与
 **机制层**（协议奖励、解析失败填补、容量域）能正面陈述的命题写成 Lean 定理，并对
 「证不到」的部分给出显式边界。
@@ -12,7 +12,7 @@
 
 ## 模块表
 
-`Frontier.lean` 是汇总导入，import 全部 28 个叶子模块；`lakefile.toml` 的
+`Frontier.lean` 是汇总导入，import 全部 29 个叶子模块；`lakefile.toml` 的
 `globs = ["Frontier", "Frontier.+"]` 与 `defaultTargets = ["Frontier"]` 保证
 `lake build` 既编译汇总文件本身、也编译整个 glob（只写 `"Frontier.+"` 时 Lake 不编译
 根模块，`Frontier.lean` 的 import 错误会被漏掉；本票已修正）。
@@ -23,7 +23,7 @@ import 方向为 `Layers` ← `Bridge|Estimator|Mechanism` ← `Grid`，无环�
 `Audit/JointPolicy` 依赖 `Audit/InformationState`；`Audit/RewardComparison` 依赖
 `Layers/Protocol`；`Audit/EstimatorComparison` 依赖 `Estimator/Baseline`、
 `Estimator/Variance` 与 `Audit/InformationState`。`Audit/PolicyOptimization` 是 T5 有限策略
-更新模块，直接 import `Mathlib`，不依赖包内其他模块。网格层对主证明模块与审计模块有依赖，
+更新模块，直接 import `Mathlib`，不依赖包内其他模块；`Audit/PaperAccuracy` 是 T6 论文准确率审计，直接 import `Mathlib`，不依赖包内其他模块。网格层对主证明模块与审计模块有依赖，
 这是 `_rat` 桥接与网格见证所必需的：`Grid/BridgeGrid → Bridge/RewardIdentity`（把整数奖励
 桥接回 `rewardOf` 与 `1 + cq − q²/2`），`Grid/MechanismGrid → Mechanism/Reward`（把网格
 奖励界接到 M1、`impute` 与 `solveFits`），`Grid/InformationStateGrid → Audit/InformationState`，
@@ -63,8 +63,9 @@ import 方向为 `Layers` ← `Bridge|Estimator|Mechanism` ← `Grid`，无环�
 | `Frontier/Audit/EstimatorComparison.lean` | T4（#129）：复用 self-inclusive 缩放与 LOO 无偏为引理；新增朴素 `K/(K-1)` 基线尺度补偿系数 `(K-2)/(K-1)`、加权 baseline 无偏条件 `E[b·D̄]=0` 及其推论、Rao–Blackwell 方差下降恒等式与不增性、零方差组零梯度见证 | L2/L3（条件化在解题段 `Y`） | 8 |
 | `Frontier/Grid/EstimatorComparisonGrid.lean` | T4（#129）网格：冻结 `K=2` 策略的基线矩、尺度补偿零信号、SNR² 同一性 `25/28`、Rao–Blackwell 条件方差占比 `1/5`、加权无偏条件 `41/256`、零方差组见证及 `_rat` 桥接 | agnostic（网格层） | 10 |
 | `Frontier/Audit/PolicyOptimization.lean` | T5（#130）：有限策略更新质量保持与非负、精确一步目标增益、未裁剪增益、非负/严格增益、恒定奖励零梯度与零梯度驻点 | L3（`ℚ` 有限策略） | 9 |
-| `Frontier.lean` | 汇总导入（28 个叶子模块，无新增断言） | — | 0 |
-| **合计** | | | **238** |
+| `Frontier/Audit/PaperAccuracy.lean` | T6：论文 Eq. 8 期望奖励分解、校准唯一最大、校准 RLCR/RLVR 共同最优与最优准确率相同、未校准倒排见证 | L2（静态有限候选族，`ℚ`） | 6 |
+| `Frontier.lean` | 汇总导入（29 个叶子模块，无新增断言） | — | 0 |
+| **合计** | | | **244** |
 
 每行定理声明数、分类计数与 TeX 标签一致性由确定性检查核对（无需 Lean 构建）：
 
@@ -79,11 +80,11 @@ uv run python scripts/validate.py --scope full --check proof-docs
 
 ## 定理计数
 
-定理声明共 **238** 条，分三类，**互不重叠**（合计 151 + 30 + 57 = 238）：
+定理声明共 **244** 条，分三类，**互不重叠**（合计 157 + 30 + 57 = 244）：
 
 | 类别 | 计数 | 判定方式 |
 | --- | ---: | --- |
-| 主陈述 | **151** | 下面显式名单之外、且不以 `_rat` 结尾的定理 |
+| 主陈述 | **157** | 下面显式名单之外、且不以 `_rat` 结尾的定理 |
 | `_rat` 桥接推论 | **30** | 名字以 `_rat` 结尾 |
 | 辅助引理 | **57** | 下面显式名单 |
 
@@ -91,7 +92,7 @@ uv run python scripts/validate.py --scope full --check proof-docs
 
 ```bash
 cd proofs
-grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l                    # 238
+grep -rhE '^(@\[[^]]*\] )?theorem ' Frontier --include='*.lean' | wc -l                    # 244
 grep -rhE '^(@\[[^]]*\] )?theorem [A-Za-z0-9_]+_rat\b' Frontier --include='*.lean' | wc -l  # 30
 ```
 
@@ -119,7 +120,7 @@ grep -rhE '^(@\[[^]]*\] )?theorem [A-Za-z0-9_]+_rat\b' Frontier --include='*.lea
 - `Mechanism/RewardIdentityFailure`（2）：`E_cast_real`、`brierScore_eq_cast`。
 
 `est_reward_hasDerivAt` **只**归入辅助引理这一类：它是 `est_reward_deriv_q` 的导数构造，
-不是主陈述（虽然它在 TeX 中有条目）。主陈述 151 条按 ticket 分布：
+不是主陈述（虽然它在 TeX 中有条目）。主陈述 157 条按 ticket 分布：
 
 - #58 六条：E2 两条 + 跨层见证一条 + E2 网格三条；
 - #59 十四条：E3 全称七条 + E3 网格七条；
@@ -141,18 +142,19 @@ grep -rhE '^(@\[[^]]*\] )?theorem [A-Za-z0-9_]+_rat\b' Frontier --include='*.lea
 - #129（T4）十四条：估计器审计八条（其中两条是现有 Frontier 定理的公开别名）+ T4 网格六条；
 - #127（T2）七条：联合策略审计五条 + T2 网格两条；
 - #128（T3）三条：奖励形状审计两条 + T3 网格一条；
-- #130（T5）九条：有限策略更新定理九条。
+- #130（T5）九条：有限策略更新定理九条；
+- 本次论文准确率分析（T6）六条：期望奖励恒等式、校准唯一最大、校准值、共同最优、最优准确率相同与未校准倒排见证。
 
 设计文档 D 节的编号把若干成对定理合并计数，故其「44 条」与这里的逐声明计数不同；
 本 README 以实际 `grep -c` 为准。
 
-TeX 文稿有 **78** 个编号条目（70 个 `theorem` + 7 个 `lemma` + 1 个 `proposition`），
+TeX 文稿有 **84** 个编号条目（76 个 `theorem` + 7 个 `lemma` + 1 个 `proposition`），
 标签 `thm:<Lean 名>` 与 Lean 定理名一一对应：spec #57 的 60 条主陈述全部带标签，
-T1–T5 新增定理均未加入 TeX；下面 78 条标签仅对应 #126 之前的文稿。另有 8 条辅助引理
+T1–T5 新增定理均未加入 TeX，T6 六条已加入 `sec-paper-accuracy.tex`；下面 84 条标签覆盖 #126 之前的文稿与 T6。另有 8 条辅助引理
 （E3 分解 7 条 + `est_reward_hasDerivAt`）与 10 条 `_rat` 推论在文稿中展开陈述。
 标签一致性由 `uv run python scripts/validate.py --scope full --check proof-docs` 确定性核对：
 每个 `\label{thm:X}` 的 `X` 必须是 Lean 定理名，无重复、无孤立标签，且 `\ref{thm:X}` 均指向
-已有标签；实际结果：78 个标签全部命中。
+已有标签；实际结果：84 个标签全部命中。
 
 ## 构建
 
@@ -169,7 +171,7 @@ worktree 间用 `cp -al` 硬链接共享，避免重复下载/编译 Mathlib；`
 的 rev 必须一致。本机首次预热后全量构建约 2–3 分钟。禁止 `lake update`（会改 manifest
 rev）；禁止 `native_decide`。
 
-`lake build` 退出码 0；29 个 `.olean`（28 个叶子模块 + 汇总模块）均生成于
+`lake build` 退出码 0；30 个 `.olean`（29 个叶子模块 + 汇总模块）均生成于
 `.lake/build/lib/lean/` 下（`find .lake/build/lib/lean -name '*.olean' | wc -l` = 29）。
 构建日志只保留 Mathlib 模块系统提示，不影响证明。Lake 的构建 job 数随依赖与模块变化，
 不在本文档手工维护；需要时以 `lake build` 的实际输出为准。
@@ -182,9 +184,9 @@ xelatex -interaction=nonstopmode -halt-on-error tex/main.tex
 xelatex -interaction=nonstopmode -halt-on-error tex/main.tex   # 第二遍
 ```
 
-以下记录是 T4 之前的 TeX 构建；T4 未改 TeX，未宣称其文稿已经覆盖新定理。两遍均退出码 0（标签稳定后已重跑至无 `Rerun` 提示）；`main.log` 中
-`grep -c undefined` 为 0；输出 **26 页**。`main.tex` 依次 `\input` 六个分节：
-e2/e3/e4/mechanism/e5/scope。每条命题在标题中标注 Lean 名，
+以下记录是 T4 之前的 TeX 构建；T4/T5 未改 TeX，未宣称其文稿已经覆盖新定理。T6 已加入 TeX，当前构建结果单独记录于验证环境，不沿用旧的页数声明。两遍均退出码 0（标签稳定后已重跑至无 `Rerun` 提示）；`main.log` 中
+`grep -c undefined` 为 0；输出 **26 页**。`main.tex` 依次 `\input` 七个分节：
+e2/e3/e4/mechanism/e5/paper-accuracy/scope。每条命题在标题中标注 Lean 名，
 `\label{thm:<Lean 名>}` 与之一一对应。
 
 ## 网格 = 整数标度
@@ -239,10 +241,10 @@ grep -rnE 'sorry|admit|native_decide|^axiom' proofs --include='*.lean'
 ### `#print axioms` 汇总（按模块）
 
 网格命题全部是同一 `ℚ` 空间上的可判定格点命题，证明项经 kernel 检查（`decide` 不
-使用 VM 信任）。本次复核对包内 **238 条定理声明全部**逐条执行 `#print axioms`：临时探针
+使用 VM 信任）。本次复核对包内 **244 条定理声明全部**逐条执行 `#print axioms`：临时探针
 从 `Frontier` 的全部叶子模块解析定理名，执行 `lake env lean`，退出码 0，完整输出保存在仓库外
 `review-fix-runs/all-axioms.txt`（探针与名称映射分别为同目录 `all_axioms_probe.lean`、
-`all_axioms_names.txt`）。T1–T5 的公开定理测试也各自运行同一检查。完整结果如下；**全部 238 条
+`all_axioms_names.txt`）。T1–T5 的公开定理测试也各自运行同一检查。完整结果如下；**全部 244 条
 的公理集合都是 `[propext, Classical.choice, Quot.sound]` 的子集，无 `sorryAx`，也无任何自定义公理**。
 
 | 模块 | 定理数 | 公理集合 |
@@ -274,9 +276,10 @@ grep -rnE 'sorry|admit|native_decide|^axiom' proofs --include='*.lean'
 | `Audit/EstimatorComparison` | 8 | 全部 `[propext, Classical.choice, Quot.sound]` |
 | `Grid/EstimatorComparisonGrid` | 10 | 5 条无公理；1 条 `[propext]`；4 条 `[propext, Classical.choice, Quot.sound]` |
 | `Audit/PolicyOptimization` | 9 | 全部 `[propext, Classical.choice, Quot.sound]` |
+| `Audit/PaperAccuracy` | 6 | 全部 `[propext, Classical.choice, Quot.sound]` |
 
-合计：**204** 条依赖 `[propext, Classical.choice, Quot.sound]`，**2** 条依赖
-`[propext, Quot.sound]`，**14** 条只依赖 `[propext]`，**18** 条不依赖任何公理（合计 238）。
+合计：**210** 条依赖 `[propext, Classical.choice, Quot.sound]`，**2** 条依赖
+`[propext, Quot.sound]`，**14** 条只依赖 `[propext]`，**18** 条不依赖任何公理（合计 244）。
 
 只在 `[propext]` 下的 14 条（网格整数恒等式/不等式与一条数值恒等式）：
 

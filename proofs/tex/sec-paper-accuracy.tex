@@ -1,0 +1,64 @@
+\section{RLCR 原文准确率定理的边界}
+
+本节对应 \lean{Frontier.Audit.PaperAccuracy}，使用论文 Eq.~8 的原始奖励
+$R(c,q)=c-(q-c)^2$。候选 $a$ 带有 Bernoulli 正确率 $p\in[0,1]$ 与置信度
+$q\in[0,1]$；\lean{PaperCalibrated} 明确表示 $q=p$。候选族固定，不建模 GRPO、
+采样估计、参数更新或训练收敛。
+
+\begin{theorem}[Lean: \lean{paper_expected_rlcr_eq}；静态期望]
+\label{thm:paper_expected_rlcr_eq}
+固定 Bernoulli 正确率 $p$ 与报告置信度 $q$，论文 Eq.~8 的期望奖励满足
+\[
+  \mathbb E[R(C,q)]=p^2-(p-q)^2.
+\]
+\end{theorem}
+\begin{proof}
+分别代入 $C=1$ 与 $C=0$ 并展开即得；Lean 中使用 \texttt{ring}。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{paper_calibration_unique_maximum}；校准激励]
+\label{thm:paper_calibration_unique_maximum}
+对固定候选，$q=p$ 在 $[0,1]$ 上唯一最大化期望奖励。
+\end{theorem}
+\begin{proof}
+由 $p^2-(p-q)^2\le p^2$，等号当且仅当 $q=p$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{paper_calibrated_rlcr_eq_sq}；校准值]
+\label{thm:paper_calibrated_rlcr_eq_sq}
+校准置信度下的期望 RLCR 奖励为 $p^2$；同一 Bernoulli 候选的 RLVR 期望奖励为 $p$。
+\end{theorem}
+\begin{proof}
+在期望奖励恒等式中代入 $q=p$。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{paper_rlcr_opt_iff_rlvr_opt}；共同最优]
+\label{thm:paper_rlcr_opt_iff_rlvr_opt}
+在固定有限候选族上，若每个候选都满足 $q=p$，则一个候选最大化期望 RLCR 奖励，
+当且仅当它最大化期望 RLVR 奖励。
+\end{theorem}
+\begin{proof}
+对 $p_i,p_j\ge0$，有 $p_i^2\ge p_j^2$ 当且仅当 $p_i\ge p_j$，对候选逐个应用即可。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{paper_optimal_accuracy_eq}；最优准确率相同]
+\label{thm:paper_optimal_accuracy_eq}
+在与上一条相同的前提下，任一校准 RLCR 最大者与任一 RLVR 最大者的期望正确率相等。
+因此这里没有 RLCR 严格提高最优准确率的结论。
+\end{theorem}
+\begin{proof}
+由共同最优等价性，两个正确率互相不超过，故相等。
+\end{proof}
+
+\begin{theorem}[Lean: \lean{paper_uncalibrated_lower_accuracy_witness}；未校准倒排见证]
+\label{thm:paper_uncalibrated_lower_accuracy_witness}
+存在满足 $p,q\in[0,1]$ 的候选 $a,b$，使 $b$ 的期望 RLCR 奖励严格高于 $a$，
+但正确率严格低于 $a$。因此去掉逐候选校准前提后，奖励排序不再蕴含正确率排序。
+\end{theorem}
+\begin{proof}
+取 $a=(p_a,q_a)=(3/5,0)$ 与 $b=(p_b,q_b)=(1/2,1/2)$。期望奖励分别为
+$2/5$ 与 $1/4$，但 $p_b=1/2<3/5=p_a$。这是无条件排序的反例，不反驳上述共同最优。
+\end{proof}
+
+以上定理没有证明有限训练达到共同最优，也没有比较两个真实 checkpoint。未校准反例
+同样不证明论文实验中的差值由某一具体训练机制造成。

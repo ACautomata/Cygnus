@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 import yaml
@@ -175,14 +176,30 @@ def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
 def test_build_outputs_and_dependency_caches_are_not_tracked() -> None:
     ignored = [
         "proofs/.lake/build/lib/lean/Frontier.olean",
-        "proofs/.lake/packages/mathlib/.lake/build/fake.olean",
         ".lake/build/lib/lean/x.olean",
         ".venv/bin/python",
         ".cache/cygnus-lean/entry/ready.json",
     ]
     for relative in ignored:
         result = subprocess.run(
-            ["git", "-C", str(ROOT), "check-ignore", "-q", relative],
+            ["git", "-C", str(ROOT), "check-ignore", "-q", "--", relative],
+            check=False,
+        )
+        assert result.returncode == 0, relative
+
+    # Dependency packages are symlinked from the shared cache by prepare_proofs.py.
+    # Git refuses to inspect a path beyond such a link, so check the same ignore
+    # rule in a disposable directory owned by this worktree instead.
+    with tempfile.TemporaryDirectory(prefix=".proof-cache-ignore-", dir=ROOT) as scratch:
+        package_artifact = (
+            Path(scratch) / "proofs" / ".lake" / "packages" / "mathlib" / ".lake" / "build"
+        )
+        package_artifact.mkdir(parents=True)
+        artifact = package_artifact / "fake.olean"
+        artifact.touch()
+        relative = artifact.relative_to(ROOT).as_posix()
+        result = subprocess.run(
+            ["git", "-C", str(ROOT), "check-ignore", "-q", "--", relative],
             check=False,
         )
         assert result.returncode == 0, relative

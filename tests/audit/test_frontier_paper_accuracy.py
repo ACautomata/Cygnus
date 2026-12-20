@@ -1,0 +1,56 @@
+"""Lean public-theorem seam for the RLCR paper accuracy interpretation."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+PROOFS = ROOT / "proofs"
+
+pytestmark = pytest.mark.proof
+MODULE = "Frontier/Audit/PaperAccuracy.lean"
+PUBLIC_THEOREMS = (
+    "Frontier.paper_expected_rlcr_eq",
+    "Frontier.paper_calibration_unique_maximum",
+    "Frontier.paper_calibrated_rlcr_eq_sq",
+    "Frontier.paper_rlcr_opt_iff_rlvr_opt",
+    "Frontier.paper_optimal_accuracy_eq",
+    "Frontier.paper_uncalibrated_lower_accuracy_witness",
+)
+
+
+def test_frontier_paper_accuracy_module_builds_without_unsound_shortcuts(frontier_build) -> None:
+    source = (PROOFS / MODULE).read_text(encoding="utf-8")
+    assert re.findall(r"\b(sorry|admit|native_decide|axiom)\b", source) == []
+    assert "import Frontier.Audit.PaperAccuracy" in (PROOFS / "Frontier.lean").read_text(
+        encoding="utf-8"
+    )
+    frontier_build.require_success()
+
+
+def test_frontier_paper_accuracy_public_theorems_use_only_standard_axioms(
+    tmp_path: Path, frontier_build
+) -> None:
+    frontier_build.require_success()
+    probe = tmp_path / "paper_accuracy_axioms.lean"
+    probe.write_text(
+        "import Frontier.Audit.PaperAccuracy\n"
+        + "\n".join(f"#print axioms {name}" for name in PUBLIC_THEOREMS)
+        + "\n",
+        encoding="utf-8",
+    )
+    checked = subprocess.run(
+        ["lake", "env", "lean", str(probe)], cwd=PROOFS, capture_output=True, text=True, check=False
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+    lines = [line for line in checked.stdout.splitlines() if "depends on axioms" in line]
+    assert len(lines) == len(PUBLIC_THEOREMS), checked.stdout
+    allowed = {"propext", "Classical.choice", "Quot.sound"}
+    for line in lines:
+        listed = line.split("depends on axioms", 1)[1]
+        for name in re.findall(r"[A-Za-z_][A-Za-z0-9_.']*", listed):
+            assert name in allowed, f"unexpected axiom: {name} in {line}"

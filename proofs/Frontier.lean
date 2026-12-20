@@ -26,6 +26,7 @@ import Frontier.Grid.RewardComparisonGrid
 import Frontier.Audit.EstimatorComparison
 import Frontier.Grid.EstimatorComparisonGrid
 import Frontier.Audit.PolicyOptimization
+import Frontier.Audit.PaperAccuracy
 
 /-!
 # Frontier
@@ -49,7 +50,8 @@ This umbrella file imports every leaf module of the package: the three layer mod
 (`Audit/JointPolicy`, `Grid/JointPolicyGrid`), the two T3 reward-shape modules
 (`Audit/RewardComparison`, `Grid/RewardComparisonGrid`), and the two T4 audit modules
 (`Audit/EstimatorComparison`, `Grid/EstimatorComparisonGrid`), and the T5 finite-policy
-optimisation module (`Audit/PolicyOptimization`) — twenty-eight leaf modules in total.
+optimisation module (`Audit/PolicyOptimization`), and the paper-accuracy audit module
+(`Audit/PaperAccuracy`) — twenty-nine leaf modules in total.
 
 `lakefile.toml` sets `globs = ["Frontier", "Frontier.+"]`, and `defaultTargets = ["Frontier"]`,
 so `lake build` compiles this file, its whole import closure, and every globbed module.
