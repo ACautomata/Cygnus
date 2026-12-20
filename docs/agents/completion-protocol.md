@@ -37,13 +37,9 @@ what is missing; a blank field is treated as unknown, not as complete.
 
 ## Requirement-to-runtime trace
 
-Integration review records, for every core functional definition-of-done
-requirement, the production entry point, the call chain to the runtime effect,
-and the corresponding test. A component whose only callers are tests cannot
-count as runtime complete. The trace lives in
-`docs/agents/requirement-to-runtime-trace.md` and is enforced by the
-`requirement-trace` check in `scripts/validate.py`; disconnecting a traced
-production caller fails that check even when the component-level tests pass.
+Integration review records the requirement-to-runtime trace defined in
+`docs/agents/requirement-to-runtime-trace.md`, enforced by the
+`requirement-trace` check in `scripts/validate.py`.
 
 ## Closing conditions
 
