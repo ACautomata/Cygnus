@@ -42,6 +42,22 @@ A component whose only callers are tests cannot count as runtime complete. See
 `docs/agents/requirement-to-runtime-trace.md` and the `requirement-trace` check
 in `scripts/validate.py`.
 
+## Linked issue
+
+Every pull request must reference a real GitHub issue; CI rejects a missing
+reference, a reference that resolves to another pull request, or one that
+violates the base-branch rules in `docs/agents/contribution-policy.md`.
+
+- Base `main`: head must be `release/*` or `hotfix/*`; use `Closes #N` (ticket
+  complete) or `Part of #N` (explicit continuation); `Refs #N` alone is not
+  enough.
+- Base `develop`: head must be `feature/*`, `release/*`, or `hotfix/*`; same
+  closing-or-Part-of rule.
+- Base `release/<issue>-...`: do not close that release's own experiment
+  ticket; use `Refs #N` / `Part of #N`.
+
+Linked issue: <!-- e.g. Closes #174 -->
+
 ## Closing conditions
 
 - **Code ticket**: use a closing keyword (`Closes #N`, `Fixes #N`) only when

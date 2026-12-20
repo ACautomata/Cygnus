@@ -45,6 +45,7 @@ class TraceRepo:
         for name in (
             "validate.py",
             "check_support.py",
+            "contribution_policy.py",
             "doc_layout.py",
             "python_standards.py",
             "proof_counts.py",
