@@ -107,8 +107,10 @@ jobs:
           proceed=false
           if [[ '${{ needs.pr_agent_job.result }}' == success && "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && -n "$REVIEW" ]] && printf '%s' "$REVIEW" | jq -e '
             (.key_issues_to_review | type == "array" and length == 0) and
-            (.security_concerns == "No") and
-            (.risk_level == "low")
+            # Model/YAML text fields can include trailing newlines (PR #171).
+            ((.security_concerns | type == "string") and
+             (.security_concerns | gsub("^\\s+|\\s+$"; "") | ascii_downcase == "no")) and
+            (.risk_level | type == "string" and ascii_downcase == "low")
           ' >/dev/null; then
             proceed=true
           fi
