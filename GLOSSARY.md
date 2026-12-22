@@ -46,6 +46,18 @@ _Avoid_: baseline（不加说明时）
 打分段也接收策略梯度的 rubric-rlcr 并列臂。解题段与打分段分别按题目成组，各自计算 GRPO advantage，共用同一套 policy 权重。它不包含价值网络。
 _Avoid_: actor-critic, critic 模型, critique 模型（作为独立模型时）
 
+**rubric 条件化的内生自评 (Rubric-conditioned Endogenous Self-assessment)**:
+同一个 policy 依据原始问题、自己的完整解题段与固定 rubric，评估最终答案正确概率的能力；`rubric-rlcr-st` 直接训练这种能力。「内生」指解题与自评由同一套权重生成和更新，不是额外分类头、隐状态探针或外置模型蒸馏。
+_Avoid_: 内生自评分类器, 内部分类器, 内化分类器, rubric as the classifier
+
+**rubric 条件化 (Rubric Conditioning)**:
+以固定 rubric 规定 policy 自评时的检查方向，并由 policy 完成证据到正确概率的映射；rubric 本身不是被训练的模型。
+_Avoid_: rubric as the classifier, rubric 分类器
+
+**外置正确性分类器 (External Correctness Classifier)**:
+RLCR §4.1 的 BCE/Brier 对照模型：独立于答案生成 policy，以问题和生成解答为输入，用解答正确性标签监督并输出正确概率。它不改变答案生成器，也不是 Cygnus 内生自评的别名。
+_Avoid_: 内部分类器, policy 自评
+
 ### 一条 rollout 的组成
 
 **解题段 (Solve Segment)**:
@@ -212,8 +224,20 @@ _Avoid_: 默认值, fallback
 ### 评测
 
 **校准能力 (Calibration Ability)**:
-policy 借助 rubric 打分，把解题时已经形成的判断显式化为置信度，并使置信度与正确性保持一致的能力。rubric 打分激活这一判断，而不是从零产生它；Brier 项通过改变解题段间接训练它。它描述的是概率型置信度下的能力；判定型置信度的臂不追求它。
+policy 借助 rubric 打分，把解题时已经形成的判断显式化为置信度，并使置信度与正确性保持一致的能力。旧 `rubric-rlcr` 通过解题段间接训练它，`rubric-rlcr-st` 直接训练打分段；它描述的是概率型置信度，判定型置信度的臂不追求它。
 _Avoid_: calibration 能力, 置信度能力, 自我校准
+
+**自评证据利用 (Self-assessment Evidence Use)**:
+policy 把解题段中已有的推理、计算和切题性证据转化为最终答案正确概率的过程。「自评证据利用失败」是过度自信的候选机制；自我确认偏置只是其中一种解释，不是已由本项目识别的因果。
+_Avoid_: 无法自行 review, 解答中没有校准信息, 已证明的自我确认偏置
+
+**数值校准 (Numerical Calibration)**:
+报告的置信度与相同置信水平下的实际正确率相符；ECE 衡量分箱后的偏差幅度，Brier score 是同时受校准与判别影响的概率预测误差，不是纯校准误差指标。它不等同于按样本区分对错的能力。
+_Avoid_: 判别能力, 校准的全部含义
+
+**正确性判别 (Correctness Discrimination)**:
+置信度把正确解答排在错误解答之前的能力，由 AUROC 衡量。常数置信度即使数值校准，也没有正确性判别能力。
+_Avoid_: 校准, 分类准确率, 过度自信缓解
 
 **训练同款打分评测 (Training-Prompt Scoring Evaluation)**:
 使用训练阶段相同的打分提示，对已保存的解题段生成打分段并评测其置信度。
@@ -228,8 +252,8 @@ _Avoid_: critique 测试二, confidence reask
 _Avoid_: critique prompt（不能区分两条路径）
 
 **校准指标 (Calibration Metric)**:
-衡量置信度与实际正确率是否一致的指标。本项目用 AUROC、Brier score 和 ECE。在判定型置信度的臂上它们是报告量，不是优化目标。
-_Avoid_: 置信度指标
+置信度质量的报告指标集合：ECE 报告分箱数值校准误差，Brier score 报告概率预测误差，AUROC 报告正确性判别，三者不可互相替代。在判定型置信度的臂上它们是报告量，不是优化目标。
+_Avoid_: 置信度指标, AUROC 是数值校准指标
 
 **概率型置信度 (Probabilistic Confidence)**:
 最优报告是实际正确率本身的置信度。按论文代码的奖励形状属于这一类：期望奖励在置信度等于实际正确率时最大。
