@@ -61,6 +61,30 @@ tags: [self-evaluation, scoring-segment, confidence-elicitation, test-time-scali
 
 **对 Cygnus.** 将多次 rubric 打分作为独立对照，不把平均分数的方差自动写成 `1/K`。记录 pairwise correlation、唯一置信度数、ties、AUROC、Brier 和实际生成成本。题目内多次解题采样与同一解题段的多次打分要分开。
 
+### P29. 同 policy 多路径投票提供了什么基线 {#p29}
+
+**Self-Consistency Improves Chain of Thought Reasoning in Language Models**. Xuezhi Wang, Jason Wei, Dale Schuurmans, Quoc Le, Ed H. Chi, Sharan Narang, Aakanksha Chowdhery, Denny Zhou. [arXiv:2203.11171v4](https://arxiv.org/abs/2203.11171v4)，2023-03-07，ICLR 2023。
+
+**方法.** 从同一冻结模型采样多条 CoT，对解析后的最终答案执行未加权多数投票。主实验每题采样 40 条路径，结果取 10 次运行平均。它不需要 verifier、参数更新或置信度标签。采样过程独立不表示知识来源或错误来源独立。
+
+**论文证据.** Table 2 中 PaLM-540B 的 GSM8K accuracy 从 greedy CoT 的 56.5% 提高到 74.4%，AQuA 从 35.8% 提高到 48.3%。Table 1 的未加权投票与 normalized weighted sum 在 GSM8K 分别为 74.4 和 74.1，SVAMP 则为 86.6 和 86.8。序列概率加权没有稳定优于普通投票。
+
+**边界.** Figure 5 只支持一致性与准确率相关的经验观察，没有建立一致率的概率校准。共享参数会使系统错误在多数答案中重复出现。开放式答案还需要语义等价判定。多数投票提高聚合答案准确率，不等于每条推理被验证为正确。
+
+**对 Cygnus.** I11 必须在相同采样预算下保留一致率基线。若按需 rubric confidence 不能在 AUROC 上超过一致率，就不能声称额外打分请求带来增量判别信息。一致率只能作为诊断信号，不能直接填入 Brier 或 ECE 当作已校准概率。
+
+### P30. top-k logprob 如何用于轨迹过滤和早停 {#p30}
+
+**Deep Think with Confidence**. Yichao Fu, Xuewei Wang, Yuandong Tian, Jiawei Zhao. [arXiv:2508.15260v1](https://arxiv.org/abs/2508.15260v1)，2025-08-21，预印本。
+
+**方法.** DeepConf 从 top-k token logprob 计算 token、trace、滑动窗口和尾部置信分数，再做离线过滤、加权投票或在线停止。在线版用 16 条 warmup traces 设阈值，窗口为 2,048 token，并在加权投票共识达到 0.95 时停止继续采样。它没有第二轮语言化自评。
+
+**论文证据.** Table 1 的 DeepSeek-8B/AIME24 中，Cons@512 为 86.7%，bottom-10%-group-confidence 加 top-10% trace retention 为 93.3%。该结果来自 4,096 条完整轨迹池的 64 次重采样，不表示只生成 top 10% 的成本。Table 10 的 Qwen3-8B/AIME25 在线 low 设置节省 52.7% token，accuracy 却从 82.5% 降至 78.1%。GPT-OSS-120B/AIME25 节省 84.7% token 时为 97.9%，不是离线表的 99.9%。
+
+**边界.** logprob 分数与 0.95 投票共识都不是正确概率，论文没有 Brier、ECE 或可靠性曲线。在线方法同时使用 trace-level 早停和 problem-level 共识停止，不能把收益归给单一组件。离线过滤不节省已生成轨迹的成本。置信错误路径可能被保留，正确少数路径也可能被过滤。
+
+**对 Cygnus.** I11 可在相同完整轨迹预算下比较 logprob 加权与 verbalized confidence 加权。在线成本必须包含 warmup、部分生成和被停止轨迹的 token。DeepConf 不替代 ADR-0005 的按需数值自评，也不支持用异步 engine 的 top-k logprob 重算 trainer ratio。
+
 ### P13. 语义分布与单条答案概率有何不同 {#p13}
 
 **Semantic Uncertainty: Linguistic Invariances for Uncertainty Estimation in Natural Language Generation**. Lorenz Kuhn, Yarin Gal, Sebastian Farquhar. [arXiv:2302.09664v3](https://arxiv.org/abs/2302.09664v3)，ICLR 2023 Spotlight。
@@ -111,6 +135,18 @@ tags: [self-evaluation, scoring-segment, confidence-elicitation, test-time-scali
 
 **对 Cygnus.** P23 为 I09 提供直接动机，可将共享 advantage 与分段 advantage 作为独立变量比较。不能把 DCPO 的同响应格式加入常规解题路径，也不能把 Table 3 当作 ADR-0008 的复现证据。实验必须保持独立训练行、mask、Brier reward 和双请求评测不变，只改变 advantage 的构造。
 
+### P27. 置信度用于停止和修订时测到了什么 {#p27}
+
+**SVR: Self-Verifying Refinement via Joint Verdict–Confidence Reinforcement Learning for Adaptive Test-Time Compute**. Hongyu Chen, Liang Lin, Guangrun Wang. [arXiv:2607.28457v1](https://arxiv.org/abs/2607.28457v1)，2026-07-30，预印本。
+
+**方法.** 每轮同一 policy 生成 reasoning、answer、verdict 和 confidence。只有 verdict 为 Correct 且 confidence 至少为 `γ=0.85` 时才提前停止，否则继续检查或修订答案。训练把三轮 solve、verify 和 format reward 合成 trajectory return，再只对最终 completion 的全部 token 施加策略梯度。前面的轮次提供上下文并影响 return，不形成独立训练行。
+
+**论文证据.** Table 1 中 SVR 的 All-7/Math-5 accuracy 为 0.563/0.458，GRPO-MT 为 0.464/0.364。Table 3 去掉 verification rewards 后，Brier 从 0.271 变为 0.288，accuracy 降为 0.528/0.415。Table 2 的 Maj@10 accuracy 为 0.564/0.460，与 SVR 接近，但 token 用量约为两倍。主设置的 premature-stop error 在 All-7 和 Math-5 上仍占全样本 29.9% 和 37.0%。
+
+**边界.** 复合奖励同时优化答案、错误检测和停止准备，不是纯概率校准目标。Brier 改善不能替代 ECE 或可靠性分桶。阈值扫描非单调，直接移植 `0.85` 没有依据。Maj@10 使用独立温度采样，SVR 使用历史相关的 greedy 轨迹，成本与准确率差异不能全部归因于置信控制。三个 checkpoint 不足以支持正式显著性结论。
+
+**对 Cygnus.** P27 只支持将 confidence-triggered refinement 或早停作为独立干预臂，不支持修改 ADR-0008 的固定解题段打分。若试验该扩展，应保存双向答案转移、错误停止率、实际轮数和 prompt 加 completion token。低置信触发重答仍需遵守 P14 的答案保留检查。
+
 ## 本页结论
 
-P09、P10 和 P22 支持把 scoring-only 更新作为独立实验对象。P23 支持将 reasoning 与 confidence 的 advantage 分开测量，但其同响应结构不等同于 ADR-0008。P11 提醒解释文本需要单独评估。P12–P14 限定了采样聚合和自纠正能支持的结论。这些论文没有直接验证本项目的共享权重、两类独立训练行、纯 Brier scoring reward 和双请求路径迁移。
+P09、P10 和 P22 支持把 scoring-only 更新作为独立实验对象。P23 支持将 reasoning 与 confidence 的 advantage 分开测量，但其同响应结构不等同于 ADR-0008。P11 提醒解释文本需要单独评估。P12–P14 和 P27 限定了采样聚合、自纠正和自适应停止能支持的结论。这些论文没有直接验证本项目的共享权重、两类独立训练行、纯 Brier scoring reward 和双请求路径迁移。

@@ -111,6 +111,18 @@ tags: [grpo, rloo, off-policy, importance-sampling, rollout]
 
 **对 Cygnus.** P24 是 I04 在“丢弃零方差组”之外的另一种候选，但不能原样套用。任何 scoring 试验都要先按 outcome、格式失败和同置信度拆分零方差原因。若保留熵塑形，方向必须另由明确的 correctness 规则定义，并单独处理混合 correctness 的同奖励组。ADR-0008 的无效段审计行不能删除。
 
+### P28. 异步目标为何需要三个 policy 分布 {#p28}
+
+**AReaL: A Large-Scale Asynchronous Reinforcement Learning System for Language Reasoning**. Wei Fu, Jiaxuan Gao, Xujie Shen, Chen Zhu, Zhiyu Mei, Chuyi He, Shusheng Xu, Guo Wei, Jun Mei, Jiashu Wang, Tongkai Yang, Binhang Yuan, Yi Wu. [arXiv:2505.24298v5](https://arxiv.org/abs/2505.24298v5)，2026-03-02，预印本。
+
+**方法.** §5.1 用 `η` 限制 training batch 的最大 staleness，单位是 training step。§5.2 Eqs. 4–5 将 behavior、proximal 和 current policy 分开。外部 `π_prox/π_behav` 修正采样陈旧，内部 `π_θ/π_prox` 执行 PPO clipping。proximal policy 使用每次 model update 前的参数，并在 global batch 到达时重算 token probability。§5.2 的 behavior-policy 命题只把多权重分段生成的轨迹表示成一个 behavior policy，不证明无偏梯度或收敛。
+
+**论文证据.** Table 2 的 1.5B 数学实验中，`η=4` 时 decoupled PPO 使 AIME24 从 23.3 提高到 42.2，接近零陈旧 oracle 的 42.0。无限陈旧时仍为 36.9，低于 oracle。Table 1 的 1.5B AIME24 中，异步 AReaL 为 42.2、14.8 小时，同步 AReaL 为 42.0、41.0 小时。其他规模的加速为 1.64–2.27 倍，不是固定 2.77 倍。
+
+**边界.** 主要实验是 PPO、单步数学和代码，不是 deferred scoring 或 ADR-0008 的双段 GRPO。作者将多轮与 agent 场景留作后续工作。原文没有测量 proximal logprob 重算的单独成本。behavior-policy 构造依赖不同生成段的状态集合不相交，不能把多版本轨迹当成某个已有 checkpoint 的样本。
+
+**对 Cygnus.** I05 的记录合同需要区分生成版本、打分版本和训练消费版本。behavior logprob 必须来自实际生成轨迹的分布，不能用消费时的当前 policy 代替。若比较 decoupled objective 与 TIS，应同时报告额外 forward、staleness 分层 ESS、clip 比例和 held-out 结果。没有这些证据时，不将 `η≤8` 当作通用安全界。
+
 ## 本页结论
 
-P15 支持把 baseline 作为独立变量。P17–P19 说明“去掉 std”“token-level loss”“sequence-level ratio”不是同一改动。P24 提供零方差组的保留方案，但其 reward 符号规则不适用于当前 scoring reward。P20–P21 说明异步失配不能只靠一个固定 TIS 阈值概括。项目实验应一次改变一个机制，并保存足以重算这些量的逐段记录。
+P15 支持把 baseline 作为独立变量。P17–P19 说明“去掉 std”“token-level loss”“sequence-level ratio”不是同一改动。P24 提供零方差组的保留方案，但其 reward 符号规则不适用于当前 scoring reward。P20、P21 和 P28 分别处理引擎失配、策略滞后和 decoupled objective，不能只靠一个固定 TIS 阈值概括。项目实验应一次改变一个机制，并保存足以重算这些量的逐段记录。

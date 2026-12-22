@@ -28,11 +28,13 @@ tags: [hypotheses, experiment-design, rlcr, calibration, grpo]
 | I02 | 将 scoring loss mask 独立为 0 或非零，比较 scoring-only 与 `L_solve+λL_scoring` | P09、P10、P22、ADR-0008 | 双路径 AUROC、Brier、常规 accuracy、有效 token | 只看 scoring mask 变化就出现常规 accuracy 退化，停止归因于“答案已冻结” | 待检验 |
 | I03 | 在同一打分组中比较 self-inclusive 与 LOO baseline，其余公式不变 | P15、#125 T4/T5 | 非零 advantage 比例、梯度代理偏差、AUROC、Brier | 定义前提被异步或相关样本破坏，或真实训练没有收益 | 待检验 |
 | I04 | 把段类型和奖励全同原因分开诊断，再决定是否试验过滤或零方差 advantage | P17、P18、P24、ADR-0008 | 有效组比例、过滤率、额外生成量、AUROC、Brier | 固定计算预算下无收益，或过滤改变题目/格式分布 | 待检验 |
-| I05 | 先保存 policy lag 与 engine mismatch 诊断，再比较固定 TIS 和刷新策略 | P20、P21、#133 | ESS、ratio 尾部、leak 代理、刷新次数、吞吐、accuracy | 只有 aggregate ratio 均值，无法区分失配来源 | 待检验 |
+| I05 | 先保存 policy lag 与 engine mismatch 诊断，再比较固定 TIS、decoupled objective 和刷新策略 | P20、P21、P28、#133 | ESS、ratio 尾部、leak 代理、刷新次数、吞吐、accuracy | 只有 aggregate ratio 均值，无法区分失配来源 | 待检验 |
 | I06 | 在 paper 与 bimodal 双臂上增加难度分层和低置信危害指标 | P01、ADR-0007 | 难度分层 accuracy、低置信分桶准确率、Unknown 率 | 双峰低置信危害区扩大或 accuracy 越过中止线 | 待检验 |
 | I07 | 对同一解题段做多次 rubric 打分并聚合，测量相关性而非假设独立 | P12、T10 | AUROC、ties、Brier、打分相关性、成本 | 收益不超出生成成本预算，或高一致错误增加 | 待检验 |
-| I08 | 固定等宽 ECE 主口径，增加等量分箱和 SmoothECE 敏感性报告 | P07、P08 | 方法排序稳定性、bin 样本数、signed bias | 排序随口径变化时，不宣称校准改善 | 待检验 |
+| I08 | 固定等宽 ECE 主口径，增加分箱、SmoothECE 和 LS-ECE 敏感性报告 | P07、P08、P25 | 方法排序稳定性、bin 样本数、signed bias | 排序随口径变化时，不宣称校准改善 | 待检验 |
 | I09 | 保持两类独立训练行，只比较配对共享 advantage 与分段 advantage | P23、ADR-0008 | AUROC、Brier、常规 accuracy、分段 advantage 与梯度 | 分离 advantage 无收益，或常规 accuracy 越过保护线 | 待检验 |
+| I10 | 在相同保存答案上比较 policy 自评与外部 correctness probe | P26、ADR-0005 | AUROC、Brier、ECE、增量判别信息、成本 | probe 无增量，或结论依赖单一 judge/小样本 OOD | 待检验 |
+| I11 | 在同预算多解题采样上比较一致率、logprob 加权和 verbalized confidence 加权 | P29、P30、ADR-0005 | AUROC、accuracy、ties、Brier、生成成本 | 自评不优于同预算一致率，或加权强化高一致错误 | 待检验 |
 
 I01、I02 和 I09 最接近 ADR-0008 的现有实现方向。I03 对应 #125 已确认的原型问题。I05 是异步 #133 的前置诊断。排序只表示建议的实验顺序，不表示预期效果大小。
 
@@ -74,7 +76,9 @@ P24 提供不过滤的 entropy-shaped advantage，但其正负分支由 reward �
 
 P21 的 leak 需要同一 prefix 上 trainer 和 engine 的分布。仅有 sampled-token 或 engine top-k logprob 不足以重算它。当前最小交付应是记录合同，而不是 GRACE 实现。
 
-每条轨迹保存 rollout weight step、trainer old weight step、refresh step、engine 与量化配置、两类 logprob、ratio 和 mask。然后分别画出刷新前后、不同 lag 和不同 token confidence 下的失配。只有这些证据支持时，才选择 refresh、TIS 或其他 correction。
+每条轨迹保存 rollout weight step、scoring weight step、trainer old weight step、refresh step、engine 与量化配置、behavior logprob、proximal logprob、ratio 和 mask。然后分别画出刷新前后、不同 lag 和不同 token confidence 下的失配。只有这些证据支持时，才选择 refresh、TIS 或其他 correction。
+
+P28 进一步区分 behavior、proximal 和 current policy。deferred scoring 的消费时权重不能替代生成时的 behavior policy。若比较 decoupled objective，必须另计 proximal logprob 重算的 forward 成本，并把 GRPO 适配标成新实验，不能写成 AReaL 已验证结果。
 
 ### I06. 把奖励作弊检查加入双峰 pilot
 
@@ -84,15 +88,15 @@ P01 表明奖励形式会改变低正确率区域的激励，且效果随数据�
 
 ### I07. 多次打分的收益必须扣除相关性和成本
 
-对同一 solve segment 重复 rubric 打分。保存每个 confidence、prompt hash、采样参数和生成成本。报告打分组内相关系数、均值与单次读出的 AUROC/Brier 差值。
+对同一 solve segment 重复 rubric 打分。保存每个 confidence、prompt hash、采样参数和生成成本。报告打分组内相关系数、均值与单次读出的 AUROC/Brier 差值。另保留同 policy 多解题采样的一致率基线，见 I11。不能把题目内解题采样与同一解题段的重复打分合并为一个样本量。
 
-若所有打分都复制同一偏见，增加次数不会提供独立验证。若聚合提高 AUROC，但高一致错误增加，应保留该负结果。不能用 `1/K` 方差公式代替实测。
+若所有打分都复制同一偏见，增加次数不会提供独立验证。若聚合提高 AUROC，但高一致错误增加，应保留该负结果。不能用 `1/K` 方差公式代替实测。I11 另行处理多解题采样的一致率和 logprob 分数。
 
 ### I08. 保留主口径，同时报告指标敏感性
 
-现有 10-bin ECE 用于 RLCR 对齐，不能修改后覆盖历史结果。新增报告可以包含 5/10/20 bins、近似等量分箱、bin counts 和 SmoothECE。主判据仍由预注册决定。
+现有 10-bin ECE 用于 RLCR 对齐，不能修改后覆盖历史结果。新增报告可以包含 5/10/20 bins、近似等量分箱、bin counts、SmoothECE 和 LS-ECE。主判据仍由预注册决定。LS-ECE 可从文本标量经 inverse sigmoid 构造，不要求读取神经网络 logits。
 
-若不同合理口径改变 A/B 排序，说明当前证据不足以支持稳定校准优势。此时应检查置信度离散化、样本量和 outcome 协议，而不是选择最有利的口径。
+若不同合理口径改变 A/B 排序，说明当前证据不足以支持稳定校准优势。此时应检查置信度离散化、样本量和 outcome 协议，而不是选择最有利的口径。P25 的图像实验也发现普通 ECE 与平滑版本接近，不能只报告支持平滑必要性的反例。
 
 ### I09. 单独验证 advantage 解耦
 
@@ -101,6 +105,20 @@ P23 在同一响应内分别计算 reasoning 和 confidence advantage。它的 T
 最小设计保留 ADR-0008 的两类训练行、采样、mask、ratio、clipping 和损失权重。分离臂沿用 `Norm_group(R_solve)` 与 `Norm_group(R_scoring)`。共享臂对每个配对计算 `Norm_group(R_solve+λR_scoring)`，再将同一个 advantage 用于对应两行。配对规则和无效 scoring 行的处理必须预注册。
 
 主要判据是 held-out AUROC 提升且 Brier 不恶化。常规解题 accuracy 继续作为保护指标。逐段报告非零 advantage 比例、梯度范数和有效 token。若两臂差异同时伴随 mask、数据或损失变化，就不能将结果归因于 advantage 解耦。
+
+### I10. 测量 policy 自评相对外部 probe 的增量
+
+P26 支持独立 correctness probe 作为诊断，不支持用它替代 policy 自己的置信度。实验使用同一批保存解题段和 outcome。A 臂读取当前 rubric confidence。B 臂使用外部 embedding 或另一模型训练的 probe。不得把 answer model 的最后一层 probe 称为独立信息源。
+
+在相同 train/test 划分上比较 AUROC、Brier 和 ECE。温度缩放只能在 calibration split 拟合。开放式 outcome 若使用 judge，需要保留人工子样本或程序化判分对照。若 B 臂 AUROC 更高，结论是外部信号更有效，不是 policy 具有更多自我知识。
+
+### I11. 保留同预算一致性与 logprob 基线 {#i11}
+
+P29 表明同 policy 投票能提高最终答案准确率，但一致率不是校准概率。P30 表明 top-k logprob 可以过滤或加权轨迹，但离线过滤不会收回已生成成本。P30 的在线方法同时早停和共识停止，也保留了准确率下降的反例。P27 则提醒自适应停止可能错误提交答案。
+
+固定同一完整轨迹预算，比较未加权投票、top-k logprob 加权和按需 rubric confidence 加权。报告每条轨迹的最终答案、三种分数、AUROC、ties、Brier、最终 accuracy 和实际 token。离线过滤与在线早停分别报告。在线臂若同时使用 trace-level 早停和 problem-level 共识停止，应另做组件消融。
+
+自评若不能在相同预算下超过一致率，就不能声称额外打分请求带来增量判别信息。高置信错误若被加权放大，应保留该负结果。常规单次解题路径仍遵守 ADR-0005，多样本聚合只属于独立测试时扩展。
 
 ## 不建议直接采用的做法
 
@@ -114,8 +132,10 @@ P23 在同一响应内分别计算 reasoning 和 confidence advantage。它的 T
 | 用 C²GSPG 的序列几何平均概率替换 rubric confidence | 两者语义不同，P03 不能直接支持 ADR-0005 |
 | 用 SmoothECE 或 ACE 重算历史最好结果 | 会改变估计目标，不能追溯覆盖固定判据 |
 | 用多轮自评名称暗示独立 judge | P04、P05 和 P12 的自评仍由同一模型在相关上下文中完成 |
-| 用低置信自动触发答案修订 | P14 显示无外部反馈的修订可能把正确答案改错 |
-| 直接部署 GRACE 或 CIS | 需要额外 logprob 合同、数值审计和独立训练实验，本任务未实现 |
+| 用低置信自动触发答案修订 | P14 和 P27 都显示答案修订可能把正确答案改错，停止阈值需独立校准 |
+| 直接部署 GRACE、CIS 或 AReaL decoupled objective | 需要额外 logprob 合同、数值审计和独立训练实验，本任务未实现 |
+| 把投票一致率、DeepConf 分数或 0.95 共识当作正确概率 | P29、P30 没有为这些量建立概率校准，聚合也可能重复共同错误 |
+| 用外部 probe 替代 policy 自评并称其为自我知识 | P26 的 probe 是独立 correctness 估计器，可能依赖外部信息或 answer model 表示 |
 
 ## 与现有文档的关系
 

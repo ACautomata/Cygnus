@@ -111,6 +111,30 @@ Brier-1 对应 `f(c)=1-(1-c)^2`、`g(c)=-c^2`。它与 RLCR 的正确性加 Brie
 
 **对 Cygnus.** 可作为固定 ECE 之外的敏感性分析，不宜直接替换主指标。先在同一份保存 rollout 上比较等宽 ECE、等量分箱和 SmoothECE 的排序是否一致。若要引入新指标实现，需按 `verify-calibration-metrics` 的范围验证定义与边界。
 
+### P25. ECE 的不连续性是否要求 logit 平滑 {#p25}
+
+**How Flawed Is ECE? An Analysis via Logit Smoothing**. Muthu Chidambaram, Holden Lee, Colin McSwiggen, Semon Rezchikov. [arXiv:2402.10046v2](https://arxiv.org/abs/2402.10046v2)，2024-06-03，ICML 2024，PMLR 235。
+
+**方法.** 论文把预测写成 `g=ρ∘h`，在 logit `h` 上加独立连续噪声，再用 sigmoid 映回 `[0,1]`。LS-ECE 对平滑后的预测估计校准残差。Theorem 4.5 在噪声密度连续几乎处处等条件下，给出总体 LS-ECE 对 logit 的 `L∞` 连续性。
+
+**论文证据.** §3 的两点构造从常数 0.5 的校准预测器出发，对两个输入施加任意小的相反扰动，可使 ECE 跳到接近 0.5。Figure 2 的分箱 ECE 随 bin 数奇偶在约 0 和 0.5 之间振荡，LS-ECE 较稳定。反面证据同样重要。Figures 3–4 的 CIFAR 和 ImageNet 实验中，普通 ECE、LS-ECE 和 SmoothECE 接近，模型排序也较稳定。
+
+**边界.** 连续性定理属于总体 LS-ECE，不属于普通 ECE。Theorem 5.4 在噪声趋零及额外密度条件下才恢复普通 ECE。数值置信度可以经 inverse sigmoid 变为标量 logit，不需要神经网络原始 logits，但离散并列、端点 0/1 和噪声尺度仍需单独处理。原文没有语言化置信度实验。
+
+**对 Cygnus.** 当 ECE 接近、置信度大量并列或出现端点坍缩时，可增加 LS-ECE 作为敏感性检查。它与 P08 的 SmoothECE 使用不同平滑位置，不能混称。该检查不改变 I08 的固定 ECE 主口径，也不能替代 AUROC 和 Brier。
+
+### P26. 独立 correctness probe 能否提供额外诊断 {#p26}
+
+**Large Language Models Must Be Taught to Know What They Don't Know**. Sanyam Kapoor, Nate Gruver, Manley Roberts, Katherine Collins, Arka Pal, Umang Bhatt, Adrian Weller, Samuel Dooley, Micah Goldblum, Andrew Gordon Wilson. [arXiv:2406.08391v3](https://arxiv.org/abs/2406.08391v3)，2025-08-17，NeurIPS 2024 camera-ready。
+
+**方法.** 论文用已生成答案的 correctness 标签训练独立 `P(correct)` 估计器。Probe 读取 answer model 的最后一层特征，base LLM 冻结。LoRA + Prompt 则把正确性判断改成二选一回答。独立参数不等于独立信息，因为 probe 仍依赖 answer model 的表示。
+
+**论文证据.** Appendix F Table 3 的 62 道 LeetCode Easy OOD 测试中，LoRA + Prompt 使三个模型的 AUROC 都从 47.1%–66.2% 提高到 70.2%–85.1%。ECE 并非同步改善。LLaMA-2-7B 从 41.0% 变为 46.4%，Mistral-7B-Instruct 从 52.7% 变为 56.1%；只有 Mistral-7B 从 70.2% 改善到 21.4%。Table 2 还显示 GPT-3.5 judge 估计的 accuracy 与人工结果平均相差 8.7 个百分点。
+
+**边界.** 论文训练的是外部答案正确性预测器，不是 policy 自己输出的数值置信度。跨模型和外部 embedding 结果说明高分 probe 不证明模型具有相应的自我知识。开放式问答的 judge 误差会同时影响训练标签和评测。代码 OOD 的 62 条样本很小，不能据此宣称普遍迁移。
+
+**对 Cygnus.** P26 为 I10 提供诊断对照。可将外部 embedding 或另一模型的 correctness probe 与 policy verbalized confidence 在相同保存答案上比较。它不能替代 ADR-0005 的 policy 自评。若外部 probe 的 AUROC 更高，只能说明外部信号更充分，不能写成 policy 更了解自身。
+
 ## 本页结论
 
-奖励形状的静态性质、语言化读出的语义和校准指标的估计误差是三层不同问题。一个臂即使满足 properness，也可能在有限训练中退化。一个模型即使 ECE 很低，也可能不能识别错误。改进索引因此把奖励形状、估计器和报告协议分开设计。
+奖励形状的静态性质、语言化读出的语义和校准指标的估计误差是三层不同问题。一个臂即使满足 properness，也可能在有限训练中退化。一个模型即使 ECE 很低，也可能不能识别错误。P25 和 P26 进一步表明，指标平滑与外部 probe 都是诊断手段，不是训练目标的替代。改进索引因此把奖励形状、估计器和报告协议分开设计。
