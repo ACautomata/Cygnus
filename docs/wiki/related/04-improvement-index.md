@@ -25,15 +25,16 @@ tags: [hypotheses, experiment-design, rlcr, calibration, grpo]
 | ID | 假设与最小改动 | 直接依据 | 主要判据 | 证伪或中止条件 | 状态 |
 | --- | --- | --- | --- | --- | --- |
 | I01 | 固定同一 solve segment，仅改变 scoring 目标。比较纯 Brier 与 ORCE 风格排序偏好，不与 solve loss 捆绑 | P09、ADR-0008 | held-out AUROC、ties、Brier、accuracy | AUROC 不升，或 Brier/accuracy 越过预注册保护线 | 待检验 |
-| I02 | 将 scoring loss mask 独立为 0 或非零，比较 scoring-only 与 `L_solve+λL_scoring` | P09、P10、ADR-0008 | 双路径 AUROC、Brier、常规 accuracy、有效 token | 只看 scoring mask 变化就出现常规 accuracy 退化，停止归因于“答案已冻结” | 待检验 |
+| I02 | 将 scoring loss mask 独立为 0 或非零，比较 scoring-only 与 `L_solve+λL_scoring` | P09、P10、P22、ADR-0008 | 双路径 AUROC、Brier、常规 accuracy、有效 token | 只看 scoring mask 变化就出现常规 accuracy 退化，停止归因于“答案已冻结” | 待检验 |
 | I03 | 在同一打分组中比较 self-inclusive 与 LOO baseline，其余公式不变 | P15、#125 T4/T5 | 非零 advantage 比例、梯度代理偏差、AUROC、Brier | 定义前提被异步或相关样本破坏，或真实训练没有收益 | 待检验 |
-| I04 | 把段类型和奖励全同原因分开诊断，再决定是否试验 Dynamic Sampling | P17、P18、ADR-0008 | 有效组比例、过滤率、额外生成量、AUROC、Brier | 固定计算预算下无收益，或过滤改变题目/格式分布 | 待检验 |
+| I04 | 把段类型和奖励全同原因分开诊断，再决定是否试验过滤或零方差 advantage | P17、P18、P24、ADR-0008 | 有效组比例、过滤率、额外生成量、AUROC、Brier | 固定计算预算下无收益，或过滤改变题目/格式分布 | 待检验 |
 | I05 | 先保存 policy lag 与 engine mismatch 诊断，再比较固定 TIS 和刷新策略 | P20、P21、#133 | ESS、ratio 尾部、leak 代理、刷新次数、吞吐、accuracy | 只有 aggregate ratio 均值，无法区分失配来源 | 待检验 |
 | I06 | 在 paper 与 bimodal 双臂上增加难度分层和低置信危害指标 | P01、ADR-0007 | 难度分层 accuracy、低置信分桶准确率、Unknown 率 | 双峰低置信危害区扩大或 accuracy 越过中止线 | 待检验 |
 | I07 | 对同一解题段做多次 rubric 打分并聚合，测量相关性而非假设独立 | P12、T10 | AUROC、ties、Brier、打分相关性、成本 | 收益不超出生成成本预算，或高一致错误增加 | 待检验 |
 | I08 | 固定等宽 ECE 主口径，增加等量分箱和 SmoothECE 敏感性报告 | P07、P08 | 方法排序稳定性、bin 样本数、signed bias | 排序随口径变化时，不宣称校准改善 | 待检验 |
+| I09 | 保持两类独立训练行，只比较配对共享 advantage 与分段 advantage | P23、ADR-0008 | AUROC、Brier、常规 accuracy、分段 advantage 与梯度 | 分离 advantage 无收益，或常规 accuracy 越过保护线 | 待检验 |
 
-I01 和 I02 最接近 ADR-0008 的现有实现方向。I03 对应 #125 已确认的原型问题。I05 是异步 #133 的前置诊断。排序只表示建议的实验顺序，不表示预期效果大小。
+I01、I02 和 I09 最接近 ADR-0008 的现有实现方向。I03 对应 #125 已确认的原型问题。I05 是异步 #133 的前置诊断。排序只表示建议的实验顺序，不表示预期效果大小。
 
 ## 各项实验设计
 
@@ -47,7 +48,7 @@ ORCE 的主要启发不是“Spearman 比 Brier 好”。它说明固定答案�
 
 ### I02. 验证共享权重下的 scoring-only 更新
 
-ConfTuner 只在置信度位置计算 loss，但共享参数仍可能改变答案分布。Cygnus 因此需要三个条件，而不是两个：
+ConfTuner 只在置信度位置计算 loss。Rewarding Doubt 进一步固定 `(q,a)`，再用单独生成的置信度序列执行 PPO 更新。两者都没有冻结共享权重，也都使用不同于 ADR-0008 的目标。Cygnus 因此需要三个条件，而不是两个：
 
 1. solve loss 正常、scoring loss 为 0。
 2. solve loss 为 0、scoring loss 正常。
@@ -66,6 +67,8 @@ ConfTuner 只在置信度位置计算 loss，但共享参数仍可能改变答�
 DAPO 的全对/全错过滤针对答案正确性。打分组还可能因为相同 confidence、相同 Brier reward 或格式失败而零优势。这些原因需要不同处理。
 
 先增加分组原因统计。若试验过滤，只过滤预注册定义的零有效梯度组，并保留所有无效段的审计行。对照使用相同总生成预算，而不只使用相同 optimizer step。若过滤后训练题分布改变，需另做 reweight 或分层分析。
+
+P24 提供不过滤的 entropy-shaped advantage，但其正负分支由 reward 符号决定。当前 Brier reward 非负，因此不能把它直接用于 scoring 组。若另立实现臂，必须先用 outcome 定义方向，再说明混合 correctness 的同奖励组如何处理。该扩展没有 P24 的原文实验支持，状态仍为 `hypothesis`。
 
 ### I05. 异步诊断先于新纠正算法
 
@@ -91,6 +94,14 @@ P01 表明奖励形式会改变低正确率区域的激励，且效果随数据�
 
 若不同合理口径改变 A/B 排序，说明当前证据不足以支持稳定校准优势。此时应检查置信度离散化、样本量和 outcome 协议，而不是选择最有利的口径。
 
+### I09. 单独验证 advantage 解耦
+
+P23 在同一响应内分别计算 reasoning 和 confidence advantage。它的 Table 3 消融支持继续研究解耦，但没有测试 Cygnus 的独立训练行和 Brier reward。
+
+最小设计保留 ADR-0008 的两类训练行、采样、mask、ratio、clipping 和损失权重。分离臂沿用 `Norm_group(R_solve)` 与 `Norm_group(R_scoring)`。共享臂对每个配对计算 `Norm_group(R_solve+λR_scoring)`，再将同一个 advantage 用于对应两行。配对规则和无效 scoring 行的处理必须预注册。
+
+主要判据是 held-out AUROC 提升且 Brier 不恶化。常规解题 accuracy 继续作为保护指标。逐段报告非零 advantage 比例、梯度范数和有效 token。若两臂差异同时伴随 mask、数据或损失变化，就不能将结果归因于 advantage 解耦。
+
 ## 不建议直接采用的做法
 
 | 做法 | 原因 |
@@ -98,6 +109,8 @@ P01 表明奖励形式会改变低正确率区域的激励，且效果随数据�
 | 用纯 Brier reward 替换 RLCR | P01 中纯 Brier 不含独立正确性项，出现接近零准确率；目标不同 |
 | 用 GSPO 解决 scoring 组标准差问题 | P19 保留 GRPO 组标准差，改变的是序列 ratio 和 clipping |
 | 用 Dynamic Sampling 删除所有零优势段 | 会混合格式失败、同置信度和全对/全错，破坏 ADR-0008 审计 |
+| 将 RL-ZVP 的 reward 正分支直接用于 Brier scoring 组 | P24 的正负分支不看 outcome，非负 Brier reward 会统一进入正分支 |
+| 将 DCPO 的同响应 `<conf>` 加入常规解题路径 | P23 的协议不同于 ADR-0005，只能借鉴其 advantage 分解 |
 | 用 C²GSPG 的序列几何平均概率替换 rubric confidence | 两者语义不同，P03 不能直接支持 ADR-0005 |
 | 用 SmoothECE 或 ACE 重算历史最好结果 | 会改变估计目标，不能追溯覆盖固定判据 |
 | 用多轮自评名称暗示独立 judge | P04、P05 和 P12 的自评仍由同一模型在相关上下文中完成 |
@@ -107,9 +120,9 @@ P01 表明奖励形式会改变低正确率区域的激励，且效果随数据�
 ## 与现有文档的关系
 
 - ADR-0002 保持 RLCR paper-code 默认奖励。P01 不改变它。
-- ADR-0005 保持按需置信度和常规答案协议。I01/I02 不改变两条请求路径的分离。
+- ADR-0005 保持按需置信度和常规答案协议。I01、I02 和 I09 不改变两条请求路径的分离。
 - ADR-0007 的双峰目标是判定型置信度。Brier/ECE 仍是报告量，不能因 P01 的 properness 研究改写该目标。
-- ADR-0008 的独立打分组与双段损失是实现前提。P09/P10 是相近方法，不是它的验证证据。
+- ADR-0008 的独立打分组与双段损失是实现前提。P09、P10、P22 和 P23 是相近方法，不是它的验证证据。
 - `docs/research/spec-125-final-report.md` 的项目证明优先于外部论文的泛化描述。两者范围不同，不互相替代。
 - `docs/research/t10-health-diagnosis-20261211.md` 的 AUROC、ties 和逐样本证据要求继续适用于所有新臂。
 

@@ -97,6 +97,20 @@ tags: [grpo, rloo, off-policy, importance-sampling, rollout]
 
 **对 Cygnus.** 这是 #133 异步验收的直接诊断参考，不是要求立刻实现 GRACE。最小改进是保存刷新步、rollout weight step、trainer weight step、引擎配置和必要 logprob，再区分滞后与引擎差异。任何动态刷新臂需单独报告吞吐、刷新次数和 accuracy，并执行数值协议与变更影响审计。
 
+## 零方差组
+
+### P24. 能否保留零方差组并重塑 advantage {#p24}
+
+**No Prompt Left Behind: Exploiting Zero-Variance Prompts in LLM Reinforcement Learning via Entropy-Guided Advantage Shaping**. Thanh-Long V. Le, Myeongho Jeon, Kim Vu, Viet Lai, Eunho Yang. [arXiv:2509.21880v3](https://arxiv.org/abs/2509.21880v3)，2026-02-09，ICLR 2026。
+
+**方法.** RL-ZVP 保留 reward 标准差为零的组和已生成 rollout，不像 Dynamic Sampling 那样过滤。Eq. 5 对 `R_i>0` 的响应使用 `αH_i,t`，对 `R_i≤0` 的响应使用 `−α(H_i,max−H_i,t)`。token entropy 被 detach，只决定 advantage 的逐 token 大小。非零方差组仍使用原始 GRPO。
+
+**论文证据.** Table 2 中，Qwen3-1.7B 和 Qwen3-8B 相对 GRPO 的平均 Acc@8 分别增加 2.84 和 5.15，平均 Pass@8 分别增加 4.62 和 3.95。去掉 entropy scaling 的小模型消融接近 GRPO。Table 1 显示，匹配 gradient steps 时 GRPO-DS 在两种规模分别使用 2.45 和 5.29 倍 rollout。RL-ZVP 本身不减少生成成本。
+
+**边界.** 主结果围绕最大 8B 模型和二值可验证奖励。作者将 graded or ambiguous feedback 列为未解决问题，也未证明置信度校准收益。主表混合 best checkpoint 与 final checkpoint，也没有多 seed 方差。更关键的是，分支符号只看 reward 正负，不看 outcome。对 Cygnus 非负的 `1−(o−q)^2`，全错高置信组也会进入正分支。若同一置信度同时对应正确和错误答案，组内同奖励也会被统一正向强化。
+
+**对 Cygnus.** P24 是 I04 在“丢弃零方差组”之外的另一种候选，但不能原样套用。任何 scoring 试验都要先按 outcome、格式失败和同置信度拆分零方差原因。若保留熵塑形，方向必须另由明确的 correctness 规则定义，并单独处理混合 correctness 的同奖励组。ADR-0008 的无效段审计行不能删除。
+
 ## 本页结论
 
-P15 支持把 baseline 作为独立变量。P17–P19 说明“去掉 std”“token-level loss”“sequence-level ratio”不是同一改动。P20–P21 说明异步失配不能只靠一个固定 TIS 阈值概括。项目实验应一次改变一个机制，并保存足以重算这些量的逐段记录。
+P15 支持把 baseline 作为独立变量。P17–P19 说明“去掉 std”“token-level loss”“sequence-level ratio”不是同一改动。P24 提供零方差组的保留方案，但其 reward 符号规则不适用于当前 scoring reward。P20–P21 说明异步失配不能只靠一个固定 TIS 阈值概括。项目实验应一次改变一个机制，并保存足以重算这些量的逐段记录。

@@ -21,7 +21,7 @@ tags: [self-evaluation, scoring-segment, confidence-elicitation, test-time-scali
 
 **边界.** `κ_s(x)` 是题目级目标，不证明模型能区分同一题的正确答案与错误答案。排序最优只确定严格单调变换，不确定概率刻度。有限 `K`、移动 anchor set、SFT warm start 和 DPO 近似都没有完整动力学证明。原文没有明确 confidence model 是否由 answer model 的同一 checkpoint 初始化，也没有像 ADR-0008 那样的共享权重双段联合更新。
 
-**对 Cygnus.** 这是最接近“固定解题段后训练自评”的直接参考，但不能冒充 ADR-0008 的实现先例。可在同一保存解题段上比较 Brier 奖励和排序偏好，主指标为 held-out AUROC 与 ties。必须保留 Brier 作为概率刻度检查。若只给每题一个采样正确率目标，应把结论限制在题目级可靠性。
+**对 Cygnus.** 它提供固定答案后的排序目标，P22 则更接近本项目的单 policy 两段生成协议。可在同一保存解题段上比较 Brier 奖励和排序偏好，主指标为 held-out AUROC 与 ties。必须保留 Brier 作为概率刻度检查。若只给每题一个采样正确率目标，应把结论限制在题目级可靠性。
 
 ### P10. 能否只在置信度 token 上使用 Brier 目标 {#p10}
 
@@ -85,6 +85,32 @@ tags: [self-evaluation, scoring-segment, confidence-elicitation, test-time-scali
 
 **对 Cygnus.** 打分段只报告置信度，不修改 solve segment。这是与 ADR-0005 兼容的设计。后续若用低置信触发重答，必须把它作为新干预臂，报告双向答案转移矩阵。不能把低置信自动解释为“重答会更好”。
 
+## 分离置信度优化
+
+### P22. 固定答案后能否只训练置信度序列 {#p22}
+
+**Rewarding Doubt: A Reinforcement Learning Approach to Calibrated Confidence Expression of Large Language Models**. David Bani-Harouni, Chantal Pellegrini, Paul Stangel, Ege Özsoy, Kamilia Zaripova, Nassir Navab, Matthias Keicher. [arXiv:2503.02623v6](https://arxiv.org/abs/2503.02623v6)，2026-02-28，预印本。
+
+**方法.** 训练时先生成答案 `a`，再固定 `(q,a)` 并单独自回归生成置信度序列。MDP 状态为 `(q,a,c_1:t-1)`。PPO 只以置信度序列为优化目标，这次更新不向答案 token 传播置信奖励梯度。Eq. 1 使用 log score，答案正确时奖励 `log(p̂)`，错误时奖励 `log(1-p̂)`。实验输出 0–10 的整数置信度，再归一化计算奖励。
+
+**论文证据.** v6 Table 1 的 TriviaQA 结果中，Rewarding Doubt 的 ECE、AUROC、accuracy 为 0.0226、0.8592、0.6309，直接 verbalization 为 0.3459、0.5858、0.6310。Trained Probe 的 ECE 更低，为 0.0189，但 AUROC 为 0.8173。Table 4 的 TriviaQA 训练后迁移并非全面提高所有指标。CommonsenseQA 上 ECE 为 0.2930，略差于 verbalization 的 0.2820；MedQA 上 ECE 从 0.4480 降至 0.1145。
+
+**边界.** 固定答案 token 不等于冻结共享权重。后续答案生成仍可能随 LoRA 更新改变。Appendix B 的静态最优针对未裁剪的连续 log score，实际 0–10 离散输出、奖励裁剪和 PPO 训练不自动继承该最优结论。实验限于 3B–9B 模型和可判定正确性的事实问答。论文报告单次训练在一张 A40 上耗时七天，不能把 scoring-only 等同于低训练成本。
+
+**对 Cygnus.** 这是“固定解题段、单独请求置信度、只训练 scoring token”的直接参考，与 ADR-0005 和 I02 最接近。它使用 PPO 和 log score，不是 ADR-0008 的两类独立 GRPO 行与纯 Brier reward。可复用的是实验分解，不是数值或训练收益。共享权重下仍须独立检查常规 accuracy 和两条请求路径。
+
+### P23. 解题与置信度能否使用分离 advantage {#p23}
+
+**Decoupling Reasoning and Confidence: Resurrecting Calibration in Reinforcement Learning from Verifiable Rewards**. Zhengzhao Ma, Xueru Wen, Boxi Cao, Yaojie Lu, Hongyu Lin, Jinglin Yang, Min He, Xianpei Han, Le Sun. [arXiv:2603.09117v3](https://arxiv.org/abs/2603.09117v3)，2026-05-27，ICML 2026。
+
+**方法.** 同一响应写成 `[o_r <conf> o_c]`，其中 `o_r` 包含推理和答案，`o_c` 是置信度。Eq. 20 给出答案正确性奖励，Eq. 21 将组经验正确率与单样本正确性混合为 `R_IG=λR̃_G+(1−λ)R(o_r)`，主实验 `λ=0.5`。Eq. 22 的置信奖励是 `−|confidence(o_c)−R_IG|`。Eq. 23 分别标准化 reasoning 和 confidence advantage，Eq. 24 再将它们路由到对应 token。这里的 λ 混合监督目标，不是 ADR-0008 的损失权重。
+
+**论文证据.** Table 1 的 Qwen3-8B 五个数学测试集 Overall 行中，DCPO 的 Acc、ECE、AUROC 为 60.8、0.128、0.881，RLCR 为 56.5、0.139、0.753。Table 3 去掉 decoupled optimization 后，Acc 从 60.8 降为 57.3，ECE 从 0.128 升为 0.258。该消融同时改变优化耦合方式，不能单独证明 Cygnus 的某一种 advantage 公式有效。Appendix Table 5 也有反向单元格，例如 Qwen3-14B AIME25 的 DCPO ECE 为 0.230，RLCR 为 0.228。
+
+**边界.** DCPO 在常规响应内输出 `<conf>`，不是 ADR-0005 的按需第二次请求。它在同一响应内分离 advantage，也不是 ADR-0008 的两类独立训练行。其绝对误差目标和完整响应长度分母均不同于当前纯 Brier scoring reward 与分段 token-mean。Theorem 5.1 假设 strictly proper scoring rule，原文没有解释该假设与 Eq. 22 负绝对误差的关系，不能用定理直接证明实际实现的置信最优性。
+
+**对 Cygnus.** P23 为 I09 提供直接动机，可将共享 advantage 与分段 advantage 作为独立变量比较。不能把 DCPO 的同响应格式加入常规解题路径，也不能把 Table 3 当作 ADR-0008 的复现证据。实验必须保持独立训练行、mask、Brier reward 和双请求评测不变，只改变 advantage 的构造。
+
 ## 本页结论
 
-P09 和 P10 支持把 scoring-only 更新作为独立实验对象。P11 提醒解释文本需要单独评估。P12–P14 则限定了采样聚合和自纠正能支持的结论。它们共同支持 ADR-0008 的分离设计，但没有一篇直接验证本项目的共享权重、双段独立 GRPO advantage 和双请求路径迁移。
+P09、P10 和 P22 支持把 scoring-only 更新作为独立实验对象。P23 支持将 reasoning 与 confidence 的 advantage 分开测量，但其同响应结构不等同于 ADR-0008。P11 提醒解释文本需要单独评估。P12–P14 限定了采样聚合和自纠正能支持的结论。这些论文没有直接验证本项目的共享权重、两类独立训练行、纯 Brier scoring reward 和双请求路径迁移。
