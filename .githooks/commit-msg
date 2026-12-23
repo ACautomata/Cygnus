@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Validate the commit subject against docs/agents/contribution-policy.md.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+exec python3 "$root/scripts/contribution_policy.py" subject --subject "$(head -n 1 "$1")"

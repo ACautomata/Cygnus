@@ -1,0 +1,46 @@
+name: Contribution Policy
+
+# Deterministic enforcement of the Git Flow branch model, Conventional Commits
+# pull-request titles, and issue-linked pull requests. This is the enforcement
+# layer: local Git hooks only give fast feedback and can be bypassed with
+# --no-verify. Mark the job as a required status check on main after it lands.
+#
+# Pull requests from forks run with a read-only token and no secrets; the
+# issue gateway performs read-only REST lookups.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+
+concurrency:
+  group: contribution-policy-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  contribution-policy:
+    name: contribution-policy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Check repository policy consistency
+        run: uv run python scripts/validate.py --scope full --check contribution-policy
+      - name: Enforce branch, title, and issue-link policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
+        run: |
+          uv run python scripts/github_issue_gateway.py \
+            --event "$GITHUB_EVENT_PATH" \
+            --repository "$GITHUB_REPOSITORY" \
+            --summary "$RUNNER_TEMP/contribution-summary.md"
+      - name: Publish the decision
+        if: always()
+        run: cat "$RUNNER_TEMP/contribution-summary.md" >> "$GITHUB_STEP_SUMMARY"

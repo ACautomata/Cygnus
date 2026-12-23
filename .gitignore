@@ -227,3 +227,11 @@ __marimo__/
 .openbayesignore
 openbayes.yaml
 .bayes/
+
+# Lean build outputs and dependency caches (never committed)
+.lake/
+proofs/.lake/
+.elan/
+
+# Local transient research corpus and probes (never committed)
+.analysis/

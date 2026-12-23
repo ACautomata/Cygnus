@@ -21,7 +21,7 @@ description: Formally verify that the calibration metrics in cygnus/reward/calib
 
 No SMT-backed verifier is installed for this Python stack, and the only trustworthy Python-level tools here would either re-model the functions (CrossHair is not a repo dependency and float support is approximate) or weaken the check. So the verification runs the real code over *every* case in a finite, explicitly stated domain, and compares against reference definitions coded independently in `check_calibration.py` (`ReferenceMetrics`, O(n²), no shared code with the product). This is a proof by exhaustion over that domain — not a proof over all floats.
 
-Scope, honestly: size ≤ 5 by default (80,730 cases, ~4 s), `--max-size 6` for 376,740 cases (~20 s). Not covered: confidences outside the lattice or inside a bin (arbitrary floats), NaN/±inf inputs, n > 6, negative `n_bins`, the `report()` filtering of `confidence is None`, the length-mismatch `ValueError` in `_pairs`, and the bootstrap/percentile code in `cygnus/health/bootstrap.py`. Order invariance is checked with one fixed-seed shuffle per case, not every permutation.
+Scope, honestly: size ≤ 5 by default (80,730 cases, ~4 s), `--max-size 6` for 376,740 cases (~20 s). Not covered: confidences outside the lattice or inside a bin (arbitrary floats), NaN/±inf inputs, n > 6, negative `n_bins`, `Calibrator.report()` itself (its `None` filtering and length-mismatch `ValueError`; `_pairs`' length-mismatch `ValueError` is also outside the verifier), and the bootstrap/percentile code in `cygnus/health/bootstrap.py`. Order invariance is checked with one fixed-seed shuffle per case, not every permutation.
 
 ## Run it
 
@@ -41,8 +41,8 @@ Deeper run (still cheap): `--max-size 6`. Narrower, when iterating on ECE only: 
 
 Exit code 1 and a `failures` list. Each entry names the check, the actual/expected values, and the exact input `pairs` as `(confidence, outcome)`:
 
-- `auroc` / `auroc_range`: the rank-sum tie handling in `Calibrator.auroc` (the average-rank loop at `cygnus/reward/calibration.py:36-51`).
-- `ece_bins=<n>` / `ece_range_bins=<n>`: the edge list and `bisect` call in `expected_calibration_error` (`cygnus/reward/calibration.py:67-101`).
+- `auroc` / `auroc_range`: the rank-sum tie handling in `Calibrator.auroc` (the average-rank loop).
+- `ece_bins=<n>` / `ece_range_bins=<n>`: the edge list and `bisect` call in `Calibrator.expected_calibration_error`.
 - `brier` / `brier_range`: `brier_score`.
 - `*_order`: a metric that depends on input order.
 
@@ -66,6 +66,6 @@ Both scratches were reverted (`git checkout -- cygnus/reward/calibration.py`) an
 
 ## Keep it in step with the code
 
-**Coverage record:** `cygnus/reward/calibration.py` — `Calibrator.auroc`, `Calibrator.brier_score`, `Calibrator.expected_calibration_error`. **Last confirmed against:** `8f864f8` (2026-12-13).
+**Coverage record:** `cygnus/reward/calibration.py` — `Calibrator.auroc`, `Calibrator.brier_score`, `Calibrator.expected_calibration_error`. **Last confirmed against:** `d0ae617` (2026-12-20).
 
-If `git diff 8f864f8 -- cygnus/reward/calibration.py` is non-empty, re-read the diff before trusting a green run: the verifier may still pass while describing an older contract. After confirming that the verification still describes the new code, move "Last confirmed against" to the new commit. If the change is intentional (new convention, new metric), extend `ReferenceMetrics` and the case domain first, then move the commit. `/maintain-formal-verification-skill` walks this loop.
+If `git diff d0ae617 -- cygnus/reward/calibration.py` is non-empty, re-read the diff before trusting a green run: the verifier may still pass while describing an older contract. After confirming that the verification still describes the new code, move "Last confirmed against" to the new commit. If the change is intentional (new convention, new metric), extend `ReferenceMetrics` and the case domain first, then move the commit. `/maintain-formal-verification-skill` walks this loop.

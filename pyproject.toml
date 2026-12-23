@@ -23,3 +23,6 @@ packages = ["cygnus"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+markers = [
+    "proof: Lean proof audit tests; require a prepared Frontier build",
+]
