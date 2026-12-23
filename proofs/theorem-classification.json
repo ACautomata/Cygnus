@@ -80,6 +80,9 @@
     ],
     "Audit/SegmentTraining": [
       "segment_centered_sum"
+    ],
+    "Audit/PromptComparison": [
+      "prompt_quantile_index_lt"
     ]
   }
 }

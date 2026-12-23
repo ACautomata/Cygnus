@@ -4,7 +4,8 @@
 `cygnus/reward/segment_training.py` 的均值中心化、
 `cygnus/adapters/dual_segment_training.py` 的分段行与无效段掩码，以及
 `cygnus/adapters/segment_actor.py` 的共享 mini-batch 分母和联合目标。全部 Lean 声明位于
-`proofs/Frontier/Audit/SegmentTraining.lean`。
+`proofs/Frontier/Audit/SegmentTraining.lean`；固定 checkpoint 提示对照的有限报告规则另列 ST-C13–ST-C19，位于
+`proofs/Frontier/Audit/PromptComparison.lean`。
 
 ## 形式化范围
 
@@ -34,6 +35,13 @@
 | ST-C10 | 将另一奖励为 0 的行混入奖励 `{2,0}` 的组，会改变奖励 2 行的中心化 advantage；混组不是无害实现细节。 | `Frontier.segment_mixed_group_counterexample` | 是显式三行有限反例，不反驳所有可能混组配置，也不证明真实框架一定混组。 | `refuted`（“任意混组保持 advantage”）；proof scope 与公理探针。 |
 | ST-C11 | 若联合平方和是两段本地平方和之和除以 DP 大小，则乘以该 DP 大小恢复到本地求和口径。 | `Frontier.segment_gradient_dp_square_scale` | 只刻画观察器采用的均方缩放恒等式；不声称 DTensor 规约、FSDP2 gradient sync 或真实范数已经验证。 | `proved`；固定 toolchain 编译与 `#print axioms`。 |
 | ST-C12 | 等长有限向量在逐坐标 solve/scoring 支持不相交时，联合梯度平方和等于两段平方和之和。 | `Frontier.segment_disjoint_gradient_square_sum` | 全称条件覆盖等长列表和不相交支持；一般共享参数有交叉项，不能据此把两个范数直接相加。 | `proved`；同上。 |
+| ST-C13 | 若旧、新提示各自的目标值都等于同一保存解题段的 outcome，则两个目标值相同。 | `Frontier.prompt_pair_shared_outcome` | 仅配对身份等式；不证明 HTTP 请求、judger 或生成器实际复用。 | `proved`；`test_frontier_prompt_comparison.py` 构建与公理探针。 |
+| ST-C14 | 当有效数不超过尝试数时，有效数与失败数之和等于尝试数。 | `Frontier.prompt_parse_partition` | 自然数分区；解析失败的置信度不进入校准，不由本定理生成任何经验数值。 | `proved`；同上。 |
+| ST-C15 | 非空样本、正分母且分子小于分母时，线性插值索引定义中的零基整数索引严格小于样本数。 | `Frontier.prompt_quantile_index_lt` | 仅证明索引边界，辅助引理；不断言 tokenizer 长度或真实响应分布。 | `proved`；同上。 |
+| ST-C16 | 三项回归均为零时，预先声明的复评析取不成立。 | `Frontier.prompt_no_regression_does_not_trigger` | 阈值固定为 parse/AUROC 0.10、Brier 0.05；不是统计显著性或最优性判断。 | `proved`；同上。 |
+| ST-C17 | 解析率回归超过 0.10 单独足以触发人工复评。 | `Frontier.prompt_parse_regression_triggers` | 其他两项按零输入，仅说明析取结构。 | `proved`；同上。 |
+| ST-C18 | Brier 回归超过 0.05 单独足以触发人工复评。 | `Frontier.prompt_brier_regression_triggers` | 其他两项按零输入，仅说明析取结构。 | `proved`；同上。 |
+| ST-C19 | AUROC 回归超过 0.10 单独足以触发人工复评。 | `Frontier.prompt_auroc_regression_triggers` | 其他两项按零输入，仅说明析取结构。 | `proved`；同上。 |
 
 ## 验证与未覆盖主张
 
@@ -42,11 +50,19 @@
 pytest 数量与耗时没有写入其输出，因此此处不沿用初版的 14 个测试或 509.57 秒作为本次
 结果。`tests/audit/test_frontier_segment_training.py` 对 12 条公开声明逐条执行
 `#print axioms`；依赖只能是 `propext`、`Classical.choice`、`Quot.sound` 的子集，
-其中 ST-C04 不依赖任何公理。当前 `proof-docs` 也已通过：256 条定理（168 条主陈述、
-30 条 `_rat`、58 条辅助引理）、30 个叶子模块和 84 个 TeX 标签。
+其中 ST-C04 不依赖任何公理。当前 `proof-docs` 也已通过：263 条定理（174 条主陈述、
+30 条 `_rat`、59 条辅助引理）、31 个叶子模块和 84 个 TeX 标签。
 
 以下保持 `empirical` / pending，不能由上述代数推出：完成 TQ rollout 的真实展开顺序、
 两段的 old logprob 重算与 PPO ratio/clip、原 verl GRPO 的实际分组和写回、跨 DP 分母、
 共享 actor 权重更新、per-segment gradient 或非零优势比例、长序列与全零掩码的框架行为，
 以及 held-out AUROC/Brier/ECE 和同预算训练效果。本地真实 torch/TensorDict 测试只覆盖
 Cygnus adapter 的数值和边界，不声称执行过 patched Ray/TQ/FSDP 训练。
+
+## 固定 checkpoint 提示对照的额外边界
+
+ST-C13–ST-C19 只覆盖共享 outcome、解析计数、长度索引与复评触发规则。证据引用率是
+`lexical-proxy-v1` 的句级重叠代理；重新求解率只在打分段出现新 `<answer>` 时有定义，
+无该标签时保留 undefined，不能解释为“没有重新求解”。这些词法代理没有语义正确性的
+Lean 定理。真实 AUROC/Brier、格式退化、提示保留或人工复评仍是 #145 的 empirical 结果；
+本地产物、fake generator 和 Lean 定理均不能给出该结论。

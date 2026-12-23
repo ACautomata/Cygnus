@@ -25,7 +25,7 @@ the checker parses only added, non-comment Python import statements and literal
 `importlib.import_module` arguments; removed lines and context are not callers.
 A passing trace does not execute the patched Ray/TQ/FSDP runtime. In particular, the
 first-step direct-gradient entry proves source wiring and local autograd behavior only;
-its `segment_gradient` runtime evidence remains pending until #150 runs on the server. The finite
+its `segment_gradient` runtime evidence remains pending until #150 runs on the server. The fixed-checkpoint prompt-comparison trace covers only local orchestration and provenance; real model metrics and the retain/review decision remain pending #145. The finite
 claim-to-theorem mapping and its empirical boundaries are recorded in
 `docs/research/rubric-rlcr-st-segment-algebra.md`.
 
@@ -512,6 +512,61 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "path": "tests/adapters/test_segment_tq_advantage.py",
           "name": "test_st_actor_update_passes_its_real_global_step_to_the_gradient_pilot",
           "exercises": "patches/verl/0008-dual-segment-tq-rollout.patch"
+        }
+      ]
+    },
+    {
+      "id": "st-fixed-checkpoint-rubric-prompt-comparison",
+      "requirement": "The production comparison command verifies one fixed checkpoint, saves each solve/outcome once, issues one greedy request to each of the legacy single-user and reflective rubrics, resumes only identical provenance, and reports strict-parse calibration and explicit prompt-quality proxies.",
+      "production_entry": {
+        "path": "scripts/eval_rubric_prompt_comparison.py",
+        "markers": [
+          "RubricPromptComparisonCommand",
+          "RubricPromptComparisonRun"
+        ]
+      },
+      "call_chain": [
+        {
+          "step": "CLI verifies every served replica against the configured fixed checkpoint",
+          "path": "scripts/eval_rubric_prompt_comparison.py",
+          "marker": "self.model_catalog.verify_checkpoint(urls, served_model, model.model_id, args.timeout)"
+        },
+        {
+          "step": "adapter journals one solve then one response per prompt version",
+          "path": "cygnus/adapters/prompt_comparison.py",
+          "marker": "class RubricPromptComparisonRun:"
+        },
+        {
+          "step": "inner catalog constructs the unchanged legacy rubric and versioned reflective single-user requests",
+          "path": "cygnus/reward/prompt_comparison.py",
+          "marker": "class RubricComparisonPromptCatalog:"
+        },
+        {
+          "step": "strict training gate and calibration summaries retain missing confidence as missing",
+          "path": "cygnus/evaluation/prompt_comparison.py",
+          "marker": "calibration = self.calibrator.report(confidences, outcomes)"
+        },
+        {
+          "step": "report renderer exposes evidence status, metrics, and review decision",
+          "path": "cygnus/adapters/prompt_comparison_report.py",
+          "marker": "class RubricPromptComparisonReport:"
+        }
+      ],
+      "tests": [
+        {
+          "path": "tests/adapters/test_rubric_prompt_comparison_cli.py",
+          "name": "test_one_saved_solve_feeds_old_and_new_single_user_requests",
+          "exercises": "scripts/eval_rubric_prompt_comparison.py"
+        },
+        {
+          "path": "tests/adapters/test_rubric_prompt_comparison_cli.py",
+          "name": "test_resume_recomputes_the_full_request_and_refuses_tampering",
+          "exercises": "cygnus/adapters/prompt_comparison.py"
+        },
+        {
+          "path": "tests/adapters/test_rubric_prompt_comparison_cli.py",
+          "name": "test_quality_report_separates_grounding_resolving_and_length",
+          "exercises": "cygnus/evaluation/prompt_comparison.py"
         }
       ]
     }
