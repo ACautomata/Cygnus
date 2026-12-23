@@ -251,6 +251,17 @@ def test_the_old_arm_rejects_the_dual_segment_manager_class(tmp_path):
     assert not list(tmp_path.iterdir())
 
 
+
+def test_the_st_dependency_precheck_imports_the_selected_agent_loop():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    assert "import cygnus.adapters.scoring_training_loop" in text
+    assert "ST_MODULE_IMPORT" in text
+    precheck = text.index("ST_MODULE_IMPORT=")
+    gpu_check = text.index("torch.cuda.device_count() != 8")
+    assert precheck < gpu_check
+
+
 def test_the_st_arm_doubles_the_ppo_mini_batch_for_one_optimizer_step():
     text = SYNC_LAUNCHER.read_text(encoding="utf-8")
 
@@ -343,3 +354,101 @@ class ScoringArmLauncherFixture:
             text=True,
             check=False,
         )
+
+
+def test_the_old_arm_clears_st_environment_before_selecting_its_recipe(tmp_path):
+    result = ScoringArmLauncherFixture.run_sync(
+        tmp_path,
+        CYGNUS_SCORING_ARM="rubric-rlcr-st",
+        CYGNUS_SEGMENT_LOSS_MODE="joint_token_mean",
+        CYGNUS_SCORING_LOSS_WEIGHT="9",
+        CYGNUS_RUBRIC_VERSION="stale",
+        CYGNUS_SCORING_PROMPT_HASH="stale",
+        CYGNUS_SCORING_TEMPERATURE="9",
+        CYGNUS_SCORING_TOP_P="0",
+        CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR=str(tmp_path / "stale"),
+    )
+
+    assert result.returncode == 2
+    assert "model path is not readable" in result.stderr
+    assert "provenance validation failed" not in result.stderr
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+    reset = text.index("unset CYGNUS_SCORING_ARM CYGNUS_RUBRIC_VERSION")
+    selection = text.index('if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]')
+    assert reset < selection
+
+
+def test_frozen_launcher_can_replace_the_indented_manager_assignment(tmp_path):
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+    pattern = r'sed -i "s|^AGENT_LOOP_MANAGER_CLASS=.*|AGENT_LOOP_MANAGER_CLASS=\"${AGENT_LOOP_MANAGER_CLASS}\"|"'
+    assert pattern in text
+    assert "    AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-" not in text
+
+
+def test_the_st_pilot_mode_is_explicit_and_keeps_the_real_deployment_checks():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    assert 'EXPERIMENT_MODE=full\n    TOTAL_STEPS=${TOTAL_STEPS:-234}' not in text
+    assert 'if [[ "${EXPERIMENT_MODE}" == "st-pilot" ]]; then' in text
+    assert 'SCORING_ARM}" != "rubric-rlcr-st"' in text
+    assert 'TOTAL_STEPS=${TOTAL_STEPS:-1}' in text
+    assert 'SAVE_FREQ=${SAVE_FREQ:-1}' in text
+    assert 'export CYGNUS_ST_GRADIENT_PILOT=1' in text
+    assert 'export CYGNUS_ST_GRADIENT_PILOT=0' in text
+    assert 'env_vars.CYGNUS_ST_GRADIENT_PILOT=' in text
+    assert 'ST_GRADIENT_PILOT=${ST_GRADIENT_PILOT}' in text
+    assert 'ST_PILOT=1' in text
+    assert 'EXPERIMENT_MODE=st-pilot' in text
+
+
+def test_full_mode_rejects_an_ambient_gradient_pilot_before_path_checks(tmp_path):
+    result = ScoringArmLauncherFixture.run_sync(
+        tmp_path,
+        SCORING_ARM="rubric-rlcr-st",
+        CYGNUS_ST_GRADIENT_PILOT="1",
+    )
+
+    assert result.returncode == 2
+    assert "CYGNUS_ST_GRADIENT_PILOT" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_pilot_mode_is_only_for_the_st_arm_before_path_checks(tmp_path):
+    result = ScoringArmLauncherFixture.run_sync(
+        tmp_path,
+        EXPERIMENT_MODE="st-pilot",
+    )
+
+    assert result.returncode == 2
+    assert "st-pilot" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_pilot_mode_rejects_a_second_training_step_before_path_checks(tmp_path):
+    result = ScoringArmLauncherFixture.run_sync(
+        tmp_path,
+        SCORING_ARM="rubric-rlcr-st",
+        EXPERIMENT_MODE="st-pilot",
+        TOTAL_STEPS="2",
+    )
+
+    assert result.returncode == 2
+    assert "one shared actor update" in result.stderr
+    assert not list(tmp_path.iterdir())
+
+
+def test_real_training_requires_a_clean_fixed_source_revision():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+
+    assert '"${CYGNUS_SOURCE_REVISION}" != "${SOURCE_REVISION}"' in text
+    assert "real training requires a clean Git deployment" in text
+    assert "rev-parse HEAD" in text
+
+
+def test_frozen_launcher_substitution_preserves_later_mode_defaults():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+    source = text.replace('EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}', 'EXPERIMENT_MODE="st-pilot"', 1)
+
+    assert 'EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}' in source
+    assert 'TOTAL_STEPS=${TOTAL_STEPS:-1}' in source
+    assert source.count('EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}') == 1

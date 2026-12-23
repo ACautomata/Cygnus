@@ -27,6 +27,7 @@ import Frontier.Audit.EstimatorComparison
 import Frontier.Grid.EstimatorComparisonGrid
 import Frontier.Audit.PolicyOptimization
 import Frontier.Audit.PaperAccuracy
+import Frontier.Audit.SegmentTraining
 
 /-!
 # Frontier
@@ -51,7 +52,7 @@ This umbrella file imports every leaf module of the package: the three layer mod
 (`Audit/RewardComparison`, `Grid/RewardComparisonGrid`), and the two T4 audit modules
 (`Audit/EstimatorComparison`, `Grid/EstimatorComparisonGrid`), and the T5 finite-policy
 optimisation module (`Audit/PolicyOptimization`), and the paper-accuracy audit module
-(`Audit/PaperAccuracy`) — twenty-nine leaf modules in total.
+(`Audit/PaperAccuracy`) — thirty leaf modules in total.
 
 `lakefile.toml` sets `globs = ["Frontier", "Frontier.+"]`, and `defaultTargets = ["Frontier"]`,
 so `lake build` compiles this file, its whole import closure, and every globbed module.

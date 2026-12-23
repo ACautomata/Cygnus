@@ -23,6 +23,7 @@ RAW_PROMPT = [
 ]
 GOLD_ANSWER = "GOLD-ANSWER-NOT-IN-PROMPT"
 
+PRODUCTION_PATH = "cygnus/adapters/scoring_training_loop.py"
 
 @dataclass
 class Metrics:

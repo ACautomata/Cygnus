@@ -12,6 +12,7 @@ from scripts.report_rubric_rlcr_run import RunReportCommand
 from tests.adapters.test_run_report import RunFixture
 
 TELEMETRY_FILE = "segment_update_telemetry.jsonl"
+PRODUCTION_PATH = "scripts/report_rubric_rlcr_run.py"
 
 
 class ScoringArmRunFixture(RunFixture):
@@ -78,6 +79,24 @@ class ScoringArmRunFixture(RunFixture):
                 "metrics": metrics,
             },
         ]
+        if gradient_norm:
+            records.append(
+                {
+                    "event": "segment_gradient",
+                    "scope": "pre_clip_full_parameter_microbatch_accumulated",
+                    "partition_id": "train",
+                    "global_step": 1,
+                    "dp_size": 1,
+                    "rank": 0,
+                    "metrics": {
+                        "segment/solve/gradient_norm": 0.5,
+                        "segment/scoring/gradient_norm": 0.25,
+                        "segment/joint/gradient_norm": 0.6,
+                        "segment/solve/gradient_norm_status": "available",
+                        "segment/scoring/gradient_norm_status": "available",
+                    },
+                }
+            )
         (directory / TELEMETRY_FILE).write_text(
             "".join(json.dumps(record) + "\n" for record in records),
             encoding="utf-8",
@@ -147,16 +166,20 @@ def test_the_st_arm_report_reads_segment_telemetry_and_its_evidence_gaps(
 
     telemetry = report["segment_telemetry"]
     assert telemetry["exists"] is True
-    assert telemetry["records"] == 2
+    assert telemetry["records"] == 3
     assert telemetry["expanded_batches"] == 1
     assert telemetry["update_plans"] == 1
     assert telemetry["gradient_norm_available"] is True
+    assert telemetry["direct_gradient_available"] is True
+    assert telemetry["direct_gradient_records"] == 1
+    assert telemetry["direct_gradient_steps"] == [1]
     assert report["reward_diagnostics"]["files"] == 1
     assert report["reward_diagnostics"]["rows"] == 1
     gaps = " ".join(report["evidence_gaps"])
     assert "pilot_validation_required" in gaps
     assert "no segment update telemetry" not in gaps
     assert "gradient norm" not in gaps
+    assert "direct gradient" not in gaps
     assert "no reward diagnostics" not in gaps
     assert report["overall_status"] == "INCOMPLETE"
 
@@ -175,6 +198,7 @@ def test_the_st_arm_report_reports_a_missing_gradient_norm_evidence_gap(
 
     assert report["segment_telemetry"]["gradient_norm_available"] is False
     assert "gradient norm" in " ".join(report["evidence_gaps"])
+    assert report["segment_telemetry"]["direct_gradient_available"] is False
 
 
 def test_the_old_arm_report_keeps_its_three_criteria(tmp_path):
@@ -227,3 +251,36 @@ class ScoringArmRunReportFixture:
         code = RunReportCommand().run([str(run_dir)])
         assert code == 0
         return json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
+
+
+def test_update_plan_norms_do_not_count_as_direct_patched_actor_evidence(
+    tmp_path,
+):
+    fixture = ScoringArmRunFixture(tmp_path)
+    fixture.write_launch_env()
+    path = tmp_path / "launch_env.txt"
+    path.write_text(
+        path.read_text(encoding="utf-8").replace(
+            "EXPERIMENT_MODE=full", "EXPERIMENT_MODE=st-pilot"
+        )
+        + "ST_PILOT=1\nST_GRADIENT_PILOT=1\n",
+        encoding="utf-8",
+    )
+    fixture.write_training()
+    fixture.write_reward_summary()
+    fixture.write_segment_telemetry(gradient_norm=True)
+    telemetry_path = (
+        tmp_path / "reward_diagnostics" / TELEMETRY_FILE
+    )
+    records = [json.loads(line) for line in telemetry_path.read_text().splitlines()]
+    records = [record for record in records if record["event"] != "segment_gradient"]
+    telemetry_path.write_text(
+        "".join(json.dumps(record) + "\n" for record in records),
+        encoding="utf-8",
+    )
+
+    report = ScoringArmRunReportFixture.report_of(tmp_path)
+
+    assert report["segment_telemetry"]["gradient_norm_available"] is True
+    assert report["segment_telemetry"]["direct_gradient_available"] is False
+    assert "direct gradient" in " ".join(report["evidence_gaps"])

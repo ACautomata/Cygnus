@@ -21,7 +21,7 @@ import os
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
-from cygnus.adapters.health import HealthAgentLoopManager
+from cygnus.adapters.health import HealthAgentLoopManager, HealthAwaitableRunner
 from cygnus.adapters.rubric_agent_loop import AgentLoopRolloutRecordFactory
 from cygnus.adapters.segment_loss_update import SegmentLossUpdateSeam
 from cygnus.reward.model import ParseStatus
@@ -193,7 +193,16 @@ class DualSegmentBatchExpander:
     both work, and the writer rebuilds the container type when it can.
     """
 
-    KNOWN_TENSORS = ("prompts", "responses", "attention_mask", "loss_mask")
+    KNOWN_TENSORS = (
+        "prompts",
+        "responses",
+        "attention_mask",
+        "response_mask",
+        "loss_mask",
+        "input_ids",
+        "position_ids",
+        "rollout_log_probs",
+    )
 
     def __init__(
         self,
@@ -291,11 +300,15 @@ class DualSegmentBatchExpander:
         attention_target = template.new_zeros(
             (len(entries), prompt_width + response_width)
         )
-        loss_mask_target = None
-        if "loss_mask" in keys:
-            loss_mask_target = input_batch["loss_mask"].new_zeros(
-                (len(entries), response_width)
-            )
+        response_mask_target = input_batch.get(
+            "response_mask", input_batch["responses"]
+        ).new_zeros((len(entries), response_width))
+        logprobs_template = input_batch.get("rollout_log_probs")
+        logprobs_target = (
+            None
+            if logprobs_template is None
+            else logprobs_template.new_zeros((len(entries), response_width))
+        )
         for index, (
             prompt_row,
             prompt_mask,
@@ -304,22 +317,55 @@ class DualSegmentBatchExpander:
             loss_mask,
             response_len,
         ) in enumerate(prepared):
+            row = entries[index].row
             offset = prompt_width - prompt_len
             prompts_target[index, offset:prompt_width] = prompt_row
             attention_target[index, offset:prompt_width] = prompt_mask
             responses_target[index, :response_len] = response_row
+            response_attention = self._row_tensor(
+                template, [1] * response_len
+            )
             attention_target[
                 index, prompt_width : prompt_width + response_len
-            ] = loss_mask
-            if loss_mask_target is not None:
-                loss_mask_target[index, :response_len] = loss_mask
+            ] = response_attention
+            response_mask_target[index, :response_len] = loss_mask
+            if logprobs_target is not None:
+                old_logprobs = entries[index].row.old_logprobs
+                if old_logprobs is None or len(old_logprobs) != response_len:
+                    raise ValueError(
+                        "each expanded segment must carry one old logprob per "
+                        f"response token, got {None if old_logprobs is None else len(old_logprobs)} "
+                        f"for {response_len} tokens"
+                    )
+                logprobs_target[index, :response_len] = self._row_tensor(
+                    logprobs_template, old_logprobs
+                )
+        input_ids_target = template.new_zeros(
+            (len(entries), prompt_width + response_width)
+        )
+        position_ids_target = template.new_zeros(
+            (len(entries), prompt_width + response_width)
+        )
+        for index in range(len(entries)):
+            input_ids_target[index, :prompt_width] = prompts_target[index]
+            input_ids_target[index, prompt_width:] = responses_target[index]
+            for position in range(prompt_width + response_width):
+                position_ids_target[index, position] = (
+                    position
+                    if position < prompt_width + len(entries[index].row.response_ids)
+                    else 0
+                )
         assembled: dict[str, Any] = {
             "prompts": prompts_target,
             "responses": responses_target,
             "attention_mask": attention_target,
+            "response_mask": response_mask_target,
+            "loss_mask": response_mask_target,
+            "input_ids": input_ids_target,
+            "position_ids": position_ids_target,
         }
-        if loss_mask_target is not None:
-            assembled["loss_mask"] = loss_mask_target
+        if logprobs_target is not None:
+            assembled["rollout_log_probs"] = logprobs_target
         for key in keys:
             if key in self.KNOWN_TENSORS:
                 continue
@@ -347,8 +393,8 @@ class DualSegmentBatchExpander:
             target[index] = value[entry.source_index]
         return target
 
-    def _row_tensor(self, template: Any, values: Sequence[int]) -> Any:
-        values = [int(value) for value in values]
+    def _row_tensor(self, template: Any, values: Sequence[Any]) -> Any:
+        values = list(values)
         if type(template).__module__.startswith("torch"):
             torch = importlib.import_module("torch")
             return torch.tensor(
@@ -565,6 +611,29 @@ class VerlTokenizerFactory:
         return getattr(model, key, default)
 
 
+@dataclass
+class ExpandedSegmentDataProto:
+    """DataProto-compatible view over one expanded segment row."""
+
+    batch: dict[str, Any]
+    non_tensor_batch: dict[str, Any]
+    length: int
+
+    def __len__(self) -> int:
+        return self.length
+
+    def __getitem__(self, index: int) -> ExpandedSegmentDataProto:
+        if index != 0 or self.length != 1:
+            raise IndexError("an expanded TQ reward row contains exactly one segment")
+        return ExpandedSegmentDataProto(
+            batch={key: value[0] for key, value in self.batch.items()},
+            non_tensor_batch={
+                key: value[0] for key, value in self.non_tensor_batch.items()
+            },
+            length=1,
+        )
+
+
 class ExpandedBatchWriter:
     """Writes the expanded rows back into the rollout batch in place.
 
@@ -572,6 +641,21 @@ class ExpandedBatchWriter:
     a TensorDict-shaped container is rebuilt with the expanded batch size so
     the doubled row count stays consistent.
     """
+
+    @staticmethod
+    def single_row(expanded: ExpandedSegmentBatch, index: int) -> ExpandedSegmentDataProto:
+        """Expose one expanded row through the existing reward-manager seam."""
+        return ExpandedSegmentDataProto(
+            batch={
+                key: value[index : index + 1]
+                for key, value in expanded.batch.items()
+            },
+            non_tensor_batch={
+                key: [values[index]]
+                for key, values in expanded.non_tensor_batch.items()
+            },
+            length=1,
+        )
 
     def write(self, data: Any, expanded: ExpandedSegmentBatch) -> None:
         count = self._row_count(expanded)
@@ -683,17 +767,23 @@ class DualSegmentAgentLoopManager:
         writer: ExpandedBatchWriter | None = None,
         update_seam: Any = None,
         logger: Any = LOGGER,
+        expand_on_dispatch: bool = True,
     ) -> None:
         self.inner = inner
         self.expander = expander
         self.writer = writer or ExpandedBatchWriter()
         self.update_seam = update_seam
         self.logger = logger
+        self.expand_on_dispatch = expand_on_dispatch
 
     @classmethod
     def create(cls, *args: Any, **kwargs: Any) -> DualSegmentAgentLoopManager:
         """Build the proxy; verl calls this classmethod from main_ppo."""
-        inner = HealthAgentLoopManager.create(*args, **kwargs)
+        inner = HealthAgentLoopManager.create(
+            *args,
+            manager_class=cls._verl_manager_class(),
+            **kwargs,
+        )
         tokenizer = VerlTokenizerFactory().create(kwargs.get("config"))
         return cls(
             inner=inner,
@@ -701,12 +791,226 @@ class DualSegmentAgentLoopManager:
             writer=ExpandedBatchWriter(),
             update_seam=SegmentLossUpdateSeam.from_environment(os.environ),
             logger=LOGGER,
+            expand_on_dispatch=False,
         )
+
+    @staticmethod
+    def _verl_manager_class() -> Any:
+        module = importlib.import_module("verl.trainer.ppo.v1.agent_loop_tq")
+        return getattr(module, "DualSegmentAgentLoopManagerTQ")
 
     def generate_sequences(self, prompts: Any) -> None:
         """Delegate generation, then expand the batch into solve/scoring rows."""
         self.inner.generate_sequences(prompts)
+        if not self.expand_on_dispatch:
+            return
         expanded = self.expander.expand(prompts)
         self.writer.write(prompts, expanded)
         if self.update_seam is not None:
             self.update_seam.record_expanded_batch(expanded)
+
+
+@dataclass(frozen=True)
+class ScoredSegmentOutput:
+    """One scored AgentLoop trajectory ready for TransferQueue storage."""
+
+    prompt_ids: list[int]
+    response_ids: list[int]
+    response_mask: list[int]
+    response_logprobs: list[float]
+    reward_score: float
+    segment_type: SegmentType
+    extra_fields: dict[str, Any]
+
+
+class DualSegmentAgentLoopWorker:
+    """Expand and score one completed TQ rollout before it is stored."""
+
+    @classmethod
+    def from_verl(cls, worker: Any) -> DualSegmentAgentLoopWorker:
+        """Build the runtime adapter from verl's worker dependencies."""
+        reward_module = importlib.import_module("cygnus.adapters.verl_reward")
+        return cls(
+            expander=DualSegmentBatchExpander(worker.tokenizer),
+            reward_manager=reward_module.VerlRewardManager(
+                config=worker.config,
+                tokenizer=worker.tokenizer,
+            ),
+            writer=DualSegmentTransferQueueWriter(),
+        )
+
+    def __init__(
+        self,
+        expander: DualSegmentBatchExpander,
+        reward_manager: Any,
+        awaitable_runner: HealthAwaitableRunner | None = None,
+        writer: DualSegmentTransferQueueWriter | None = None,
+        protocol_module: Any = None,
+    ) -> None:
+        self.expander = expander
+        self.reward_manager = reward_manager
+        self.awaitable_runner = awaitable_runner or HealthAwaitableRunner()
+        self.writer = writer or DualSegmentTransferQueueWriter()
+        self.protocol_module = protocol_module
+
+    async def postprocess(self, output: Any, kwargs: Mapping[str, Any], validate: bool) -> Any:
+        """Expand one real AgentLoopOutput and store both scored segments."""
+        data = self._rollout_data(output, kwargs)
+        outputs = self.expand_completed_rollout(data)
+        return await self.writer.write(outputs, kwargs, validate)
+
+    def _rollout_data(self, output: Any, kwargs: Mapping[str, Any]) -> Any:
+        torch = importlib.import_module("torch")
+        tensordict = importlib.import_module("tensordict")
+        protocol = self.protocol_module or importlib.import_module("verl.protocol")
+        prompts = torch.tensor(output.prompt_ids, dtype=torch.int64)
+        responses = torch.tensor(output.response_ids, dtype=torch.int64)
+        response_mask = torch.tensor(output.response_mask, dtype=torch.int64)
+        input_ids = torch.cat([prompts, responses], dim=0)
+        fields = {
+            "prompts": prompts.unsqueeze(0),
+            "responses": responses.unsqueeze(0),
+            "response_mask": response_mask.unsqueeze(0),
+            "attention_mask": torch.ones_like(input_ids).unsqueeze(0),
+            "input_ids": input_ids.unsqueeze(0),
+            "position_ids": torch.arange(input_ids.shape[0]).unsqueeze(0),
+        }
+        if output.response_logprobs is not None:
+            fields["rollout_log_probs"] = torch.tensor(
+                output.response_logprobs, dtype=torch.float32
+            ).unsqueeze(0)
+        non_tensor = dict(kwargs)
+        non_tensor["tool_extra_fields"] = [dict(output.extra_fields)]
+        return protocol.DataProto(
+            batch=tensordict.TensorDict(fields, batch_size=[1]),
+            non_tensor_batch=non_tensor,
+        )
+
+    def expand_completed_rollout(self, data: Any) -> list[ScoredSegmentOutput]:
+        """Return separately rewarded solve and scoring AgentLoop outputs."""
+        if len(data) != 1:
+            raise ValueError("TQ segment expansion requires exactly one completed rollout")
+        expanded = self.expander.expand(data)
+        if expanded.missing_pairs:
+            raise ValueError(
+                "rubric-rlcr-st cannot train an outcome-only solve row from a "
+                "missing scoring pair: "
+                f"{list(expanded.missing_pairs)!r}"
+            )
+        if len(expanded.rows) != 2:
+            raise ValueError(
+                "a completed ST rollout must contain exactly one solve and "
+                f"one scoring row, got {len(expanded.rows)}"
+            )
+        return [
+            self._score(expanded, index)
+            for index in range(len(expanded.rows))
+        ]
+
+    def _score(self, expanded: ExpandedSegmentBatch, index: int) -> ScoredSegmentOutput:
+        row = expanded.rows[index]
+        result = self.awaitable_runner.resolve(
+            self.reward_manager.run_single(
+                ExpandedBatchWriter.single_row(expanded, index)
+            )
+        )
+        if not row.response_ids:
+            raise ValueError("a segment with no response tokens cannot enter GRPO")
+        if row.old_logprobs is None:
+            raise ValueError("a scored segment requires its own old logprobs")
+        return ScoredSegmentOutput(
+            prompt_ids=list(row.prompt_ids),
+            response_ids=list(row.response_ids),
+            response_mask=list(row.loss_mask),
+            response_logprobs=list(row.old_logprobs),
+            reward_score=float(result["reward_score"]),
+            segment_type=row.segment_type,
+            extra_fields={
+                "reward_extra_info": result["reward_extra_info"],
+                "segment_fields": expanded.non_tensor_batch["segment_fields"][index],
+                "scoring_arm": "rubric-rlcr-st",
+            },
+        )
+
+
+class DualSegmentTransferQueueWriter:
+    """Store independently keyed solve/scoring trajectories in verl TQ."""
+
+    def __init__(
+        self,
+        tensordict_module: Any = None,
+        queue: Any = None,
+    ) -> None:
+        self.tensordict_module = tensordict_module
+        self.queue = queue
+
+    def write(self, outputs: Sequence[ScoredSegmentOutput], kwargs: Mapping[str, Any], validate: bool) -> Any:
+        """Build the same fields as verl's worker, with per-segment GRPO uids."""
+        if not outputs:
+            raise ValueError("a completed rollout produced no segment rows")
+        torch = importlib.import_module("torch")
+        tq = self.queue or importlib.import_module("transfer_queue")
+        td_utils = self.tensordict_module or importlib.import_module(
+            "verl.utils.tensordict_utils"
+        )
+        fields, keys, tags = [], [], []
+        for output in outputs:
+            prompts = torch.tensor(output.prompt_ids, dtype=torch.int64)
+            responses = torch.tensor(output.response_ids, dtype=torch.int64)
+            response_mask = torch.tensor(output.response_mask, dtype=torch.int64)
+            field = {
+                "prompts": prompts,
+                "responses": responses,
+                "response_mask": response_mask,
+                "loss_mask": response_mask,
+                "rollout_log_probs": torch.tensor(
+                    output.response_logprobs, dtype=torch.float32
+                ),
+                "input_ids": torch.cat([prompts, responses], dim=0),
+                "position_ids": torch.arange(
+                    len(output.prompt_ids) + len(output.response_ids),
+                    dtype=torch.int64,
+                ),
+                "attention_mask": torch.cat(
+                    [torch.ones_like(prompts), torch.ones_like(responses)]
+                ),
+                "extra_fields": dict(output.extra_fields),
+                "uid": f"{kwargs['uid']}:{output.segment_type.value}",
+                "segment_type": output.segment_type.value,
+                "num_turns": 1,
+            }
+            for key, value in kwargs.items():
+                if key != "uid":
+                    field[key] = value
+            # ReplayBuffer selects trajectories by the raw prompt uid before
+            # the first underscore. The independent segment session lives in
+            # the key's middle component, not in its final output index:
+            # verl computes GRPO from each session's greatest index only.
+            key = (
+                f"{kwargs['uid']}_{output.segment_type.value}_"
+                f"{kwargs['session_id']}_0"
+            )
+            rm_scores = torch.zeros_like(response_mask, dtype=torch.float32)
+            rm_scores[-1] = output.reward_score
+            field["rm_scores"] = rm_scores
+            keys.append(key)
+            fields.append(field)
+            extra = dict(kwargs.get("extra_fields") or {})
+            tags.append(
+                {
+                    "status": "success",
+                    "prompt_len": len(output.prompt_ids),
+                    "response_len": len(output.response_ids),
+                    "seq_len": len(output.prompt_ids) + len(output.response_ids),
+                    "global_steps": kwargs["global_steps"],
+                    "min_global_steps": extra.get("min_global_steps"),
+                    "max_global_steps": extra.get("max_global_steps"),
+                }
+            )
+        batch = td_utils.list_of_dict_to_tensordict(fields)
+        return tq.async_kv_batch_put(
+            keys=keys,
+            fields=batch,
+            tags=tags,
+            partition_id="val" if validate else "train",
+        )

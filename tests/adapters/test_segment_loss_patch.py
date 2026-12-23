@@ -44,19 +44,13 @@ def test_patch_applies_to_the_audited_base_and_adds_the_segment_loss(tmp_path):
 def test_patch_computes_separate_token_means_and_combines_with_the_weight(tmp_path):
     source = PatchedLossTree(tmp_path).source()
 
-    # Each segment is normalized by its own global effective-token count.
-    assert 'loss_agg_mode="token-sum"' in source
-    assert "torch.distributed.all_reduce(global_counts" in source
-    assert "solve_loss = solve_sum / solve_tokens.clamp(min=1.0)" in source
-    assert "scoring_loss = scoring_sum / scoring_tokens.clamp(min=1.0)" in source
-    assert "joint_loss = solve_loss + scoring_weight * scoring_loss" in source
-    # Both segments keep their own ratio/clip through the vanilla policy loss.
-    assert "response_mask=solve_mask" in source
-    assert "response_mask=scoring_mask" in source
-    assert "rollout_is_weights=rollout_is_weights" in source
-    # Per-segment telemetry and the scoring weight provenance.
-    assert 'segment_metrics[f"segment/{segment}/loss"]' in source
-    assert 'segment_metrics["segment/joint/scoring_weight"]' in source
+    # The pinned loss delegates its real arithmetic to the Cygnus adapter;
+    # numerical behavior is exercised with real torch in test_segment_actor.py.
+    assert "JointSegmentActorLoss(trace=SEGMENT_LOSS_TRACE).compute(" in source
+    assert "segment_batch_num_tokens" in source
+    assert "SegmentMiniBatchNormalizer().prepare" in PATCH.read_text(
+        encoding="utf-8"
+    )
 
 
 def test_patch_activates_only_for_the_explicit_st_mode_and_fails_fast(tmp_path):
@@ -67,7 +61,6 @@ def test_patch_activates_only_for_the_explicit_st_mode_and_fails_fast(tmp_path):
         in source
     )
     assert "requires a per-row " in source
-    assert "unsupported segment_type values" in source
     assert 'if loss_agg_mode != "token-mean":' in source
     assert 'if loss_mode != "vanilla":' in source
     # The default path keeps the original single merged token-mean call.
@@ -96,6 +89,34 @@ def test_apply_script_includes_the_segment_loss_patch():
     assert "M verl/workers/utils/losses.py" in text
 
 
+
+def test_fsdp_pilot_observes_retained_terms_before_the_shared_optimizer_step():
+    patch = PATCH.read_text(encoding="utf-8")
+
+    assert "retain_graph=terms is not None" in patch
+    assert 'metrics.pop("segment_gradient_terms", None)' in patch
+    assert "DirectSegmentGradientEvidence().measure(" in patch
+    assert "_measure_segment_gradients(self, data, segment_terms)" in patch
+    assert "SegmentGradientPilot.enabled(os.environ, global_step)" in patch
+    assert "gradient_pilot = SEGMENT_LOSS_TRACE.activate(" in patch
+    assert "if gradient_pilot:" in patch
+    backward = patch.index("loss.backward(retain_graph=terms is not None)")
+    measure_call = patch.index(
+        "+            _measure_segment_gradients(self, data, segment_terms)"
+    )
+    assert backward < measure_call
+
+
+def test_fsdp_and_policy_loss_share_the_worker_local_trace():
+    patch = PATCH.read_text(encoding="utf-8")
+
+    assert patch.count("SEGMENT_LOSS_TRACE = SegmentLossTrace()") == 1
+    assert "from verl.workers.engine.fsdp.transformer_impl import SEGMENT_LOSS_TRACE" in patch
+    assert "JointSegmentActorLoss(trace=SEGMENT_LOSS_TRACE).compute(" in patch
+    assert "gradient_pilot = SEGMENT_LOSS_TRACE.activate(" in patch
+    assert "SEGMENT_LOSS_TRACE.enabled = False" in patch
+
+
 def test_seam_names_the_actor_loss_patch_and_keeps_the_gradient_evidence_gap(
     tmp_path,
 ):
@@ -107,16 +128,8 @@ def test_seam_names_the_actor_loss_patch_and_keeps_the_gradient_evidence_gap(
     assert PATCH.exists()
 
 
-@pytest.mark.parametrize(
-    "fragment",
-    [
-        "def _read_segment_types(data: TensorDict)",
-        "if hasattr(value, \"tolist\"):",
-        "solve_rows = torch.tensor(",
-        "scoring_rows = torch.tensor(",
-        "solve_mask = response_mask & solve_rows.unsqueeze(-1)",
-        "scoring_mask = response_mask & scoring_rows.unsqueeze(-1)",
-    ],
-)
-def test_patch_derives_segment_masks_from_the_per_row_segment_type(fragment):
-    assert fragment in PATCH.read_text(encoding="utf-8")
+def test_patch_delegates_per_row_segment_parsing_to_the_adapter():
+    patch = PATCH.read_text(encoding="utf-8")
+
+    assert "def _read_segment_types(data: TensorDict)" in patch
+    assert "SegmentMiniBatchNormalizer.segment_types(data)" in patch

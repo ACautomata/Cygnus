@@ -214,10 +214,10 @@ def test_repository_proof_docs_check_passes() -> None:
     check = payload["checks"][0]
     assert check["name"] == "proof-docs"
     assert check["status"] == "passed", check["output"]
-    assert "244" in check["output"]
-    assert "157" in check["output"]
+    assert "256" in check["output"]
+    assert "168" in check["output"]
     assert "30" in check["output"]
-    assert "57" in check["output"]
+    assert "58" in check["output"]
 
 
 def test_matching_fixture_passes(tmp_path: Path) -> None:
@@ -476,7 +476,7 @@ def test_repository_classification_is_machine_readable() -> None:
     assert payload["version"] == 1
     auxiliary = payload["auxiliary_lemmas"]
     assert isinstance(auxiliary, dict)
-    assert sum(len(names) for names in auxiliary.values()) == 57
+    assert sum(len(names) for names in auxiliary.values()) == 58
 
 
 def test_repository_tex_labels_match_lean_theorems() -> None:

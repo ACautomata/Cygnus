@@ -34,9 +34,15 @@ compute two separate token-mean PPO losses:
     L_scoring = sum over scoring tokens of the PPO surrogate / N_scoring
     L         = L_solve + lambda * L_scoring
 
-`N_solve` and `N_scoring` are the global effective-token counts of each segment
-(all-reduced over the data-parallel group), so the much longer solve segment
-does not set the scoring weight through token count. Both segments keep their
+Before FSDP splits a mini batch into micro batches, the patched engine calls
+`SegmentMiniBatchNormalizer.prepare`. It computes `N_solve` and `N_scoring`
+once for that mini batch and all-reduces them over the data-parallel group.
+The patched `ppo_loss` then delegates to `JointSegmentActorLoss`, which reuses
+vanilla PPO with `token-sum` and divides by those same mini-batch denominators.
+Consequently differently sized micro batches cannot change the joint objective
+by averaging independent micro-batch means; after FSDP's DP gradient averaging,
+`token-sum` yields the global token mean. The much longer solve segment does
+not set the scoring weight through token count. Both segments keep their
 own old logprob, importance ratio, PPO clip, dual-clip lower bound, and rollout
 correction weights because the patch reuses the configured vanilla policy loss
 function on each segment mask. Invalid or length-truncated scoring rows carry
@@ -55,11 +61,46 @@ The joint loss is reported as `actor/pg_loss`; the patch also emits
 `segment/{solve,scoring}/{loss,effective_tokens,pg_clipfrac,ppo_kl,pg_clipfrac_lower}`
 and `segment/joint/scoring_weight` metrics.
 
-Per-segment gradient norms are not measured inside the actor: FSDP2 accumulates
-one joint backward over the combined loss, and a per-segment norm would need a
-separate backward pass. That evidence gap is recorded explicitly by
-`SegmentLossUpdateSeam` (`segment/<type>/gradient_norm_status=unavailable` in
-the segment update telemetry) and must be closed by the training pilot, not by
-the loss value. `cygnus/adapters/segment_loss_update.py` remains the
-framework-free audit and telemetry seam for the same math; the patch is the
-runtime implementation that actually reaches the shared actor update.
+The ordinary actor update still performs one joint backward. For #150 only,
+the explicit `CYGNUS_ST_GRADIENT_PILOT=1` switch and real `global_steps=1`
+activate a worker-local `SegmentLossTrace`, which is shared by the patched
+`ppo_loss` and FSDP engine. The joint loss then retains its solve/scoring
+terms privately; the ordinary joint backward runs first, and
+`DirectSegmentGradientEvidence` suspends FSDP2 gradient sync to measure both
+terms before clipping and the shared optimizer step, restores the original
+joint gradients, and writes a `segment_gradient` JSONL event. The observation
+uses sum-of-squares-before-sqrt over parameters and DTensor shards, with the
+DP mean-of-squares scale recorded separately. A DP>1 non-DTensor gradient
+fails fast rather than being reported as a global norm. Full training exports
+`CYGNUS_ST_GRADIENT_PILOT=0` and retains no terms or extra backward. These
+mechanics are covered by local real-autograd and static patch tests; the
+actual patched FSDP2 event and shared optimizer update remain pending server
+pilot evidence. Framework-free `update_plan` gradient values do not count as
+that evidence. `cygnus/adapters/segment_loss_update.py` remains the
+framework-independent audit and telemetry seam for the same math; the patch is
+the runtime implementation that actually reaches the shared actor update.
+
+
+`0008-dual-segment-tq-rollout.patch` moves rubric-rlcr-st expansion to the
+actual `AgentLoopWorkerTQ._agent_loop_postprocess` seam. The normal TQ manager
+only dispatches prompt tensors and returns no completed DataProto, so the old
+manager-side expansion could never see the recorded trajectories. The ST worker
+uses `DualSegmentAgentLoopWorker` to expand and score the completed rollout
+before writing two separately keyed `{question}_solve_{session}_0` and
+`{question}_scoring_{session}_0` trajectories. The raw prompt UID before the
+first underscore keeps replay selection intact; putting the segment in the
+middle session component prevents verl's final-row broadcast from mixing the
+two segments. The row `uid` remains `{question}:solve` or
+`{question}:scoring`, which is the actual GRPO group identifier. Each row has
+its own prompt, response, loss/response mask, old logprobs, `segment_type` and
+`rm_scores`.
+
+The trainer portion of the patch reads `extra_fields` only for ST and invokes
+`SegmentTqAdvantageRecorder` after the original
+`compute_advantage_for_multi_trajectories` returns, before advantages are
+written back to TQ. It records the actual replay-sampled groups, reward and
+nonzero-advantage proportions, effective tokens, confidence diversity and
+parse/truncation diagnostics. It never computes or replaces an advantage.
+Invalid scoring rows remain visible in their group even though their zero
+response mask contributes no advantage or loss token. The ordinary arm keeps
+the unmodified worker, manager and GRPO path.

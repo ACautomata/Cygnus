@@ -307,18 +307,20 @@ class SegmentLossUpdateSeam:
     stays as the framework-independent audit path: the st arm's runtime path
     constructs it, records the expanded segment rows, and exposes the
     update-plan assembly. Every record carries the explicit
-    ``pilot_validation_required`` integration status and the per-segment
-    gradient-norm evidence gap so a loss value is never mistaken for a measured
-    shared-weight gradient.
+    ``pilot_validation_required`` integration status and the pending real
+    FSDP2 gradient-evidence boundary so a loss value or framework-free
+    update-plan metric is never mistaken for a measured shared-weight gradient.
     """
 
     INTEGRATION_STATUS = "pilot_validation_required"
     ACTOR_LOSS_PATCH = "patches/verl/0007-segment-token-mean-loss.patch"
     EVIDENCE_GAP = (
         "the actor applies the joint segment loss through "
-        "patches/verl/0007-segment-token-mean-loss.patch, but FSDP2 accumulates "
-        "one joint backward and reports no per-segment gradient norm; the "
-        "shared-weight gradient is validated by the training pilot"
+        "patches/verl/0007-segment-token-mean-loss.patch; its optional "
+        "first-step direct segment_gradient observer is wired, but real "
+        "FSDP2 shared-weight gradient evidence remains pending until the "
+        "training pilot; framework-free update_plan metrics are not that "
+        "runtime evidence"
     )
 
     def __init__(
@@ -388,3 +390,182 @@ class SegmentLossUpdateSeam:
             }
         )
         return plan
+
+
+
+class SegmentTqAdvantageRecorder:
+    """Observe the actual GRPO groups after the pinned verl computation.
+
+    This adapter never computes or replaces an advantage. It reads the same
+    padded DataProto that the pinned trainer writes back to TransferQueue and
+    records row-level advantage statistics, keeping zero-masked scoring rows
+    visible in reward, group-size and parse diagnostics.
+    """
+
+    @classmethod
+    def from_environment(
+        cls, environ: Mapping[str, str]
+    ) -> SegmentTqAdvantageRecorder:
+        if environ.get("CYGNUS_SCORING_ARM") != ARM_NAME:
+            raise ValueError("ST TQ advantage telemetry requires rubric-rlcr-st")
+        mode = environ.get("CYGNUS_SEGMENT_LOSS_MODE")
+        if mode != JOINT_TOKEN_MEAN_LOSS_MODE:
+            raise ValueError(
+                "ST TQ advantage telemetry requires joint_token_mean, got "
+                f"{mode!r}"
+            )
+        return cls(
+            telemetry_log=SegmentUpdateTelemetryLog.from_environment(environ)
+        )
+
+    def __init__(
+        self, telemetry_log: SegmentUpdateTelemetryLog | None = None
+    ) -> None:
+        self.telemetry_log = telemetry_log or SegmentUpdateTelemetryLog()
+
+    def record(
+        self,
+        data: Any,
+        batch_keys: Sequence[str],
+        partition_id: str,
+        global_step: int,
+    ) -> dict[str, Any]:
+        rows = self._rows(data, batch_keys)
+        groups = self._groups(rows)
+        payload = {
+            "event": "grpo_advantage",
+            "actor_joint_loss_integration": (
+                SegmentLossUpdateSeam.INTEGRATION_STATUS
+            ),
+            "evidence_gap": SegmentLossUpdateSeam.EVIDENCE_GAP,
+            "partition_id": partition_id,
+            "global_step": int(global_step),
+            "rows": len(rows),
+            "groups": groups,
+        }
+        self.telemetry_log.append(payload)
+        return payload
+
+    def _rows(
+        self, data: Any, batch_keys: Sequence[str]
+    ) -> list[dict[str, Any]]:
+        uids = [str(value) for value in data.non_tensor_batch["uid"]]
+        extra_fields = list(data.batch["extra_fields"])
+        if not (len(batch_keys) == len(uids) == len(extra_fields)):
+            raise ValueError("ST GRPO telemetry fields have inconsistent row counts")
+        sessions: dict[str, str] = {}
+        rows = []
+        for index, (key, uid, extra) in enumerate(
+            zip(batch_keys, uids, extra_fields, strict=True)
+        ):
+            fields = self._segment_fields(extra)
+            segment = str(fields["segment_type"])
+            session = self._session(key, uid, segment, fields)
+            previous = sessions.setdefault(session, segment)
+            if previous != segment:
+                raise ValueError(
+                    f"ST TQ session {session!r} mixes segment types "
+                    f"{previous!r} and {segment!r}; scoring advantages must "
+                    "not broadcast to solve rows"
+                )
+            mask = data.batch["response_mask"][index].bool()
+            advantages = data.batch["advantages"][index][mask]
+            reward = float(data.batch["rm_scores"][index].sum().item())
+            row_advantage = (
+                float(advantages.mean().item()) if advantages.numel() else 0.0
+            )
+            rows.append(
+                {
+                    "key": key,
+                    "uid": uid,
+                    "question_group": str(fields["question_group"]),
+                    "segment_type": segment,
+                    "reward": reward,
+                    "effective_tokens": int(mask.sum().item()),
+                    "advantage": row_advantage,
+                    "nonzero_advantage": bool((advantages != 0).any().item()),
+                    "confidence": fields.get("confidence"),
+                    "accepted": bool(fields.get("accepted", False)),
+                    "parse_status": str(fields.get("parse_status", "")),
+                    "failure_reason": fields.get("failure_reason"),
+                    "truncated": bool(fields.get("truncated", False)),
+                }
+            )
+        return rows
+
+    def _segment_fields(self, extra: Any) -> Mapping[str, Any]:
+        extra = getattr(extra, "data", extra)
+        if not isinstance(extra, Mapping):
+            raise ValueError("ST GRPO telemetry requires per-row extra_fields")
+        fields = extra.get("segment_fields")
+        if not isinstance(fields, Mapping):
+            raise ValueError("ST GRPO telemetry requires segment_fields")
+        return fields
+
+    def _session(
+        self,
+        key: str,
+        uid: str,
+        segment: str,
+        fields: Mapping[str, Any],
+    ) -> str:
+        parts = key.rsplit("_", 2)
+        if len(parts) != 3:
+            raise ValueError(f"invalid ST trajectory key {key!r}")
+        session = f"{parts[0]}_{parts[1]}"
+        int(parts[2])
+        expected_uid = f"{fields['question_group']}:{segment}"
+        if uid != expected_uid:
+            raise ValueError(
+                f"ST GRPO uid {uid!r} does not match {expected_uid!r}"
+            )
+        if not session.startswith(f"{fields['question_group']}_{segment}_"):
+            raise ValueError(
+                f"ST trajectory key {key!r} does not isolate the {segment} "
+                "session from the raw prompt uid"
+            )
+        return session
+
+    def _groups(self, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+        order: list[str] = []
+        grouped: dict[str, list[Mapping[str, Any]]] = {}
+        for row in rows:
+            uid = str(row["uid"])
+            if uid not in grouped:
+                order.append(uid)
+                grouped[uid] = []
+            grouped[uid].append(row)
+        return [self._group(uid, grouped[uid]) for uid in order]
+
+    def _group(
+        self, uid: str, rows: Sequence[Mapping[str, Any]]
+    ) -> dict[str, Any]:
+        confidences = {
+            float(row["confidence"])
+            for row in rows
+            if row["accepted"] and row["confidence"] is not None
+        }
+        parse_failures = sum(
+            1
+            for row in rows
+            if row["parse_status"] == "failed"
+            and row["failure_reason"] != "truncated"
+        )
+        return {
+            "uid": uid,
+            "question_group": rows[0]["question_group"],
+            "segment_type": rows[0]["segment_type"],
+            "rows": len(rows),
+            "effective_tokens": sum(int(row["effective_tokens"]) for row in rows),
+            "reward_mean": sum(float(row["reward"]) for row in rows) / len(rows),
+            "advantage_mean": (
+                sum(float(row["advantage"]) for row in rows) / len(rows)
+            ),
+            "nonzero_advantage_proportion": (
+                sum(1 for row in rows if row["nonzero_advantage"]) / len(rows)
+            ),
+            "unique_confidences": len(confidences),
+            "accepted": sum(1 for row in rows if row["accepted"]),
+            "parse_failures": parse_failures,
+            "truncated": sum(1 for row in rows if row["truncated"]),
+        }

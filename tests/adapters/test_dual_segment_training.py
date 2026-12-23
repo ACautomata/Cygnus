@@ -10,12 +10,15 @@ import pytest
 from cygnus.adapters import dual_segment_training, health
 from cygnus.adapters.dual_segment_training import (
     DualSegmentAgentLoopManager,
+    DualSegmentAgentLoopWorker,
     DualSegmentBatchExpander,
     DualSegmentRewardRouter,
     DualSegmentRollout,
     DualSegmentRolloutReader,
     DualSegmentRowConverter,
+    DualSegmentTransferQueueWriter,
     ExpandedBatchWriter,
+    ScoredSegmentOutput,
     VerlTokenizerFactory,
 )
 from cygnus.adapters.segment_loss_update import (
@@ -64,6 +67,7 @@ TOKEN_TABLE = {
 
 
 
+PRODUCTION_PATH = "cygnus/adapters/dual_segment_training.py"
 
 class FakeOutcomeJudge:
     def is_correct(self, gold_answer, answer):
@@ -392,7 +396,9 @@ def test_invalid_scoring_row_routes_to_zero_reward_and_zero_loss_mask():
     assert info["effective_tokens"] == 0
     assert info["parse_status"] == "failed"
     assert info["failure_reason"] == "missing_analysis"
-    assert expanded.batch["attention_mask"].data[1] == [1, 1, 0, 0, 0]
+    assert expanded.batch["attention_mask"].data[1] == [1, 1, 1, 1, 0]
+    assert expanded.batch["response_mask"].data[1] == [0, 0, 0]
+    assert expanded.batch["loss_mask"].data[1] == [0, 0, 0]
 
 
 def test_reward_manager_without_cached_segment_fields_recomputes_the_row():
@@ -434,6 +440,147 @@ def test_scoring_generation_failure_becomes_a_missing_pair_without_a_scoring_row
     result = asyncio.run(manager.run_single(DualSegmentRolloutFixture.single_row(expanded, 0)))
     assert result["reward_score"] == pytest.approx(1.0)
     assert result["reward_extra_info"]["segment_type"] == "solve"
+
+
+def test_completed_rollout_is_expanded_before_streaming_reward_routing():
+    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])],
+        [DualSegmentRolloutFixture.generation(0.8)],
+    )
+    data = DualSegmentRolloutFixture.make_data_proto(
+        extra_fields_list, [[2, 3, 4]]
+    )
+    manager = DualSegmentRolloutFixture.segment_manager(tokenizer)
+
+    worker = DualSegmentAgentLoopWorker(
+        expander=DualSegmentBatchExpander(
+            tokenizer,
+            converter=DualSegmentRolloutFixture.converter(tokenizer),
+        ),
+        reward_manager=manager,
+    )
+
+    outputs = worker.expand_completed_rollout(data)
+
+    assert [output.segment_type.value for output in outputs] == [
+        "solve",
+        "scoring",
+    ]
+    assert [output.reward_score for output in outputs] == pytest.approx(
+        [1.48, 0.96]
+    )
+    assert [output.extra_fields["reward_extra_info"]["segment_type"] for output in outputs] == [
+        "solve",
+        "scoring",
+    ]
+
+
+def test_tq_writer_keys_and_groups_two_scored_segments(monkeypatch):
+    class Queue:
+        def __init__(self):
+            self.calls = []
+
+        async def async_kv_batch_put(self, **kwargs):
+            self.calls.append(kwargs)
+            return "stored"
+
+    class SegmentTensorDictAdapter:
+        @staticmethod
+        def list_of_dict_to_tensordict(fields):
+            return fields
+
+    class Torch:
+        int64 = "int64"
+        float32 = "float32"
+
+        @staticmethod
+        def tensor(values, dtype=None):
+            return FakeTensor(list(values))
+
+        @staticmethod
+        def cat(values, dim=0):
+            return FakeTensor(
+                [item for value in values for item in value.data]
+            )
+
+        @staticmethod
+        def arange(length, dtype=None):
+            return FakeTensor(list(range(length)))
+
+        @staticmethod
+        def ones_like(value):
+            return FakeTensor([1] * len(value.data))
+
+        @staticmethod
+        def zeros_like(value, dtype=None):
+            return FakeTensor([0] * len(value.data))
+
+    queue = Queue()
+    monkeypatch.setitem(sys.modules, "torch", Torch())
+    monkeypatch.setitem(sys.modules, "transfer_queue", queue)
+    outputs = [
+        ScoredSegmentOutput(
+            prompt_ids=[1, 2],
+            response_ids=[2, 3, 4],
+            response_mask=[1, 1, 1],
+            response_logprobs=[-0.1, -0.2, -0.3],
+            reward_score=1.48,
+            segment_type=SegmentType.SOLVE,
+            extra_fields={"reward_extra_info": {"segment_type": "solve"}},
+        ),
+        ScoredSegmentOutput(
+            prompt_ids=[2, 1445],
+            response_ids=[20, 21],
+            response_mask=[1, 1],
+            response_logprobs=[-0.4, -0.5],
+            reward_score=0.96,
+            segment_type=SegmentType.SCORING,
+            extra_fields={"reward_extra_info": {"segment_type": "scoring"}},
+        ),
+    ]
+
+    result = asyncio.run(
+        DualSegmentTransferQueueWriter(
+            tensordict_module=SegmentTensorDictAdapter()
+        ).write(outputs, DualSegmentRolloutFixture.make_kwargs(0), False)
+    )
+
+    assert result == "stored"
+    call = queue.calls[0]
+    assert call["keys"] == [
+        "group-1_solve_0_0",
+        "group-1_scoring_0_0",
+    ]
+    # Pinned ReplayBuffer._materialize_batch selects key.split("_")[0].
+    selected = {"group-1"}
+    assert [
+        key for key in call["keys"] if key.split("_")[0] in selected
+    ] == call["keys"]
+    # Pinned compute_advantage_for_multi_trajectories parses from the right.
+    # The segment belongs to the session namespace, not the output index, so
+    # each segment contributes its own final row and row-level GRPO uid.
+    sessions = {}
+    for row, key in enumerate(call["keys"]):
+        uid, session_id, index = key.rsplit("_", 2)
+        assert int(index) == 0
+        session = f"{uid}_{session_id}"
+        sessions.setdefault(session, []).append(row)
+    assert sessions == {
+        "group-1_solve_0": [0],
+        "group-1_scoring_0": [1],
+    }
+    assert [field["uid"] for field in call["fields"]] == [
+        "group-1:solve",
+        "group-1:scoring",
+    ]
+    assert [field["rollout_log_probs"].data for field in call["fields"]] == [
+        [-0.1, -0.2, -0.3],
+        [-0.4, -0.5],
+    ]
+    assert [field["rm_scores"].data for field in call["fields"]] == [
+        [0, 0, 1.48],
+        [0, 0.96],
+    ]
 
 
 def test_segment_reward_manager_rejects_a_row_without_segment_type():
@@ -574,13 +721,18 @@ def test_agent_loop_manager_create_composes_the_health_proxy_and_expander(
         lambda self, config: tokenizer,
     )
     monkeypatch.setenv("CYGNUS_SCORING_ARM", "rubric-rlcr-st")
+    monkeypatch.setattr(
+        DualSegmentAgentLoopManager,
+        "_verl_manager_class",
+        staticmethod(lambda: object),
+    )
 
     manager = DualSegmentAgentLoopManager.create(config="verl-config")
 
     manager.generate_sequences(data)
 
-    assert len(data.batch["prompts"].data) == 4
-    assert data.non_tensor_batch["uid"][0] == "group-1:solve"
+    assert len(data.batch["prompts"].data) == 2
+    assert data.non_tensor_batch["uid"][0] == "group-1"
 
 
 def test_agent_loop_manager_records_the_segment_update_seam_evidence_gap(tmp_path):
@@ -828,9 +980,12 @@ def test_batch_expansion_preserves_extra_tensor_keys():
     )
     data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     data.batch["loss_mask"] = FakeTensor([[1, 1, 1], [1, 1, 1]])
+    data.batch["response_mask"] = FakeTensor([[1, 1, 1], [1, 1, 1]])
     data.batch["rollout_log_probs"] = FakeTensor(
         [[9.0, 9.0, 9.0], [8.0, 8.0, 8.0]]
     )
+    data.batch["input_ids"] = FakeTensor([[1, 2, 2, 3, 4], [1, 2, 5, 3, 6]])
+    data.batch["position_ids"] = FakeTensor([[0, 1, 2, 3, 4], [0, 1, 2, 3, 4]])
 
     expanded = DualSegmentBatchExpander(
         tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
@@ -842,11 +997,29 @@ def test_batch_expansion_preserves_extra_tensor_keys():
         [1, 1, 1],
         [1, 1, 0],
     ]
+    assert expanded.batch["response_mask"].data == [
+        [1, 1, 1],
+        [1, 1, 0],
+        [1, 1, 1],
+        [1, 1, 0],
+    ]
     assert expanded.batch["rollout_log_probs"].data == [
-        [9.0, 9.0, 9.0],
-        [9.0, 9.0, 9.0],
-        [8.0, 8.0, 8.0],
-        [8.0, 8.0, 8.0],
+        [-0.1, -0.2, -0.3],
+        [-0.4, -0.5, 0.0],
+        [-0.1, -0.2, -0.3],
+        [-0.4, -0.5, 0.0],
+    ]
+    assert expanded.batch["input_ids"].data == [
+        [1, 2, 2, 3, 4],
+        [2, 1445, 20, 21, 0],
+        [1, 2, 5, 3, 6],
+        [2, 1445, 20, 21, 0],
+    ]
+    assert expanded.batch["position_ids"].data == [
+        [0, 1, 2, 3, 4],
+        [0, 1, 2, 3, 0],
+        [0, 1, 2, 3, 4],
+        [0, 1, 2, 3, 0],
     ]
 
 
@@ -885,10 +1058,10 @@ def test_agent_loop_manager_expands_extra_tensor_keys():
         [1, 1, 0],
     ]
     assert data.batch["rollout_log_probs"].data == [
-        [-0.5, -0.5, -0.5],
-        [-0.5, -0.5, -0.5],
-        [-0.5, -0.5, -0.5],
-        [-0.5, -0.5, -0.5],
+        [-0.1, -0.2, -0.3],
+        [-0.4, -0.5, 0.0],
+        [-0.1, -0.2, -0.3],
+        [-0.4, -0.5, 0.0],
     ]
 
 

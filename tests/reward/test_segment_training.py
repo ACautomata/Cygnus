@@ -18,6 +18,7 @@ SOLVE_VALID = "3 + 4 = 7</think><answer>7</answer>"
 SOLVE_WRONG = "3 + 4 = 8</think><answer>8</answer>"
 SOLVE_BAD_FORMAT = "the answer is 7"
 
+PRODUCTION_PATH = "cygnus/reward/segment_training.py"
 
 class FakeOutcomeJudge:
     """Deterministic correctness judge comparing the extracted answer to gold."""

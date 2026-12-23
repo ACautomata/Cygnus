@@ -1,0 +1,368 @@
+"""Real-torch numerical contracts of the ST actor normalization adapter."""
+
+import json
+import os
+from unittest.mock import patch
+
+import pytest
+import torch
+from tensordict import NonTensorStack, TensorDict
+
+from cygnus.adapters.segment_actor import (
+    DirectSegmentGradientEvidence,
+    JointSegmentActorLoss,
+    SegmentGradientPilot,
+    SegmentLossTrace,
+    SegmentMiniBatchNormalizer,
+)
+
+PRODUCTION_PATH = "cygnus/adapters/segment_actor.py"
+
+class VanillaPpoSurrogate:
+    """The vanilla PPO token surrogate, independent of the adapter."""
+
+    def __call__(
+        self,
+        *,
+        old_log_prob,
+        log_prob,
+        advantages,
+        response_mask,
+        loss_agg_mode,
+        config,
+        rollout_is_weights,
+    ):
+        assert loss_agg_mode == "token-sum"
+        dp_size = config.global_batch_info["dp_size"]
+        ratio = torch.exp(log_prob - old_log_prob)
+        clipped = torch.clamp(
+            ratio,
+            1.0 - config.clip_ratio,
+            1.0 + config.clip_ratio,
+        )
+        token_loss = -torch.minimum(
+            ratio * advantages,
+            clipped * advantages,
+        )
+        return (token_loss * response_mask).sum() * dp_size, {}
+
+
+class ActorConfig:
+    """Only the actor fields consumed by the numerical contract."""
+
+    def __init__(self, counts, dp_size=1):
+        self.global_batch_info = {
+            "segment_batch_num_tokens": counts, "dp_size": dp_size
+        }
+        self.clip_ratio = 0.2
+
+
+class DistributedProbe:
+    """Gloo DP and metric doubles; they do not replace the loss arithmetic."""
+
+    def __init__(self, remote_counts=(0, 0)):
+        self.reduce_calls = 0
+        self.remote_counts = remote_counts
+
+    def all_reduce(self, tensor, op=None, group=None):
+        self.reduce_calls += 1
+        tensor.add_(torch.tensor(self.remote_counts, dtype=tensor.dtype))
+
+    def is_initialized(self):
+        return True
+
+    class ReduceOp:
+        SUM = "sum"
+
+
+class MetricProbe:
+    """Record the same values that verl's Metric wrapper would retain."""
+
+    class AggregationType:
+        MEAN = "mean"
+        SUM = "sum"
+
+    class Metric:
+        def __init__(self, value, aggregation):
+            self.value = value
+            self.aggregation = aggregation
+
+
+def test_unequal_micro_batches_accumulate_one_global_token_mean():
+    config = ActorConfig((8, 3))
+    # dp_size=1 here; FSDP's token-sum scaling is exercised by the PPO fake.
+    # ratio=1 and positive advantages, so the worked example is a sum of
+    # negative advantages. solve: (2+2+2) + (4+4+4) over 8 tokens;
+    # scoring: (2+2) + 5 over 3 tokens.
+    first = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 2.0, 0.0]],
+        scoring_surrogates=[[2.0, 2.0, 0.0, 0.0]],
+    )
+    second = SegmentMicroBatch(
+        solve_surrogates=[[4.0, 4.0, 4.0, 0.0], [0.0, 0.0, 0.0, 0.0]],
+        scoring_surrogates=[[5.0, 0.0, 0.0, 0.0]],
+    )
+
+    total = SegmentActorFixture().accumulate([first, second], config)
+
+    assert total == pytest.approx(-(18.0 / 8.0 + 9.0 / 3.0))
+    one = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 2.0, 0.0], [4.0, 4.0, 4.0, 0.0]],
+        scoring_surrogates=[[2.0, 2.0, 0.0, 0.0], [5.0, 0.0, 0.0, 0.0]],
+    )
+    assert SegmentActorFixture().accumulate([one], config) == pytest.approx(total)
+
+
+def test_invalid_scoring_rows_add_no_tokens_or_gradient():
+    config = ActorConfig((2, 0))
+    batch = SegmentMicroBatch(
+        solve_surrogates=[[3.0, 3.0, 0.0, 0.0]],
+        scoring_surrogates=[[99.0, 99.0, 0.0, 0.0]],
+    )
+    batch.scoring_mask = [[0, 0, 0, 0]]
+
+    assert SegmentActorFixture().accumulate([batch], config) == pytest.approx(-3.0)
+
+
+def test_minibatch_preparation_counts_segment_masks_before_microbatch_split():
+    data = TensorDict(
+        {
+            "loss_mask": torch.tensor(
+                [[1, 1, 1, 0], [1, 1, 0, 0], [0, 0, 0, 0]]
+            ),
+            "segment_type": NonTensorStack("solve", "scoring", "scoring"),
+        },
+        batch_size=[3],
+    )
+    distributed = DistributedProbe()
+    with (
+        patch.dict(os.environ, {"CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean"}),
+        patch("torch.distributed", distributed),
+    ):
+        SegmentMiniBatchNormalizer().prepare(data, dp_group="dp")
+
+    assert data["segment_batch_num_tokens"] == (3, 2)
+    assert data.get("segment_batch_num_tokens").data == (3, 2)
+    assert distributed.reduce_calls == 1
+
+
+def test_nontensor_denominators_survive_preparation_and_dp_averaging():
+    data = TensorDict(
+        {
+            "loss_mask": torch.tensor(
+                [[1, 1, 0, 0], [0, 0, 0, 0], [1, 0, 0, 0]]
+            ),
+            "segment_type": NonTensorStack("solve", "scoring", "scoring"),
+        },
+        batch_size=[3],
+    )
+    distributed = DistributedProbe(remote_counts=(6, 2))
+    with (
+        patch.dict(os.environ, {"CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean"}),
+        patch("torch.distributed", distributed),
+    ):
+        SegmentMiniBatchNormalizer().prepare(data, dp_group="dp")
+
+    counts = data["segment_batch_num_tokens"]
+    assert counts == (8, 3)
+    assert data.get("segment_batch_num_tokens").data == counts
+    batch = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
+        scoring_surrogates=[[5.0, 0, 0, 0]],
+    )
+    config = ActorConfig(counts, dp_size=2)
+    loss, metrics = SegmentActorFixture().compute(batch, config)
+
+    # token-sum multiplies the local sum by dp_size. FSDP later averages
+    # the two ranks, so the reduced gradient is the global token mean.
+    assert loss.item() == pytest.approx(-(8.0 / 8.0 + 10.0 / 3.0))
+    assert metrics["segment/solve/effective_tokens"].value == 8
+    assert metrics["segment/scoring/effective_tokens"].value == 3
+
+
+
+def test_joint_loss_retains_each_segment_term_only_for_gradient_observation():
+    config = ActorConfig((2, 2))
+    batch = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
+        scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
+    )
+
+    trace = SegmentLossTrace()
+    trace.enabled = True
+    loss, metrics = SegmentActorFixture().compute(batch, config, trace=trace)
+
+    assert loss.item() == pytest.approx(-7.0)
+    assert set(metrics["segment_gradient_terms"]) == {"solve", "scoring"}
+    assert metrics["segment_gradient_terms"]["solve"].item() == pytest.approx(
+        -2.0
+    )
+    assert metrics["segment_gradient_terms"]["scoring"].item() == pytest.approx(
+        -5.0
+    )
+
+
+
+def test_full_run_joint_loss_does_not_retain_autograd_terms():
+    config = ActorConfig((2, 2))
+    batch = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
+        scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
+    )
+
+    _, metrics = SegmentActorFixture().compute(batch, config)
+
+    assert "segment_gradient_terms" not in metrics
+
+
+def test_direct_segment_gradient_norms_measure_real_shared_parameters(tmp_path):
+    parameter = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
+    joint = solve_loss = scoring_loss = None
+    solve_loss = parameter.sum()
+    scoring_loss = 2 * parameter[0] - parameter[1]
+    joint = solve_loss + scoring_loss
+    joint.backward(retain_graph=True)
+    evidence = DirectSegmentGradientEvidenceFixture().measure(
+        parameter=parameter,
+        solve_loss=solve_loss,
+        scoring_loss=scoring_loss,
+        telemetry_dir=tmp_path,
+    )
+
+    metrics = evidence["metrics"]
+    assert metrics["segment/solve/gradient_norm"] == pytest.approx(2**0.5)
+    assert metrics["segment/scoring/gradient_norm"] == pytest.approx(5**0.5)
+    assert metrics["segment/joint/gradient_norm"] == pytest.approx(3.0)
+    record = json.loads(
+        (tmp_path / "segment_update_telemetry.jsonl").read_text().strip()
+    )
+    assert record["event"] == "segment_gradient"
+    assert record["metrics"] == metrics
+    assert record["scope"] == "pre_clip_full_parameter_microbatch_accumulated"
+    assert parameter.grad.tolist() == [3.0, 0.0]
+
+
+
+def test_gradient_pilot_is_explicit_and_limited_to_the_first_step():
+    environment = {"CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean"}
+
+    assert not SegmentGradientPilot.enabled(environment, 1)
+    with patch.dict(environment, {"CYGNUS_ST_GRADIENT_PILOT": "1"}):
+        assert SegmentGradientPilot.enabled(environment, 1)
+        with pytest.raises(ValueError, match="step 1"):
+            SegmentGradientPilot.enabled(environment, 2)
+
+
+def test_zero_scoring_gradient_is_real_evidence_not_an_unavailable_metric(tmp_path):
+    parameter = torch.nn.Parameter(torch.tensor([3.0]))
+
+    evidence = DirectSegmentGradientEvidenceFixture().measure(
+        parameter=parameter,
+        solve_loss=parameter.sum(),
+        scoring_loss=parameter.sum() * 0,
+        telemetry_dir=tmp_path,
+    )
+
+    assert evidence["metrics"]["segment/scoring/gradient_norm"] == 0.0
+    assert evidence["metrics"]["segment/scoring/gradient_norm_status"] == (
+        "available"
+    )
+
+
+class DirectSegmentGradientEvidenceFixture:
+    """Execute the production observer with independent scalar gradients."""
+
+    def measure(
+        self,
+        parameter,
+        solve_loss,
+        scoring_loss,
+        telemetry_dir,
+    ):
+        sync = GradientSyncProbe()
+        with (
+            patch.dict(
+                os.environ,
+                {
+                    "CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean",
+                    "CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(telemetry_dir),
+                },
+            ),
+        ):
+            return DirectSegmentGradientEvidence().measure(
+                [parameter],
+                solve_losses=[solve_loss],
+                scoring_losses=[scoring_loss],
+                module=sync,
+                dp_size=1,
+                rank=0,
+                partition_id="train",
+                global_step=3,
+            )
+
+
+class GradientSyncProbe:
+    """FSDP2 gradient-sync switch used by the observer."""
+
+    def __init__(self):
+        self.enabled = True
+
+    def set_requires_gradient_sync(self, enabled):
+        self.enabled = enabled
+
+
+class SegmentMicroBatch:
+    """Padded per-token surrogate values for a variable-size micro-batch."""
+
+    def __init__(self, solve_surrogates, scoring_surrogates):
+        self.solve_surrogates = solve_surrogates
+        self.scoring_surrogates = scoring_surrogates
+        self.solve_mask = [
+            [int(value != 0.0) for value in row] for row in solve_surrogates
+        ]
+        self.scoring_mask = [
+            [int(value != 0.0) for value in row] for row in scoring_surrogates
+        ]
+
+
+class SegmentActorFixture:
+    """Drive the production loss with real torch and real PPO arithmetic."""
+
+    def accumulate(self, batches, config):
+        total = torch.tensor(0.0)
+        for batch in batches:
+            loss, _ = self.compute(batch, config)
+            total = total + loss
+        return total.item()
+
+    def compute(self, batch, config, trace=None):
+        rows = []
+        for values, mask, segment_type in (
+            (batch.solve_surrogates, batch.solve_mask, "solve"),
+            (batch.scoring_surrogates, batch.scoring_mask, "scoring"),
+        ):
+            for row, row_mask in zip(values, mask):
+                if any(row_mask):
+                    rows.append((row, row_mask, segment_type))
+        log_probs = torch.tensor([row for row, _, _ in rows])
+        # Keep ratios at one: current = old = -advantage. The adapter only
+        # chooses row masks and denominators; this fixture supplies the
+        # independent PPO surrogate arithmetic.
+        old_log_probs = log_probs.clone()
+        advantages = log_probs.clone()
+        response_mask = torch.tensor([mask for _, mask, _ in rows])
+        segment_types = [segment for _, _, segment in rows]
+        return JointSegmentActorLoss(
+            metric_module=MetricProbe, trace=trace
+        ).compute(
+                policy_loss_fn=VanillaPpoSurrogate(),
+                old_log_prob=old_log_probs,
+                log_prob=log_probs,
+                advantages=advantages,
+                response_mask=response_mask,
+                segment_types=segment_types,
+                config=config,
+                rollout_is_weights=None,
+                dp_group=None,
+            metric_aggregation="sum",
+        )

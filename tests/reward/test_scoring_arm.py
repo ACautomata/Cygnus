@@ -12,6 +12,7 @@ from cygnus.reward.scoring_arm import (
     SegmentType,
 )
 
+PRODUCTION_PATH = "cygnus/reward/scoring_arm.py"
 
 def test_config_defaults_match_the_rubric_rlcr_st_arm():
     config = ScoringTrainingConfig()

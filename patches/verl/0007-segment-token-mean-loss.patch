@@ -1,5 +1,3 @@
-diff --git a/verl/workers/utils/losses.py b/verl/workers/utils/losses.py
-index ebaa4e4..9b5bdec 100644
 --- a/verl/workers/utils/losses.py
 +++ b/verl/workers/utils/losses.py
 @@ -13,6 +13,9 @@
@@ -12,7 +10,7 @@ index ebaa4e4..9b5bdec 100644
  import torch
  from tensordict import TensorDict
  
-@@ -24,6 +27,14 @@ from verl.utils.torch_functional import masked_mean, masked_sum
+@@ -24,7 +27,15 @@
  from verl.workers.config import ActorConfig, CriticConfig
  from verl.workers.utils.padding import no_padding_2_padding
  
@@ -23,22 +21,22 @@ index ebaa4e4..9b5bdec 100644
 +SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN = "joint_token_mean"
 +SCORING_LOSS_WEIGHT_ENV = "CYGNUS_SCORING_LOSS_WEIGHT"
 +SEGMENT_TYPES = ("solve", "scoring")
-+
  
++
  def sft_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None):
      pad_mode = tu.get_non_tensor_data(data=data, key="pad_mode", default=DatasetPadMode.NO_PADDING)
-@@ -54,6 +65,113 @@ def sft_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None)
+     dp_size = data["dp_size"]
+@@ -54,6 +65,44 @@
      return loss, {}
  
  
 +def _read_segment_types(data: TensorDict) -> list[str] | None:
-+    """Read the per-row ``segment_type`` non-tensor field of a micro-batch."""
-+    value = data.get("segment_type", None)
-+    if value is None:
++    """Read per-row segment types, including TensorDict LinkedList values."""
++    if "segment_type" not in data:
 +        return None
-+    if hasattr(value, "tolist"):
-+        value = value.tolist()
-+    return [str(item) for item in value]
++    from cygnus.adapters.segment_actor import SegmentMiniBatchNormalizer
++
++    return SegmentMiniBatchNormalizer.segment_types(data)
 +
 +
 +def _segment_token_mean_policy_loss(
@@ -53,95 +51,41 @@ index ebaa4e4..9b5bdec 100644
 +    dp_group,
 +    metric_aggregation,
 +):
-+    """Joint solve/scoring token-mean policy loss of the rubric-rlcr-st arm.
++    from cygnus.adapters.segment_actor import JointSegmentActorLoss
 +
-+    Each segment is normalized by its own global effective-token count and the
-+    two segment losses combine as ``L_solve + lambda * L_scoring``. Both
-+    segments keep their own old logprob, ratio, PPO clip, and rollout
-+    correction weights through the configured policy loss function. A segment
-+    with zero effective tokens contributes zero loss. Per-segment gradient
-+    norms are not reported here: the actor accumulates one joint backward, so
-+    the Cygnus segment update telemetry records that evidence gap explicitly.
-+    """
-+    batch_size = response_mask.shape[0]
-+    if len(segment_types) != batch_size:
-+        raise ValueError(
-+            f"segment_type has {len(segment_types)} rows but the micro-batch has {batch_size}"
-+        )
-+    unknown = sorted(set(segment_types) - set(SEGMENT_TYPES))
-+    if unknown:
-+        raise ValueError(f"unsupported segment_type values: {unknown}")
-+    scoring_weight = float(os.environ.get(SCORING_LOSS_WEIGHT_ENV, "1.0"))
-+    if not math.isfinite(scoring_weight) or scoring_weight < 0.0:
-+        raise ValueError(
-+            f"{SCORING_LOSS_WEIGHT_ENV} must be a non-negative finite number, got {scoring_weight!r}"
-+        )
++    from verl.workers.engine.fsdp.transformer_impl import SEGMENT_LOSS_TRACE
 +
-+    device = response_mask.device
-+    solve_rows = torch.tensor([item == "solve" for item in segment_types], dtype=torch.bool, device=device)
-+    scoring_rows = torch.tensor([item == "scoring" for item in segment_types], dtype=torch.bool, device=device)
-+    solve_mask = response_mask & solve_rows.unsqueeze(-1)
-+    scoring_mask = response_mask & scoring_rows.unsqueeze(-1)
-+
-+    # "token-sum" returns the local segment surrogate sum scaled by dp_size, so
-+    # dividing by the global segment token count gives the global token-mean.
-+    solve_sum, solve_metrics = policy_loss_fn(
++    return JointSegmentActorLoss(trace=SEGMENT_LOSS_TRACE).compute(
++        policy_loss_fn=policy_loss_fn,
 +        old_log_prob=old_log_prob,
 +        log_prob=log_prob,
 +        advantages=advantages,
-+        response_mask=solve_mask,
-+        loss_agg_mode="token-sum",
++        response_mask=response_mask,
++        segment_types=segment_types,
 +        config=config,
 +        rollout_is_weights=rollout_is_weights,
++        dp_group=dp_group,
++        metric_aggregation=metric_aggregation,
 +    )
-+    scoring_sum, scoring_metrics = policy_loss_fn(
-+        old_log_prob=old_log_prob,
-+        log_prob=log_prob,
-+        advantages=advantages,
-+        response_mask=scoring_mask,
-+        loss_agg_mode="token-sum",
-+        config=config,
-+        rollout_is_weights=rollout_is_weights,
-+    )
-+
-+    local_counts = torch.stack([solve_mask.sum(), scoring_mask.sum()])
-+    global_counts = local_counts.to(device=device, dtype=torch.float32)
-+    dp_size = config.global_batch_info["dp_size"]
-+    if dp_size > 1 and dp_group is not None and torch.distributed.is_initialized():
-+        torch.distributed.all_reduce(global_counts, op=torch.distributed.ReduceOp.SUM, group=dp_group)
-+    solve_tokens, scoring_tokens = global_counts[0], global_counts[1]
-+    # clamp keeps a zero-token segment at zero loss instead of producing NaN
-+    solve_loss = solve_sum / solve_tokens.clamp(min=1.0)
-+    scoring_loss = scoring_sum / scoring_tokens.clamp(min=1.0)
-+    joint_loss = solve_loss + scoring_weight * scoring_loss
-+
-+    local_count_values = local_counts.tolist()
-+    global_count_values = global_counts.tolist()
-+    segment_metrics = {}
-+    for segment, raw_metrics, local_count, global_count, loss in (
-+        ("solve", solve_metrics, local_count_values[0], global_count_values[0], solve_loss),
-+        ("scoring", scoring_metrics, local_count_values[1], global_count_values[1], scoring_loss),
-+    ):
-+        if local_count > 0:
-+            for key, value in raw_metrics.items():
-+                name = key.removeprefix("actor/")
-+                segment_metrics[f"segment/{segment}/{name}"] = Metric(
-+                    value=value, aggregation=AggregationType.MEAN
-+                )
-+        segment_metrics[f"segment/{segment}/loss"] = Metric(value=loss, aggregation=metric_aggregation)
-+        segment_metrics[f"segment/{segment}/effective_tokens"] = Metric(
-+            value=global_count, aggregation=AggregationType.MEAN
-+        )
-+    segment_metrics["segment/joint/scoring_weight"] = Metric(
-+        value=scoring_weight, aggregation=AggregationType.MEAN
-+    )
-+    return joint_loss, segment_metrics
-+
 +
  def ppo_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None):
      """Computes ppo loss from model output (log_prob, entropy, values, etc. ) and old_log_probs from data."""
      log_prob = no_padding_2_padding(model_output["log_probs"], data)
-@@ -82,6 +200,15 @@ def ppo_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None)
+@@ -64,6 +111,13 @@
+     # global batch info for loss aggregation
+     config.global_batch_info["dp_size"] = data["dp_size"]
+     config.global_batch_info["batch_num_tokens"] = data["batch_num_tokens"]
++    if os.environ.get(SEGMENT_LOSS_MODE_ENV, "") == SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN:
++        if "segment_batch_num_tokens" not in data:
++            raise ValueError(
++                f"{SEGMENT_LOSS_MODE_ENV}={SEGMENT_LOSS_MODE_JOINT_TOKEN_MEAN} requires "
++                "segment_batch_num_tokens computed by the FSDP mini-batch preparation"
++            )
++        config.global_batch_info["segment_batch_num_tokens"] = data["segment_batch_num_tokens"]
+     config.global_batch_info["global_batch_size"] = data["global_batch_size"]
+     config.global_batch_info["loss_scale_factor"] = config.loss_scale_factor
+ 
+@@ -82,6 +136,15 @@
  
      metrics = {}
  
@@ -157,7 +101,7 @@ index ebaa4e4..9b5bdec 100644
      # select fields and convert to padded tensor
      fields = ["response_mask", "old_log_probs", "advantages"]
      if "rollout_is_weights" in data:
-@@ -101,21 +228,46 @@ def ppo_loss(config: ActorConfig, model_output, data: TensorDict, dp_group=None)
+@@ -101,21 +164,46 @@
      loss_mode = config.policy_loss.get("loss_mode", "vanilla")
  
      policy_loss_fn = get_policy_loss_fn(loss_mode)
@@ -217,3 +161,115 @@ index ebaa4e4..9b5bdec 100644
      metrics["actor/pg_loss"] = Metric(value=pg_loss, aggregation=metric_aggregation)
      policy_loss = pg_loss
  
+--- a/verl/workers/engine/fsdp/transformer_impl.py
++++ b/verl/workers/engine/fsdp/transformer_impl.py
+@@ -81,6 +81,54 @@
+ logger = logging.getLogger(__file__)
+ logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
+ 
++from cygnus.adapters.segment_actor import SegmentLossTrace
++
++SEGMENT_LOSS_TRACE = SegmentLossTrace()
++
++
++def _prepare_segment_batch_num_tokens(data: TensorDict, dp_group) -> None:
++    """Prepare ST segment token counts once per global FSDP mini-batch."""
++    if os.environ.get("CYGNUS_SEGMENT_LOSS_MODE") != "joint_token_mean":
++        return
++    from cygnus.adapters.segment_actor import SegmentMiniBatchNormalizer
++
++    SegmentMiniBatchNormalizer().prepare(data, dp_group)
++
++
++def _segment_gradient_terms(meta_info: dict, enabled: bool) -> dict | None:
++    """Remove private autograd terms before standard Metric aggregation."""
++    metrics = meta_info["metrics"]
++    terms = metrics.pop("segment_gradient_terms", None)
++    if not enabled:
++        return None
++    if not isinstance(terms, dict) or set(terms) != {"solve", "scoring"}:
++        raise ValueError("ST gradient pilot requires both retained segment loss terms")
++    return terms
++
++
++def _measure_segment_gradients(self, data, segment_terms) -> None:
++    """Direct first-step pilot evidence; the full run keeps one joint backward."""
++    from cygnus.adapters.segment_actor import SegmentGradientPilot
++
++    global_step = int(tu.get_non_tensor_data(data=data, key="global_steps", default=0))
++    if not SegmentGradientPilot.enabled(os.environ, global_step):
++        raise ValueError("ST segment gradients were retained outside the explicit pilot")
++    if not segment_terms:
++        raise ValueError("ST gradient pilot received no segment loss terms")
++    from cygnus.adapters.segment_actor import DirectSegmentGradientEvidence
++
++    DirectSegmentGradientEvidence().measure(
++        self.module.parameters(),
++        solve_losses=[terms["solve"] for terms in segment_terms],
++        scoring_losses=[terms["scoring"] for terms in segment_terms],
++        module=self.module,
++        dp_size=self.get_data_parallel_size(),
++        rank=self.rank,
++        partition_id="train",
++        global_step=global_step,
++    )
++
++
+ device_name = get_device_name()
+ 
+ 
+@@ -709,12 +752,20 @@
+         )
+         tu.assign_non_tensor(data, batch_num_tokens=batch_num_tokens.item())
+         tu.assign_non_tensor(data, dp_size=self.get_data_parallel_size())
++        _prepare_segment_batch_num_tokens(data, self.get_data_parallel_group())
+ 
+         micro_batches, indices = prepare_micro_batches(
+             data=data, dp_group=self.get_data_parallel_group(), same_micro_num_in_dp=True
+         )
+ 
++        gradient_pilot = SEGMENT_LOSS_TRACE.activate(
++            os.environ,
++            int(tu.get_non_tensor_data(data=data, key="global_steps", default=0)),
++        ) if not forward_only else False
++        if forward_only:
++            SEGMENT_LOSS_TRACE.enabled = False
+-        output_lst = []
++        output_lst = []
++        segment_terms = []
+ 
+         ctx = torch.no_grad() if forward_only else nullcontext()
+ 
+@@ -731,11 +776,20 @@
+             with ctx, sync_ctx:
+                 loss, meta_info = self.forward_step(micro_batch, loss_function=loss_function, forward_only=forward_only)
+ 
++                terms = (
++                    _segment_gradient_terms(meta_info, gradient_pilot)
++                    if not forward_only
++                    else None
++                )
+                 if not forward_only:
+                     if scaler is not None:
+-                        scaler.scale(loss).backward()
++                        scaler.scale(loss).backward(
++                            retain_graph=terms is not None
++                        )
+                     else:
+-                        loss.backward()
++                        loss.backward(retain_graph=terms is not None)
++                    if terms is not None:
++                        segment_terms.append(terms)
+                     if not return_model_output:
+                         # Standard training discards model_output (train_batch pops it); keeping it accumulates
+                         # full-length nested tensors across the mini-batch (∝ ppo_mini_batch * rollout_n) → OOM.
+@@ -743,6 +793,9 @@
+                         meta_info.pop("model_output", None)
+ 
+             output_lst.append(meta_info)
++
++        if gradient_pilot:
++            _measure_segment_gradients(self, data, segment_terms)
+ 
+         # postprocess and return
+         return postprocess_batch_func(output_lst=output_lst, indices=indices, data=data)

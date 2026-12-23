@@ -146,6 +146,29 @@ class ScoringArmRunReport:
             for key, value in (record.get("metrics") or {}).items()
             if key.endswith("/gradient_norm") and value is not None
         ]
+        direct_records = [
+            record
+            for record in records
+            if record.get("event") == "segment_gradient"
+        ]
+        direct_valid = [
+            record
+            for record in direct_records
+            if int(record.get("global_step", 0)) == 1
+            and record.get("scope")
+            == "pre_clip_full_parameter_microbatch_accumulated"
+            and all(
+                record.get("metrics", {}).get(
+                    f"segment/{segment}/gradient_norm"
+                )
+                is not None
+                and record.get("metrics", {}).get(
+                    f"segment/{segment}/gradient_norm_status"
+                )
+                == "available"
+                for segment in ("solve", "scoring")
+            )
+        ]
         actor_records = []
         actor_path = self.run_dir / "metrics.jsonl"
         for record in self.jsonl(actor_path):
@@ -163,6 +186,11 @@ class ScoringArmRunReport:
             "expanded_batches": events.count("expanded_batch"),
             "update_plans": events.count("update_plan"),
             "gradient_norm_available": bool(gradient_norms),
+            "direct_gradient_available": bool(direct_valid),
+            "direct_gradient_records": len(direct_records),
+            "direct_gradient_steps": sorted(
+                {int(record["global_step"]) for record in direct_valid}
+            ),
             "actor_loss_records": len(actor_records),
             "actor_metrics_path": str(actor_path),
         }
@@ -225,6 +253,14 @@ class ScoringArmRunReport:
             gaps.append(
                 "per-segment gradient norms are unavailable (evidence gap)"
             )
+        if environment.get("ST_PILOT") == "1" and not telemetry[
+            "direct_gradient_available"
+        ]:
+            gaps.append(
+                "st-pilot has no direct segment_gradient event from the "
+                "patched actor; framework-free update_plan norms are not "
+                "FSDP direct gradient evidence"
+            )
         if not diagnostics["rows"]:
             gaps.append(
                 "no reward diagnostics rows under "
@@ -284,6 +320,8 @@ class ScoringArmRunReport:
             f"（expanded_batch {telemetry['expanded_batches']}，"
             f"update_plan {telemetry['update_plans']}）",
             f"- 每段梯度范数证据：{'有' if telemetry['gradient_norm_available'] else '缺失'}",
+            f"- patched actor 首步直接梯度：{'有' if telemetry['direct_gradient_available'] else '缺失'}"
+            f"（事件 {telemetry['direct_gradient_records']}，steps={telemetry['direct_gradient_steps']}）",
             f"- reward diagnostics：{diagnostics['files']} 个文件，{diagnostics['rows']} 行",
             f"- reward_summary：n={report.reward_summary.get('n')}",
             "",

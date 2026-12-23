@@ -13,6 +13,7 @@ SUBMODULE_PATCHES = (
     ROOT / "patches" / "verl" / "0005-truncated-rollout-mask.patch",
     ROOT / "patches" / "verl" / "0006-rollout-corr-distribution.patch",
     ROOT / "patches" / "verl" / "0007-segment-token-mean-loss.patch",
+    ROOT / "patches" / "verl" / "0008-dual-segment-tq-rollout.patch",
 )
 ROOT_PATCH = ROOT / "patches" / "dcu" / "0002-hcu-adaptor-optional-megatron.patch"
 
@@ -28,8 +29,14 @@ class AuditedBaseFixture:
             self.git(repository, "init", "-q")
             self.git(repository, "config", "user.email", "test@example.invalid")
             self.git(repository, "config", "user.name", "Patch fixture")
+        originals: dict[str, list[str]] = {}
         for patch in SUBMODULE_PATCHES:
-            self.write_originals(self.submodule, patch)
+            self.collect_originals(patch, originals)
+        for filename, blocks in originals.items():
+            lines = self.merge_blocks(blocks)
+            path = self.submodule / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         self.git(self.submodule, "add", ".")
         self.git(self.submodule, "commit", "-qm", "pristine verl")
         revision = self.git(self.submodule, "rev-parse", "HEAD").stdout.strip()
@@ -53,19 +60,64 @@ class AuditedBaseFixture:
             capture_output=True, text=True, check=True,
         )
 
-    def write_originals(self, repository: Path, patch: Path) -> None:
-        contents: dict[str, list[str]] = {}
+    def collect_originals(
+        self, patch: Path, contents: dict[str, list[str]]
+    ) -> None:
+        """Reconstruct original hunks in source order, never overwrite a file.
+
+        Several audited patches touch one file. The hunk header gives the
+        original source order; independent hunks are concatenated, while
+        overlapping hunks from separate patches are explicitly rejected.
+        """
         filename = None
+        start = None
+        old_count = None
+        hunks: dict[str, list[tuple[int, list[str]]]] = {}
         for line in patch.read_text(encoding="utf-8").splitlines():
             if line.startswith("--- a/"):
                 filename = line.split()[1][2:]
-                contents[filename] = []
+                hunks.setdefault(filename, [])
+            elif line.startswith("@@ -"):
+                start_text = line[4:].split()[0]
+                start, count_text = self.parse_hunk_start(start_text)
+                old_count = int(count_text)
+                hunks[filename].append((start, []))
             elif filename and (line.startswith(" ") or line.startswith("-")):
-                contents[filename].append(line[1:])
-        for filename, lines in contents.items():
+                hunks[filename][-1][1].append(line[1:])
+            elif line.startswith("diff --git "):
+                filename = None
+        for filename, file_hunks in hunks.items():
+            blocks = contents.setdefault(filename, [])
+            for start, lines in file_hunks:
+                blocks.append((start, lines))
+
+    @staticmethod
+    def parse_hunk_start(value: str) -> tuple[int, str]:
+        if "," in value:
+            start, count = value.split(",", 1)
+            return int(start), count
+        return int(value), "1"
+
+    def write_originals(self, repository: Path, patch: Path) -> None:
+        """Write one patch's original hunks in their original source order."""
+        contents: dict[str, list[str]] = {}
+        self.collect_originals(patch, contents)
+        for filename, blocks in contents.items():
+            lines = self.merge_blocks(blocks)
             path = repository / filename
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    @staticmethod
+    def merge_blocks(blocks: list[tuple[int, list[str]]]) -> list[str]:
+        lines: list[str] = []
+        previous_end = 0
+        for start, block in sorted(blocks, key=lambda item: item[0]):
+            if start < previous_end:
+                raise ValueError("overlapping audited original hunks require a full source fixture")
+            lines.extend(block)
+            previous_end = start + len(block)
+        return lines
 
     def apply_audited_patches(self) -> None:
         for patch in SUBMODULE_PATCHES:
