@@ -1,12 +1,13 @@
 """verl adapter for the rubric-rlcr-st solve and scoring training rows."""
 
 import asyncio
+import importlib as python_importlib
 import sys
 from dataclasses import dataclass, field, replace
 
 import pytest
 
-from cygnus.adapters import health
+from cygnus.adapters import dual_segment_training, health
 from cygnus.adapters.dual_segment_training import (
     DualSegmentAgentLoopManager,
     DualSegmentBatchExpander,
@@ -62,16 +63,6 @@ TOKEN_TABLE = {
 }
 
 
-def scoring_text(confidence: float) -> str:
-    return (
-        "<analysis>\n"
-        "1. Uncertain reasoning: no uncertain step.\n"
-        "2. Calculation fidelity: the arithmetic is checked.\n"
-        "3. Independent verification: a second method agrees.\n"
-        "4. Answer alignment: the answer matches the question.\n"
-        "</analysis>\n"
-        f"<confidence>{confidence}</confidence>"
-    )
 
 
 class FakeOutcomeJudge:
@@ -135,37 +126,10 @@ class FailingScoringGenerator:
         raise RuntimeError("server unavailable")
 
 
-def solve_output(response_ids):
-    return FakeSolveOutput(
-        prompt_ids=[1, 2],
-        response_ids=list(response_ids),
-        response_mask=[1, 1, 1],
-        response_logprobs=[-0.1, -0.2, -0.3],
-        extra_fields={"global_steps": 7},
-    )
 
 
-def generation(confidence, **overrides):
-    values = {
-        "text": scoring_text(confidence),
-        "token_ids": (20, 21),
-        "stop_reason": "completed",
-        "weight_step": 7,
-        "logprobs": (-0.4, -0.5),
-    }
-    values.update(overrides)
-    return TextGeneration(**values)
 
 
-def make_kwargs(session_id):
-    return {
-        "raw_prompt": [dict(message) for message in RAW_PROMPT],
-        "uid": "group-1",
-        "session_id": session_id,
-        "global_steps": 7,
-        "extra_info": {"question": QUESTION},
-        "reward_model": {"ground_truth": GOLD_ANSWER},
-    }
 
 
 class RolloutHarness:
@@ -184,38 +148,25 @@ class RolloutHarness:
     def extra_fields(self, solve_outputs, generations):
         loop, tokenizer = self.make(solve_outputs, generations)
         outputs = [
-            asyncio.run(loop.run({}, **make_kwargs(session_id)))
+            asyncio.run(loop.run({}, **DualSegmentRolloutFixture.make_kwargs(session_id)))
             for session_id in range(len(solve_outputs))
         ]
         return [output.extra_fields for output in outputs], tokenizer
 
 
-def builder():
-    return SegmentTrainingRowBuilder(outcome_judge=FakeOutcomeJudge())
 
 
-def converter(tokenizer):
-    return DualSegmentRowConverter(tokenizer, builder=builder())
 
 
-def rollouts(extra_fields_list):
-    return [
-        DualSegmentRollout(
-            question=QUESTION,
-            gold_answer=GOLD_ANSWER,
-            extra_fields=extra_fields,
-        )
-        for extra_fields in extra_fields_list
-    ]
 
 
 def test_dual_segment_generation_becomes_two_independent_training_rows():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+        [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
     )
 
-    batch = converter(tokenizer).convert(rollouts(extra_fields_list))
+    batch = DualSegmentRolloutFixture.converter(tokenizer).convert(DualSegmentRolloutFixture.rollouts(extra_fields_list))
     result = GrpoAdvantageEstimator().compute(
         batch.solve_rows + batch.scoring_rows
     )
@@ -279,9 +230,9 @@ def test_dual_segment_generation_becomes_two_independent_training_rows():
 
 def test_mixed_uid_advantage_computation_is_rejected():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
-    batch = converter(tokenizer).convert(rollouts(extra_fields_list))
+    batch = DualSegmentRolloutFixture.converter(tokenizer).convert(DualSegmentRolloutFixture.rollouts(extra_fields_list))
     mixed_solve = replace(batch.solve_rows[0], group_uid="group-1")
     mixed_scoring = replace(batch.scoring_rows[0], group_uid="group-1")
 
@@ -289,46 +240,17 @@ def test_mixed_uid_advantage_computation_is_rejected():
         GrpoAdvantageEstimator().compute([mixed_solve, mixed_scoring])
 
 
-def make_data_proto(extra_fields_list, solve_tokens_list):
-    return FakeDataProto(
-        batch={
-            "prompts": FakeTensor([[1, 2] for _ in extra_fields_list]),
-            "responses": FakeTensor(
-                [list(tokens) for tokens in solve_tokens_list]
-            ),
-            "attention_mask": FakeTensor(
-                [[1] * (2 + len(tokens)) for tokens in solve_tokens_list]
-            ),
-        },
-        non_tensor_batch={
-            "uid": ["group-1" for _ in extra_fields_list],
-            "session_id": list(range(len(extra_fields_list))),
-            "global_steps": [7 for _ in extra_fields_list],
-            "reward_model": [
-                {"style": "rule", "ground_truth": GOLD_ANSWER}
-                for _ in extra_fields_list
-            ],
-            "extra_info": [
-                {"question": QUESTION} for _ in extra_fields_list
-            ],
-            "raw_prompt": [
-                [dict(message) for message in RAW_PROMPT]
-                for _ in extra_fields_list
-            ],
-            "tool_extra_fields": list(extra_fields_list),
-        },
-    )
 
 
 def test_batch_expansion_splits_each_rollout_into_two_rows():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+        [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
 
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
 
     assert len(expanded.batch["prompts"].data) == 4
@@ -393,15 +315,15 @@ def test_batch_expansion_splits_each_rollout_into_two_rows():
 
 def test_batch_expansion_records_a_missing_scoring_pair_without_fabricating():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+        [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
     )
     del extra_fields_list[1]["scoring_trajectory"]
     extra_fields_list[1]["scoring_error"] = "RuntimeError: server unavailable"
-    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
 
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
 
     assert expanded.missing_pairs == ("group-1:1",)
@@ -416,44 +338,23 @@ def test_batch_expansion_records_a_missing_scoring_pair_without_fabricating():
     assert scoring["advantage"] == 0.0
 
 
-def single_row(expanded, index):
-    return FakeDataProto(
-        batch={
-            key: FakeTensor([value.data[index]])
-            for key, value in expanded.batch.items()
-        },
-        non_tensor_batch={
-            key: [value[index]]
-            for key, value in expanded.non_tensor_batch.items()
-        },
-    )
 
 
-def segment_manager(tokenizer):
-    return VerlRewardManager(
-        config=None,
-        tokenizer=tokenizer,
-        scoring_arm="rubric-rlcr-st",
-        scoring_config=ScoringTrainingConfig(),
-        segment_router=DualSegmentRewardRouter(
-            tokenizer, converter=converter(tokenizer)
-        ),
-    )
 
 
 def test_reward_manager_routes_solve_and_scoring_rows_to_their_rewards():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+        [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
-    manager = segment_manager(tokenizer)
+    manager = DualSegmentRolloutFixture.segment_manager(tokenizer)
 
-    solve_result = asyncio.run(manager.run_single(single_row(expanded, 0)))
-    scoring_result = asyncio.run(manager.run_single(single_row(expanded, 1)))
+    solve_result = asyncio.run(manager.run_single(DualSegmentRolloutFixture.single_row(expanded, 0)))
+    scoring_result = asyncio.run(manager.run_single(DualSegmentRolloutFixture.single_row(expanded, 1)))
 
     assert solve_result["reward_score"] == pytest.approx(1.48)
     solve_info = solve_result["reward_extra_info"]
@@ -474,16 +375,16 @@ def test_reward_manager_routes_solve_and_scoring_rows_to_their_rewards():
 
 def test_invalid_scoring_row_routes_to_zero_reward_and_zero_loss_mask():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])],
-        [generation(0.8, text="no protocol here")],
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])],
+        [DualSegmentRolloutFixture.generation(0.8, text="no protocol here")],
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4]])
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
-    manager = segment_manager(tokenizer)
+    manager = DualSegmentRolloutFixture.segment_manager(tokenizer)
 
-    result = asyncio.run(manager.run_single(single_row(expanded, 1)))
+    result = asyncio.run(manager.run_single(DualSegmentRolloutFixture.single_row(expanded, 1)))
 
     assert result["reward_score"] == 0.0
     info = result["reward_extra_info"]
@@ -496,11 +397,11 @@ def test_invalid_scoring_row_routes_to_zero_reward_and_zero_loss_mask():
 
 def test_reward_manager_without_cached_segment_fields_recomputes_the_row():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4]])
     data.non_tensor_batch["segment_type"] = ["solve"]
-    manager = segment_manager(tokenizer)
+    manager = DualSegmentRolloutFixture.segment_manager(tokenizer)
 
     result = asyncio.run(manager.run_single(data))
 
@@ -510,14 +411,14 @@ def test_reward_manager_without_cached_segment_fields_recomputes_the_row():
 
 def test_scoring_generation_failure_becomes_a_missing_pair_without_a_scoring_row():
     loop, tokenizer = RolloutHarness().make(
-        [solve_output([2, 3, 4])], [None]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [None]
     )
     loop.scoring_generator = FailingScoringGenerator()
-    output = asyncio.run(loop.run({}, **make_kwargs(0)))
-    data = make_data_proto([output.extra_fields], [[2, 3, 4]])
+    output = asyncio.run(loop.run({}, **DualSegmentRolloutFixture.make_kwargs(0)))
+    data = DualSegmentRolloutFixture.make_data_proto([output.extra_fields], [[2, 3, 4]])
 
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
 
     assert expanded.missing_pairs == ("group-1:0",)
@@ -529,18 +430,18 @@ def test_scoring_generation_failure_becomes_a_missing_pair_without_a_scoring_row
     # and outcome terms only; nothing is imputed.
     assert expanded.rows[0].reward == pytest.approx(1.0)
     assert expanded.rows[0].diagnostics.confidence is None
-    manager = segment_manager(tokenizer)
-    result = asyncio.run(manager.run_single(single_row(expanded, 0)))
+    manager = DualSegmentRolloutFixture.segment_manager(tokenizer)
+    result = asyncio.run(manager.run_single(DualSegmentRolloutFixture.single_row(expanded, 0)))
     assert result["reward_score"] == pytest.approx(1.0)
     assert result["reward_extra_info"]["segment_type"] == "solve"
 
 
 def test_segment_reward_manager_rejects_a_row_without_segment_type():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
-    manager = segment_manager(tokenizer)
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4]])
+    manager = DualSegmentRolloutFixture.segment_manager(tokenizer)
 
     with pytest.raises(ValueError, match="segment_type"):
         asyncio.run(manager.run_single(data))
@@ -567,41 +468,15 @@ class FakeRolloutManager:
         )
 
 
-def rollout_data():
-    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
-    )
-    data = FakeDataProto(
-        batch={"prompts": FakeTensor([[1, 2], [1, 2]])},
-        non_tensor_batch={
-            "uid": ["group-1", "group-1"],
-            "session_id": [0, 1],
-            "global_steps": [1, 1],
-            "reward_model": [
-                {"style": "rule", "ground_truth": GOLD_ANSWER},
-                {"style": "rule", "ground_truth": GOLD_ANSWER},
-            ],
-            "extra_info": [
-                {"question": QUESTION},
-                {"question": QUESTION},
-            ],
-            "raw_prompt": [
-                [dict(message) for message in RAW_PROMPT],
-                [dict(message) for message in RAW_PROMPT],
-            ],
-        },
-    )
-    return data, extra_fields_list, tokenizer
 
 
 def test_agent_loop_manager_expands_the_generated_batch_into_two_rows_per_rollout():
-    data, extra_fields_list, tokenizer = rollout_data()
+    data, extra_fields_list, tokenizer = DualSegmentRolloutFixture.rollout_data()
     inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     manager = DualSegmentAgentLoopManager(
         inner=inner,
         expander=DualSegmentBatchExpander(
-            tokenizer, converter=converter(tokenizer)
+            tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
         ),
         writer=ExpandedBatchWriter(),
     )
@@ -610,31 +485,31 @@ def test_agent_loop_manager_expands_the_generated_batch_into_two_rows_per_rollou
 
     assert inner.batches == [data]
     assert len(data.batch["prompts"].data) == 4
-    assert data.non_tensor_batch["uid"] == [
+    assert list(data.non_tensor_batch["uid"]) == [
         "group-1:solve",
         "group-1:scoring",
         "group-1:solve",
         "group-1:scoring",
     ]
-    assert data.non_tensor_batch["segment_type"] == [
+    assert list(data.non_tensor_batch["segment_type"]) == [
         "solve",
         "scoring",
         "solve",
         "scoring",
     ]
-    assert data.non_tensor_batch["question_group"] == [
+    assert list(data.non_tensor_batch["question_group"]) == [
         "group-1",
         "group-1",
         "group-1",
         "group-1",
     ]
-    assert data.non_tensor_batch["source_rollout_id"] == [
+    assert list(data.non_tensor_batch["source_rollout_id"]) == [
         "group-1:0",
         "group-1:0",
         "group-1:1",
         "group-1:1",
     ]
-    assert data.non_tensor_batch["session_id"] == [0, 0, 1, 1]
+    assert list(data.non_tensor_batch["session_id"]) == [0, 0, 1, 1]
     assert data.batch["responses"].data == [
         [2, 3, 4],
         [20, 21, 0],
@@ -650,7 +525,7 @@ def test_agent_loop_manager_expands_the_generated_batch_into_two_rows_per_rollou
 
 
 def test_agent_loop_manager_keeps_the_health_hook_before_expanding(monkeypatch):
-    data, extra_fields_list, tokenizer = rollout_data()
+    data, extra_fields_list, tokenizer = DualSegmentRolloutFixture.rollout_data()
     inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     steps = []
     hook = health.HealthCheckHook.__new__(health.HealthCheckHook)
@@ -665,7 +540,7 @@ def test_agent_loop_manager_keeps_the_health_hook_before_expanding(monkeypatch):
     manager = DualSegmentAgentLoopManager(
         inner=health_proxy,
         expander=DualSegmentBatchExpander(
-            tokenizer, converter=converter(tokenizer)
+            tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
         ),
         writer=ExpandedBatchWriter(),
     )
@@ -679,7 +554,7 @@ def test_agent_loop_manager_keeps_the_health_hook_before_expanding(monkeypatch):
 def test_agent_loop_manager_create_composes_the_health_proxy_and_expander(
     monkeypatch,
 ):
-    data, extra_fields_list, tokenizer = rollout_data()
+    data, extra_fields_list, tokenizer = DualSegmentRolloutFixture.rollout_data()
     inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     proxy = health.HealthAgentLoopManager(
         inner=inner,
@@ -709,13 +584,13 @@ def test_agent_loop_manager_create_composes_the_health_proxy_and_expander(
 
 
 def test_agent_loop_manager_records_the_segment_update_seam_evidence_gap(tmp_path):
-    data, extra_fields_list, tokenizer = rollout_data()
+    data, extra_fields_list, tokenizer = DualSegmentRolloutFixture.rollout_data()
     inner = FakeRolloutManager(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
     manager = DualSegmentAgentLoopManager(
         inner=inner,
         expander=DualSegmentBatchExpander(
-            tokenizer, converter=converter(tokenizer)
+            tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
         ),
         writer=ExpandedBatchWriter(),
         update_seam=SegmentLossUpdateSeam(telemetry_log=log),
@@ -759,18 +634,18 @@ def test_agent_loop_manager_records_the_segment_update_seam_evidence_gap(tmp_pat
 
 def test_verl_rollout_row_models_segment_type_and_keeps_ten_attributes(tmp_path):
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4]])
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
-    row = VerlRolloutReader(tokenizer).row(single_row(expanded, 1)[0], 0)
+    row = VerlRolloutReader(tokenizer).row(DualSegmentRolloutFixture.single_row(expanded, 1)[0], 0)
 
     assert row.segment_type is SegmentType.SCORING
     assert row.segment_fields["segment_type"] == "scoring"
     assert len(vars(row)) <= 10
-    manager = segment_manager(tokenizer)
+    manager = DualSegmentRolloutFixture.segment_manager(tokenizer)
     assert len(vars(manager)) <= 10
 
 
@@ -786,7 +661,7 @@ class SingleRowArray:
 
 def test_rollout_reader_unwraps_one_row_array_fields():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
     item = FakeDataProtoItem(
         batch={},
@@ -864,23 +739,21 @@ class MissingNumpyImportlib:
     """An importlib double that reports numpy as unavailable."""
 
     def import_module(self, name):
-        import importlib
-
         if name == "numpy":
             raise ModuleNotFoundError("No module named 'numpy'")
-        return importlib.import_module(name)
+        return python_importlib.import_module(name)
 
 
 def test_expanded_batch_writer_keeps_long_uids_and_writes_arrays(
     monkeypatch,
 ):
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+        [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
     data.non_tensor_batch["uid"] = FakeArray(
         ["group-1", "group-1"], FakeDType("U", 7)
@@ -915,11 +788,11 @@ def test_expanded_batch_writer_keeps_long_uids_and_writes_arrays(
 
 def test_expanded_batch_writer_rejects_a_truncating_array(monkeypatch):
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4]])
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
     data.non_tensor_batch["uid"] = FakeArray(
         ["group-1"], FakeDType("U", 7)
@@ -931,14 +804,12 @@ def test_expanded_batch_writer_rejects_a_truncating_array(monkeypatch):
 
 
 def test_expanded_batch_writer_falls_back_to_lists_without_numpy(monkeypatch):
-    from cygnus.adapters import dual_segment_training
-
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4]])
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
     monkeypatch.setattr(
         dual_segment_training, "importlib", MissingNumpyImportlib()
@@ -952,17 +823,17 @@ def test_expanded_batch_writer_falls_back_to_lists_without_numpy(monkeypatch):
 
 def test_batch_expansion_preserves_extra_tensor_keys():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+        [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
     data.batch["loss_mask"] = FakeTensor([[1, 1, 1], [1, 1, 1]])
     data.batch["rollout_log_probs"] = FakeTensor(
         [[9.0, 9.0, 9.0], [8.0, 8.0, 8.0]]
     )
 
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
 
     assert expanded.batch["loss_mask"].data == [
@@ -993,14 +864,14 @@ class ExtraTensorRolloutManager(FakeRolloutManager):
 
 
 def test_agent_loop_manager_expands_extra_tensor_keys():
-    data, extra_fields_list, tokenizer = rollout_data()
+    data, extra_fields_list, tokenizer = DualSegmentRolloutFixture.rollout_data()
     inner = ExtraTensorRolloutManager(
         extra_fields_list, [[2, 3, 4], [5, 3, 6]]
     )
     manager = DualSegmentAgentLoopManager(
         inner=inner,
         expander=DualSegmentBatchExpander(
-            tokenizer, converter=converter(tokenizer)
+            tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
         ),
         writer=ExpandedBatchWriter(),
     )
@@ -1023,11 +894,11 @@ def test_agent_loop_manager_expands_extra_tensor_keys():
 
 def test_segment_fields_does_not_duplicate_old_logprobs():
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4])], [generation(0.8)]
+        [DualSegmentRolloutFixture.solve_output([2, 3, 4])], [DualSegmentRolloutFixture.generation(0.8)]
     )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4]])
+    data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4]])
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
     ).expand(data)
 
     solve_fields, scoring_fields = expanded.non_tensor_batch["segment_fields"]
@@ -1035,3 +906,155 @@ def test_segment_fields_does_not_duplicate_old_logprobs():
     assert "old_logprobs" not in scoring_fields
     assert solve_fields["old_logprobs_tokens"] == 3
     assert scoring_fields["old_logprobs_tokens"] == 2
+
+
+class DualSegmentRolloutFixture:
+    """Deterministic construction for this module's external-contract tests."""
+
+    @staticmethod
+    def scoring_text(confidence: float) -> str:
+        return (
+            "<analysis>\n"
+            "1. Uncertain reasoning: no uncertain step.\n"
+            "2. Calculation fidelity: the arithmetic is checked.\n"
+            "3. Independent verification: a second method agrees.\n"
+            "4. Answer alignment: the answer matches the question.\n"
+            "</analysis>\n"
+            f"<confidence>{confidence}</confidence>"
+        )
+
+    @staticmethod
+    def solve_output(response_ids):
+        return FakeSolveOutput(
+            prompt_ids=[1, 2],
+            response_ids=list(response_ids),
+            response_mask=[1, 1, 1],
+            response_logprobs=[-0.1, -0.2, -0.3],
+            extra_fields={"global_steps": 7},
+        )
+
+    @staticmethod
+    def generation(confidence, **overrides):
+        values = {
+            "text": DualSegmentRolloutFixture.scoring_text(confidence),
+            "token_ids": (20, 21),
+            "stop_reason": "completed",
+            "weight_step": 7,
+            "logprobs": (-0.4, -0.5),
+        }
+        values.update(overrides)
+        return TextGeneration(**values)
+
+    @staticmethod
+    def make_kwargs(session_id):
+        return {
+            "raw_prompt": [dict(message) for message in RAW_PROMPT],
+            "uid": "group-1",
+            "session_id": session_id,
+            "global_steps": 7,
+            "extra_info": {"question": QUESTION},
+            "reward_model": {"ground_truth": GOLD_ANSWER},
+        }
+
+    @staticmethod
+    def builder():
+        return SegmentTrainingRowBuilder(outcome_judge=FakeOutcomeJudge())
+
+    @staticmethod
+    def converter(tokenizer):
+        return DualSegmentRowConverter(tokenizer, builder=DualSegmentRolloutFixture.builder())
+
+    @staticmethod
+    def rollouts(extra_fields_list):
+        return [
+            DualSegmentRollout(
+                question=QUESTION,
+                gold_answer=GOLD_ANSWER,
+                extra_fields=extra_fields,
+            )
+            for extra_fields in extra_fields_list
+        ]
+
+    @staticmethod
+    def make_data_proto(extra_fields_list, solve_tokens_list):
+        return FakeDataProto(
+            batch={
+                "prompts": FakeTensor([[1, 2] for _ in extra_fields_list]),
+                "responses": FakeTensor(
+                    [list(tokens) for tokens in solve_tokens_list]
+                ),
+                "attention_mask": FakeTensor(
+                    [[1] * (2 + len(tokens)) for tokens in solve_tokens_list]
+                ),
+            },
+            non_tensor_batch={
+                "uid": ["group-1" for _ in extra_fields_list],
+                "session_id": list(range(len(extra_fields_list))),
+                "global_steps": [7 for _ in extra_fields_list],
+                "reward_model": [
+                    {"style": "rule", "ground_truth": GOLD_ANSWER}
+                    for _ in extra_fields_list
+                ],
+                "extra_info": [
+                    {"question": QUESTION} for _ in extra_fields_list
+                ],
+                "raw_prompt": [
+                    [dict(message) for message in RAW_PROMPT]
+                    for _ in extra_fields_list
+                ],
+                "tool_extra_fields": list(extra_fields_list),
+            },
+        )
+
+    @staticmethod
+    def single_row(expanded, index):
+        return FakeDataProto(
+            batch={
+                key: FakeTensor([value.data[index]])
+                for key, value in expanded.batch.items()
+            },
+            non_tensor_batch={
+                key: [value[index]]
+                for key, value in expanded.non_tensor_batch.items()
+            },
+        )
+
+    @staticmethod
+    def segment_manager(tokenizer):
+        return VerlRewardManager(
+            config=None,
+            tokenizer=tokenizer,
+            scoring_arm="rubric-rlcr-st",
+            scoring_config=ScoringTrainingConfig(),
+            segment_router=DualSegmentRewardRouter(
+                tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
+            ),
+        )
+
+    @staticmethod
+    def rollout_data():
+        extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+            [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+            [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
+        )
+        data = FakeDataProto(
+            batch={"prompts": FakeTensor([[1, 2], [1, 2]])},
+            non_tensor_batch={
+                "uid": ["group-1", "group-1"],
+                "session_id": [0, 1],
+                "global_steps": [1, 1],
+                "reward_model": [
+                    {"style": "rule", "ground_truth": GOLD_ANSWER},
+                    {"style": "rule", "ground_truth": GOLD_ANSWER},
+                ],
+                "extra_info": [
+                    {"question": QUESTION},
+                    {"question": QUESTION},
+                ],
+                "raw_prompt": [
+                    [dict(message) for message in RAW_PROMPT],
+                    [dict(message) for message in RAW_PROMPT],
+                ],
+            },
+        )
+        return data, extra_fields_list, tokenizer

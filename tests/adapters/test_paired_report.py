@@ -17,12 +17,12 @@ from cygnus.adapters.paired_records import (
 from cygnus.adapters.paired_report import PairedSummaryReport
 from cygnus.reward.confidence_paths import ConfidenceRequestPath
 from cygnus.reward.model import ParseStatus
+from tests.adapters.test_paired_eval import PairedEvaluationFixture
 from tests.adapters.test_paired_eval import (
     DATASET,
     MODEL,
     PairedHarness,
     ScriptedResponseGenerator,
-    full_script,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +33,7 @@ class ReportFixtures:
 
     def run_full(self, tmp_path):
         harness = PairedHarness(tmp_path)
-        harness.run(ScriptedResponseGenerator(full_script()))
+        harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
         return harness
 
     def load_command_module(self):

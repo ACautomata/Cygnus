@@ -3,6 +3,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
 from cygnus.adapters.rubric_agent_loop import (
     AgentLoopRolloutRecordFactory,
     RubricAgentLoop,
@@ -272,8 +273,6 @@ class FakeServerManager:
 
 
 def test_rollout_server_generator_records_the_policy_weight_step():
-    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
-
     manager = FakeServerManager(
         FakeTokenOutput([1, 2], {"global_steps": 11, "min_global_steps": 11})
     )
@@ -287,8 +286,6 @@ def test_rollout_server_generator_records_the_policy_weight_step():
 
 
 def test_rollout_server_generator_reports_no_weight_step_without_the_field():
-    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
-
     manager = FakeServerManager(FakeTokenOutput([1], {}))
     generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
 
@@ -298,8 +295,6 @@ def test_rollout_server_generator_reports_no_weight_step_without_the_field():
 
 
 def test_rollout_server_generator_preserves_finish_reason_from_extra_fields():
-    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
-
     manager = FakeServerManager(FakeTokenOutput([1], {"finish_reason": "length"}))
     generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
     generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
@@ -307,8 +302,6 @@ def test_rollout_server_generator_preserves_finish_reason_from_extra_fields():
 
 
 def test_rollout_server_generator_reads_log_probs_from_the_server_output():
-    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
-
     manager = FakeServerManager(
         FakeTokenOutput([1, 2], {}, log_probs=[-0.25, -0.75])
     )
@@ -320,8 +313,6 @@ def test_rollout_server_generator_reads_log_probs_from_the_server_output():
 
 
 def test_rollout_server_generator_falls_back_to_extra_field_logprobs():
-    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
-
     manager = FakeServerManager(
         FakeTokenOutput([1], {"logprobs": [-0.5]})
     )
@@ -333,8 +324,6 @@ def test_rollout_server_generator_falls_back_to_extra_field_logprobs():
 
 
 def test_rollout_server_generator_falls_back_to_min_global_steps():
-    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
-
     manager = FakeServerManager(
         FakeTokenOutput([1], {"min_global_steps": 12, "max_global_steps": 12})
     )
@@ -346,8 +335,6 @@ def test_rollout_server_generator_falls_back_to_min_global_steps():
 
 
 def test_rollout_server_generator_falls_back_to_max_global_steps():
-    from cygnus.adapters.rubric_agent_loop import RolloutServerGenerator
-
     manager = FakeServerManager(
         FakeTokenOutput([1], {"max_global_steps": 13})
     )

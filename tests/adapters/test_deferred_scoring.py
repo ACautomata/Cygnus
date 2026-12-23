@@ -658,9 +658,3 @@ def test_custom_sampler_entry_point_reexports_the_same_class():
     )
 
     assert EntryPointClass is AdapterClass
-
-
-
-
-
-

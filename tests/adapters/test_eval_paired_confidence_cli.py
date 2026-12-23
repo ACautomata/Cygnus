@@ -11,10 +11,10 @@ from cygnus.adapters.judge import JudgeCatalog
 from cygnus.reward.reflective import ReflectiveRubric
 from scripts.eval_paired_confidence import PairedConfidenceEvalCommand
 from tests.adapters.fakes import StaticDatasetLoader
+from tests.adapters.test_paired_eval import PairedEvaluationFixture
 from tests.adapters.test_paired_eval import (
     AnswerJudge,
     ScriptedResponseGenerator,
-    scoring_response,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,7 +33,7 @@ EXAMPLES = [
 ]
 SCRIPT = [
     "Let me add. 3 + 4 = 7. <answer>7</answer>",
-    scoring_response(0.8),
+    PairedEvaluationFixture.scoring_response(0.8),
     "I checked the addition. <confidence>0.6</confidence>",
 ]
 

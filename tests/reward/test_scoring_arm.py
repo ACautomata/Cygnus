@@ -154,23 +154,10 @@ def test_from_environment_rejects_an_unknown_confidence_source_clearly():
         ScoringTrainingConfig.from_environment({"CYGNUS_CONFIDENCE_SOURCE": ""})
 
 
-def make_trajectory(**overrides):
-    values = {
-        "segment_type": SegmentType.SOLVE,
-        "question_group": "q-1",
-        "source_rollout_id": "q-1:0",
-        "prompt_ids": (1, 2),
-        "response_ids": (3, 4, 5),
-        "response_mask": (1, 1, 0),
-        "old_logprobs": (-0.1, -0.2, -0.3),
-        "weight_step": 7,
-    }
-    values.update(overrides)
-    return SegmentTrajectory(**values)
 
 
 def test_segment_trajectory_retains_identity_tokens_mask_logprobs_and_step():
-    trajectory = make_trajectory()
+    trajectory = ScoringArmFixture.make_trajectory()
 
     assert trajectory.training_uid == "q-1:solve"
     assert trajectory.effective_tokens == 2
@@ -184,20 +171,20 @@ def test_segment_trajectory_retains_identity_tokens_mask_logprobs_and_step():
 
 def test_segment_trajectory_rejects_mismatched_lengths_and_masks():
     with pytest.raises(ValueError):
-        make_trajectory(response_mask=(1, 1))
+        ScoringArmFixture.make_trajectory(response_mask=(1, 1))
     with pytest.raises(ValueError):
-        make_trajectory(response_mask=(1, 2, 0))
+        ScoringArmFixture.make_trajectory(response_mask=(1, 2, 0))
     with pytest.raises(ValueError):
-        make_trajectory(old_logprobs=(-0.1,))
+        ScoringArmFixture.make_trajectory(old_logprobs=(-0.1,))
     with pytest.raises(ValueError):
-        make_trajectory(question_group="")
+        ScoringArmFixture.make_trajectory(question_group="")
     with pytest.raises(ValueError):
-        make_trajectory(source_rollout_id="")
+        ScoringArmFixture.make_trajectory(source_rollout_id="")
 
 
 def test_dual_segment_sample_accepts_one_solve_and_one_scoring_segment():
-    solve = make_trajectory()
-    scoring = make_trajectory(
+    solve = ScoringArmFixture.make_trajectory()
+    scoring = ScoringArmFixture.make_trajectory(
         segment_type=SegmentType.SCORING,
         prompt_ids=(10, 11),
         response_ids=(12, 13),
@@ -214,27 +201,27 @@ def test_dual_segment_sample_accepts_one_solve_and_one_scoring_segment():
 
 
 def test_dual_segment_sample_rejects_mixed_group_source_or_step():
-    solve = make_trajectory()
-    scoring = make_trajectory(segment_type=SegmentType.SCORING)
+    solve = ScoringArmFixture.make_trajectory()
+    scoring = ScoringArmFixture.make_trajectory(segment_type=SegmentType.SCORING)
 
     with pytest.raises(ValueError, match="question_group"):
         DualSegmentSample(
             solve=solve,
-            scoring=make_trajectory(
+            scoring=ScoringArmFixture.make_trajectory(
                 segment_type=SegmentType.SCORING, question_group="q-2"
             ),
         )
     with pytest.raises(ValueError, match="source_rollout_id"):
         DualSegmentSample(
             solve=solve,
-            scoring=make_trajectory(
+            scoring=ScoringArmFixture.make_trajectory(
                 segment_type=SegmentType.SCORING, source_rollout_id="q-1:9"
             ),
         )
     with pytest.raises(ValueError, match="behavior policy"):
         DualSegmentSample(
             solve=solve,
-            scoring=make_trajectory(
+            scoring=ScoringArmFixture.make_trajectory(
                 segment_type=SegmentType.SCORING, weight_step=8
             ),
         )
@@ -243,7 +230,7 @@ def test_dual_segment_sample_rejects_mixed_group_source_or_step():
 
 
 def test_dual_segment_sample_requires_both_behavior_policy_weight_steps():
-    scoring = make_trajectory(
+    scoring = ScoringArmFixture.make_trajectory(
         segment_type=SegmentType.SCORING,
         prompt_ids=(10, 11),
         response_ids=(12, 13),
@@ -253,12 +240,12 @@ def test_dual_segment_sample_requires_both_behavior_policy_weight_steps():
 
     with pytest.raises(ValueError, match="behavior policy"):
         DualSegmentSample(
-            solve=make_trajectory(weight_step=None), scoring=scoring
+            solve=ScoringArmFixture.make_trajectory(weight_step=None), scoring=scoring
         )
     with pytest.raises(ValueError, match="behavior policy"):
         DualSegmentSample(
-            solve=make_trajectory(),
-            scoring=make_trajectory(
+            solve=ScoringArmFixture.make_trajectory(),
+            scoring=ScoringArmFixture.make_trajectory(
                 segment_type=SegmentType.SCORING,
                 prompt_ids=(10, 11),
                 response_ids=(12, 13),
@@ -267,3 +254,22 @@ def test_dual_segment_sample_requires_both_behavior_policy_weight_steps():
                 weight_step=None,
             ),
         )
+
+
+class ScoringArmFixture:
+    """Deterministic construction for this module's external-contract tests."""
+
+    @staticmethod
+    def make_trajectory(**overrides):
+        values = {
+            "segment_type": SegmentType.SOLVE,
+            "question_group": "q-1",
+            "source_rollout_id": "q-1:0",
+            "prompt_ids": (1, 2),
+            "response_ids": (3, 4, 5),
+            "response_mask": (1, 1, 0),
+            "old_logprobs": (-0.1, -0.2, -0.3),
+            "weight_step": 7,
+        }
+        values.update(overrides)
+        return SegmentTrajectory(**values)

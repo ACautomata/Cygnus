@@ -604,7 +604,11 @@ class ExpandedBatchWriter:
             module = importlib.import_module(
                 type(original).__module__.split(".", 1)[0]
             )
-            array = module.array(values, dtype=self._dtype(original))
+            if self._dtype(original) is object and hasattr(module, "empty"):
+                array = module.empty(len(values), dtype=object)
+                array[:] = values
+            else:
+                array = module.array(values, dtype=self._dtype(original))
             self._verify(key, values, array)
             return array
         array = self._object_array(values)
@@ -623,12 +627,18 @@ class ExpandedBatchWriter:
             numpy = importlib.import_module("numpy")
         except ModuleNotFoundError:
             return None
-        return numpy.array(values, dtype=object)
+        if not hasattr(numpy, "empty"):
+            return numpy.array(values, dtype=object)
+        array = numpy.empty(len(values), dtype=object)
+        array[:] = values
+        return array
 
     def _verify(
         self, key: str, values: Sequence[Any], array: Any
     ) -> None:
-        if list(array) != list(values):
+        if len(array) != len(values) or any(
+            actual != expected for actual, expected in zip(array, values)
+        ):
             raise ValueError(
                 f"expanded non-tensor field {key!r} was truncated or altered "
                 "when written back to the batch"

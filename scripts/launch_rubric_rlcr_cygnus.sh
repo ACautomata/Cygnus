@@ -68,6 +68,8 @@ ARM_RECORD_DIR=${ARM_RECORD_DIR:-}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S:-600}
 EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}
 PRECHECK_ONLY=${PRECHECK_ONLY:-0}
+PLAN_ONLY=${PLAN_ONLY:-0}
+PYTHON_BIN=${PYTHON_BIN:-/usr/bin/python3}
 REQUIRE_FULL_MATH=1
 RUN_SHA=${RUN_SHA:-$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo nogit)}
 RUN_NAME=${RUN_NAME:-rubric-rlcr-$(date +%Y%m%d-%H%M%S)-${RUN_SHA}}
@@ -166,6 +168,14 @@ if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
         echo "ERROR: FSDP2 CPUOffloadPolicy is required; verl disables optimizer_offload when it is active" >&2
         exit 2
     fi
+fi
+if [[ "${PLAN_ONLY}" != "0" && "${PLAN_ONLY}" != "1" ]]; then
+    echo "ERROR: PLAN_ONLY must be 0 or 1" >&2
+    exit 2
+fi
+if [[ "${PLAN_ONLY}" == "1" && "${PRECHECK_ONLY}" == "1" ]]; then
+    echo "ERROR: PLAN_ONLY and PRECHECK_ONLY are mutually exclusive" >&2
+    exit 2
 fi
 if [[ "${PRECHECK_ONLY}" != "0" && "${PRECHECK_ONLY}" != "1" ]]; then
     echo "ERROR: PRECHECK_ONLY must be 0 or 1" >&2
@@ -269,7 +279,7 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
         CYGNUS_REWARD_SHAPE=paper \
         CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}" \
         CYGNUS_DEFERRED_SCORING="" \
-        /usr/bin/python3 "${REPO_ROOT}/scripts/scoring_arm_provenance.py"); then
+        "${PYTHON_BIN}" "${REPO_ROOT}/scripts/scoring_arm_provenance.py"); then
         echo "ERROR: rubric-rlcr-st provenance validation failed" >&2
         exit 2
     fi
@@ -284,6 +294,65 @@ if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
     fi
 fi
 
+RECIPE_MODE_ARGS=()
+if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
+    RECIPE_MODE_ARGS+=(--require-full-math)
+fi
+
+render_recipe_overrides() {
+    RECIPE_OVERRIDES="${RUN_DIR}/recipe_overrides.txt"
+    if [[ ! -f "${RECIPE_OVERRIDES}" || -n "${REWARD_ARM}" ]]; then
+        # An arm renders its shape override into the cached file, so a reused
+        # run directory must prove the cache belongs to this arm and tau; the
+        # render is deterministic for the same recipe and arm.
+        RECIPE_RENDER="${RUN_DIR}/recipe_overrides.rendered"
+        "${PYTHON_BIN}" "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_RENDER}"
+        if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
+            mv "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"
+        elif [[ -n "${REWARD_ARM}" ]] && ! cmp -s "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"; then
+            rm -f "${RECIPE_RENDER}"
+            echo "ERROR: ${RECIPE_OVERRIDES} does not match this arm's render (REWARD_ARM=${REWARD_ARM}); the run directory belongs to another arm or tau, use a new RUN_NAME" >&2
+            exit 2
+        else
+            rm -f "${RECIPE_RENDER}"
+        fi
+    fi
+}
+
+record_arm_deployment() {
+    if [[ -n "${REWARD_ARM}" ]]; then
+        if ! PYTHONPATH="${REPO_ROOT}" "${PYTHON_BIN}" \
+            "${REPO_ROOT}/scripts/check_arm_symmetry.py" record \
+            --arm "${REWARD_ARM}" \
+            --recipe "${RECIPE_PATH}" \
+            --model-path "${MODEL_PATH}" \
+            --data-dir "${DATA_DIR}" \
+            --rollout-n "${ROLLOUT_N}" \
+            --record-dir "${ARM_RECORD_DIR}" \
+            "${ARM_RECORD_ARGS[@]}"; then
+            echo "ERROR: arm deployment precheck failed; refusing to launch" >&2
+            exit 2
+        fi
+    fi
+}
+
+export_reward_shape() {
+    if [[ -n "${REWARD_ARM}" ]]; then
+        export CYGNUS_REWARD_SHAPE="${REWARD_SHAPE}"
+        if [[ "${REWARD_ARM}" == "b" ]]; then
+            export CYGNUS_REWARD_TAU="${REWARD_TAU}"
+        else
+            unset CYGNUS_REWARD_TAU
+        fi
+    else
+        # The default single run pins the paper shape. An ambient
+        # CYGNUS_REWARD_SHAPE would otherwise switch this run to the bimodal
+        # shape while env.txt and launch_env.txt record an empty value.
+        export CYGNUS_REWARD_SHAPE=paper
+        unset CYGNUS_REWARD_TAU
+    fi
+}
+
 SEQUENCES_PER_STEP=$((TRAIN_BATCH * ROLLOUT_N))
 if (( SEQUENCES_PER_STEP < 8 || SEQUENCES_PER_STEP % 8 != 0 )); then
     echo "ERROR: TRAIN_BATCH * ROLLOUT_N = ${SEQUENCES_PER_STEP}; verl requires a positive multiple of the 8 GPUs" >&2
@@ -295,6 +364,7 @@ CKPT_DIR="${CYGNUS_CKPT_ROOT}/${RUN_NAME}/checkpoints"
 HEALTH_OUTPUT_DIR="${RUN_DIR}"
 DIAG_DIR="${RUN_DIR}/reward_diagnostics"
 
+if [[ "${PLAN_ONLY}" != "1" ]]; then
 SAFE_PATHS=("${MODEL_PATH}" "${DATA_DIR}" "${CKPT_ROOT}" "${RUN_ROOT}" "${HEALTH_SLICE_PATH}" "${HEALTH_OUTPUT_DIR}")
 if [[ -n "${ARM_RECORD_DIR}" ]]; then
     SAFE_PATHS+=("${ARM_RECORD_DIR}")
@@ -429,11 +499,47 @@ then
     echo "ERROR: cannot verify the built-in rollout platform and empty plugin selection" >&2
     exit 2
 fi
+fi
 export CYGNUS_HEALTH_ATTEMPT_ID="${RUN_SHA}-$(date +%Y%m%d-%H%M%S)-$$"
 if [[ "${PRECHECK_ONLY}" == "1" ]]; then
     /usr/bin/python3 -c 'import os; from vllm.platforms import current_platform; print(f"PRECHECK PLATFORM: {type(current_platform).__module__}.{type(current_platform).__name__}; VLLM_PLUGINS={os.environ[\"VLLM_PLUGINS\"]!r}")'
     echo "PRECHECK OK: complete Math recipe, external paths, volumes, source revisions and 8 GPUs"
     echo "PRECHECK NOTE: GPU exclusivity must be confirmed by the run coordinator"
+    exit 0
+fi
+
+if [[ "${PLAN_ONLY}" == "1" ]]; then
+    case "${RUN_ROOT}/" in
+        "${CKPT_ROOT%/}/"*) ;;
+        *) echo "ERROR: RUN_ROOT must be inside CKPT_ROOT" >&2; exit 2 ;;
+    esac
+    if [[ -n "${ARM_RECORD_DIR}" ]]; then
+        case "${ARM_RECORD_DIR}/" in
+            "${CKPT_ROOT%/}/"*) ;;
+            *) echo "ERROR: ARM_RECORD_DIR must be inside CKPT_ROOT so both arms keep their records on the persistent volume" >&2; exit 2 ;;
+        esac
+    fi
+    mkdir -p "${RUN_DIR}"
+    if [[ -n "${ARM_RECORD_DIR}" ]]; then
+        mkdir -p "${ARM_RECORD_DIR}"
+    fi
+    render_recipe_overrides
+    record_arm_deployment
+    export_reward_shape
+    ARM_RECORD_PATH=""
+    if [[ -n "${REWARD_ARM}" ]]; then
+        ARM_RECORD_PATH="${ARM_RECORD_DIR}/arm_deployment-${REWARD_ARM}.json"
+    fi
+    {
+        echo "reward_arm=${REWARD_ARM}"
+        echo "reward_shape=${CYGNUS_REWARD_SHAPE}"
+        echo "reward_tau=${CYGNUS_REWARD_TAU-}"
+        echo "recipe_overrides=${RECIPE_OVERRIDES}"
+        echo "arm_record=${ARM_RECORD_PATH}"
+        echo "record_dir=${ARM_RECORD_DIR}"
+        echo "run_dir=${RUN_DIR}"
+    } > "${RUN_DIR}/plan.txt"
+    echo "PLAN OK: arm=${REWARD_ARM:-single} shape=${CYGNUS_REWARD_SHAPE} tau=${CYGNUS_REWARD_TAU-}"
     exit 0
 fi
 
@@ -700,17 +806,14 @@ PY
 fi
 
 # Render the recipe before touching Ray, so a bad recipe aborts early.
-RECIPE_OVERRIDES="${RUN_DIR}/recipe_overrides.txt"
-RECIPE_MODE_ARGS=()
-if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
-    RECIPE_MODE_ARGS+=(--require-full-math)
-fi
+render_recipe_overrides
+mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 if [[ ! -f "${RECIPE_OVERRIDES}" || -n "${REWARD_ARM}" ]]; then
     # An arm renders its shape override into the cached file, so a reused run
     # directory must prove the cache belongs to this arm and tau; the render is
     # deterministic for the same recipe and arm.
     RECIPE_RENDER="${RUN_DIR}/recipe_overrides.rendered"
-    /usr/bin/python3 "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_RENDER}"
+    "${PYTHON_BIN}" "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_RENDER}"
     if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
         mv "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"
     elif [[ -n "${REWARD_ARM}" ]] && ! cmp -s "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"; then
@@ -731,20 +834,7 @@ mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 # would prove nothing, so only this arm's record (recipe + launcher inputs) is
 # validated and the cross-arm comparison is deferred until the sibling writes
 # its file.
-if [[ -n "${REWARD_ARM}" ]]; then
-    if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 \
-        "${REPO_ROOT}/scripts/check_arm_symmetry.py" record \
-        --arm "${REWARD_ARM}" \
-        --recipe "${RECIPE_PATH}" \
-        --model-path "${MODEL_PATH}" \
-        --data-dir "${DATA_DIR}" \
-        --rollout-n "${ROLLOUT_N}" \
-        --record-dir "${ARM_RECORD_DIR}" \
-        "${ARM_RECORD_ARGS[@]}"; then
-        echo "ERROR: arm deployment precheck failed; refusing to launch" >&2
-        exit 2
-    fi
-fi
+record_arm_deployment
 
 if [[ "${PATCH_STATE_CHECKED}" == "1" ]]; then
     VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"

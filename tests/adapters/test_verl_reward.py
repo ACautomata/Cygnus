@@ -35,6 +35,10 @@ from cygnus.reward.rules import (
     OutcomeJudge,
     RewardFormula,
 )
+from tests.adapters.test_dual_segment_training import (
+    DualSegmentRolloutFixture,
+    RolloutHarness,
+)
 from tests.adapters.fakes import (
     FakeDataProto,
     FakeTensor,
@@ -113,8 +117,6 @@ class RewardHarness:
         )
 
 
-def score(manager, data):
-    return asyncio.run(manager.run_single(data))
 
 
 def test_reader_converts_the_data_proto_row_into_a_rollout_record():
@@ -144,7 +146,7 @@ def test_run_single_returns_format_and_outcome_reward(tmp_path):
     harness = RewardHarness()
     diagnostics = tmp_path / "diagnostics.jsonl"
 
-    result = score(harness.manager(diagnostics), harness.data)
+    result = VerlRewardFixture.score(harness.manager(diagnostics), harness.data)
 
     assert result["reward_score"] == 1.0
     extra = result["reward_extra_info"]
@@ -159,7 +161,7 @@ def test_run_single_returns_format_and_outcome_reward(tmp_path):
 def test_run_single_gives_zero_when_the_solve_format_fails(tmp_path):
     harness = RewardHarness(response_text=BAD_SOLVE)
 
-    result = score(
+    result = VerlRewardFixture.score(
         harness.manager(tmp_path / "diagnostics.jsonl"), harness.data
     )
 
@@ -171,7 +173,7 @@ def test_run_single_gives_zero_when_the_solve_format_fails(tmp_path):
 def test_run_single_gives_half_credit_for_a_valid_but_wrong_answer(tmp_path):
     harness = RewardHarness(gold_answer="3")
 
-    result = score(
+    result = VerlRewardFixture.score(
         harness.manager(tmp_path / "diagnostics.jsonl"), harness.data
     )
 
@@ -184,7 +186,7 @@ def test_diagnostics_log_keeps_one_audit_line_per_rollout(tmp_path):
     harness = RewardHarness()
     path = tmp_path / "diagnostics.jsonl"
 
-    result = score(harness.manager(path), harness.data)
+    result = VerlRewardFixture.score(harness.manager(path), harness.data)
 
     records = [
         json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
@@ -223,7 +225,7 @@ def test_assemble_rm_scores_places_each_score_at_its_last_valid_token():
 def test_diagnostics_log_without_a_path_is_a_no_op():
     harness = RewardHarness()
 
-    result = score(harness.manager(None), harness.data)
+    result = VerlRewardFixture.score(harness.manager(None), harness.data)
 
     assert result["reward_score"] == 1.0
 
@@ -282,20 +284,13 @@ TABC_SOLVE = (
 )
 
 
-def rlcr_manager(harness, source=ConfidenceSource.ROLLOUT_TAG, diagnostics=None):
-    return VerlRewardManager(
-        config=None,
-        tokenizer=harness.tokenizer,
-        diagnostics=RewardDiagnosticsLog(diagnostics),
-        confidence_source=source,
-    )
 
 
 def test_rlcr_manager_reads_the_rollout_tag_without_a_scorer(tmp_path):
     harness = RewardHarness(response_text=TABC_SOLVE)
 
-    result = score(
-        rlcr_manager(harness, diagnostics=tmp_path / "diagnostics.jsonl"),
+    result = VerlRewardFixture.score(
+        VerlRewardFixture.rlcr_manager(harness, diagnostics=tmp_path / "diagnostics.jsonl"),
         harness.data,
     )
 
@@ -316,8 +311,8 @@ def test_rlcr_parse_failure_is_failed_with_a_zero_reward(tmp_path):
     )
     harness = RewardHarness(response_text=solve)
 
-    result = score(
-        rlcr_manager(harness, diagnostics=tmp_path / "diagnostics.jsonl"),
+    result = VerlRewardFixture.score(
+        VerlRewardFixture.rlcr_manager(harness, diagnostics=tmp_path / "diagnostics.jsonl"),
         harness.data,
     )
 
@@ -337,7 +332,7 @@ def test_rlcr_out_of_unit_interval_tag_is_a_format_failure_like_the_paper():
         )
     )
 
-    result = score(rlcr_manager(harness), harness.data)
+    result = VerlRewardFixture.score(VerlRewardFixture.rlcr_manager(harness), harness.data)
 
     assert result["reward_score"] == 0.0
     assert result["reward_extra_info"]["format"] == 0
@@ -423,21 +418,13 @@ def test_environment_variable_selects_the_rlcr_confidence_source(monkeypatch):
     )
 
 
-def scoring_manager(harness, config, group_size=2):
-    return VerlRewardManager(
-        config=config,
-        tokenizer=harness.tokenizer,
-        diagnostics=RewardDiagnosticsLog(None),
-        confidence_source=ConfidenceSource.SCORING_SEGMENT,
-        group_size=group_size,
-    )
 
 
 def test_scoring_segment_rejects_multiple_reward_workers():
     harness = RewardHarness()
 
     with pytest.raises(ValueError) as raised:
-        scoring_manager(
+        VerlRewardFixture.scoring_manager(
             harness,
             {
                 "reward": {"num_workers": 8},
@@ -465,7 +452,7 @@ def test_missing_reward_num_workers_is_treated_as_the_verl_default(config):
     harness = RewardHarness()
 
     with pytest.raises(ValueError) as raised:
-        scoring_manager(harness, config)
+        VerlRewardFixture.scoring_manager(harness, config)
 
     message = str(raised.value)
     assert "reward.num_workers is 8 (verl default)" in message
@@ -475,7 +462,7 @@ def test_missing_reward_num_workers_is_treated_as_the_verl_default(config):
 def test_scoring_segment_accepts_one_reward_worker():
     harness = RewardHarness()
 
-    manager = scoring_manager(
+    manager = VerlRewardFixture.scoring_manager(
         harness,
         {
             "reward": {"num_workers": 1},
@@ -507,7 +494,7 @@ def test_other_confidence_sources_ignore_reward_num_workers(source):
 def test_a_group_size_of_one_needs_no_single_reward_worker():
     harness = RewardHarness()
 
-    manager = scoring_manager(
+    manager = VerlRewardFixture.scoring_manager(
         harness,
         {"reward": {"num_workers": 8}},
         group_size=1,
@@ -533,64 +520,26 @@ def test_config_none_does_not_false_positive_when_reward_entry_is_injected():
     assert manager.coordinator is None
 
 
-def segment_reward_manager(tokenizer, segment_diagnostics):
-    return VerlRewardManager(
-        config=None,
-        tokenizer=tokenizer,
-        scoring_arm="rubric-rlcr-st",
-        scoring_config=ScoringTrainingConfig(),
-        segment_router=DualSegmentRewardRouter(tokenizer),
-        segment_diagnostics=segment_diagnostics,
-    )
 
 
-def expanded_dual_segment_batch():
-    from tests.adapters.test_dual_segment_training import (
-        RolloutHarness,
-        converter,
-        generation,
-        make_data_proto,
-        solve_output,
-    )
-
-    extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-        [solve_output([2, 3, 4]), solve_output([5, 3, 6])],
-        [generation(0.8), generation(0.5)],
-    )
-    data = make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
-    expanded = DualSegmentBatchExpander(
-        tokenizer, converter=converter(tokenizer)
-    ).expand(data)
-    return expanded, tokenizer
 
 
-def single_expanded_row(expanded, index):
-    return FakeDataProto(
-        batch={
-            key: FakeTensor([value.data[index]])
-            for key, value in expanded.batch.items()
-        },
-        non_tensor_batch={
-            key: [value[index]]
-            for key, value in expanded.non_tensor_batch.items()
-        },
-    )
 
 
 def test_st_arm_reward_manager_writes_segment_diagnostics_and_summary(
     tmp_path,
 ):
-    expanded, tokenizer = expanded_dual_segment_batch()
+    expanded, tokenizer = VerlRewardFixture.expanded_dual_segment_batch()
     path = tmp_path / "segment-reward-diagnostics-1.jsonl"
-    manager = segment_reward_manager(
+    manager = VerlRewardFixture.segment_reward_manager(
         tokenizer, SegmentRewardDiagnosticsLog(path)
     )
 
     solve = asyncio.run(
-        manager.run_single(single_expanded_row(expanded, 0))
+        manager.run_single(VerlRewardFixture.single_expanded_row(expanded, 0))
     )
     scoring = asyncio.run(
-        manager.run_single(single_expanded_row(expanded, 1))
+        manager.run_single(VerlRewardFixture.single_expanded_row(expanded, 1))
     )
 
     assert solve["reward_score"] == pytest.approx(1.48)
@@ -688,3 +637,66 @@ def test_old_arm_summary_ignores_segment_diagnostics_rows(tmp_path):
     assert summary["by_segment"]["scoring"]["brier_mean"] == pytest.approx(
         0.25
     )
+
+
+class VerlRewardFixture:
+    """Deterministic construction for this module's external-contract tests."""
+
+    @staticmethod
+    def score(manager, data):
+        return asyncio.run(manager.run_single(data))
+
+    @staticmethod
+    def rlcr_manager(harness, source=ConfidenceSource.ROLLOUT_TAG, diagnostics=None):
+        return VerlRewardManager(
+            config=None,
+            tokenizer=harness.tokenizer,
+            diagnostics=RewardDiagnosticsLog(diagnostics),
+            confidence_source=source,
+        )
+
+    @staticmethod
+    def scoring_manager(harness, config, group_size=2):
+        return VerlRewardManager(
+            config=config,
+            tokenizer=harness.tokenizer,
+            diagnostics=RewardDiagnosticsLog(None),
+            confidence_source=ConfidenceSource.SCORING_SEGMENT,
+            group_size=group_size,
+        )
+
+    @staticmethod
+    def segment_reward_manager(tokenizer, segment_diagnostics):
+        return VerlRewardManager(
+            config=None,
+            tokenizer=tokenizer,
+            scoring_arm="rubric-rlcr-st",
+            scoring_config=ScoringTrainingConfig(),
+            segment_router=DualSegmentRewardRouter(tokenizer),
+            segment_diagnostics=segment_diagnostics,
+        )
+
+    @staticmethod
+    def expanded_dual_segment_batch():
+        extra_fields_list, tokenizer = RolloutHarness().extra_fields(
+            [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
+            [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
+        )
+        data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+        expanded = DualSegmentBatchExpander(
+            tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
+        ).expand(data)
+        return expanded, tokenizer
+
+    @staticmethod
+    def single_expanded_row(expanded, index):
+        return FakeDataProto(
+            batch={
+                key: FakeTensor([value.data[index]])
+                for key, value in expanded.batch.items()
+            },
+            non_tensor_batch={
+                key: [value[index]]
+                for key, value in expanded.non_tensor_batch.items()
+            },
+        )

@@ -86,16 +86,12 @@ class ScoringArmRunFixture(RunFixture):
     def write_reward_diagnostics(self) -> None:
         directory = self.run_dir / "reward_diagnostics"
         directory.mkdir(parents=True, exist_ok=True)
-        (directory / "reward-diagnostics-123.jsonl").write_text(
+        (directory / "segment-reward-diagnostics-123.jsonl").write_text(
             json.dumps({"reward": 0.5, "segment_type": "scoring"}) + "\n",
             encoding="utf-8",
         )
 
 
-def report_of(run_dir):
-    code = RunReportCommand().run([str(run_dir)])
-    assert code == 0
-    return json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
 
 
 def test_the_st_arm_report_names_provenance_and_telemetry(tmp_path):
@@ -105,7 +101,7 @@ def test_the_st_arm_report_names_provenance_and_telemetry(tmp_path):
     fixture.write_health()
     fixture.write_reward_summary()
 
-    report = report_of(tmp_path)
+    report = ScoringArmRunReportFixture.report_of(tmp_path)
 
     assert report["scoring_arm"] == "rubric-rlcr-st"
     assert report["rubric_version"] == "reflective-v1"
@@ -147,7 +143,7 @@ def test_the_st_arm_report_reads_segment_telemetry_and_its_evidence_gaps(
     fixture.write_segment_telemetry(gradient_norm=True)
     fixture.write_reward_diagnostics()
 
-    report = report_of(tmp_path)
+    report = ScoringArmRunReportFixture.report_of(tmp_path)
 
     telemetry = report["segment_telemetry"]
     assert telemetry["exists"] is True
@@ -175,7 +171,7 @@ def test_the_st_arm_report_reports_a_missing_gradient_norm_evidence_gap(
     fixture.write_reward_summary()
     fixture.write_segment_telemetry(gradient_norm=False)
 
-    report = report_of(tmp_path)
+    report = ScoringArmRunReportFixture.report_of(tmp_path)
 
     assert report["segment_telemetry"]["gradient_norm_available"] is False
     assert "gradient norm" in " ".join(report["evidence_gaps"])
@@ -188,7 +184,7 @@ def test_the_old_arm_report_keeps_its_three_criteria(tmp_path):
     fixture.write_health()
     fixture.write_reward_summary()
 
-    report = report_of(tmp_path)
+    report = ScoringArmRunReportFixture.report_of(tmp_path)
 
     assert "scoring_arm" not in report
     assert {item["criterion_id"] for item in report["criteria"]} == {
@@ -217,7 +213,17 @@ def test_the_st_arm_is_detected_from_the_ambient_arm_when_frozen_env_lacks_it(
     )
     monkeypatch.setenv("SCORING_ARM", "rubric-rlcr-st")
 
-    report = report_of(tmp_path)
+    report = ScoringArmRunReportFixture.report_of(tmp_path)
 
     assert report["scoring_arm"] == "rubric-rlcr-st"
     assert "criteria" not in report
+
+
+class ScoringArmRunReportFixture:
+    """Deterministic construction for this module's external-contract tests."""
+
+    @staticmethod
+    def report_of(run_dir):
+        code = RunReportCommand().run([str(run_dir)])
+        assert code == 0
+        return json.loads((run_dir / "report.json").read_text(encoding="utf-8"))

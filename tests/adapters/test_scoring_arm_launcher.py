@@ -89,30 +89,12 @@ def test_provenance_command_rejects_bimodal_and_deferred_scoring():
         assert result.stderr
 
 
-def launcher_env(tmp_path, **overrides):
-    values = {
-        "MODEL_PATH": str(tmp_path / "model"),
-        "DATA_DIR": str(tmp_path / "data"),
-        "HEALTH_SLICE_PATH": str(tmp_path / "health.jsonl"),
-        "CKPT_ROOT": str(tmp_path / "checkpoints"),
-        "RUBRIC_LOG_TEE": "0",
-    }
-    values.update(overrides)
-    return {**os.environ, **values}
 
 
-def run_sync(tmp_path, **overrides):
-    return subprocess.run(
-        ["bash", str(SYNC_LAUNCHER)],
-        env=launcher_env(tmp_path, **overrides),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
 
 
 def test_an_unknown_scoring_arm_is_rejected_before_any_path_check(tmp_path):
-    result = run_sync(tmp_path, SCORING_ARM="c")
+    result = ScoringArmLauncherFixture.run_sync(tmp_path, SCORING_ARM="c")
 
     assert result.returncode == 2
     assert "SCORING_ARM must be rubric-rlcr-st" in result.stderr
@@ -120,7 +102,7 @@ def test_an_unknown_scoring_arm_is_rejected_before_any_path_check(tmp_path):
 
 
 def test_the_st_arm_rejects_the_bimodal_reward_arm(tmp_path):
-    result = run_sync(
+    result = ScoringArmLauncherFixture.run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         REWARD_ARM="b",
@@ -134,7 +116,7 @@ def test_the_st_arm_rejects_the_bimodal_reward_arm(tmp_path):
 
 
 def test_the_st_arm_rejects_deferred_scoring(tmp_path):
-    result = run_sync(
+    result = ScoringArmLauncherFixture.run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         CYGNUS_DEFERRED_SCORING="1",
@@ -146,7 +128,7 @@ def test_the_st_arm_rejects_deferred_scoring(tmp_path):
 
 
 def test_the_st_arm_passes_provenance_validation_before_path_checks(tmp_path):
-    result = run_sync(tmp_path, SCORING_ARM="rubric-rlcr-st")
+    result = ScoringArmLauncherFixture.run_sync(tmp_path, SCORING_ARM="rubric-rlcr-st")
 
     assert result.returncode == 2
     assert "model path is not readable" in result.stderr
@@ -237,7 +219,7 @@ def test_the_sync_launcher_pins_the_manager_class_per_arm():
 
 
 def test_the_old_arm_rejects_an_ambient_manager_class(tmp_path):
-    result = run_sync(tmp_path, AGENT_LOOP_MANAGER_CLASS="evil.Manager")
+    result = ScoringArmLauncherFixture.run_sync(tmp_path, AGENT_LOOP_MANAGER_CLASS="evil.Manager")
 
     assert result.returncode == 2
     assert "AGENT_LOOP_MANAGER_CLASS" in result.stderr
@@ -245,7 +227,7 @@ def test_the_old_arm_rejects_an_ambient_manager_class(tmp_path):
 
 
 def test_the_st_arm_rejects_the_old_arm_manager_class(tmp_path):
-    result = run_sync(
+    result = ScoringArmLauncherFixture.run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         AGENT_LOOP_MANAGER_CLASS="cygnus.adapters.health.HealthAgentLoopManager",
@@ -257,7 +239,7 @@ def test_the_st_arm_rejects_the_old_arm_manager_class(tmp_path):
 
 
 def test_the_old_arm_rejects_the_dual_segment_manager_class(tmp_path):
-    result = run_sync(
+    result = ScoringArmLauncherFixture.run_sync(
         tmp_path,
         AGENT_LOOP_MANAGER_CLASS=(
             "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager"
@@ -289,7 +271,7 @@ def test_the_st_arm_doubles_the_ppo_mini_batch_for_one_optimizer_step():
 
 
 def test_the_st_arm_provenance_ignores_ambient_provenance_values(tmp_path):
-    result = run_sync(
+    result = ScoringArmLauncherFixture.run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         CYGNUS_SCORING_PROMPT_HASH="stale-hash",
@@ -335,3 +317,29 @@ def test_the_async_launcher_rejects_the_st_arm(tmp_path):
     assert result.returncode == 2
     assert "synchronous" in result.stderr
     assert not (tmp_path / "runs" / "st-async").exists()
+
+
+class ScoringArmLauncherFixture:
+    """Deterministic construction for this module's external-contract tests."""
+
+    @staticmethod
+    def launcher_env(tmp_path, **overrides):
+        values = {
+            "MODEL_PATH": str(tmp_path / "model"),
+            "DATA_DIR": str(tmp_path / "data"),
+            "HEALTH_SLICE_PATH": str(tmp_path / "health.jsonl"),
+            "CKPT_ROOT": str(tmp_path / "checkpoints"),
+            "RUBRIC_LOG_TEE": "0",
+        }
+        values.update(overrides)
+        return {**os.environ, **values}
+
+    @staticmethod
+    def run_sync(tmp_path, **overrides):
+        return subprocess.run(
+            ["bash", str(SYNC_LAUNCHER)],
+            env=ScoringArmLauncherFixture.launcher_env(tmp_path, **overrides),
+            capture_output=True,
+            text=True,
+            check=False,
+        )

@@ -3,6 +3,7 @@
 import math
 
 import pytest
+from dataclasses import replace
 
 from cygnus.reward.model import ParseStatus
 from cygnus.reward.reflective import ScoringGateFailure
@@ -25,81 +26,20 @@ class FakeOutcomeJudge:
         return str(answer) == str(gold_answer)
 
 
-def scoring_text(confidence: float) -> str:
-    return (
-        "<analysis>\n"
-        "1. Uncertain reasoning: no uncertain step.\n"
-        "2. Calculation fidelity: the arithmetic is checked.\n"
-        "3. Independent verification: a second method agrees.\n"
-        "4. Answer alignment: the answer matches the question.\n"
-        "</analysis>\n"
-        f"<confidence>{confidence}</confidence>"
-    )
 
 
-def make_trajectory(segment_type=SegmentType.SOLVE, **overrides):
-    values = {
-        "segment_type": segment_type,
-        "question_group": "q-1",
-        "source_rollout_id": "q-1:0",
-        "prompt_ids": (1, 2),
-        "response_ids": (3, 4, 5),
-        "response_mask": (1, 1, 1),
-        "old_logprobs": (-0.1, -0.2, -0.3),
-        "weight_step": 7,
-    }
-    values.update(overrides)
-    return SegmentTrajectory(**values)
 
 
-def make_scoring(source_rollout_id="q-1:0", **overrides):
-    values = {
-        "segment_type": SegmentType.SCORING,
-        "question_group": "q-1",
-        "source_rollout_id": source_rollout_id,
-        "prompt_ids": (10, 11),
-        "response_ids": (20, 21),
-        "response_mask": (1, 1),
-        "old_logprobs": (-0.4, -0.5),
-        "weight_step": 7,
-        "prompt_hash": "hash",
-    }
-    values.update(overrides)
-    return SegmentTrajectory(**values)
 
 
-def make_sample(
-    *,
-    solve_text=SOLVE_VALID,
-    scoring_response=None,
-    gold_answer="7",
-    source_rollout_id="q-1:0",
-    scoring=None,
-    scoring_text_value="auto",
-):
-    solve = make_trajectory(source_rollout_id=source_rollout_id)
-    if scoring is None and scoring_response is not None:
-        scoring = make_scoring(source_rollout_id=source_rollout_id)
-    if scoring_text_value == "auto":
-        scoring_text_value = scoring_response
-    return SegmentSampleInput(
-        solve=solve,
-        scoring=scoring,
-        question="What is 3 + 4?",
-        solve_text=solve_text,
-        scoring_text=scoring_text_value,
-        gold_answer=gold_answer,
-    )
 
 
-def builder():
-    return SegmentTrainingRowBuilder(outcome_judge=FakeOutcomeJudge())
 
 
 def test_solve_row_keeps_format_gate_correctness_and_paper_reward_shape():
-    sample = make_sample(scoring_response=scoring_text(0.8))
+    sample = SegmentTrainingFixture.make_sample(scoring_response=SegmentTrainingFixture.scoring_text(0.8))
 
-    batch = builder().build([sample])
+    batch = SegmentTrainingFixture.builder().build([sample])
 
     (solve,) = batch.solve_rows
     assert solve.segment_type is SegmentType.SOLVE
@@ -112,11 +52,11 @@ def test_solve_row_keeps_format_gate_correctness_and_paper_reward_shape():
 
 
 def test_solve_row_format_failure_zeroes_the_paper_reward():
-    sample = make_sample(
-        solve_text=SOLVE_BAD_FORMAT, scoring_response=scoring_text(0.8)
+    sample = SegmentTrainingFixture.make_sample(
+        solve_text=SOLVE_BAD_FORMAT, scoring_response=SegmentTrainingFixture.scoring_text(0.8)
     )
 
-    batch = builder().build([sample])
+    batch = SegmentTrainingFixture.builder().build([sample])
 
     (solve,) = batch.solve_rows
     assert solve.reward == 0.0
@@ -125,17 +65,17 @@ def test_solve_row_format_failure_zeroes_the_paper_reward():
 
 
 def test_truncated_solve_row_keeps_its_response_mask_and_truncation_audit():
-    solve = make_trajectory(truncated=True)
+    solve = SegmentTrainingFixture.make_trajectory(truncated=True)
     sample = SegmentSampleInput(
         solve=solve,
-        scoring=make_scoring(),
+        scoring=SegmentTrainingFixture.make_scoring(),
         question="What is 3 + 4?",
         solve_text=SOLVE_VALID,
-        scoring_text=scoring_text(0.8),
+        scoring_text=SegmentTrainingFixture.scoring_text(0.8),
         gold_answer="7",
     )
 
-    batch = builder().build([sample])
+    batch = SegmentTrainingFixture.builder().build([sample])
 
     (solve_row,) = batch.solve_rows
     assert solve_row.loss_mask == solve.response_mask == (1, 1, 1)
@@ -144,14 +84,14 @@ def test_truncated_solve_row_keeps_its_response_mask_and_truncation_audit():
 
 
 def test_scoring_row_reuses_the_solve_outcome_and_pure_brier_reward():
-    correct = builder().build(
-        [make_sample(scoring_response=scoring_text(0.8))]
+    correct = SegmentTrainingFixture.builder().build(
+        [SegmentTrainingFixture.make_sample(scoring_response=SegmentTrainingFixture.scoring_text(0.8))]
     )
-    wrong = builder().build(
+    wrong = SegmentTrainingFixture.builder().build(
         [
-            make_sample(
+            SegmentTrainingFixture.make_sample(
                 solve_text=SOLVE_WRONG,
-                scoring_response=scoring_text(0.2),
+                scoring_response=SegmentTrainingFixture.scoring_text(0.2),
             )
         ]
     )
@@ -168,13 +108,13 @@ def test_scoring_row_reuses_the_solve_outcome_and_pure_brier_reward():
 
 
 def test_scoring_row_does_not_depend_on_the_gold_answer():
-    with_gold = make_sample(scoring_response=scoring_text(0.8), gold_answer="7")
-    other_gold = make_sample(
-        scoring_response=scoring_text(0.8), gold_answer="999"
+    with_gold = SegmentTrainingFixture.make_sample(scoring_response=SegmentTrainingFixture.scoring_text(0.8), gold_answer="7")
+    other_gold = SegmentTrainingFixture.make_sample(
+        scoring_response=SegmentTrainingFixture.scoring_text(0.8), gold_answer="999"
     )
 
-    first = builder().build([with_gold])
-    second = builder().build([other_gold])
+    first = SegmentTrainingFixture.builder().build([with_gold])
+    second = SegmentTrainingFixture.builder().build([other_gold])
 
     assert first.scoring_rows[0].trajectory == second.scoring_rows[0].trajectory
     assert first.scoring_rows[0].reward == pytest.approx(0.96)
@@ -184,15 +124,15 @@ def test_scoring_row_does_not_depend_on_the_gold_answer():
 
 
 def test_invalid_and_truncated_scoring_rows_get_zero_reward_and_zero_loss_mask():
-    invalid = builder().build(
-        [make_sample(scoring_response="no protocol here")]
+    invalid = SegmentTrainingFixture.builder().build(
+        [SegmentTrainingFixture.make_sample(scoring_response="no protocol here")]
     )
-    truncated_scoring = make_scoring(truncated=True, response_mask=(0, 0))
-    truncated = builder().build(
+    truncated_scoring = SegmentTrainingFixture.make_scoring(truncated=True, response_mask=(0, 0))
+    truncated = SegmentTrainingFixture.builder().build(
         [
-            make_sample(
+            SegmentTrainingFixture.make_sample(
                 scoring=truncated_scoring,
-                scoring_response=scoring_text(0.8),
+                scoring_response=SegmentTrainingFixture.scoring_text(0.8),
             )
         ]
     )
@@ -218,23 +158,23 @@ def test_invalid_and_truncated_scoring_rows_get_zero_reward_and_zero_loss_mask()
 
 def test_invalid_scoring_rows_stay_in_group_statistics_and_diagnostics():
     samples = [
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:0",
-            scoring_response=scoring_text(0.8),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.8),
         ),
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:1",
             scoring_response="no protocol here",
         ),
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:2",
-            scoring=make_scoring(
+            scoring=SegmentTrainingFixture.make_scoring(
                 source_rollout_id="q-1:2", truncated=True, response_mask=(0, 0)
             ),
-            scoring_response=scoring_text(0.8),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.8),
         ),
     ]
-    batch = builder().build(samples)
+    batch = SegmentTrainingFixture.builder().build(samples)
 
     result = GrpoAdvantageEstimator().compute(batch.scoring_rows)
 
@@ -257,18 +197,18 @@ def test_invalid_scoring_rows_stay_in_group_statistics_and_diagnostics():
 
 def test_solve_and_scoring_rows_of_one_question_get_independent_advantages():
     samples = [
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:0",
             solve_text=SOLVE_VALID,
-            scoring_response=scoring_text(0.8),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.8),
         ),
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:1",
             solve_text=SOLVE_WRONG,
-            scoring_response=scoring_text(0.2),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.2),
         ),
     ]
-    batch = builder().build(samples)
+    batch = SegmentTrainingFixture.builder().build(samples)
     rows = batch.solve_rows + batch.scoring_rows
 
     result = GrpoAdvantageEstimator().compute(rows)
@@ -302,10 +242,8 @@ def test_solve_and_scoring_rows_of_one_question_get_independent_advantages():
 
 
 def test_mixed_uid_group_is_rejected_instead_of_mixing_advantages():
-    solve = builder().build([make_sample(scoring_response=scoring_text(0.8))])
+    solve = SegmentTrainingFixture.builder().build([SegmentTrainingFixture.make_sample(scoring_response=SegmentTrainingFixture.scoring_text(0.8))])
     scoring = solve.scoring_rows
-    from dataclasses import replace
-
     mixed_solve = replace(solve.solve_rows[0], group_uid="q-1")
     mixed_scoring = replace(scoring[0], group_uid="q-1")
 
@@ -315,16 +253,16 @@ def test_mixed_uid_group_is_rejected_instead_of_mixing_advantages():
 
 def test_identical_rewards_give_zero_advantage_not_nan():
     samples = [
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:0",
-            scoring_response=scoring_text(0.8),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.8),
         ),
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:1",
-            scoring_response=scoring_text(0.8),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.8),
         ),
     ]
-    batch = builder().build(samples)
+    batch = SegmentTrainingFixture.builder().build(samples)
 
     result = GrpoAdvantageEstimator().compute(batch.scoring_rows)
 
@@ -340,22 +278,22 @@ def test_empty_group_and_missing_pair_have_explicit_advantages():
     assert empty.rows == ()
     assert empty.groups == ()
 
-    single = builder().build([make_sample(scoring_response=scoring_text(0.8))])
+    single = SegmentTrainingFixture.builder().build([SegmentTrainingFixture.make_sample(scoring_response=SegmentTrainingFixture.scoring_text(0.8))])
     result = GrpoAdvantageEstimator().compute(single.scoring_rows)
     assert result.rows[0].diagnostics.advantage == 0.0
     assert result.groups[0].nonzero_advantage_proportion == 0.0
 
 
 def test_empty_valid_segment_has_zero_effective_tokens_and_no_nan():
-    empty_scoring = make_scoring(
+    empty_scoring = SegmentTrainingFixture.make_scoring(
         response_ids=(), response_mask=(), old_logprobs=()
     )
-    sample = make_sample(
+    sample = SegmentTrainingFixture.make_sample(
         scoring=empty_scoring,
         scoring_response="",
     )
 
-    batch = builder().build([sample])
+    batch = SegmentTrainingFixture.builder().build([sample])
     result = GrpoAdvantageEstimator().compute(batch.scoring_rows)
 
     row = result.rows[0]
@@ -366,9 +304,9 @@ def test_empty_valid_segment_has_zero_effective_tokens_and_no_nan():
 
 
 def test_missing_scoring_pair_is_recorded_and_not_fabricated():
-    sample = make_sample(scoring=None, scoring_response=None)
+    sample = SegmentTrainingFixture.make_sample(scoring=None, scoring_response=None)
 
-    batch = builder().build([sample])
+    batch = SegmentTrainingFixture.builder().build([sample])
 
     assert len(batch.solve_rows) == 1
     assert batch.scoring_rows == ()
@@ -380,36 +318,36 @@ def test_missing_scoring_pair_is_recorded_and_not_fabricated():
 
 def test_scoring_trajectory_without_text_or_mismatched_pair_is_rejected():
     with pytest.raises(ValueError, match="scoring_text"):
-        make_sample(scoring=make_scoring(), scoring_response=None)
+        SegmentTrainingFixture.make_sample(scoring=SegmentTrainingFixture.make_scoring(), scoring_response=None)
     with pytest.raises(ValueError, match="scoring_text"):
-        make_sample(scoring=None, scoring_response=None, scoring_text_value="x")
+        SegmentTrainingFixture.make_sample(scoring=None, scoring_response=None, scoring_text_value="x")
     with pytest.raises(ValueError, match="question_group"):
         SegmentSampleInput(
-            solve=make_trajectory(),
-            scoring=make_scoring(question_group="q-2"),
+            solve=SegmentTrainingFixture.make_trajectory(),
+            scoring=SegmentTrainingFixture.make_scoring(question_group="q-2"),
             question="What is 3 + 4?",
             solve_text=SOLVE_VALID,
-            scoring_text=scoring_text(0.8),
+            scoring_text=SegmentTrainingFixture.scoring_text(0.8),
             gold_answer="7",
         )
 
 
 def test_telemetry_reports_per_segment_reward_advantage_tokens_and_diversity():
     samples = [
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:0",
-            scoring_response=scoring_text(0.8),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.8),
         ),
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:1",
-            scoring_response=scoring_text(0.4),
+            scoring_response=SegmentTrainingFixture.scoring_text(0.4),
         ),
-        make_sample(
+        SegmentTrainingFixture.make_sample(
             source_rollout_id="q-1:2",
             scoring_response="bad",
         ),
     ]
-    batch = builder().build(samples)
+    batch = SegmentTrainingFixture.builder().build(samples)
 
     result = GrpoAdvantageEstimator().compute(batch.scoring_rows)
 
@@ -425,3 +363,78 @@ def test_telemetry_reports_per_segment_reward_advantage_tokens_and_diversity():
     assert group.parse_failures == 1
     assert group.truncated == 0
     assert group.accepted == 2
+
+
+class SegmentTrainingFixture:
+    """Deterministic construction for this module's external-contract tests."""
+
+    @staticmethod
+    def scoring_text(confidence: float) -> str:
+        return (
+            "<analysis>\n"
+            "1. Uncertain reasoning: no uncertain step.\n"
+            "2. Calculation fidelity: the arithmetic is checked.\n"
+            "3. Independent verification: a second method agrees.\n"
+            "4. Answer alignment: the answer matches the question.\n"
+            "</analysis>\n"
+            f"<confidence>{confidence}</confidence>"
+        )
+
+    @staticmethod
+    def make_trajectory(segment_type=SegmentType.SOLVE, **overrides):
+        values = {
+            "segment_type": segment_type,
+            "question_group": "q-1",
+            "source_rollout_id": "q-1:0",
+            "prompt_ids": (1, 2),
+            "response_ids": (3, 4, 5),
+            "response_mask": (1, 1, 1),
+            "old_logprobs": (-0.1, -0.2, -0.3),
+            "weight_step": 7,
+        }
+        values.update(overrides)
+        return SegmentTrajectory(**values)
+
+    @staticmethod
+    def make_scoring(source_rollout_id="q-1:0", **overrides):
+        values = {
+            "segment_type": SegmentType.SCORING,
+            "question_group": "q-1",
+            "source_rollout_id": source_rollout_id,
+            "prompt_ids": (10, 11),
+            "response_ids": (20, 21),
+            "response_mask": (1, 1),
+            "old_logprobs": (-0.4, -0.5),
+            "weight_step": 7,
+            "prompt_hash": "hash",
+        }
+        values.update(overrides)
+        return SegmentTrajectory(**values)
+
+    @staticmethod
+    def make_sample(
+        *,
+        solve_text=SOLVE_VALID,
+        scoring_response=None,
+        gold_answer="7",
+        source_rollout_id="q-1:0",
+        scoring=None,
+        scoring_text_value="auto",
+    ):
+        solve = SegmentTrainingFixture.make_trajectory(source_rollout_id=source_rollout_id)
+        if scoring is None and scoring_response is not None:
+            scoring = SegmentTrainingFixture.make_scoring(source_rollout_id=source_rollout_id)
+        if scoring_text_value == "auto":
+            scoring_text_value = scoring_response
+        return SegmentSampleInput(
+            solve=solve,
+            scoring=scoring,
+            question="What is 3 + 4?",
+            solve_text=solve_text,
+            scoring_text=scoring_text_value,
+            gold_answer=gold_answer,
+        )
+
+    @staticmethod
+    def builder():
+        return SegmentTrainingRowBuilder(outcome_judge=FakeOutcomeJudge())

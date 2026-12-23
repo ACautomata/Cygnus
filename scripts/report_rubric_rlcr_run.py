@@ -67,7 +67,7 @@ class ScoringArmRunReport:
     ARM_NAME = "rubric-rlcr-st"
     TELEMETRY_FILE = "segment_update_telemetry.jsonl"
     PILOT_INTEGRATION = "pilot_validation_required"
-    REWARD_DIAGNOSTICS_GLOB = "reward-diagnostics-*.jsonl"
+    REWARD_DIAGNOSTICS_GLOB = "segment-reward-diagnostics-*.jsonl"
 
     def __init__(self, run_dir: Path) -> None:
         self.run_dir = Path(run_dir)
@@ -146,6 +146,16 @@ class ScoringArmRunReport:
             for key, value in (record.get("metrics") or {}).items()
             if key.endswith("/gradient_norm") and value is not None
         ]
+        actor_records = []
+        actor_path = self.run_dir / "metrics.jsonl"
+        for record in self.jsonl(actor_path):
+            metrics = record.get("metrics") if isinstance(record.get("metrics"), dict) else record
+            names = {
+                str(key).removeprefix("actor/")
+                for key in metrics
+            }
+            if "segment/solve/loss" in names or "segment/scoring/loss" in names:
+                actor_records.append(record)
         return {
             "path": str(path),
             "exists": path.is_file(),
@@ -153,6 +163,8 @@ class ScoringArmRunReport:
             "expanded_batches": events.count("expanded_batch"),
             "update_plans": events.count("update_plan"),
             "gradient_norm_available": bool(gradient_norms),
+            "actor_loss_records": len(actor_records),
+            "actor_metrics_path": str(actor_path),
         }
 
     def reward_diagnostics(self, diagnostics_dir: Path) -> dict[str, Any]:
@@ -204,10 +216,10 @@ class ScoringArmRunReport:
             gaps.append(
                 f"no segment update telemetry records at {telemetry['path']}"
             )
-        elif not telemetry["update_plans"]:
+        elif not telemetry["actor_loss_records"]:
             gaps.append(
-                "segment update telemetry has no joint update_plan records "
-                f"at {telemetry['path']}"
+                "metrics.jsonl has no segment/solve/loss or "
+                "segment/scoring/loss actor records"
             )
         if telemetry["records"] and not telemetry["gradient_norm_available"]:
             gaps.append(
