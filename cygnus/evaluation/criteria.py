@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 from typing import Mapping, Sequence
 
 
-class CriterionStatus(StrEnum):
+class CriterionStatus(str, Enum):
     """The only statuses an acceptance criterion or report can carry."""
 
     PASS = "PASS"
     FAIL = "FAIL"
     INCOMPLETE = "INCOMPLETE"
     REPORT = "REPORT"
+
+    def __str__(self) -> str:
+        return self.value
 
 
 @dataclass(frozen=True)

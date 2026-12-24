@@ -10,6 +10,11 @@ from typing import Any, Mapping
 import yaml
 
 from cygnus.reward.model import ConfidenceSource, RewardConfig, RewardShapeKind
+from cygnus.hotpotqa.model import (
+    HotpotQaExperimentContract,
+    HotpotQaLaunchPolicy,
+    HotpotQaTrainingContract,
+)
 
 
 class GrpoRecipe:
@@ -103,7 +108,7 @@ class PaperMathRecipe:
         "data.truncation": "error",
         "data.shuffle": True,
         "data.seed": 43,
-        "actor_rollout_ref.rollout.n": 32,
+        "actor_rollout_ref.rollout.n": HotpotQaExperimentContract.ROLLOUT_N,
         "actor_rollout_ref.rollout.temperature": 0.7,
         "actor_rollout_ref.rollout.seed": 43,
         "actor_rollout_ref.actor.optim.lr": 5.0e-6,
@@ -398,3 +403,119 @@ class ArmRecipeRenderer:
             # environment override in the launcher does.
             overrides.append(f'{self.TAU_OVERRIDE}="{arm.reward_tau}"')
         return overrides
+
+
+HOTPOTQA_COMMON_EXPECTED: dict[str, Any] = dict(
+    HotpotQaTrainingContract.RECIPE_VALUES
+)
+HOTPOTQA_FULL_EXPECTED: dict[str, Any] = {
+    **HOTPOTQA_COMMON_EXPECTED,
+    **HotpotQaLaunchPolicy().recipe_scale("full"),
+}
+HOTPOTQA_SMOKE_EXPECTED: dict[str, Any] = {
+    **HOTPOTQA_COMMON_EXPECTED,
+    **HotpotQaLaunchPolicy().recipe_scale("smoke"),
+}
+HOTPOTQA_MINIMUM_VALUES: dict[str, int] = {
+    "actor_rollout_ref.rollout.max_model_len": (
+        HotpotQaExperimentContract.MIN_SCORING_CONTEXT
+    ),
+}
+
+
+class ExactRecipeContract:
+    """Checks one recipe against exact scalar values, types, and minimums."""
+
+    def __init__(
+        self,
+        label: str,
+        expected: Mapping[str, Any],
+        minimum_values: Mapping[str, int] | None = None,
+        reject_undeclared: bool = False,
+    ) -> None:
+        self.label = label
+        self.expected = dict(expected)
+        self.minimum_values = dict(minimum_values or {})
+        self.reject_undeclared = reject_undeclared
+
+    def validate(self, recipe: GrpoRecipe) -> None:
+        recipe.validate()
+        values = recipe.values
+        allowed = set(self.expected) | set(self.minimum_values)
+        mismatches: list[str] = []
+        for key, expected in self.expected.items():
+            if key not in values:
+                mismatches.append(f"{key}: missing, expected {expected!r}")
+                continue
+            actual = values[key]
+            if type(actual) is not type(expected) or actual != expected:
+                mismatches.append(
+                    f"{key}: got {actual!r} ({type(actual).__name__}), "
+                    f"expected {expected!r} ({type(expected).__name__})"
+                )
+        for key, minimum in self.minimum_values.items():
+            if key not in values:
+                mismatches.append(
+                    f"{key}: missing, expected integer >= {minimum!r}"
+                )
+                continue
+            actual = values[key]
+            if (
+                type(actual) is not int
+                or isinstance(actual, bool)
+                or actual < minimum
+            ):
+                mismatches.append(
+                    f"{key}: got {actual!r} ({type(actual).__name__}), "
+                    f"expected integer >= {minimum!r}"
+                )
+        if self.reject_undeclared:
+            for key in sorted(set(values) - allowed):
+                mismatches.append(
+                    f"{key}: undeclared key is not part of the {self.label}"
+                )
+        if mismatches:
+            raise ValueError(
+                f"recipe does not match the {self.label}: "
+                + "; ".join(mismatches)
+            )
+
+
+class HotpotQaFullRecipe:
+    """The exact 312-step HotPotQA-Modified asynchronous contract."""
+
+    EXPECTED = HOTPOTQA_FULL_EXPECTED
+    MINIMUM_VALUES = HOTPOTQA_MINIMUM_VALUES
+    LABEL = "full HotPotQA contract"
+
+    def __init__(self, recipe: GrpoRecipe) -> None:
+        self.recipe = recipe
+        self.contract = ExactRecipeContract(
+            self.LABEL,
+            self.EXPECTED,
+            self.MINIMUM_VALUES,
+            reject_undeclared=True,
+        )
+
+    def validate(self) -> None:
+        self.contract.validate(self.recipe)
+
+
+class HotpotQaSmokeRecipe:
+    """The fixed 4-step smoke scale of the HotPotQA contract."""
+
+    EXPECTED = HOTPOTQA_SMOKE_EXPECTED
+    MINIMUM_VALUES = HOTPOTQA_MINIMUM_VALUES
+    LABEL = "smoke HotPotQA contract"
+
+    def __init__(self, recipe: GrpoRecipe) -> None:
+        self.recipe = recipe
+        self.contract = ExactRecipeContract(
+            self.LABEL,
+            self.EXPECTED,
+            self.MINIMUM_VALUES,
+            reject_undeclared=True,
+        )
+
+    def validate(self) -> None:
+        self.contract.validate(self.recipe)

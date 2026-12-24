@@ -32,15 +32,20 @@ def test_math_judge_reads_the_last_answer_tag():
 
 
 def test_math_judge_uses_math_verify_on_the_extracted_answer():
-    assert MATH_JUDGE.judge(
-        "", "4", "<think>2 + 2</think><answer>The answer is 4</answer>"
-    ).correct is True
-    assert MATH_JUDGE.judge(
-        "", "4", "<think>2 + 2</think><answer>4</answer>"
-    ).correct is True
-    assert MATH_JUDGE.judge(
-        "", "4", "<think>2 + 2</think><answer>5</answer>"
-    ).correct is False
+    assert (
+        MATH_JUDGE.judge(
+            "", "4", "<think>2 + 2</think><answer>The answer is 4</answer>"
+        ).correct
+        is True
+    )
+    assert (
+        MATH_JUDGE.judge("", "4", "<think>2 + 2</think><answer>4</answer>").correct
+        is True
+    )
+    assert (
+        MATH_JUDGE.judge("", "4", "<think>2 + 2</think><answer>5</answer>").correct
+        is False
+    )
 
 
 def test_math_judge_marks_a_missing_answer_as_incorrect():
@@ -53,12 +58,14 @@ def test_math_judge_marks_a_missing_answer_as_incorrect():
 def test_exact_match_judge_normalizes_case_punctuation_and_articles():
     judge = ExactMatchJudge(AnswerExtractor())
 
-    assert judge.judge(
-        "", "The Eiffel Tower", "<answer>eiffel tower</answer>"
-    ).correct is True
-    assert judge.judge(
-        "", "The Eiffel Tower", "<answer>the Louvre</answer>"
-    ).correct is False
+    assert (
+        judge.judge("", "The Eiffel Tower", "<answer>eiffel tower</answer>").correct
+        is True
+    )
+    assert (
+        judge.judge("", "The Eiffel Tower", "<answer>the Louvre</answer>").correct
+        is False
+    )
 
 
 def test_exact_match_judge_marks_a_missing_answer_as_incorrect():
@@ -137,9 +144,7 @@ def test_llm_judge_uses_i_dont_know_when_the_answer_tag_is_missing(
         settings=JudgeSettings(),
     )
 
-    judgement = judge.judge(
-        "What is 3 + 4?", "7", "<think>no final tag</think>"
-    )
+    judgement = judge.judge("What is 3 + 4?", "7", "<think>no final tag</think>")
 
     assert "Model Generated Answer: I don't know" in (
         generator.requests[0].messages[1].content
@@ -170,9 +175,7 @@ def test_judge_catalog_routes_each_correctness_mode():
 
 def test_judge_catalog_rejects_an_unknown_mode():
     catalog = JudgeCatalog(
-        math_judge=MathCorrectnessJudge(
-            AnswerExtractor(), OutcomeJudge()
-        ),
+        math_judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
         exact_judge=ExactMatchJudge(AnswerExtractor()),
         llm_judge=LlmCorrectnessJudge(
             ScriptedGenerator(["YES"]),
@@ -188,9 +191,7 @@ def test_judge_catalog_rejects_an_unknown_mode():
 
 def test_judge_catalog_requires_a_configured_endpoint_for_llm_mode():
     catalog = JudgeCatalog(
-        math_judge=MathCorrectnessJudge(
-            AnswerExtractor(), OutcomeJudge()
-        ),
+        math_judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
         exact_judge=ExactMatchJudge(AnswerExtractor()),
     )
 
@@ -200,25 +201,31 @@ def test_judge_catalog_requires_a_configured_endpoint_for_llm_mode():
 
 
 def test_math_judge_falls_back_to_normalized_exact_match():
-    judgement = MATH_JUDGE.judge(
-        "", "p - q", "<answer>p - q</answer>"
-    )
+    judgement = MATH_JUDGE.judge("", "p - q", "<answer>p - q</answer>")
 
     assert judgement.correct is True
     assert judgement.candidate_answer == "p - q"
 
 
 def test_math_judge_normalizes_case_punctuation_and_articles():
-    judgement = MATH_JUDGE.judge(
-        "", "The Answer, 7.", "<answer>answer 7</answer>"
-    )
+    judgement = MATH_JUDGE.judge("", "The Answer, 7.", "<answer>answer 7</answer>")
 
     assert judgement.correct is True
 
 
 def test_math_judge_still_rejects_a_different_normalized_answer():
-    judgement = MATH_JUDGE.judge(
-        "", "The Answer, 7.", "<answer>answer 8</answer>"
-    )
+    judgement = MATH_JUDGE.judge("", "The Answer, 7.", "<answer>answer 8</answer>")
 
     assert judgement.correct is False
+
+
+def test_exact_match_judge_matches_training_normalization_policy():
+    judge = ExactMatchJudge(AnswerExtractor())
+
+    assert judge.judge("", "The Eiffel Tower", "<answer></answer>").correct is False
+    assert judge.judge("", "the", "<answer>the</answer>").correct is False
+    assert judge.judge("", "Paris", "<answer>Paris, France</answer>").correct is False
+    assert (
+        judge.judge("", "Paris", "<think>reason</think><answer>paris!</answer>").correct
+        is True
+    )

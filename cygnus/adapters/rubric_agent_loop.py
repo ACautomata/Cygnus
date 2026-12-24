@@ -16,6 +16,7 @@ import importlib
 import uuid
 from typing import Any, Mapping, Sequence
 
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.adapters.scoring_segment import (
     ScoringSegmentConfig,
     ScoringSegmentResult,
@@ -24,7 +25,6 @@ from cygnus.adapters.scoring_segment import (
 )
 from cygnus.reward.model import RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
 
 
 class AgentLoopRolloutRecordFactory:
@@ -298,7 +298,7 @@ class RubricAgentLoop:
             template=TokenizerChatTemplate(tokenizer, template_kwargs),
             generator=RolloutServerGenerator(server_manager, tokenizer),
             parser=ConfidenceParser(),
-            rubric=Rubric(),
+            rubric=RewardEntryFactory().policy().rubric,
             config=ScoringSegmentConfig(
                 max_tokens=int(scoring_max_tokens),
                 reask_max_tokens=int(reask_max_tokens),

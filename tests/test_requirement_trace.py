@@ -10,6 +10,7 @@ directories.
 
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
@@ -120,9 +121,7 @@ class TraceRepo:
         )
         assert result.stdout.strip(), result.stderr
         payload = json.loads(result.stdout)
-        assert [check["name"] for check in payload["checks"]] == [
-            "requirement-trace"
-        ]
+        assert [check["name"] for check in payload["checks"]] == ["requirement-trace"]
         return result, payload["checks"][0]
 
 
@@ -222,9 +221,10 @@ def test_a_missing_traced_test_fails_the_trace_check(tmp_path: Path) -> None:
 
     assert result.returncode != 0
     assert check["status"] == "failed"
-    assert "test_the_paper_arm_plan_renders_its_recipe_and_shared_record" in check[
-        "output"
-    ]
+    assert (
+        "test_the_paper_arm_plan_renders_its_recipe_and_shared_record"
+        in check["output"]
+    )
 
 
 def test_a_traced_test_that_does_not_exercise_the_entry_fails_the_trace_check(
@@ -357,15 +357,22 @@ def test_a_comment_mention_does_not_count_as_a_production_caller(
     tmp_path: Path,
 ) -> None:
     repo = TraceRepo(tmp_path)
+    source = repo.read("cygnus/adapters/verl_reward.py")
+    tree = ast.parse(source)
+    import_node = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ImportFrom)
+        and node.module == "cygnus.adapters.reward_entry"
+    )
     repo.replace(
         "cygnus/adapters/verl_reward.py",
-        "from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory",
-        "# from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory",
+        ast.get_source_segment(source, import_node),
+        "# production reward-entry import disconnected",
     )
     repo.write(
         "scripts/comment_only.py",
-        "# cygnus.adapters.reward_entry\n"
-        "# reward_entry.py\n",
+        "# cygnus.adapters.reward_entry\n# reward_entry.py\n",
     )
 
     result, check = repo.run_check()
@@ -428,7 +435,9 @@ def test_the_two_arm_requirement_is_fully_traced() -> None:
         assert expected in chain_text, expected
     test_names = {test["name"] for test in requirement["tests"]}
     assert "test_the_paper_arm_plan_renders_its_recipe_and_shared_record" in test_names
-    assert "test_the_bimodal_arm_plan_renders_its_recipe_and_shared_record" in test_names
+    assert (
+        "test_the_bimodal_arm_plan_renders_its_recipe_and_shared_record" in test_names
+    )
     assert "test_the_paper_arm_plan_export_selects_the_paper_reward_shape" in test_names
     assert "test_the_bimodal_arm_plan_export_selects_the_bimodal_shape_and_tau" in (
         test_names
@@ -469,7 +478,7 @@ def test_pr_template_blank_is_not_none() -> None:
     lowered = text.lower()
 
     assert "blank" in lowered and "omitted" in lowered
-    assert "not \"none\"" in lowered or "not 'none'" in lowered or "not none" in lowered
+    assert 'not "none"' in lowered or "not 'none'" in lowered or "not none" in lowered
 
 
 def test_completion_protocol_limits_ready_for_review() -> None:
@@ -525,8 +534,7 @@ def test_completion_protocol_is_durable_agent_navigation() -> None:
     output = json.loads(result.stdout)["checks"][0]["output"]
     assert "ok: docs/agents/completion-protocol.md [agent-navigation]" in output
     assert (
-        "ok: docs/agents/requirement-to-runtime-trace.md [agent-navigation]"
-        in output
+        "ok: docs/agents/requirement-to-runtime-trace.md [agent-navigation]" in output
     )
 
 
@@ -543,13 +551,9 @@ def test_agents_md_navigates_to_the_completion_protocol_and_trace() -> None:
 def test_requirement_trace_check_is_registered_in_the_ci_workflow() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     jobs = workflow["jobs"]
-    assert "requirement-trace" in {
-        job.get("name", key) for key, job in jobs.items()
-    }
+    assert "requirement-trace" in {job.get("name", key) for key, job in jobs.items()}
     job = next(
-        job
-        for key, job in jobs.items()
-        if job.get("name", key) == "requirement-trace"
+        job for key, job in jobs.items() if job.get("name", key) == "requirement-trace"
     )
     runs = [step.get("run", "") for step in job["steps"]]
     assert any(

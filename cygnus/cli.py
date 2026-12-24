@@ -7,22 +7,14 @@ import json
 from pathlib import Path
 from typing import Sequence
 
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.adapters.scripted_scorer import ScriptedScorer
-from cygnus.reward.calibration import Calibrator
 from cygnus.reward.entry import BatchResult, RewardEntry
 from cygnus.reward.model import (
     ConfidenceSource,
     RewardConfig,
     RewardShapeKind,
     RolloutRecord,
-)
-from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
-from cygnus.reward.rules import (
-    AnswerExtractor,
-    FormatRule,
-    OutcomeJudge,
-    RewardFormula,
 )
 from cygnus.reward.scorer import Scorer
 
@@ -97,17 +89,12 @@ class DemoCommand:
         return payload
 
     def reward_entry(self, scorer: Scorer, config: RewardConfig) -> RewardEntry:
-        confidence_parser = ConfidenceParser()
-        return RewardEntry(
+        return RewardEntryFactory().create(
+            config.confidence_source,
             scorer=scorer,
-            config=config,
-            rubric=Rubric(),
-            confidence_parser=confidence_parser,
-            format_rule=FormatRule(confidence_parser),
-            answer_extractor=AnswerExtractor(),
-            outcome_judge=OutcomeJudge(),
-            reward_formula=RewardFormula(),
-            calibrator=Calibrator(),
+            shape=config.reward_shape,
+            tau=config.reward_tau,
+            domain=config.domain,
         )
 
     def print_result(self, result: BatchResult, config: RewardConfig) -> None:

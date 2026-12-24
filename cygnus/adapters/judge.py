@@ -19,7 +19,12 @@ from cygnus.adapters.generator import (
     GenerationRequest,
     Generator,
 )
-from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch, OutcomeJudge
+from cygnus.reward.rules import (
+    AnswerExtractor,
+    NormalizedExactMatch,
+    NormalizedExactMatchJudge,
+    OutcomeJudge,
+)
 
 
 class JudgeStatus(str, Enum):
@@ -81,11 +86,21 @@ class MathCorrectnessJudge:
 
 
 class ExactMatchJudge:
-    """The paper's normalized exact match, used for HotPotQA-vanilla."""
+    """Normalized exact match with the same policy as training rewards.
 
-    def __init__(self, answer_extractor: AnswerExtractor) -> None:
+    Surface differences are normalized; a candidate or gold answer that
+    normalizes to the empty string is incorrect, and extra explanation text is
+    compared as part of the extracted answer instead of being stripped.
+    """
+
+    def __init__(
+        self,
+        answer_extractor: AnswerExtractor,
+        normalized_judge: NormalizedExactMatchJudge | None = None,
+    ) -> None:
         self.answer_extractor = answer_extractor
-        self.normalized = NormalizedExactMatch()
+        self.normalized_judge = normalized_judge or NormalizedExactMatchJudge()
+        self.normalized = self.normalized_judge.normalized
 
     def judge(self, question: str, gold_answer: str, response: str) -> Judgement:
         answer = self.answer_extractor.last_answer(response)
@@ -96,7 +111,7 @@ class ExactMatchJudge:
                 candidate_answer=None,
             )
         return Judgement(
-            correct=(self.normalize(answer) == self.normalize(gold_answer)),
+            correct=self.normalized_judge.is_correct(gold_answer, answer),
             status=JudgeStatus.SUCCESS,
             candidate_answer=answer,
         )

@@ -31,6 +31,13 @@ class RewardShapeKind(str, Enum):
     BIMODAL = "bimodal"
 
 
+class RewardDomain(str, Enum):
+    """Which domain supplies the rubric and outcome-judging policy."""
+
+    MATH = "math"
+    QA = "qa"
+
+
 # The widest gate transition the bimodal shape accepts. Tau is a transition
 # width on the normalised [0, 1] confidence interval; a width larger than the
 # interval itself no longer describes a transition between the two corners.
@@ -61,6 +68,7 @@ class RewardConfig:
     confidence_source: ConfidenceSource = ConfidenceSource.SCORING_SEGMENT
     reward_shape: RewardShapeKind = RewardShapeKind.PAPER
     reward_tau: float = 0.2
+    domain: RewardDomain = RewardDomain.MATH
 
     def __post_init__(self) -> None:
         if not isinstance(self.confidence_source, ConfidenceSource):
@@ -75,6 +83,14 @@ class RewardConfig:
                 "reward_shape",
                 RewardShapeKind(self.reward_shape),
             )
+        try:
+            domain = RewardDomain(self.domain)
+        except ValueError as error:
+            supported = ", ".join(repr(item.value) for item in RewardDomain)
+            raise ValueError(
+                f"unknown reward domain {self.domain!r}; expected one of {supported}"
+            ) from error
+        object.__setattr__(self, "domain", domain)
         if not isinstance(self.reward_tau, float):
             object.__setattr__(self, "reward_tau", float(self.reward_tau))
         # ``nan`` fails every comparison, so this one test rejects it together
