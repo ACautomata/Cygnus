@@ -29,11 +29,7 @@ from cygnus.adapters.dual_segment_training import (
     DualSegmentRewardRouter,
     RoutedSegmentReward,
 )
-from cygnus.adapters.reward_entry import (
-    AbsentScorer,
-    RecordedReplayPolicy,
-    RewardEntryFactory,
-)
+from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory, RecordedReplayPolicy
 from cygnus.reward.entry import RolloutReward, RewardEntry
 from cygnus.reward.model import ConfidenceSource, ParseStatus, RolloutRecord
 from cygnus.reward.recorded import (
