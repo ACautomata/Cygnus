@@ -27,6 +27,8 @@ from cygnus.adapters.dual_segment_training import (
     DualSegmentTransferQueueWriter,
 )
 from tests.adapters.test_dual_segment_training import (
+    GOLD_ANSWER,
+    QUESTION,
     DualSegmentRolloutFixture,
     RolloutHarness,
 )
@@ -144,6 +146,10 @@ def test_completed_rollout_writes_replayable_real_tensordict_segments():
     assert isinstance(fields, TensorDict)
     assert list(fields["uid"]) == ["group-1:solve", "group-1:scoring"]
     assert list(fields["segment_type"]) == ["solve", "scoring"]
+    saved = list(fields["extra_fields"])[0]
+    assert saved["question"] == QUESTION
+    assert saved["gold_answer"] == GOLD_ANSWER
+    assert saved["raw_prompt"][0]["role"] == "system"
     assert NestedTensorRows.read(fields["responses"]) == [[2, 3, 4], [20, 21]]
     assert NestedTensorRows.read(fields["rollout_log_probs"]) == [
         pytest.approx([-0.1, -0.2, -0.3]),

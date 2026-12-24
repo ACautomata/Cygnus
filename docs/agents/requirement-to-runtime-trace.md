@@ -25,7 +25,7 @@ the checker parses only added, non-comment Python import statements and literal
 `importlib.import_module` arguments; removed lines and context are not callers.
 A passing trace does not execute the patched Ray/TQ/FSDP runtime. In particular, the
 first-step direct-gradient entry proves source wiring and local autograd behavior only;
-its `segment_gradient` runtime evidence remains pending until #150 runs on the server. The fixed-checkpoint prompt-comparison trace covers only local orchestration and provenance; real model metrics and the retain/review decision remain pending #145. The finite
+its `segment_gradient` runtime evidence remains pending until #150 runs on the server. The fixed-checkpoint prompt-comparison and saved-training-solve paired-smoke traces cover local orchestration and provenance only; real model responses remain pending their respective experiment. The fixed-checkpoint prompt-comparison real-model decision remains pending #145 in this source trace. The finite
 claim-to-theorem mapping and its empirical boundaries are recorded in
 `docs/research/rubric-rlcr-st-segment-algebra.md`.
 
@@ -613,7 +613,7 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
         {
           "step": "trainer reads extra fields required by the observer",
           "path": "patches/verl/0008-dual-segment-tq-rollout.patch",
-          "marker": "fields.append(\"extra_fields\")"
+          "marker": "[\"extra_fields\", \"prompts\", \"responses\"]"
         },
         {
           "step": "trainer keeps the original GRPO call and records only its result",
@@ -624,6 +624,16 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "step": "observer validates isolated sessions and records actual GRPO rows",
           "path": "cygnus/adapters/segment_loss_update.py",
           "marker": "class SegmentTqAdvantageRecorder:"
+        },
+        {
+          "step": "trainer reads the actual actor tensors after GRPO and before the shared update",
+          "path": "patches/verl/0008-dual-segment-tq-rollout.patch",
+          "marker": "self._record_st_actor_batch_material(batch)"
+        },
+        {
+          "step": "pilot filters TQ padding and saves real rows before actor update",
+          "path": "cygnus/adapters/segment_loss_update.py",
+          "marker": "class ActorBatchMaterialRecorder:"
         },
         {
           "step": "observer writes machine-readable per-group evidence",
@@ -640,6 +650,11 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
         {
           "path": "tests/adapters/test_segment_tq_advantage.py",
           "name": "test_observer_rejects_a_session_whose_advantage_broadcasts_across_segments",
+          "exercises": "cygnus/adapters/segment_loss_update.py"
+        },
+        {
+          "path": "tests/adapters/test_segment_tq_advantage.py",
+          "name": "test_pilot_observer_saves_the_actual_token_level_actor_material",
           "exercises": "cygnus/adapters/segment_loss_update.py"
         },
         {
@@ -781,6 +796,11 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "marker": "gradient_observer.restore()"
         },
         {
+          "step": "patched FSDP restores the original last-microbatch gradient sync before the ordinary joint backward",
+          "path": "patches/verl/0007-segment-token-mean-loss.patch",
+          "marker": "micro_batch_idx == len(micro_batches) - 1"
+        },
+        {
           "step": "observer writes direct segment gradient events",
           "path": "cygnus/adapters/segment_actor.py",
           "marker": "\"event\": \"segment_gradient\","
@@ -810,6 +830,11 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
         {
           "path": "tests/adapters/test_segment_loss_patch.py",
           "name": "test_fsdp_pilot_measures_before_the_joint_backward_and_restores_its_gradients",
+          "exercises": "patches/verl/0007-segment-token-mean-loss.patch"
+        },
+        {
+          "path": "tests/adapters/test_segment_loss_patch.py",
+          "name": "test_fsdp_pilot_restores_the_sync_state_for_each_ordinary_joint_backward",
           "exercises": "patches/verl/0007-segment-token-mean-loss.patch"
         },
         {
@@ -881,6 +906,92 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "path": "tests/adapters/test_rubric_prompt_comparison_cli.py",
           "name": "test_quality_report_separates_grounding_resolving_and_length",
           "exercises": "cygnus/evaluation/prompt_comparison.py"
+        }
+      ]
+    },
+    {
+      "id": "st-saved-training-solve-paired-smoke",
+      "requirement": "The production paired command selects one exact saved solve from the one-step ST actor batch, validates the frozen launch and served checkpoint before generation, reuses its outcome for both confidence paths, and saves greedy messages, decoding, parse/truncation and pairing evidence.",
+      "production_entry": {
+        "path": "scripts/eval_paired_confidence.py",
+        "markers": [
+          "--saved-training-solve",
+          "--saved-solve-key",
+          "PairedEvaluationRun"
+        ]
+      },
+      "call_chain": [
+        {
+          "step": "CLI binds the frozen rollout source to the configured model",
+          "path": "scripts/eval_paired_confidence.py",
+          "marker": "importer.validate_model(model)"
+        },
+        {
+          "step": "CLI verifies the served model root before either confidence request",
+          "path": "scripts/eval_paired_confidence.py",
+          "marker": "self.model_catalog.verify_checkpoint("
+        },
+        {
+          "step": "importer selects exactly one saved solve rollout",
+          "path": "cygnus/adapters/saved_solve_pairing.py",
+          "marker": "self.rollout_key"
+        },
+        {
+          "step": "importer validates the frozen ST launch and recipe",
+          "path": "cygnus/adapters/saved_solve_pairing.py",
+          "marker": "self._validate_recipe()"
+        },
+        {
+          "step": "imported solve retains the sampled rollout and original outcome",
+          "path": "cygnus/adapters/saved_solve_pairing.py",
+          "marker": "saved_training_provenance=provenance"
+        },
+        {
+          "step": "paired runner allows sampled decoding only for an explicit imported solve",
+          "path": "cygnus/adapters/paired_eval.py",
+          "marker": "imported_training_solve = ("
+        },
+        {
+          "step": "two paths consume the same saved solve without generating a replacement",
+          "path": "cygnus/adapters/paired_eval.py",
+          "marker": "def _generate_confidence_pending("
+        },
+        {
+          "step": "request audit preserves messages, greedy decoding and interpretation",
+          "path": "cygnus/adapters/paired_eval.py",
+          "marker": "def _request_audit("
+        },
+        {
+          "step": "paired summary binds the saved solve to both path records",
+          "path": "cygnus/adapters/paired_records.py",
+          "marker": "class ConfidencePairing:"
+        },
+        {
+          "step": "pre-actor observer writes the real solve question and sampled token material",
+          "path": "cygnus/adapters/segment_loss_update.py",
+          "marker": "\"question\": extra.get(\"question\")"
+        }
+      ],
+      "tests": [
+        {
+          "path": "tests/adapters/test_eval_paired_confidence_cli.py",
+          "name": "test_cli_reuses_one_selected_training_solve_for_both_paths",
+          "exercises": "scripts/eval_paired_confidence.py"
+        },
+        {
+          "path": "tests/adapters/test_eval_paired_confidence_cli.py",
+          "name": "test_saved_training_smoke_rejects_a_different_checkpoint",
+          "exercises": "scripts/eval_paired_confidence.py"
+        },
+        {
+          "path": "tests/adapters/test_eval_paired_confidence_cli.py",
+          "name": "test_saved_training_smoke_rejects_an_ambiguous_solve_set",
+          "exercises": "cygnus/adapters/saved_solve_pairing.py"
+        },
+        {
+          "path": "tests/adapters/test_segment_tq_advantage.py",
+          "name": "test_pilot_observer_saves_the_actual_token_level_actor_material",
+          "exercises": "cygnus/adapters/segment_loss_update.py"
         }
       ]
     }

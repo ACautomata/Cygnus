@@ -862,6 +862,16 @@ class DualSegmentAgentLoopWorker:
         data = self._rollout_data(output, kwargs)
         outputs = self.expand_completed_rollout(data)
         steps = self._generation_steps(output.extra_fields)
+        raw_prompt = output.extra_fields.get("raw_prompt") or kwargs.get("raw_prompt")
+        extra_info = kwargs.get("extra_info") or {}
+        reward_model = kwargs.get("reward_model") or {}
+        question = extra_info.get("question")
+        gold_answer = reward_model.get("ground_truth")
+        if not question or gold_answer is None or not raw_prompt:
+            raise ValueError(
+                "ST saved segments require the dataloader question, gold "
+                "answer and raw prompt for paired-confidence reuse"
+            )
         outputs = [
             ScoredSegmentOutput(
                 prompt_ids=item.prompt_ids,
@@ -870,7 +880,13 @@ class DualSegmentAgentLoopWorker:
                 response_logprobs=item.response_logprobs,
                 reward_score=item.reward_score,
                 segment_type=item.segment_type,
-                extra_fields={**steps, **item.extra_fields},
+                extra_fields={
+                    **steps,
+                    **item.extra_fields,
+                    "question": str(question),
+                    "gold_answer": str(gold_answer),
+                    "raw_prompt": raw_prompt,
+                },
             )
             for item in outputs
         ]

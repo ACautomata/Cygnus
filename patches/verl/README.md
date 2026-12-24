@@ -68,8 +68,12 @@ activate a worker-local `SegmentLossTrace`, which is shared by the patched
 terms privately. Before each ordinary joint backward,
 `DirectSegmentGradientEvidence` suspends FSDP2 gradient sync, observes both
 live segment terms, retains their gradients separately, and restores the
-exact accumulated gradients from earlier micro-batches. The ordinary joint
-backward then runs unchanged. This ordering avoids observing after the final
+exact accumulated gradients from earlier micro-batches. It also explicitly
+restores FSDP2 gradient sync for the last micro batch (and leaves it disabled
+for earlier micro batches), because the fixed last-micro-batch sync context
+only yields and cannot undo the observer's temporary no-sync setting. The
+ordinary joint backward then runs with the original accumulation and sync
+semantics. This ordering avoids observing after the final
 synchronized backward has released its graph or reduce-scattered the local
 shards. Segment gradients are summed across micro-batches before their norm;
 the real joint norm is measured after the ordinary backward and before
@@ -112,7 +116,25 @@ written back to TQ. It records the actual replay-sampled groups, reward and
 nonzero-advantage proportions, effective tokens, confidence diversity and
 parse/truncation diagnostics. It never computes or replaces an advantage.
 Invalid scoring rows remain visible in their group even though their zero
-response mask contributes no advantage or loss token. The stock Ray actor
+response mask contributes no advantage or loss token. With the explicit
+first-step gradient pilot, the separate ``ActorBatchMaterialRecorder`` runs in
+``_update_actor`` after old-logprob computation and the nested GRPO advantage
+write-back, immediately before the one shared ``update_actor(batch)`` call. It
+reads those actual response-scoped TQ tensors and converts them with the same
+``to_padded_tensor()`` boundary used by the trainer's GRPO observer. It does
+not apply the prompt+response-only ``response_from_nested`` helper to prompts,
+responses, or non-tensor fields. Per-row response lengths come from TQ tags. It writes one
+create-new ``actor-batch-material-step-000001.jsonl`` snapshot in the run's
+reward diagnostics directory. Real TQ padding is filtered with the batch tags
+before token decoding or integer metadata conversion; the snapshot preserves
+invalid scoring response tokens with zero loss masks, independent advantages,
+Brier inputs, parse/truncation state and generation-step bounds.
+The synchronous recipe does not enable rollout-correction bypass: its
+``old_log_probs`` are recomputed by the actor before update from the same
+initial checkpoint used by rollout. They are recorded separately from the
+original vLLM sampling logprobs, not relabelled as byte-identical sampler
+outputs. Full runs and non-pilot steps do not materialize token payloads.
+The stock Ray actor
 contains a narrow conditional delegation to the Cygnus adapter: it does not inherit from an actor class, and its manager still
 creates the stock actor. The ordinary arm keeps the unmodified postprocess and
 GRPO path. The ST adapter also copies the rollout server's

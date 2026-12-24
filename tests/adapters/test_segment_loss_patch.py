@@ -25,9 +25,20 @@ class PatchedLossTree:
         self.losses = (
             self.fixture.submodule / "verl" / "workers" / "utils" / "losses.py"
         )
+        self.transformer = (
+            self.fixture.submodule
+            / "verl"
+            / "workers"
+            / "engine"
+            / "fsdp"
+            / "transformer_impl.py"
+        )
 
     def source(self) -> str:
         return self.losses.read_text(encoding="utf-8")
+
+    def transformer_source(self) -> str:
+        return self.transformer.read_text(encoding="utf-8")
 
 
 def test_patch_applies_to_the_audited_base_and_adds_the_segment_loss(tmp_path):
@@ -134,6 +145,38 @@ def test_fsdp_pilot_measures_before_the_joint_backward_and_restores_its_gradient
         "scaler.scale(loss).backward()"
     )
     assert "loss.backward(retain_graph=terms is not None)" not in patch
+
+
+def test_fsdp_pilot_restores_the_sync_state_for_each_ordinary_joint_backward(
+    tmp_path,
+):
+    source = PatchedLossTree(tmp_path).transformer_source()
+
+    restore = """                        finally:
+                            gradient_observer.restore()
+                            self.module.set_requires_gradient_sync(
+                                micro_batch_idx == len(micro_batches) - 1
+                            )"""
+    assert restore in source
+    for backward in (
+        "scaler.scale(loss).backward()",
+        "loss.backward()",
+    ):
+        assert source.index(restore) < source.index(backward)
+
+
+def test_fsdp_pilot_restores_sync_even_when_observation_fails(tmp_path):
+    source = PatchedLossTree(tmp_path).transformer_source()
+
+    observer = source.index("_observe_segment_gradients(")
+    restore = source.index("gradient_observer.restore()", observer)
+    assert source.index("finally:", observer) < restore
+    sync_restore = (
+        "self.module.set_requires_gradient_sync(\n"
+        "                                micro_batch_idx == len(micro_batches) - 1\n"
+        "                            )"
+    )
+    assert restore < source.index(sync_restore, observer)
 
 
 def test_fsdp_and_policy_loss_share_the_worker_local_trace():
