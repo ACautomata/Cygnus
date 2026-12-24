@@ -53,6 +53,15 @@ class TraceRepo:
         ):
             shutil.copy(ROOT / "scripts" / name, self.root / "scripts" / name)
         self.copy("docs/agents/requirement-to-runtime-trace.md")
+        # These focused facade fixtures mutate the original two-arm chain.
+        # The repository-level test below validates every production entry.
+        payload = self.trace_payload()
+        payload["requirements"] = [
+            requirement
+            for requirement in payload["requirements"]
+            if requirement["id"] == "two-arm-launcher-selection"
+        ]
+        self.write_trace_payload(payload)
         self.copy("scripts/launch_rubric_rlcr_cygnus.sh")
         self.copy("cygnus/adapters/reward_entry.py")
         self.copy("cygnus/adapters/verl_reward.py")
@@ -283,6 +292,65 @@ def test_a_call_chain_component_with_only_test_callers_fails_the_trace_check(
     assert check["status"] == "failed"
     assert "orphan_component.py" in check["output"]
     assert "production caller" in check["output"]
+
+
+def test_an_added_patch_import_counts_as_a_production_caller(
+    tmp_path: Path,
+) -> None:
+    repo = TraceRepo(tmp_path)
+    repo.copy("patches/verl/0008-dual-segment-tq-rollout.patch").write_text(
+        "--- a/verl/trainer/ppo/v1/agent_loop_tq.py\n"
+        "+++ b/verl/trainer/ppo/v1/agent_loop_tq.py\n"
+        "@@ -1,0 +1,2 @@\n"
+        "+import importlib\n"
+        "+# from cygnus.adapters.reward_entry import CommentOnly\n"
+        "+from cygnus.adapters.reward_entry import RewardEntryFactory\n"
+        "+module = importlib.import_module(\"cygnus.adapters.verl_reward\")\n",
+    )
+    repo.write(
+        "scripts/apply_dcu_patches.sh",
+        "git apply patches/verl/0008-dual-segment-tq-rollout.patch\n",
+    )
+
+    result, check = repo.run_check()
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert check["status"] == "passed"
+
+
+def test_removed_or_commented_patch_imports_do_not_count_as_production_callers(
+    tmp_path: Path,
+) -> None:
+    repo = TraceRepo(tmp_path)
+    repo.write(
+        "scripts/comment_only.py",
+        "# cygnus.adapters.reward_entry\n",
+    )
+    repo.replace(
+        "cygnus/adapters/verl_reward.py",
+        "from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory",
+        "# disconnected reward entry",
+    )
+    repo.replace(
+        "scripts/launch_rubric_rlcr_cygnus.sh",
+        "import cygnus.adapters.verl_reward",
+        "pass  # disconnected precheck",
+    )
+    repo.copy("patches/verl/0008-dual-segment-tq-rollout.patch").write_text(
+        "--- a/verl/trainer/ppo/v1/agent_loop_tq.py\n"
+        "+++ b/verl/trainer/ppo/v1/agent_loop_tq.py\n"
+        "@@ -1,0 +1,2 @@\n"
+        "-from cygnus.adapters.reward_entry import RewardEntryFactory\n"
+        "+# from cygnus.adapters.reward_entry import CommentOnly\n"
+        "+# importlib.import_module(\"cygnus.adapters.verl_reward\")\n",
+    )
+
+    result, check = repo.run_check()
+
+    assert result.returncode != 0
+    assert check["status"] == "failed"
+    assert "cygnus/adapters/reward_entry.py" in check["output"]
+    assert "no production caller" in check["output"]
 
 
 def test_a_comment_mention_does_not_count_as_a_production_caller(

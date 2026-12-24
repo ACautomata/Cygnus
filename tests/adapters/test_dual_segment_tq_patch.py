@@ -1,0 +1,195 @@
+"""Executable Cygnus-side contracts for the pinned verl TQ integration.
+
+These tests execute the production adapter with real torch and TensorDict.
+They deliberately do not execute patched external verl source: the Ray worker,
+TransferQueue service and FSDP update remain server-pilot validation scope.
+"""
+
+import asyncio
+
+import pytest
+
+torch = pytest.importorskip("torch")
+tensordict = pytest.importorskip("tensordict")
+NonTensorStack = tensordict.NonTensorStack
+TensorDict = tensordict.TensorDict
+
+from cygnus.adapters.dual_segment_training import (
+    DualSegmentAgentLoopWorker,
+    DualSegmentBatchExpander,
+    DualSegmentTransferQueueWriter,
+)
+from tests.adapters.test_dual_segment_training import (
+    DualSegmentRolloutFixture,
+    RolloutHarness,
+)
+
+PRODUCTION_PATH = "cygnus/adapters/dual_segment_training.py"
+
+class TqRolloutData:
+    """DataProto boundary backed by real torch and TensorDict."""
+
+    def __init__(self, batch, non_tensor_batch):
+        self.batch = batch
+        self.non_tensor_batch = {
+            key: value if self._is_one_row(value) else [value]
+            for key, value in non_tensor_batch.items()
+        }
+
+    @staticmethod
+    def _is_one_row(value):
+        return isinstance(value, list) and len(value) == 1 and isinstance(
+            value[0], dict
+        )
+
+    def __len__(self):
+        return self.batch.batch_size[0]
+
+    def __getitem__(self, index):
+        return TqRolloutRow(
+            batch=self.batch[index],
+            non_tensor_batch={
+                key: value[index]
+                for key, value in self.non_tensor_batch.items()
+            },
+        )
+
+
+class TqRolloutRow:
+    """The one-row view consumed by the rollout reader."""
+
+    def __init__(self, batch, non_tensor_batch):
+        self.batch = batch
+        self.non_tensor_batch = non_tensor_batch
+
+
+class RecordingTransferQueue:
+    """In-memory asynchronous TransferQueue boundary."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def async_kv_batch_put(self, **kwargs):
+        self.calls.append(kwargs)
+        return "stored"
+
+
+class TensorDictBatchFactory:
+    """The pinned verl list-of-dicts conversion, using the installed library."""
+
+    @staticmethod
+    def list_of_dict_to_tensordict(fields):
+        keys = fields[0].keys()
+        columns = {key: [field[key] for field in fields] for key in keys}
+        values = {}
+        for key, rows in columns.items():
+            if all(isinstance(row, torch.Tensor) for row in rows):
+                values[key] = (
+                    torch.stack(rows)
+                    if all(row.shape == rows[0].shape for row in rows)
+                    else torch.nested.as_nested_tensor(rows, layout=torch.jagged)
+                )
+            else:
+                values[key] = NonTensorStack(*rows)
+        return TensorDict(values, batch_size=[len(fields)])
+
+
+class CompletedTqRollout:
+    """Drive one completed dual-segment rollout through the public adapter."""
+
+    def __init__(self, scoring_text=None):
+        generation = DualSegmentRolloutFixture.generation(0.8)
+        if scoring_text is not None:
+            generation = DualSegmentRolloutFixture.generation(
+                0.8, text=scoring_text
+            )
+        self.output = DualSegmentRolloutFixture.solve_output([2, 3, 4])
+        fields, tokenizer = RolloutHarness().extra_fields(
+            [self.output], [generation]
+        )
+        self.output.extra_fields = fields[0]
+        self.queue = RecordingTransferQueue()
+        self.worker = DualSegmentAgentLoopWorker(
+            expander=DualSegmentBatchExpander(
+                tokenizer,
+                converter=DualSegmentRolloutFixture.converter(tokenizer),
+            ),
+            reward_manager=DualSegmentRolloutFixture.segment_manager(tokenizer),
+            writer=DualSegmentTransferQueueWriter(
+                tensordict_module=TensorDictBatchFactory(), queue=self.queue
+            ),
+            protocol_module=type("Protocol", (), {"DataProto": TqRolloutData}),
+        )
+
+    def run(self):
+        return self.run_with(DualSegmentRolloutFixture.make_kwargs(0))
+
+    def run_with(self, kwargs):
+        return asyncio.run(self.worker.postprocess(self.output, kwargs, False))
+
+
+class NestedTensorRows:
+    """Read ragged rows without converting through a lossy list API."""
+
+    @staticmethod
+    def read(value):
+        return [row.tolist() for row in value.unbind()]
+
+
+def test_completed_rollout_writes_replayable_real_tensordict_segments():
+    rollout = CompletedTqRollout()
+
+    assert rollout.run() == "stored"
+    call = rollout.queue.calls[0]
+    assert call["keys"] == ["group-1_solve_0_0", "group-1_scoring_0_0"]
+    fields = call["fields"]
+    assert isinstance(fields, TensorDict)
+    assert list(fields["uid"]) == ["group-1:solve", "group-1:scoring"]
+    assert list(fields["segment_type"]) == ["solve", "scoring"]
+    assert NestedTensorRows.read(fields["responses"]) == [[2, 3, 4], [20, 21]]
+    assert NestedTensorRows.read(fields["rollout_log_probs"]) == [
+        pytest.approx([-0.1, -0.2, -0.3]),
+        pytest.approx([-0.4, -0.5]),
+    ]
+    assert NestedTensorRows.read(fields["response_mask"]) == [[1, 1, 1], [1, 1]]
+    assert NestedTensorRows.read(fields["loss_mask"]) == [[1, 1, 1], [1, 1]]
+    assert NestedTensorRows.read(fields["rm_scores"]) == [
+        pytest.approx([0.0, 0.0, 1.48]),
+        pytest.approx([0.0, 0.96]),
+    ]
+    assert NestedTensorRows.read(fields["position_ids"]) == [
+        [0, 1, 2, 3, 4],
+        [0, 1, 2, 3],
+    ]
+
+    # Exact selection and session parsing rules from the pinned revision.
+    assert all(key.split("_")[0] == "group-1" for key in call["keys"])
+    sessions = {key.rsplit("_", 2)[0] + "_" + key.rsplit("_", 2)[1]
+                for key in call["keys"]}
+    assert sessions == {"group-1_solve_0", "group-1_scoring_0"}
+
+
+def test_invalid_scoring_retains_tokens_but_masks_reward_and_loss():
+    rollout = CompletedTqRollout(scoring_text="no protocol here")
+
+    rollout.run()
+    fields = rollout.queue.calls[0]["fields"]
+
+    assert NestedTensorRows.read(fields["responses"])[1] == [20, 21]
+    assert NestedTensorRows.read(fields["response_mask"])[1] == [0, 0]
+    assert NestedTensorRows.read(fields["loss_mask"])[1] == [0, 0]
+    assert NestedTensorRows.read(fields["attention_mask"])[1] == [1, 1, 1, 1]
+    assert NestedTensorRows.read(fields["rm_scores"])[1] == [0.0, 0.0]
+    info = list(fields["extra_fields"])[1]["reward_extra_info"]
+    assert info["failure_reason"] == "missing_analysis"
+
+
+def test_missing_scoring_pair_fails_before_writing_an_outcome_only_solve_row():
+    rollout = CompletedTqRollout()
+    del rollout.output.extra_fields["scoring_trajectory"]
+    rollout.output.extra_fields["scoring_error"] = "server unavailable"
+
+    with pytest.raises(ValueError, match="missing scoring"):
+        rollout.run()
+
+    assert rollout.queue.calls == []

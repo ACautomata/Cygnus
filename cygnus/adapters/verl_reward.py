@@ -23,15 +23,24 @@ import math
 import os
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, NamedTuple, Sequence
 
+from cygnus.adapters.dual_segment_training import (
+    DualSegmentRewardRouter,
+    RoutedSegmentReward,
+)
 from cygnus.adapters.reward_entry import AbsentScorer, RewardEntryFactory
 from cygnus.reward.entry import RolloutReward, RewardEntry
-from cygnus.reward.model import ConfidenceSource, RolloutRecord
+from cygnus.reward.model import ConfidenceSource, ParseStatus, RolloutRecord
 from cygnus.reward.recorded import (
     RecordedBatchScoring,
     RecordedScorer,
     RolloutScoreRecording,
+)
+from cygnus.reward.scoring_arm import (
+    ARM_NAME,
+    ScoringTrainingConfig,
+    SegmentType,
 )
 
 
@@ -118,6 +127,30 @@ class OverlongPenalty:
         )
 
 
+class RolloutRowIdentity:
+    """Stable identity of one verl rollout row."""
+
+    def __init__(
+        self,
+        rollout_id: str,
+        group_id: str,
+        index: int,
+        session_id: int | None,
+    ) -> None:
+        self.rollout_id = rollout_id
+        self.group_id = group_id
+        self.index = index
+        self.session_id = session_id
+
+
+class SegmentRowFields(NamedTuple):
+    """The rubric-rlcr-st segment facts carried by one expanded row."""
+
+    tool_extra_fields: Mapping[str, Any]
+    segment_type: SegmentType | None = None
+    fields: Mapping[str, Any] | None = None
+
+
 class VerlRolloutRow:
     """Decoded text and metadata for one verl batch row."""
 
@@ -133,17 +166,61 @@ class VerlRolloutRow:
         global_steps: int | None,
         recording: RolloutScoreRecording,
         response_length: int = 0,
+        tool_extra_fields: Mapping[str, Any] | None = None,
+        segment_type: SegmentType | str | None = None,
+        segment_fields: Mapping[str, Any] | None = None,
     ) -> None:
-        self.rollout_id = rollout_id
+        self.identity = RolloutRowIdentity(
+            rollout_id=rollout_id,
+            group_id=group_id,
+            index=index,
+            session_id=session_id,
+        )
         self.solve_segment = solve_segment
         self.question = question
         self.gold_answer = gold_answer
-        self.group_id = group_id
-        self.index = index
-        self.session_id = session_id
         self.global_steps = global_steps
         self.recording = recording
         self.response_length = int(response_length)
+        self.segment = SegmentRowFields(
+            tool_extra_fields=(
+                {} if tool_extra_fields is None else tool_extra_fields
+            ),
+            segment_type=(
+                None
+                if segment_type is None
+                else SegmentType(segment_type)
+            ),
+            fields=segment_fields,
+        )
+
+    @property
+    def rollout_id(self) -> str:
+        return self.identity.rollout_id
+
+    @property
+    def group_id(self) -> str:
+        return self.identity.group_id
+
+    @property
+    def index(self) -> int:
+        return self.identity.index
+
+    @property
+    def session_id(self) -> int | None:
+        return self.identity.session_id
+
+    @property
+    def tool_extra_fields(self) -> Mapping[str, Any]:
+        return self.segment.tool_extra_fields
+
+    @property
+    def segment_type(self) -> SegmentType | None:
+        return self.segment.segment_type
+
+    @property
+    def segment_fields(self) -> Mapping[str, Any] | None:
+        return self.segment.fields
 
     def record(self) -> RolloutRecord:
         return RolloutRecord(
@@ -201,6 +278,9 @@ class VerlRolloutReader:
             global_steps=self._global_steps(item),
             recording=self._recording(item),
             response_length=valid_response_length,
+            tool_extra_fields=self._tool_extra_fields(item),
+            segment_type=self._segment_type(item),
+            segment_fields=self._segment_fields(item),
         )
 
     def _decode(self, token_ids: Any) -> str:
@@ -269,22 +349,38 @@ class VerlRolloutReader:
             ),
         )
 
+    def _segment_type(self, item: Any) -> SegmentType | None:
+        value = self._first(item.non_tensor_batch.get("segment_type"))
+        if value is None:
+            return None
+        try:
+            return SegmentType(str(value))
+        except ValueError:
+            raise ValueError(
+                f"unknown segment_type {value!r} on the rollout row"
+            ) from None
+
+    def _segment_fields(self, item: Any) -> Mapping[str, Any] | None:
+        value = self._first(item.non_tensor_batch.get("segment_fields"))
+        return value if isinstance(value, Mapping) else None
+
     def _tool_extra_fields(self, item: Any) -> Mapping[str, Any]:
-        value = item.non_tensor_batch.get("tool_extra_fields")
-        if isinstance(value, Mapping):
-            return value
-        if hasattr(value, "item") and not isinstance(value, (list, tuple)):
+        value = self._first(item.non_tensor_batch.get("tool_extra_fields"))
+        return value if isinstance(value, Mapping) else {}
+
+    def _first(self, value: Any) -> Any:
+        if value is None:
+            return None
+        if hasattr(value, "item") and not isinstance(
+            value, (str, bytes, list, tuple)
+        ):
             try:
-                candidate = value.item()
+                return value.item()
             except (TypeError, ValueError):
-                return {}
-            if isinstance(candidate, Mapping):
-                return candidate
+                return value
         if isinstance(value, (list, tuple)) and value:
-            first = value[0]
-            if isinstance(first, Mapping):
-                return first
-        return {}
+            return value[0]
+        return value
 
 
 class RewardDiagnosticsLog:
@@ -341,6 +437,93 @@ class RewardDiagnosticsLog:
             "reward_tau": diagnostic.reward_tau,
             "reward": float(entry.reward) + penalty,
             "overlong_penalty": penalty,
+            "gold_answer": row.gold_answer,
+            "scoring_parse_status": recording.parse_status,
+            "scoring_elapsed_s": recording.scoring_elapsed_s,
+            "solve_generate_s": recording.solve_generate_s,
+            "scoring_generate_s": recording.scoring_generate_s,
+            "reask_generate_s": recording.reask_generate_s,
+            "scoring_prompt_tokens": recording.scoring_prompt_tokens,
+            "scoring_completion_tokens": recording.scoring_completion_tokens,
+        }
+
+
+class SegmentRewardDiagnosticsLog:
+    """Append-only per-row reward diagnostics of the rubric-rlcr-st arm.
+
+    The st arm expands each rollout into one solve row and one scoring row,
+    each with its own reward contract, so its rows are written to a separate
+    ``segment-reward-diagnostics-*.jsonl`` file. The old arm's
+    ``RewardDiagnosticsLog`` files and their shape/tau consistency check stay
+    untouched; ``RewardDiagnosticsSummary`` reads both and reports the st rows
+    under ``by_segment``.
+    """
+
+    FILE_PREFIX = "segment-reward-diagnostics-"
+    ARM_NAME = "rubric-rlcr-st"
+
+    def __init__(self, path: Path | None) -> None:
+        self.path = Path(path) if path is not None else None
+
+    @classmethod
+    def from_directory(
+        cls, directory: str | None
+    ) -> SegmentRewardDiagnosticsLog:
+        if not directory:
+            return cls(None)
+        return cls(
+            Path(directory) / f"{cls.FILE_PREFIX}{os.getpid()}.jsonl"
+        )
+
+    def append(
+        self,
+        row: VerlRolloutRow,
+        routed: RoutedSegmentReward,
+        penalty: float = 0.0,
+    ) -> None:
+        if self.path is None:
+            return
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with self.path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                json.dumps(self._payload(row, routed, penalty)) + "\n"
+            )
+
+    def _payload(
+        self,
+        row: VerlRolloutRow,
+        routed: RoutedSegmentReward,
+        penalty: float = 0.0,
+    ) -> dict[str, object]:
+        recording = row.recording
+        fields = row.segment_fields or {}
+        return {
+            "arm": self.ARM_NAME,
+            "rollout_id": row.rollout_id,
+            "group_id": row.group_id,
+            "question_group": fields.get("question_group"),
+            "source_rollout_id": fields.get("source_rollout_id"),
+            "session_id": row.session_id,
+            "global_steps": row.global_steps,
+            "segment_type": routed.segment_type.value,
+            "format": int(bool(routed.accepted)),
+            "outcome": int(routed.outcome),
+            "confidence": routed.confidence,
+            "parse_status": routed.parse_status.value,
+            "failure_reason": (
+                None
+                if routed.failure_reason is None
+                else routed.failure_reason.value
+            ),
+            "brier_term": float(routed.brier_term),
+            "reward": float(routed.reward) + penalty,
+            "overlong_penalty": float(penalty),
+            "effective_tokens": int(routed.effective_tokens),
+            "truncated": bool(routed.truncated),
+            "accepted": bool(routed.accepted),
+            "advantage": (
+                None if routed.advantage is None else float(routed.advantage)
+            ),
             "gold_answer": row.gold_answer,
             "scoring_parse_status": recording.parse_status,
             "scoring_elapsed_s": recording.scoring_elapsed_s,
@@ -470,13 +653,17 @@ class RewardDiagnosticsSummary:
         self.directory = Path(directory)
 
     def compute(self) -> dict[str, object]:
-        rows = self._rows()
+        legacy = self._rows()
+        segments = self._segment_rows()
+        rows = legacy if legacy else segments
         if not rows:
             return self._empty()
-        shape_counts, reward_tau = self._shape_provenance(rows)
+        shape_counts, reward_tau = self._shape_provenance(legacy)
         summary = {
             "n": len(rows),
-            "reward_shape": next(iter(shape_counts)),
+            "legacy_rows": len(legacy),
+            "segment_rows": len(segments),
+            "reward_shape": next(iter(shape_counts), None),
             "reward_shape_counts": shape_counts,
             "reward_tau": reward_tau,
             "groups": len({row["group_id"] for row in rows}),
@@ -498,6 +685,7 @@ class RewardDiagnosticsSummary:
         summary.update(self._parse_failure_rates(rows))
         summary.update(self._confidence_stats(rows))
         summary.update(self._scoring_stats(rows))
+        summary["by_segment"] = self._segment_summary(segments)
         summary["by_step"] = self._step_summary(rows)
         return summary
 
@@ -513,6 +701,8 @@ class RewardDiagnosticsSummary:
     def _empty(self) -> dict[str, object]:
         return {
             "n": 0,
+            "legacy_rows": 0,
+            "segment_rows": 0,
             "groups": 0,
             "reward_shape": None,
             "reward_shape_counts": {},
@@ -541,6 +731,7 @@ class RewardDiagnosticsSummary:
             "scoring_generate_sum_s": 0.0,
             "reask_generate_sum_s": 0.0,
             "scoring_share_of_generation": None,
+            "by_segment": {},
             "by_step": {},
         }
 
@@ -580,15 +771,92 @@ class RewardDiagnosticsSummary:
         return counts, next(iter(taus)) if taus else None
 
     def _rows(self) -> list[dict[str, Any]]:
+        return self._read_glob("reward-diagnostics-*.jsonl")
+
+    def _segment_rows(self) -> list[dict[str, Any]]:
+        return self._read_glob(
+            f"{SegmentRewardDiagnosticsLog.FILE_PREFIX}*.jsonl"
+        )
+
+    def _read_glob(self, pattern: str) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
-        for path in sorted(
-            self.directory.glob("reward-diagnostics-*.jsonl")
-        ):
+        for path in sorted(self.directory.glob(pattern)):
             with path.open(encoding="utf-8") as handle:
                 for line in handle:
                     if line.strip():
                         rows.append(json.loads(line))
         return rows
+
+    def _segment_summary(
+        self, rows: Sequence[Mapping[str, Any]]
+    ) -> dict[str, dict[str, object]]:
+        """Per-segment statistics of the rubric-rlcr-st diagnostics rows."""
+        segment_types = sorted(
+            {
+                str(row["segment_type"])
+                for row in rows
+                if row.get("segment_type")
+            }
+        )
+        summaries: dict[str, dict[str, object]] = {}
+        for segment_type in segment_types:
+            subset = [
+                row
+                for row in rows
+                if str(row.get("segment_type")) == segment_type
+            ]
+            advantages = [
+                float(row["advantage"])
+                for row in subset
+                if row.get("advantage") is not None
+            ]
+            confidences = {
+                float(row["confidence"])
+                for row in subset
+                if row.get("accepted") and row.get("confidence") is not None
+            }
+            summaries[segment_type] = {
+                "n": len(subset),
+                "effective_tokens": sum(
+                    int(row.get("effective_tokens") or 0) for row in subset
+                ),
+                "reward_mean": self._mean(subset, "reward"),
+                "advantage_mean": (
+                    sum(advantages) / len(advantages)
+                    if advantages
+                    else None
+                ),
+                "nonzero_advantage_proportion": (
+                    sum(1 for value in advantages if value != 0.0)
+                    / len(advantages)
+                    if advantages
+                    else None
+                ),
+                "unique_confidences": len(confidences),
+                "accepted": sum(1 for row in subset if row.get("accepted")),
+                "parse_failures": sum(
+                    1
+                    for row in subset
+                    if row.get("parse_status") == ParseStatus.FAILED.value
+                ),
+                "truncated": sum(
+                    1 for row in subset if row.get("truncated")
+                ),
+                "confidence_mean": self._optional_mean(subset, "confidence"),
+                "brier_mean": self._mean(subset, "brier_term"),
+                "accuracy": self._mean(subset, "outcome"),
+            }
+        return summaries
+
+    def _optional_mean(
+        self, rows: Sequence[Mapping[str, Any]], key: str
+    ) -> float | None:
+        values = [
+            float(row[key])
+            for row in rows
+            if row.get(key) is not None
+        ]
+        return sum(values) / len(values) if values else None
 
     def _mean(
         self, rows: Sequence[Mapping[str, Any]], key: str
@@ -775,19 +1043,140 @@ class RewardExtraInfo:
     ) -> dict[str, object]:
         """Map one kernel reward to verl's reward-extra-info contract."""
         diagnostic = entry.diagnostic
-        return {
-            "reward": float(entry.reward) + overlong_penalty,
-            "format": int(diagnostic.format),
-            "outcome": int(diagnostic.outcome),
-            "acc": int(diagnostic.outcome),
-            "brier_term": float(diagnostic.brier_term),
+        return self._contract(
+            reward=float(entry.reward),
+            format_flag=diagnostic.format,
+            outcome=diagnostic.outcome,
+            brier_term=diagnostic.brier_term,
+            confidence=diagnostic.confidence,
+            parse_status=diagnostic.parse_status.value,
+            overlong_penalty=overlong_penalty,
+        )
+
+    def segment_fields(
+        self, routed: RoutedSegmentReward, overlong_penalty: float = 0.0
+    ) -> dict[str, object]:
+        """Map one rubric-rlcr-st segment reward to the same contract."""
+        return self._contract(
+            reward=float(routed.reward),
+            format_flag=routed.accepted,
+            outcome=routed.outcome,
+            brier_term=routed.brier_term,
+            confidence=routed.confidence,
+            parse_status=routed.parse_status.value,
+            overlong_penalty=overlong_penalty,
+            extra={
+                "segment_type": routed.segment_type.value,
+                "effective_tokens": int(routed.effective_tokens),
+                "truncated": bool(routed.truncated),
+                "failure_reason": (
+                    None
+                    if routed.failure_reason is None
+                    else routed.failure_reason.value
+                ),
+                "advantage": (
+                    None
+                    if routed.advantage is None
+                    else float(routed.advantage)
+                ),
+            },
+        )
+
+    def _contract(
+        self,
+        *,
+        reward: float,
+        format_flag: object,
+        outcome: int,
+        brier_term: float,
+        confidence: float | None,
+        parse_status: str,
+        overlong_penalty: float,
+        extra: Mapping[str, object] | None = None,
+    ) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "reward": reward + overlong_penalty,
+            "format": int(bool(format_flag)),
+            "outcome": int(outcome),
+            "acc": int(outcome),
+            "brier_term": float(brier_term),
             "overlong_penalty": float(overlong_penalty),
             "confidence": (
-                -1.0
-                if diagnostic.confidence is None
-                else float(diagnostic.confidence)
+                -1.0 if confidence is None else float(confidence)
             ),
-            "parse_status": diagnostic.parse_status.value,
+            "parse_status": parse_status,
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+
+
+class SegmentRewardHandler:
+    """Routes one expanded rubric-rlcr-st row to its segment reward contract."""
+
+    def __init__(
+        self,
+        config: ScoringTrainingConfig,
+        router: DualSegmentRewardRouter,
+        overlong_penalty: OverlongPenalty,
+        reward_info: RewardExtraInfo | None = None,
+        diagnostics: SegmentRewardDiagnosticsLog | None = None,
+    ) -> None:
+        self.config = config
+        self.router = router
+        self.overlong_penalty = overlong_penalty
+        self.reward_info = reward_info or RewardExtraInfo()
+        self.diagnostics = diagnostics or SegmentRewardDiagnosticsLog(None)
+
+    def score(self, row: VerlRolloutRow) -> dict[str, Any]:
+        routed = self.router.route(row)
+        penalty = (
+            self.overlong_penalty.adjust(row.response_length)
+            if routed.segment_type is SegmentType.SOLVE
+            else 0.0
+        )
+        self.diagnostics.append(row, routed, penalty)
+        return {
+            "reward_score": float(routed.reward) + penalty,
+            "reward_extra_info": self.reward_info.segment_fields(
+                routed, penalty
+            ),
+        }
+
+
+class LegacyRolloutRewardScorer:
+    """Scores one legacy rollout row directly or through the group coordinator."""
+
+    def __init__(
+        self,
+        entry: RewardEntry | None,
+        coordinator: GroupScoreCoordinator | None,
+        overlong_penalty: OverlongPenalty,
+        diagnostics: RewardDiagnosticsLog,
+        reward_info: RewardExtraInfo | None = None,
+    ) -> None:
+        self.entry = entry
+        self.coordinator = coordinator
+        self.overlong_penalty = overlong_penalty
+        self.diagnostics = diagnostics
+        self.reward_info = reward_info or RewardExtraInfo()
+
+    async def score(self, row: VerlRolloutRow) -> dict[str, Any]:
+        if self.coordinator is not None:
+            entry = await self.coordinator.score(row)
+            return self._result(entry, row)
+        result = self.entry.score_batch([row.record()])
+        penalties = [self.overlong_penalty.adjust(row.response_length)]
+        self.diagnostics.append([row], result.entries, penalties)
+        return self._result(result.entries[0], row)
+
+    def _result(
+        self, entry: RolloutReward, row: VerlRolloutRow
+    ) -> dict[str, Any]:
+        penalty = self.overlong_penalty.adjust(row.response_length)
+        return {
+            "reward_score": float(entry.reward) + penalty,
+            "reward_extra_info": self.reward_info.fields(entry, penalty),
         }
 
 
@@ -809,6 +1198,10 @@ class VerlRewardManager:
         group_size: int | None = None,
         group_timeout_s: float | None = None,
         overlong_penalty: OverlongPenalty | None = None,
+        scoring_arm: str | None = None,
+        scoring_config: ScoringTrainingConfig | None = None,
+        segment_router: DualSegmentRewardRouter | None = None,
+        segment_diagnostics: SegmentRewardDiagnosticsLog | None = None,
     ) -> None:
         self.config = config
         self.tokenizer = tokenizer
@@ -822,44 +1215,84 @@ class VerlRewardManager:
         self.overlong_penalty = (
             overlong_penalty or OverlongPenalty.from_config(config)
         )
+        arm = (
+            scoring_arm
+            if scoring_arm is not None
+            else os.environ.get("CYGNUS_SCORING_ARM", "")
+        )
+        self.segment_handler: SegmentRewardHandler | None = None
+        self.legacy_scorer: LegacyRolloutRewardScorer | None = None
+        if arm == ARM_NAME:
+            self.segment_handler = SegmentRewardHandler(
+                config=scoring_config
+                or ScoringTrainingConfig.from_environment(os.environ),
+                router=segment_router or DualSegmentRewardRouter(tokenizer),
+                overlong_penalty=self.overlong_penalty,
+                diagnostics=segment_diagnostics
+                or self._segment_diagnostics(),
+            )
+            return
         source = self._source(confidence_source)
-        self.reward_entry: RewardEntry | None = None
-        self.coordinator: GroupScoreCoordinator | None = None
+        coordinator = None
         if reward_entry is not None:
-            self.reward_entry = reward_entry
+            entry = reward_entry
         elif source is ConfidenceSource.SCORING_SEGMENT:
             coordinator_group_size = self._group_size(group_size)
             self._require_single_reward_worker(coordinator_group_size)
-            self.coordinator = GroupScoreCoordinator(
+            coordinator = GroupScoreCoordinator(
                 entry_factory=RewardEntryFactory(),
                 group_size=coordinator_group_size,
                 timeout_s=self._group_timeout(group_timeout_s),
                 diagnostics=self.diagnostics,
                 overlong_penalty=self.overlong_penalty,
             )
+            entry = None
         else:
-            self.reward_entry = RewardEntryFactory().create(source)
+            entry = RewardEntryFactory().create(source)
+        self.legacy_scorer = LegacyRolloutRewardScorer(
+            entry=entry,
+            coordinator=coordinator,
+            overlong_penalty=self.overlong_penalty,
+            diagnostics=self.diagnostics,
+        )
+
+    @property
+    def reward_entry(self) -> RewardEntry | None:
+        if self.legacy_scorer is None:
+            return None
+        return self.legacy_scorer.entry
+
+    @property
+    def coordinator(self) -> GroupScoreCoordinator | None:
+        if self.legacy_scorer is None:
+            return None
+        return self.legacy_scorer.coordinator
+
+    @property
+    def scoring_config(self) -> ScoringTrainingConfig | None:
+        if self.segment_handler is None:
+            return None
+        return self.segment_handler.config
+
+    @property
+    def segment_router(self) -> DualSegmentRewardRouter | None:
+        if self.segment_handler is None:
+            return None
+        return self.segment_handler.router
 
     async def run_single(self, data: Any) -> dict[str, Any]:
         if len(data) == 0:
             return {"reward_score": 0.0, "reward_extra_info": {}}
         row = self.reader.row(data[0], 0)
-        if self.coordinator is not None:
-            entry = await self.coordinator.score(row)
-            return self._result(entry, row)
-        result = self.reward_entry.score_batch([row.record()])
-        penalties = [self.overlong_penalty.adjust(row.response_length)]
-        self.diagnostics.append([row], result.entries, penalties)
-        return self._result(result.entries[0], row)
+        if self.segment_handler is not None:
+            return self.segment_handler.score(row)
+        return await self.legacy_scorer.score(row)
 
-    def _result(
-        self, entry: RolloutReward, row: VerlRolloutRow
-    ) -> dict[str, Any]:
-        penalty = self.overlong_penalty.adjust(row.response_length)
-        return {
-            "reward_score": float(entry.reward) + penalty,
-            "reward_extra_info": RewardExtraInfo().fields(entry, penalty),
-        }
+    def _segment_diagnostics(self) -> SegmentRewardDiagnosticsLog:
+        directory = os.environ.get("CYGNUS_REWARD_DIAGNOSTICS_DIR")
+        if directory is None and self.diagnostics.path is not None:
+            directory = str(self.diagnostics.path.parent)
+        return SegmentRewardDiagnosticsLog.from_directory(directory)
 
     def _source(
         self, explicit: ConfidenceSource | str | None

@@ -1093,10 +1093,11 @@ class HealthAgentLoopManager:
         self.logger = logger
 
     @classmethod
-    def create(cls, *args: Any, **kwargs: Any) -> HealthAgentLoopManager:
+    def create(cls, *args: Any, manager_class: Any = None, **kwargs: Any) -> HealthAgentLoopManager:
         """Build the proxy; verl calls this classmethod from main_ppo."""
-        module = importlib.import_module("verl.trainer.ppo.v1.agent_loop_tq")
-        manager_class = getattr(module, "AgentLoopManagerTQ")
+        if manager_class is None:
+            module = importlib.import_module("verl.trainer.ppo.v1.agent_loop_tq")
+            manager_class = getattr(module, "AgentLoopManagerTQ")
         inner = HealthAwaitableRunner().resolve(manager_class.create(*args, **kwargs))
         config = kwargs.get("config")
         health_config = HealthConfigReader().read(os.environ)

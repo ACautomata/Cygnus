@@ -1,0 +1,41 @@
+{
+  "output_dir": "${CYGNUS_PROMPT_COMPARISON_OUTPUT}",
+  "concurrency": 8,
+  "generation": {
+    "temperature": 0.0,
+    "max_tokens": 4096,
+    "confidence_max_tokens": 20,
+    "rubric_max_tokens": 512,
+    "rubric_reask_max_tokens": 20,
+    "answer_max_tokens": 50,
+    "seed": 42,
+    "max_model_len": 12288
+  },
+  "judge": {
+    "model_id": "${CYGNUS_LLAMA_JUDGE_MODEL}",
+    "temperature": 0.0,
+    "max_tokens": 20,
+    "seed": 42
+  },
+  "datasets": [
+    {
+      "name": "MATH-500",
+      "dataset_id": "HuggingFaceH4/MATH-500",
+      "local_path": "${CYGNUS_EVAL_MATH_500}",
+      "split": "test",
+      "question_field": "problem",
+      "answer_field": "answer",
+      "mapper": "plain",
+      "correctness": "math",
+      "domain": "id"
+    }
+  ],
+  "models": [
+    {
+      "name": "rubric-rlcr-step234",
+      "model_id": "${CYGNUS_RUBRIC_RLCR_STEP234_CHECKPOINT}",
+      "prompt_name": "gen",
+      "confidence_source": "rubric"
+    }
+  ]
+}

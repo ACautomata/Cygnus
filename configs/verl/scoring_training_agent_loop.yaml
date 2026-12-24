@@ -1,0 +1,11 @@
+# AgentLoop registry entry for rubric-rlcr-st.
+#
+# actor_rollout_ref.rollout.agent.agent_loop_config_path points here, and
+# actor_rollout_ref.rollout.agent.default_agent_loop=scoring_training_agent
+# selects it. ScoringTrainingAgentLoop runs the single-turn solve loop and one
+# sampled reflective scoring generation (temperature 0.7, top_p 1.0) whose
+# request is the versioned single-user ReflectiveRubric request. Both segments
+# are returned as separate trajectories in extra_fields.
+- name: scoring_training_agent
+  _target_: cygnus.adapters.scoring_training_loop.ScoringTrainingAgentLoop
+  scoring_max_tokens: 512

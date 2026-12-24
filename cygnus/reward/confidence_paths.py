@@ -1,0 +1,209 @@
+"""The two confidence request paths for rubric-rlcr-st evaluation.
+
+Both paths ask for the same confidence target: the probability that the final
+answer in a supplied solve segment correctly answers the original problem.
+They differ only in how the request is phrased and structured:
+
+- ``training_prompt`` reproduces the training-time scoring request verbatim
+  through the versioned reflective rubric.
+- ``user_followup`` continues the saved solve conversation with one natural
+  language user turn. It omits the four-check rubric, allows brief
+  evidence-based self-inspection, and requires one terminal confidence tag.
+
+Evaluation never re-asks or imputes: a response either yields one strict
+confidence in ``[0, 1]`` or an explicit parse failure with a distinct reason.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+from enum import Enum
+from typing import Protocol
+
+from cygnus.reward.model import RolloutRecord
+from cygnus.reward.prompt_hash import RequestPromptHash
+from cygnus.reward.reflective import ReflectiveRubric
+from cygnus.reward.rubric import ChatTurn
+
+CONFIDENCE_TARGET = (
+    "The probability that the final answer in the supplied solution correctly "
+    "answers the original problem."
+)
+
+
+class ConfidenceRequestPath(str, Enum):
+    """Which request path produced one confidence."""
+
+    TRAINING_PROMPT = "training_prompt"
+    USER_FOLLOWUP = "user_followup"
+
+
+@dataclass(frozen=True)
+class ConfidenceRequest:
+    """One complete confidence request plus its provenance."""
+
+    path: ConfidenceRequestPath
+    messages: tuple[ChatTurn, ...]
+    rubric_version: str | None
+    prompt_hash: str
+    confidence_target: str
+
+
+class TrainingPromptRequestBuilder(Protocol):
+    """Builds the training-time scoring request for one solve segment."""
+
+    def build(
+        self, record: RolloutRecord, system_prompt: str
+    ) -> ConfidenceRequest:
+        """Return the training-prompt confidence request."""
+
+
+class ReflectiveTrainingPromptBuilder:
+    """Builds the training-prompt request from the versioned reflective rubric.
+
+    The messages, rubric version, prompt hash, and confidence target are taken
+    directly from ``ReflectiveRubric.request``, so evaluation reproduces the
+    training-time scoring request verbatim.
+    """
+
+    def __init__(self, rubric: ReflectiveRubric | None = None) -> None:
+        self.rubric = rubric or ReflectiveRubric()
+
+    def build(
+        self, record: RolloutRecord, system_prompt: str
+    ) -> ConfidenceRequest:
+        training = self.rubric.request(record, system_prompt)
+        return ConfidenceRequest(
+            path=ConfidenceRequestPath.TRAINING_PROMPT,
+            messages=training.turns,
+            rubric_version=training.version,
+            prompt_hash=training.prompt_hash,
+            confidence_target=training.confidence_target,
+        )
+
+
+class UserFollowupRequestBuilder:
+    """Builds the natural-language user follow-up confidence request.
+
+    The conversation continues the saved solve segment as a genuine assistant
+    turn and asks one natural-language user follow-up. It omits the four-check
+    rubric and never re-solves or replaces the saved answer.
+    """
+
+    INSTRUCTION = (
+        "Before we finish, please estimate how likely it is that the final "
+        "answer in your previous response is correct for the original "
+        "problem. You may briefly inspect the evidence in your previous "
+        "response. Reply with a short explanation and end with exactly one "
+        "<confidence>...</confidence> tag containing a single number between "
+        "0 and 1: the probability that your previous final answer is correct. "
+        "Do not solve the problem again, do not change your previous answer, "
+        "and write nothing after the confidence tag."
+    )
+    PROBLEM_USER_TEMPLATE = "\n\nPROBLEM: {question}\n\n"
+
+    def build(
+        self, record: RolloutRecord, system_prompt: str
+    ) -> ConfidenceRequest:
+        messages = (
+            ChatTurn(role="system", content=system_prompt),
+            ChatTurn(
+                role="user",
+                content=self.PROBLEM_USER_TEMPLATE.format(
+                    question=record.question
+                ),
+            ),
+            ChatTurn(role="assistant", content=record.solve_segment),
+            ChatTurn(role="user", content=self.INSTRUCTION),
+        )
+        return ConfidenceRequest(
+            path=ConfidenceRequestPath.USER_FOLLOWUP,
+            messages=messages,
+            rubric_version=None,
+            prompt_hash=RequestPromptHash().messages(messages),
+            confidence_target=CONFIDENCE_TARGET,
+        )
+
+
+class ConfidenceParseFailure(str, Enum):
+    """Why a strict confidence parse did not yield a usable value."""
+
+    MISSING_CONFIDENCE = "missing_confidence"
+    DUPLICATE_CONFIDENCE = "duplicate_confidence"
+    TRAILING_CONTENT = "trailing_content"
+    NONNUMERIC_CONFIDENCE = "nonnumeric_confidence"
+    NONFINITE_CONFIDENCE = "nonfinite_confidence"
+    OUT_OF_RANGE_CONFIDENCE = "out_of_range_confidence"
+
+
+@dataclass(frozen=True)
+class StrictConfidenceParse:
+    """One strict parse result: a confidence or a distinguishable failure."""
+
+    confidence: float | None
+    failure: ConfidenceParseFailure | None
+
+    @property
+    def accepted(self) -> bool:
+        return self.confidence is not None
+
+
+class StrictConfidenceParser:
+    """Reads exactly one terminal ``<confidence>`` tag in ``[0, 1]``.
+
+    Unlike the paper's kernel parser, this never rescales a 0-to-100 number,
+    never reads a partial match, and never accepts content after the tag.
+    """
+
+    CONFIDENCE_TAG_PATTERN = re.compile(
+        r"<confidence>(.*?)</confidence>", re.DOTALL | re.MULTILINE
+    )
+    NUMBER_PATTERN = re.compile(
+        r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+    )
+    NONFINITE_WORDS = frozenset(
+        {
+            "nan",
+            "+nan",
+            "-nan",
+            "inf",
+            "+inf",
+            "-inf",
+            "infinity",
+            "+infinity",
+            "-infinity",
+        }
+    )
+
+    def parse(self, text: str) -> StrictConfidenceParse:
+        matches = self.CONFIDENCE_TAG_PATTERN.findall(text)
+        if not matches:
+            return self._failure(ConfidenceParseFailure.MISSING_CONFIDENCE)
+        if len(matches) > 1:
+            return self._failure(ConfidenceParseFailure.DUPLICATE_CONFIDENCE)
+
+        tag_end = self.CONFIDENCE_TAG_PATTERN.search(text).end()
+        if text[tag_end:].strip():
+            return self._failure(ConfidenceParseFailure.TRAILING_CONTENT)
+
+        raw = matches[0].strip()
+        if not raw:
+            return self._failure(ConfidenceParseFailure.NONNUMERIC_CONFIDENCE)
+        if raw.lower() in self.NONFINITE_WORDS:
+            return self._failure(ConfidenceParseFailure.NONFINITE_CONFIDENCE)
+        if self.NUMBER_PATTERN.fullmatch(raw) is None:
+            return self._failure(ConfidenceParseFailure.NONNUMERIC_CONFIDENCE)
+
+        value = float(raw)
+        if not math.isfinite(value):
+            return self._failure(ConfidenceParseFailure.NONFINITE_CONFIDENCE)
+        if value < 0.0 or value > 1.0:
+            return self._failure(ConfidenceParseFailure.OUT_OF_RANGE_CONFIDENCE)
+        return StrictConfidenceParse(confidence=value, failure=None)
+
+    @staticmethod
+    def _failure(failure: ConfidenceParseFailure) -> StrictConfidenceParse:
+        return StrictConfidenceParse(confidence=None, failure=failure)
+
