@@ -8,8 +8,6 @@ change the old training arm or its assistant-history scoring conversation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
-
 from cygnus.reward.model import RolloutRecord
 from cygnus.reward.prompt_hash import RequestPromptHash
 from cygnus.reward.reflective import ReflectiveRubric
@@ -23,13 +21,6 @@ class PromptComparisonRequest:
     prompt_version: str
     turns: tuple[ChatTurn, ...]
     prompt_hash: str
-
-
-class ComparisonPromptBuilder(Protocol):
-    """Builds one request with the context owned by that prompt version."""
-
-    def build(self, record: RolloutRecord, **kwargs: str) -> PromptComparisonRequest:
-        """Return the full request and its versioned provenance."""
 
 
 class LegacySingleUserRubricBuilder:
@@ -86,8 +77,8 @@ class RubricComparisonPromptCatalog:
 
     def __init__(
         self,
-        legacy: ComparisonPromptBuilder | None = None,
-        reflective: ComparisonPromptBuilder | None = None,
+        legacy: LegacySingleUserRubricBuilder | None = None,
+        reflective: ReflectiveRubricComparisonBuilder | None = None,
     ) -> None:
         self.builders = (
             legacy or LegacySingleUserRubricBuilder(),
