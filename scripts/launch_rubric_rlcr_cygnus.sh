@@ -590,7 +590,7 @@ fi
 fi
 export CYGNUS_HEALTH_ATTEMPT_ID="${RUN_SHA}-$(date +%Y%m%d-%H%M%S)-$$"
 if [[ "${PRECHECK_ONLY}" == "1" ]]; then
-    /usr/bin/python3 -c 'import os; from vllm.platforms import current_platform; print(f"PRECHECK PLATFORM: {type(current_platform).__module__}.{type(current_platform).__name__}; VLLM_PLUGINS={os.environ[\"VLLM_PLUGINS\"]!r}")'
+    /usr/bin/python3 -c 'import os; from vllm.platforms import current_platform; print("PRECHECK PLATFORM: {}.{}; VLLM_PLUGINS={!r}".format(type(current_platform).__module__, type(current_platform).__name__, os.environ["VLLM_PLUGINS"]))'
     echo "PRECHECK OK: mode=${EXPERIMENT_MODE}, required Math recipe, external paths, volumes, source revisions and 8 GPUs"
     echo "PRECHECK PILOT: st_pilot=${ST_PILOT} gradient_pilot=${ST_GRADIENT_PILOT}"
     echo "PRECHECK NOTE: GPU exclusivity must be confirmed by the run coordinator"

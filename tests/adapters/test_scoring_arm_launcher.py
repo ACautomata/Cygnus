@@ -1,5 +1,6 @@
 """The explicit rubric-rlcr-st arm configuration, launcher, and provenance."""
 
+import ast
 import os
 import subprocess
 import sys
@@ -438,6 +439,20 @@ def test_pilot_mode_rejects_a_second_training_step_before_path_checks(tmp_path):
     assert result.returncode == 2
     assert "one shared actor update" in result.stderr
     assert not list(tmp_path.iterdir())
+
+
+def test_pilot_precheck_platform_command_supports_python310():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+    prefix = "    /usr/bin/python3 -c '"
+    command = next(
+        line
+        for line in text.splitlines()
+        if line.startswith(prefix) and "PRECHECK PLATFORM" in line
+    )
+
+    assert command.endswith("'")
+    source = command[len(prefix) : -1]
+    ast.parse(source, feature_version=(3, 10))
 
 
 def test_real_training_requires_a_clean_fixed_source_revision():
