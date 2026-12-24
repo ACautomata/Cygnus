@@ -13,6 +13,7 @@ from cygnus.adapters.hotpotqa_launch import (
     HotpotQaPrecheckProbes,
 )
 from cygnus.adapters.hotpot_qa_data import HotpotQaInputContract
+from tests.adapters.test_hotpotqa_report import PersistentTestRoot
 
 ROOT = Path(__file__).resolve().parents[2]
 HOTPOTQA_RECIPE = ROOT / "configs" / "verl" / "hotpotqa-async.yaml"
@@ -119,7 +120,8 @@ class PrecheckFixture:
         self.tmp_path = tmp_path
         self.model = tmp_path / "model"
         self.data = tmp_path / "data"
-        self.persistent = tmp_path / "input2"
+        self.persistent_root = PersistentTestRoot("precheck")
+        self.persistent = self.persistent_root.path
         self.verl_das = tmp_path / "verl-das"
         self.python_packages = tmp_path / "python-packages"
         for directory in (

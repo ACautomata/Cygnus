@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import atexit
 import json
 import shutil
+import tempfile
+import weakref
 from pathlib import Path
 
 import pytest
@@ -37,6 +40,33 @@ SECTION_IDS = [
 ]
 
 
+class PersistentTestRoot:
+    """Owns one isolated persistent-volume stand-in outside ``/tmp`` until exit."""
+
+    _directories: set[Path] = set()
+
+    @classmethod
+    def cleanup_all(cls) -> None:
+        for directory in list(cls._directories):
+            shutil.rmtree(directory, ignore_errors=True)
+        cls._directories.clear()
+
+    @classmethod
+    def _release(cls, path: Path) -> None:
+        shutil.rmtree(path, ignore_errors=True)
+        cls._directories.discard(path)
+
+    def __init__(self, label: str) -> None:
+        self.path = Path(
+            tempfile.mkdtemp(prefix=f"cygnus-test-{label}-", dir="/var/tmp")
+        )
+        type(self)._directories.add(self.path)
+        weakref.finalize(self, type(self)._release, self.path)
+
+
+atexit.register(PersistentTestRoot.cleanup_all)
+
+
 class ReportRunFixture:
     """Prepares one genuine frozen HotPotQA layout and fake run artifacts."""
 
@@ -45,7 +75,8 @@ class ReportRunFixture:
         self.mode = mode
         self.model = tmp_path / "model"
         self.data = tmp_path / "data"
-        self.persistent = tmp_path / "input2"
+        self.persistent_root = PersistentTestRoot("report")
+        self.persistent = self.persistent_root.path
         for directory in (self.model, self.data, self.persistent):
             directory.mkdir(parents=True, exist_ok=True)
         self.data.joinpath("train.parquet").write_bytes(b"train")
@@ -734,16 +765,16 @@ def test_full_admission_selects_only_an_independent_current_revision_smoke(tmp_p
     admission = HotpotQaSmokeAdmission()
 
     selected = admission.select(
-        tmp_path / "smoke" / "input2" / "cygnus", "abcdef1", "hotpotqa-full-new"
+        smoke.persistent / "cygnus", "abcdef1", "hotpotqa-full-new"
     )
     assert selected == smoke.run_dir
     with pytest.raises(ValueError, match="revision"):
         admission.select(
-            tmp_path / "smoke" / "input2" / "cygnus", "different", "hotpotqa-full-new"
+            smoke.persistent / "cygnus", "different", "hotpotqa-full-new"
         )
     with pytest.raises(ValueError):
         admission.select(
-            tmp_path / "smoke" / "input2" / "cygnus", "abcdef1", smoke.run_name
+            smoke.persistent / "cygnus", "abcdef1", smoke.run_name
         )
 
 

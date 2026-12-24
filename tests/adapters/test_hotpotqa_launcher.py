@@ -12,7 +12,7 @@ import pytest
 
 from cygnus.adapters.hotpotqa_resume import HotpotQaFrozenArtifactManifest
 from scripts.launch_hotpotqa_async_cygnus import HotpotQaShellContract
-from tests.adapters.test_hotpotqa_report import ReportRunFixture
+from tests.adapters.test_hotpotqa_report import PersistentTestRoot, ReportRunFixture
 
 TRACED_SHELL_CONTRACT = "scripts/launch_hotpotqa_async_cygnus.py"
 
@@ -29,7 +29,8 @@ class LauncherInvocation:
         self.tmp_path = tmp_path
         self.model = tmp_path / "model"
         self.data = tmp_path / "data"
-        self.persistent = tmp_path / "input2"
+        self.persistent_root = PersistentTestRoot("launch")
+        self.persistent = self.persistent_root.path
         self.packages = tmp_path / "python-packages"
         self.verl_das = tmp_path / "verl-das"
         for directory in (self.model, self.data, self.persistent, self.packages):

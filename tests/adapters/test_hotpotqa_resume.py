@@ -11,6 +11,7 @@ from cygnus.adapters.hotpotqa_launch import (
 )
 from cygnus.adapters.hotpotqa_resume import HotpotQaCheckpointRecovery
 from cygnus.adapters.verl_config import GrpoRecipe
+from tests.adapters.test_hotpotqa_report import PersistentTestRoot
 
 ROOT = Path(__file__).resolve().parents[2]
 HOTPOTQA_RECIPE = ROOT / "configs" / "verl" / "hotpotqa-async.yaml"
@@ -24,7 +25,8 @@ class ResumeFixture:
         self.tmp_path = tmp_path
         self.model = tmp_path / "model"
         self.data = tmp_path / "data"
-        self.persistent = tmp_path / "input2"
+        self.persistent_root = PersistentTestRoot("resume")
+        self.persistent = self.persistent_root.path
         for directory in (self.model, self.data, self.persistent):
             directory.mkdir(parents=True, exist_ok=True)
         self.data.joinpath("train.parquet").write_bytes(b"train")

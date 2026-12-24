@@ -18,6 +18,7 @@ from cygnus.adapters.hotpotqa_launch import (
     HotpotQaRunPreparer,
 )
 from cygnus.adapters.verl_config import GrpoRecipe
+from tests.adapters.test_hotpotqa_report import PersistentTestRoot
 
 TRACED_LAUNCH = "cygnus/adapters/hotpotqa_launch.py"
 
@@ -32,7 +33,8 @@ class LaunchFixture:
         self.tmp_path = tmp_path
         self.model = tmp_path / "model"
         self.data = tmp_path / "data"
-        self.persistent = tmp_path / "input2"
+        self.persistent_root = PersistentTestRoot("launch")
+        self.persistent = self.persistent_root.path
         for directory in (self.model, self.data, self.persistent):
             directory.mkdir(parents=True, exist_ok=True)
         self.data.joinpath("train.parquet").write_bytes(b"train")
