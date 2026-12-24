@@ -161,6 +161,82 @@ uv run python scripts/audit_health.py --run-dir "$RUN_DIR" --step 10 \
   τ），同样只报告；
 - 报告标题与首部标出臂与形状，健康曲线多出 gate mean 与低置信准确率两栏。
 
+## 打分段训练臂（`SCORING_ARM=rubric-rlcr-st`）
+
+ADR-0008 新增并列臂 `rubric-rlcr-st`：打分段作为独立训练行进入共享 actor 更新，
+按 question 与段类型分别成组计算 GRPO advantage，打分段以纯 Brier 项
+`1 − (o−q)²` 训练。旧 `rubric-rlcr` 臂与默认路径逐字不变。
+
+```bash
+SCORING_ARM=rubric-rlcr-st \
+bash scripts/launch_rubric_rlcr_cygnus.sh
+```
+
+- `SCORING_ARM`：留空 = 旧 `rubric-rlcr` 臂；`rubric-rlcr-st` = 同步双段打分段训练臂。
+  其它取值直接 `exit 2`。该臂不能与 `REWARD_ARM`（`a` 或 `b`）、延迟打分
+  （`CYGNUS_DEFERRED_SCORING` 非 0）组合，异步 launcher
+  （`launch_rubric_rlcr_async_cygnus.sh`）也直接拒绝它；这些组合在启动时明确失败，
+  不会回退到旧打分段推理。
+- 该臂钉死配方 `configs/verl/rubric-rlcr-st.yaml`、agent loop
+  `scoring_training_agent`（`configs/verl/scoring_training_agent_loop.yaml`）与
+  manager class `cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager`。
+  旧臂钉死 `cygnus.adapters.health.HealthAgentLoopManager`；full 模式拒绝任何其它
+  `AGENT_LOOP_MANAGER_CLASS`，该值写入 `launch_env.txt` 并在续跑时冻结比对。
+- `SEGMENT_LOSS_MODE` 固定为 `joint_token_mean`（`L_solve + λL_scoring`，`λ=1`），
+  其它取值 `exit 2`。
+- **每步 optimizer step 数**：verl 会把 `ppo_mini_batch_size` 乘以 `rollout.n`。
+  st 臂每步行数翻倍（2048 → 4096），因此 launcher 把 `PPO_MINI_BATCH_SIZE` 设为
+  `MINI_BATCH * 2 = 128`（128 × 32 = 4096 行），保持与旧臂（64 × 32 = 2048 行）
+  相同的「每个 global step 一次 optimizer step」语义；旧臂仍是 64。该值写入
+  `launch_env.txt` 并在续跑时冻结比对。
+
+### run provenance
+
+launcher 通过 `scripts/scoring_arm_provenance.py` 从 `cygnus.reward.reflective`
+的版本化 rubric 代码读取 provenance（忽略环境里残留的 `CYGNUS_RUBRIC_VERSION` /
+`CYGNUS_SCORING_PROMPT_HASH` 等值），写入 `launch_env.txt` 与 `env.txt`，导出为
+`CYGNUS_*` 环境变量并经 `ray_kwargs.ray_init.runtime_env.env_vars` 送到 Ray actor：
+
+- `RUBRIC_VERSION`：`ReflectiveRubric.VERSION`（当前 `reflective-v1`）；
+- `SCORING_PROMPT_HASH`：`ReflectiveRubric().template_hash()`（版本化 rubric 模板哈希）；
+- `SCORING_TEMPERATURE=0.7`、`SCORING_TOP_P=1.0`：打分段采样参数（非 greedy）；
+- `SCORING_LOSS_WEIGHT=1.0`：`λ`；
+- `SEGMENT_LOSS_MODE=joint_token_mean`；
+- `SEGMENT_LOSS_INTEGRATION=pilot_validation_required`：联合段损失的组装与遥测已暴露，
+  但 verl 0.9 没有自定义 actor loss hook，其 actor 接线与每段梯度范数必须由真实训练
+  instance 的 pilot 确认；在此之前报告把它列为证据缺口，不当作已验证。
+
+### 遥测落盘与汇总
+
+st 臂的遥测都写在 `$RUN_DIR` 下：
+
+- `reward_diagnostics/segment_update_telemetry.jsonl`：segment 更新接缝的追加式 JSONL。
+  `expanded_batch` 事件记录每步展开后的 solve/scoring 行数、`missing_pairs` 与集成缺口；
+  `update_plan` 事件记录每段 `effective_tokens`、`accepted`、`parse_failures`、
+  `truncated`、`unique_confidences`、`reward_mean`、`advantage_mean`、
+  `nonzero_advantage_proportion`、old/new logprob 与 ratio 摘要、`gradient_norm_status`
+  （可用时附 `gradient_norm`）。目录由 `CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR` 指定
+  （launcher 设为 `DIAG_DIR`）。
+- `reward_diagnostics/reward-diagnostics-*.jsonl`：逐 rollout 奖励诊断；
+  `reward_summary.json`：`summarize_reward_diagnostics.py` 汇总；
+  `scoring_costs.json`：`summarize_scoring_costs.py` 汇总的打分段耗时占比。
+
+汇总命令：
+
+```bash
+uv run python scripts/summarize_reward_diagnostics.py \
+    "$RUN_DIR/reward_diagnostics" "$RUN_DIR/reward_summary.json"
+uv run python scripts/summarize_scoring_costs.py \
+    "$RUN_DIR/reward_summary.json" "$RUN_DIR/metrics.jsonl" \
+    "$RUN_DIR/scoring_costs.json"
+```
+
+`finish_run` 调用的 `scripts/report_rubric_rlcr_run.py` 会读 `launch_env.txt` 的
+`SCORING_ARM`（缺失时回退到环境变量）：st 臂输出单独的 `report.json` / `report.md`，
+列出臂名、rubric 版本、prompt 哈希、segment 遥测路径与证据缺口（遥测缺失、无
+`update_plan` 记录、梯度范数缺失、奖励诊断为空、`pilot_validation_required` 等），
+不套用旧臂的三条成立判据；旧臂报告保持不变。
+
 ## 不在范围内
 
 - B2 期望值读出在本仓库内不存在，因此没有 C 臂；`双峰 + B2` 同样不开。

@@ -1,0 +1,243 @@
+"""Prompt-quality and calibration aggregates for the old/new comparison.
+
+Only responses accepted by the scoring training gate enter calibration. The
+loose confidence parse, evidence overlap and re-solving indicators are separate
+auditable diagnostics, never substitutes for a failed strict parse.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import asdict, dataclass
+from typing import Iterable, Mapping, Sequence
+
+from cygnus.reward.calibration import Calibrator
+from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch
+
+
+@dataclass(frozen=True)
+class PromptQualityObservation:
+    """One response's transparent prompt-quality diagnostics."""
+
+    concrete_evidence: bool
+    re_solving: bool | None
+    character_count: int
+    word_count: int
+
+
+class ScoringResponseQuality:
+    """Measures reproducible lexical proxies for grounding and re-solving."""
+
+    VERSION = "lexical-proxy-v1"
+
+    def __init__(
+        self,
+        answer_extractor: AnswerExtractor | None = None,
+        normalized: NormalizedExactMatch | None = None,
+    ) -> None:
+        self.answer_extractor = answer_extractor or AnswerExtractor()
+        self.normalized = normalized or NormalizedExactMatch()
+
+    def observe(self, response: str, solve_segment: str) -> PromptQualityObservation:
+        return PromptQualityObservation(
+            concrete_evidence=self.concrete_evidence(response, solve_segment),
+            re_solving=self.re_solving(response, solve_segment),
+            character_count=len(response),
+            word_count=len(response.split()),
+        )
+
+    def concrete_evidence(self, response: str, solve_segment: str) -> bool:
+        analysis = response.split("<analysis>", 1)[-1].split("</analysis>", 1)[0]
+        if "<analysis>" not in response:
+            return False
+        if self.answer_extractor.last_answer(response) is not None:
+            return False
+        solution_numbers = set(self.numbers(solve_segment))
+        for sentence in self.sentences(analysis):
+            if self.answer_extractor.last_answer(sentence) is not None:
+                continue
+            if self.numbers(sentence) and not (
+                set(self.numbers(sentence)) & solution_numbers
+            ):
+                continue
+            if set(self.numbers(sentence)) & solution_numbers:
+                return True
+            terms = self.content_terms(sentence)
+            if terms & self.content_terms(solve_segment):
+                return True
+        return False
+
+    @staticmethod
+    def sentences(text: str) -> tuple[str, ...]:
+        return tuple(
+            part.strip() for part in re.split(r"(?<=[.!?])\s+|\n+", text)
+            if part.strip()
+        )
+
+    @staticmethod
+    def numbers(text: str) -> tuple[str, ...]:
+        return tuple(re.findall(r"(?<![A-Za-z])\d+(?:\.\d+)?", text))
+
+    def content_terms(self, text: str) -> set[str]:
+        return {
+            term for term in self.normalized.normalize(text).split()
+            if len(term) >= 3
+        }
+
+    def re_solving(self, response: str, solve_segment: str) -> bool | None:
+        replacement = self.answer_extractor.last_answer(response)
+        return None if replacement is None else True
+
+
+class PromptComparisonSummary:
+    """One prompt version's parse, calibration and length summary."""
+
+    def __init__(
+        self,
+        calibrator: Calibrator | None = None,
+        quality: ScoringResponseQuality | None = None,
+    ) -> None:
+        self.calibrator = calibrator or Calibrator()
+        self.quality = quality or ScoringResponseQuality()
+
+    def build(self, records: Sequence[Mapping[str, object]]) -> dict[str, object]:
+        confidences = [record["confidence"] for record in records]
+        outcomes = [int(record["outcome"]) for record in records]
+        calibration = self.calibrator.report(confidences, outcomes)
+        lengths = [len(str(record["response"])) for record in records]
+        qualities = [
+            self.quality.observe(str(record["response"]), str(record["solve_segment"]))
+            for record in records
+        ]
+        resolving = [quality.re_solving for quality in qualities if quality.re_solving is not None]
+        return {
+            "n": len(records),
+            "valid_calibration_n": calibration.n,
+            "parse_rate": calibration.n / len(records) if records else None,
+            "parse_failures": sum(
+                1 for record in records
+                if record["confidence"] is None and not record["truncated"]
+            ),
+            "truncated_count": sum(bool(record["truncated"]) for record in records),
+            "accuracy": self.mean(outcomes),
+            "auroc": calibration.auroc,
+            "brier_score": calibration.brier_score,
+            "ece": calibration.ece,
+            "mean_confidence": self.mean([
+                confidence for confidence in confidences if confidence is not None
+            ]),
+            "concrete_evidence_rate": self.mean([
+                int(quality.concrete_evidence) for quality in qualities
+            ]),
+            "re_solving_rate": self.mean([int(value) for value in resolving]),
+            "re_solving_defined_n": len(resolving),
+            "re_solving_undefined_n": len(qualities) - len(resolving),
+            "length_characters": self.length_summary(lengths),
+        }
+
+    @staticmethod
+    def length_summary(values: Sequence[int]) -> dict[str, float | int | None]:
+        if not values:
+            return {"n": 0, "min": None, "p50": None, "p90": None, "max": None, "mean": None}
+        ordered = sorted(values)
+        return {
+            "n": len(values),
+            "min": ordered[0],
+            "p50": ordered[(len(ordered) - 1) // 2],
+            "p90": ordered[int(0.9 * (len(ordered) - 1))],
+            "max": ordered[-1],
+            "mean": sum(ordered) / len(ordered),
+        }
+
+    @staticmethod
+    def mean(values: Iterable[float | int]) -> float | None:
+        present = list(values)
+        return sum(present) / len(present) if present else None
+
+
+class RubricPromptComparisonReporter:
+    """Builds per-version summaries and a predeclared review decision."""
+
+    LEGACY = "legacy-single-user-v1"
+    REFLECTIVE = "reflective-v1"
+
+    def __init__(self, summary: PromptComparisonSummary | None = None) -> None:
+        self.summary = summary or PromptComparisonSummary()
+
+    def report(self, records: Iterable[Mapping[str, object]]) -> dict[str, object]:
+        grouped: dict[str, list[Mapping[str, object]]] = {}
+        for record in records:
+            grouped.setdefault(str(record["prompt_version"]), []).append(record)
+        versions = {
+            version: self.summary.build(grouped.get(version, []))
+            for version in (self.LEGACY, self.REFLECTIVE)
+        }
+        return {
+            "quality_proxy_version": ScoringResponseQuality.VERSION,
+            "quality_proxy_boundary": (
+                "Lexical evidence overlap and answer-tag replacement are diagnostic "
+                "proxies, not semantic proof of grounding or re-solving."
+            ),
+            "versions": versions,
+            "observations": [
+                {
+                    "model": record["model"],
+                    "dataset": record["dataset"],
+                    "example_id": record["example_id"],
+                    "prompt_version": record["prompt_version"],
+                    "prompt_hash": record["prompt_hash"],
+                    "quality": asdict(self.summary.quality.observe(
+                        str(record["response"]), str(record["solve_segment"])
+                    )),
+                }
+                for record in records
+            ],
+            "decision": self.decision(versions),
+        }
+
+    @staticmethod
+    def decision(versions: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
+        legacy = versions["legacy-single-user-v1"]
+        reflective = versions["reflective-v1"]
+        reasons = []
+        if not reflective["n"] or not legacy["n"]:
+            reasons.append("incomplete_prompt_pairs")
+        else:
+            if not reflective["valid_calibration_n"] or not legacy["valid_calibration_n"]:
+                reasons.append("missing_valid_calibration")
+            if reflective["auroc"] is None or legacy["auroc"] is None:
+                reasons.append("undefined_auroc")
+            if reflective["brier_score"] is None or legacy["brier_score"] is None:
+                reasons.append("undefined_brier")
+            if reflective["parse_rate"] < legacy["parse_rate"] - 0.10:
+                reasons.append("parse_rate_regression_over_0_10")
+            if (
+                reflective["brier_score"] is not None
+                and legacy["brier_score"] is not None
+                and reflective["brier_score"] > legacy["brier_score"] + 0.05
+            ):
+                reasons.append("brier_regression_over_0_05")
+            if (
+                reflective["auroc"] is not None
+                and legacy["auroc"] is not None
+                and reflective["auroc"] < legacy["auroc"] - 0.10
+            ):
+                reasons.append("auroc_regression_over_0_10")
+        evidence_reasons = {
+            "missing_valid_calibration", "undefined_auroc", "undefined_brier"
+        }
+        status = (
+            "insufficient_evidence"
+            if any(reason in evidence_reasons for reason in reasons)
+            else "human_review" if reasons else "retain_reflective"
+        )
+        return {
+            "status": status,
+            "reasons": reasons,
+            "thresholds": {
+                "parse_rate_delta": 0.10,
+                "brier_score_delta": 0.05,
+                "auroc_delta": 0.10,
+            },
+            "prompt_search_performed": False,
+        }

@@ -1,0 +1,320 @@
+"""Framework-facing solve/scoring mini-batch normalization and policy loss.
+
+The pinned verl FSDP engine counts effective tokens once per global
+mini-batch. Its micro-batches then call the joint loss with those same global
+counts. Keeping the actual tensor computation here makes it executable with
+real torch without pretending that a local test exercised Ray or FSDP.
+"""
+
+from __future__ import annotations
+
+import importlib
+import math
+import os
+from typing import Any, Mapping, Sequence
+
+from cygnus.adapters.segment_loss_update import SegmentUpdateTelemetryLog
+
+SEGMENT_TYPES = ("solve", "scoring")
+SEGMENT_LOSS_MODE = "joint_token_mean"
+SEGMENT_LOSS_MODE_ENV = "CYGNUS_SEGMENT_LOSS_MODE"
+SCORING_LOSS_WEIGHT_ENV = "CYGNUS_SCORING_LOSS_WEIGHT"
+
+
+class SegmentMiniBatchNormalizer:
+    """Compute the two global mini-batch token denominators before splitting."""
+
+    def prepare(self, data: Any, dp_group: Any) -> None:
+        if os.environ.get(SEGMENT_LOSS_MODE_ENV) != SEGMENT_LOSS_MODE:
+            return
+        if "segment_type" not in data:
+            raise ValueError("joint_token_mean requires per-row segment_type in FSDP")
+        segment_types = self.segment_types(data)
+        loss_mask = data["loss_mask"]
+        torch = importlib.import_module("torch")
+        counts = []
+        for segment_type in SEGMENT_TYPES:
+            rows = torch.tensor(
+                [item == segment_type for item in segment_types],
+                dtype=torch.bool,
+                device=loss_mask.device,
+            )
+            counts.append((loss_mask * rows.unsqueeze(-1)).sum())
+        global_counts = torch.stack(counts).to(dtype=torch.int64)
+        torch.distributed.all_reduce(
+            global_counts,
+            op=torch.distributed.ReduceOp.SUM,
+            group=dp_group,
+        )
+        NonTensorData = getattr(
+            importlib.import_module("tensordict"), "NonTensorData"
+        )
+        data["segment_batch_num_tokens"] = NonTensorData(
+            tuple(global_counts.tolist()), batch_size=[]
+        )
+
+    @staticmethod
+    def segment_types(data: Any) -> list[str]:
+        value = data.get("segment_type")
+        if value is None:
+            raise ValueError("joint_token_mean requires per-row segment_type")
+        if hasattr(value, "tolist"):
+            value = value.tolist()
+        result = [str(item) for item in value]
+        unknown = sorted(set(result) - set(SEGMENT_TYPES))
+        if unknown:
+            raise ValueError(f"unsupported segment_type values: {unknown}")
+        return result
+
+
+class DirectSegmentGradientEvidence:
+    """Observe both segment gradients without changing the shared update.
+
+    The FSDP patch retains the two segment loss terms while it accumulates the
+    ordinary joint backward. This observer then suspends FSDP2 gradient sync,
+    measures each term over all micro-batches, and restores the original joint
+    gradients before clipping and the optimizer step. DTensor squared norms
+    already have FSDP's DP-average semantics. The no-sync observation is local,
+    so its square sum is multiplied by dp_size squared before the same shard
+    reduction; parameter norms are summed in squared space before the root.
+    """
+
+    SCOPE = "pre_clip_full_parameter_microbatch_accumulated"
+
+    def measure(
+        self,
+        parameters: Sequence[Any],
+        *,
+        solve_losses: Sequence[Any],
+        scoring_losses: Sequence[Any],
+        module: Any,
+        dp_size: int,
+        rank: int,
+        partition_id: str,
+        global_step: int,
+    ) -> dict[str, Any]:
+        torch = importlib.import_module("torch")
+        parameters = list(parameters)
+        if len(solve_losses) != len(scoring_losses):
+            raise ValueError("ST gradient evidence needs both terms per micro-batch")
+        if int(dp_size) < 1:
+            raise ValueError("ST gradient evidence requires a positive DP size")
+        original = [parameter.grad for parameter in parameters]
+        metrics = {}
+        module.set_requires_gradient_sync(False)
+        try:
+            for segment_type, losses in zip(
+                SEGMENT_TYPES, (solve_losses, scoring_losses), strict=True
+            ):
+                self._zero(parameters)
+                for loss in losses:
+                    loss.backward(
+                        retain_graph=segment_type == "solve"
+                    )
+                norm = self._norm(
+                    torch,
+                    parameters,
+                    scale=int(dp_size) ** 2,
+                    dp_size=int(dp_size),
+                )
+                metrics[f"segment/{segment_type}/gradient_norm"] = norm
+                metrics[f"segment/{segment_type}/gradient_norm_status"] = (
+                    "available"
+                )
+            self._restore(parameters, original)
+            metrics["segment/joint/gradient_norm"] = self._norm(
+                torch, parameters, dp_size=int(dp_size)
+            )
+        finally:
+            module.set_requires_gradient_sync(True)
+            self._restore(parameters, original)
+        payload = {
+            "event": "segment_gradient",
+            "scope": self.SCOPE,
+            "gradient_aggregation": "sum_of_squares_before_sqrt",
+            "partition_id": partition_id,
+            "global_step": int(global_step),
+            "dp_size": int(dp_size),
+            "rank": int(rank),
+            "metrics": metrics,
+        }
+        if int(rank) == 0:
+            SegmentUpdateTelemetryLog.from_environment(os.environ).append(
+                payload
+            )
+        return payload
+
+    @staticmethod
+    def _zero(parameters: Sequence[Any]) -> None:
+        for parameter in parameters:
+            parameter.grad = None
+
+    @staticmethod
+    def _restore(parameters: Sequence[Any], original: Sequence[Any]) -> None:
+        for parameter, gradient in zip(parameters, original, strict=True):
+            parameter.grad = gradient
+
+    @staticmethod
+    def _norm(
+        torch: Any,
+        parameters: Sequence[Any],
+        scale: float = 1.0,
+        dp_size: int = 1,
+    ) -> float:
+        squares = []
+        for parameter in parameters:
+            gradient = parameter.grad
+            if gradient is None:
+                continue
+            if dp_size > 1 and not hasattr(gradient, "full_tensor"):
+                raise ValueError(
+                    "ST DP gradient evidence requires DTensor gradients; "
+                    "a local tensor is not a global norm"
+                )
+            square = gradient.detach().pow(2).sum()
+            if hasattr(square, "full_tensor"):
+                square = DirectSegmentGradientEvidence._synchronize_square(square)
+            squares.append(square)
+        if not squares:
+            return 0.0
+        norm = float((torch.stack(squares).sum() * scale).sqrt().item())
+        if not math.isfinite(norm):
+            raise ValueError("ST segment gradient norm must be finite")
+        return norm
+
+    @staticmethod
+    def _synchronize_square(square: Any) -> Any:
+        return square.full_tensor()
+
+
+class SegmentGradientPilot:
+    """The isolated first-step direct-gradient experiment switch."""
+
+    ENV = "CYGNUS_ST_GRADIENT_PILOT"
+
+    @classmethod
+    def enabled(cls, environ: Mapping[str, str], global_step: int) -> bool:
+        if environ.get(cls.ENV) != "1":
+            return False
+        if environ.get(SEGMENT_LOSS_MODE_ENV) != SEGMENT_LOSS_MODE:
+            raise ValueError("ST gradient pilot requires joint_token_mean")
+        if int(global_step) != 1:
+            raise ValueError("ST gradient pilot is restricted to global step 1")
+        return True
+
+
+
+class SegmentLossTrace:
+    """Worker-local switch for retaining terms only during the first pilot."""
+
+    def __init__(self) -> None:
+        self.enabled = False
+
+    def activate(self, environ: Mapping[str, str], global_step: int) -> bool:
+        self.enabled = SegmentGradientPilot.enabled(environ, global_step)
+        return self.enabled
+
+
+
+class JointSegmentActorLoss:
+    """One shared actor loss with independent segment token normalization."""
+
+    def __init__(
+        self,
+        normalizer: SegmentMiniBatchNormalizer | None = None,
+        metric_module: Any = None,
+        trace: SegmentLossTrace | None = None,
+    ) -> None:
+        self.normalizer = normalizer or SegmentMiniBatchNormalizer()
+        self.metric_module = metric_module
+        self.trace = trace or SegmentLossTrace()
+
+    def compute(
+        self,
+        *,
+        policy_loss_fn: Any,
+        old_log_prob: Any,
+        log_prob: Any,
+        advantages: Any,
+        response_mask: Any,
+        segment_types: Sequence[str],
+        config: Any,
+        rollout_is_weights: Any,
+        dp_group: Any,
+        metric_aggregation: Any,
+    ) -> tuple[Any, dict[str, Any]]:
+        torch = importlib.import_module("torch")
+        metric_module = self.metric_module or importlib.import_module(
+            "verl.utils.metric"
+        )
+        unknown = sorted(set(segment_types) - set(SEGMENT_TYPES))
+        if unknown:
+            raise ValueError(f"unsupported segment_type values: {unknown}")
+        if len(segment_types) != response_mask.shape[0]:
+            raise ValueError("segment_type count must match the micro-batch rows")
+        scoring_weight = float(os.environ.get(SCORING_LOSS_WEIGHT_ENV, "1.0"))
+        if not math.isfinite(scoring_weight) or scoring_weight < 0.0:
+            raise ValueError("scoring loss weight must be non-negative and finite")
+        device = response_mask.device
+        masks = {}
+        for segment_type in SEGMENT_TYPES:
+            rows = torch.tensor(
+                [item == segment_type for item in segment_types],
+                dtype=torch.bool,
+                device=device,
+            )
+            masks[segment_type] = response_mask & rows.unsqueeze(-1)
+        results = {}
+        for segment_type in SEGMENT_TYPES:
+            results[segment_type] = policy_loss_fn(
+                old_log_prob=old_log_prob,
+                log_prob=log_prob,
+                advantages=advantages,
+                response_mask=masks[segment_type],
+                loss_agg_mode="token-sum",
+                config=config,
+                rollout_is_weights=rollout_is_weights,
+            )
+        global_counts = config.global_batch_info["segment_batch_num_tokens"]
+        denominators = self._denominators(global_counts)
+        losses = {
+            segment_type: results[segment_type][0] / denominators[segment_type]
+            for segment_type in SEGMENT_TYPES
+        }
+        joint_loss = losses["solve"] + scoring_weight * losses["scoring"]
+        metrics = {}
+        for segment_type in SEGMENT_TYPES:
+            local_count = int(masks[segment_type].sum())
+            if local_count > 0:
+                for key, value in results[segment_type][1].items():
+                    name = key.removeprefix("actor/")
+                    metrics[f"segment/{segment_type}/{name}"] = metric_module.Metric(
+                        value=value,
+                        aggregation=metric_module.AggregationType.MEAN,
+                    )
+            metrics[f"segment/{segment_type}/loss"] = metric_module.Metric(
+                value=losses[segment_type], aggregation=metric_aggregation
+            )
+            metrics[f"segment/{segment_type}/effective_tokens"] = metric_module.Metric(
+                value=int(global_counts[SEGMENT_TYPES.index(segment_type)]),
+                aggregation=metric_module.AggregationType.MEAN,
+            )
+        metrics["segment/joint/scoring_weight"] = metric_module.Metric(
+            value=scoring_weight, aggregation=metric_module.AggregationType.MEAN
+        )
+        if self.trace.enabled:
+            # The FSDP patch pops this private entry before normal Metric
+            # aggregation. Full runs never retain these autograd terms.
+            metrics["segment_gradient_terms"] = losses
+        return joint_loss, metrics
+
+    @staticmethod
+    def _denominators(global_counts: Sequence[int]) -> dict[str, int]:
+        if len(global_counts) != len(SEGMENT_TYPES):
+            raise ValueError("segment_batch_num_tokens must contain solve and scoring")
+        if any(int(value) < 0 for value in global_counts):
+            raise ValueError("segment mini-batch token counts must be non-negative")
+        return {
+            segment_type: max(1, int(global_counts[index]))
+            for index, segment_type in enumerate(SEGMENT_TYPES)
+        }

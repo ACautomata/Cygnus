@@ -99,6 +99,8 @@ class FakeTensor:
         return selected
 
     def __setitem__(self, key, value):
+        if isinstance(value, FakeTensor):
+            value = value.data
         if isinstance(key, tuple):
             row, column = key
             self.data[row][column] = value
@@ -109,6 +111,8 @@ class FakeTensor:
         return self
 
     def new_zeros(self, shape):
+        if len(shape) == 1:
+            return FakeTensor([0.0] * shape[0])
         rows, columns = shape
         return FakeTensor([[0.0] * columns for _ in range(rows)])
 
@@ -132,6 +136,8 @@ class FakeDataProto:
         return len(next(iter(self.batch.values())).data)
 
     def __getitem__(self, index):
+        if isinstance(index, str):
+            return self.non_tensor_batch[index]
         batch = {}
         for key, value in self.batch.items():
             row = value.data[index]

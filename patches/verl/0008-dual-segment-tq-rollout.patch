@@ -1,0 +1,106 @@
+--- a/verl/trainer/ppo/v1/agent_loop_tq.py
++++ b/verl/trainer/ppo/v1/agent_loop_tq.py
+@@ -16,6 +16,7 @@
+ """TransferQueue adapter for AgentLoopManager and AgentLoopWorker"""
+ 
+ import asyncio
++import importlib
+ import logging
+ import os
+ from typing import Any
+@@ -255,3 +256,26 @@
+                 for worker, chunk in zip(self.agent_loop_workers, chunkes, strict=False)
+             ]
+         )
++
++
++
++class DualSegmentAgentLoopWorkerTQ(AgentLoopWorkerTQ):
++    """Expand one completed ST rollout before writing its two TQ trajectories."""
++
++    async def _agent_loop_postprocess(self, output, validate, **kwargs) -> None:
++        if not output:
++            logger.warning("Empty ST output for prompt %s", kwargs["uid"])
++            return
++        if isinstance(output, list):
++            raise ValueError("rubric-rlcr-st requires one dual-segment output per rollout")
++        module = importlib.import_module("cygnus.adapters.dual_segment_training")
++        adapter = module.DualSegmentAgentLoopWorker.from_verl(self)
++        await adapter.postprocess(output, kwargs, validate)
++
++
++class DualSegmentAgentLoopManagerTQ(AgentLoopManagerTQ):
++    """TQ manager whose workers expand ST rows at their real completion seam."""
++
++    def __init__(self, *args, **kwargs):
++        self.agent_loop_workers_class = ray.remote(DualSegmentAgentLoopWorkerTQ)
++        AgentLoopManager.__init__(self, *args, **kwargs)
+--- a/verl/trainer/ppo/v1/trainer_base.py
++++ b/verl/trainer/ppo/v1/trainer_base.py
+@@ -13,6 +13,7 @@
+ # limitations under the License.
+ 
+ import json
++import importlib
+ import logging
+ import math
+ import os
+@@ -1588,6 +1589,8 @@
+     def _compute_advantage(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+         """Compute the advantage of the batch."""
+         fields = ["uid", "response_mask", "rm_scores", "rollout_log_probs", "old_log_probs", "ref_log_prob", "values"]
++        if os.environ.get("CYGNUS_SCORING_ARM") == "rubric-rlcr-st":
++            fields.append("extra_fields")
+         data = tq.kv_batch_get(keys=batch.keys, partition_id=batch.partition_id, select_fields=fields)
+ 
+         response_mask = data["response_mask"]
+@@ -1616,6 +1619,7 @@
+             data, is_metrics = compute_rollout_correction_and_add_to_batch(data, rollout_corr_config)
+             metrics.update(is_metrics)
+ 
++        segment_recorder = self._segment_advantage_recorder(batch)
+         # 3. compute advantages
+         data = compute_advantage_for_multi_trajectories(
+             data,
+@@ -1628,6 +1632,14 @@
+             config=self.config.algorithm,
+         )
+ 
++        if segment_recorder is not None:
++            segment_recorder.record(
++                data=data,
++                batch_keys=batch.keys,
++                partition_id=batch.partition_id,
++                global_step=self.global_steps,
++            )
++
+         # 4. write nested advantages and returns back to TransferQueue
+         fields = ["advantages", "returns"]
+         if self.config.algorithm.use_kl_in_reward:
+@@ -1645,6 +1657,17 @@
+         batch = tq.kv_batch_put(keys=batch.keys, partition_id=batch.partition_id, fields=output)
+ 
+         return batch
++
++    def _segment_advantage_recorder(self, batch: KVBatchMeta):
++        """Observe actual ST GRPO groups without changing their computation."""
++        if batch.partition_id != "train":
++            return None
++        if os.environ.get("CYGNUS_SCORING_ARM") != "rubric-rlcr-st":
++            return None
++        if os.environ.get("CYGNUS_SEGMENT_LOSS_MODE") != "joint_token_mean":
++            raise ValueError("rubric-rlcr-st requires joint_token_mean for TQ GRPO telemetry")
++        module = importlib.import_module("cygnus.adapters.segment_loss_update")
++        return module.SegmentTqAdvantageRecorder.from_environment(os.environ)
+ 
+     def _update_critic(self, batch: KVBatchMeta, metrics: dict) -> KVBatchMeta:
+         """Update the critic network."""
+@@ -1700,6 +1723,8 @@
+             "dataloader_kwargs": {"shuffle": self.config.actor_rollout_ref.actor.shuffle},
+             "temperature": self.config.actor_rollout_ref.rollout.temperature,
+         }
++        if os.environ.get("CYGNUS_SCORING_ARM") == "rubric-rlcr-st":
++            extra_info["global_steps"] = self.global_steps
+         batch.extra_info.update(extra_info)
+ 
+         output: TensorDict = self.actor_rollout_wg.update_actor(batch)

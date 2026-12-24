@@ -25,6 +25,7 @@ class TextGeneration:
     token_ids: tuple[int, ...]
     stop_reason: str | None = None
     weight_step: int | None = None
+    logprobs: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)

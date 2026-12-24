@@ -9,16 +9,15 @@
 #   5. the scorer health record on a fixed slice at step 0 and every 10 steps
 #      (HEALTH_ENABLED=1 by default; it never changes the training batch)
 #
-# This T10 entry point accepts only the complete 234-step Math experiment.
+# The full mode accepts only the complete 234-step Math experiment. The
+# explicit st-pilot mode performs one shared ST actor update for #150; it is
+# never a substitute for the full experiment.
 # PRECHECK_ONLY=1 performs read-only checks and exits before any run directory,
 # framework patch, Ray process, vLLM server, or training process is started.
-# PLAN_ONLY=1 renders the run plan (arm recipe overrides, shared arm record,
-# and exported reward shape/tau) through the same production commands and
-# exits before the DCU-only checks; it is for local verification without DCU.
 #
 # Overridable environment variables:
-#   EXPERIMENT_MODE (must be full), PRECHECK_ONLY, PLAN_ONLY, PYTHON_BIN,
-#   RUN_NAME, RUN_SHA,
+#   EXPERIMENT_MODE (full or st-pilot; pilot requires SCORING_ARM=rubric-rlcr-st),
+#   PRECHECK_ONLY, RUN_NAME, RUN_SHA,
 #   PROJECT_ROOT, VERL_DAS_ROOT, MODEL_PATH,
 #   DATA_DIR, CKPT_ROOT, RUN_ROOT, RECIPE_PATH, AGENT_LOOP_CONFIG,
 #   DEFAULT_AGENT_LOOP, TOTAL_STEPS, SAVE_FREQ, RESUME_MODE,
@@ -32,7 +31,12 @@
 #   REWARD_TAU (only for REWARD_ARM=b; defaults to 0.2),
 #   ARM_RECORD_DIR (required by REWARD_ARM: one shared persistent directory
 #     outside RUN_DIR where both arms record their deployment; give each
-#     experiment, including each tau of a scan, its own directory)
+#     experiment, including each tau of a scan, its own directory),
+#   SCORING_ARM (empty = the existing rubric-rlcr arm; rubric-rlcr-st selects
+#     the synchronous dual-segment scoring-gradient arm; it cannot be combined
+#     with REWARD_ARM or deferred scoring). AGENT_LOOP_MANAGER_CLASS is pinned
+#     per arm (the health manager for the old arm, the dual segment manager
+#     for the st arm); any other value is rejected in full mode.
 # Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
@@ -43,9 +47,25 @@ VERL_DAS_ROOT=${VERL_DAS_ROOT:-${PROJECT_ROOT}/src/third_party/verl-das}
 PATCH_STATE_CHECKED=0
 MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
 DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}
-RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}
-AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml}
-DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
+SCORING_ARM=${SCORING_ARM:-}
+SEGMENT_LOSS_MODE=${SEGMENT_LOSS_MODE:-}
+# An old-arm launch must not inherit the previous arm's runtime switches.
+# The ST branch below derives every value from its own versioned provenance.
+unset CYGNUS_SCORING_ARM CYGNUS_RUBRIC_VERSION CYGNUS_SCORING_PROMPT_HASH
+unset CYGNUS_SCORING_TEMPERATURE CYGNUS_SCORING_TOP_P CYGNUS_SCORING_LOSS_WEIGHT
+unset CYGNUS_SEGMENT_LOSS_MODE CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr-st.yaml}
+    SEGMENT_LOSS_MODE="joint_token_mean"
+    AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml}
+    DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-scoring_training_agent}
+AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager}
+else
+    RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rubric-rlcr.yaml}
+    AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG:-${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml}
+    DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP:-rubric_agent}
+AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS:-cygnus.adapters.health.HealthAgentLoopManager}
+fi
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}
 REWARD_NUM_WORKERS=${REWARD_NUM_WORKERS:-1}
 # Empty keeps the current single-run behavior. ``a``/``b`` run one arm of the
@@ -55,18 +75,47 @@ REWARD_TAU=${REWARD_TAU:-}
 ARM_RECORD_DIR=${ARM_RECORD_DIR:-}
 GROUP_TIMEOUT_S=${GROUP_TIMEOUT_S:-600}
 EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}
+ST_GRADIENT_PILOT=0
+ST_PILOT=0
+if [[ "${EXPERIMENT_MODE}" == "st-pilot" ]]; then
+    ST_PILOT=1
+fi
 PRECHECK_ONLY=${PRECHECK_ONLY:-0}
 PLAN_ONLY=${PLAN_ONLY:-0}
 PYTHON_BIN=${PYTHON_BIN:-/usr/bin/python3}
 REQUIRE_FULL_MATH=1
 RUN_SHA=${RUN_SHA:-$(git -C "${REPO_ROOT}" rev-parse --short HEAD 2>/dev/null || echo nogit)}
 RUN_NAME=${RUN_NAME:-rubric-rlcr-$(date +%Y%m%d-%H%M%S)-${RUN_SHA}}
-TOTAL_STEPS=${TOTAL_STEPS:-234}
-SAVE_FREQ=${SAVE_FREQ:-10}
-RESUME_MODE=${RESUME_MODE:-auto}
-TRAIN_BATCH=${TRAIN_BATCH:-64}
-ROLLOUT_N=${ROLLOUT_N:-32}
+if [[ "${ST_PILOT}" == "1" ]]; then
+    TOTAL_STEPS=${TOTAL_STEPS:-1}
+    SAVE_FREQ=${SAVE_FREQ:-1}
+else
+    TOTAL_STEPS=${TOTAL_STEPS:-234}
+    SAVE_FREQ=${SAVE_FREQ:-10}
+fi
+if [[ "${ST_PILOT}" == "1" ]]; then
+    RESUME_MODE=${RESUME_MODE:-disable}
+else
+    RESUME_MODE=${RESUME_MODE:-auto}
+fi
+if [[ "${ST_PILOT}" == "1" ]]; then
+    TRAIN_BATCH=${TRAIN_BATCH:-1}
+    ROLLOUT_N=${ROLLOUT_N:-8}
+else
+    TRAIN_BATCH=${TRAIN_BATCH:-64}
+    ROLLOUT_N=${ROLLOUT_N:-32}
+fi
 MINI_BATCH=${MINI_BATCH:-${TRAIN_BATCH}}
+# verl multiplies ppo_mini_batch_size by rollout.n to get the number of
+# samples in one optimizer step. The st arm expands each rollout into a solve
+# row and a scoring row (2048 -> 4096 rows), so it doubles the mini batch to
+# keep one optimizer step per global step like the old arm. The old arm's
+# default stays the recipe's 64.
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    PPO_MINI_BATCH_SIZE=$((MINI_BATCH * 2))
+else
+    PPO_MINI_BATCH_SIZE=${MINI_BATCH}
+fi
 MICRO_BATCH=${MICRO_BATCH:-1}
 MAX_PROMPT_LEN=${MAX_PROMPT_LEN:-1024}
 MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN:-4096}
@@ -84,8 +133,13 @@ OPTIMIZER_OFFLOAD=${OPTIMIZER_OFFLOAD:-false}
 FSDP_OFFLOAD_POLICY=${FSDP_OFFLOAD_POLICY:-true}
 HEALTH_ENABLED=${HEALTH_ENABLED:-1}
 HEALTH_SLICE_PATH=${HEALTH_SLICE_PATH:?"set HEALTH_SLICE_PATH to the external dataset mount"}
-HEALTH_INTERVAL=${HEALTH_INTERVAL:-10}
-HEALTH_SLICE_SIZE=${HEALTH_SLICE_SIZE:-500}
+if [[ "${ST_PILOT}" == "1" ]]; then
+    HEALTH_INTERVAL=${HEALTH_INTERVAL:-1}
+    HEALTH_SLICE_SIZE=${HEALTH_SLICE_SIZE:-8}
+else
+    HEALTH_INTERVAL=${HEALTH_INTERVAL:-10}
+    HEALTH_SLICE_SIZE=${HEALTH_SLICE_SIZE:-500}
+fi
 HEALTH_ROLLOUTS_PER_QUESTION=${HEALTH_ROLLOUTS_PER_QUESTION:-4}
 HEALTH_CONCURRENCY=${HEALTH_CONCURRENCY:-64}
 HEALTH_SOLVE_MAX_TOKENS=${HEALTH_SOLVE_MAX_TOKENS:-${MAX_RESPONSE_LEN}}
@@ -102,10 +156,32 @@ export VLLM_PLUGINS=""
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 
-if [[ "${EXPERIMENT_MODE}" != "full" ]]; then
-    echo "ERROR: T10 accepts only EXPERIMENT_MODE=full; reduced runs are rejected" >&2
-    exit 2
-fi
+case "${EXPERIMENT_MODE}" in
+    full)
+        if [[ -n "${CYGNUS_ST_GRADIENT_PILOT:-}" && "${CYGNUS_ST_GRADIENT_PILOT}" != "0" ]]; then
+            echo "ERROR: full training rejects an ambient CYGNUS_ST_GRADIENT_PILOT; use a separate st-pilot run" >&2
+            exit 2
+        fi
+        ST_GRADIENT_PILOT=0
+        export CYGNUS_ST_GRADIENT_PILOT=0
+        ;;
+    st-pilot)
+        if [[ "${SCORING_ARM}" != "rubric-rlcr-st" ]]; then
+            echo "ERROR: EXPERIMENT_MODE=st-pilot requires SCORING_ARM=rubric-rlcr-st" >&2
+            exit 2
+        fi
+        if [[ -n "${CYGNUS_ST_GRADIENT_PILOT:-}" && "${CYGNUS_ST_GRADIENT_PILOT}" != "1" ]]; then
+            echo "ERROR: st-pilot fixes CYGNUS_ST_GRADIENT_PILOT=1" >&2
+            exit 2
+        fi
+        ST_GRADIENT_PILOT=1
+        export CYGNUS_ST_GRADIENT_PILOT=1
+        ;;
+    *)
+        echo "ERROR: EXPERIMENT_MODE must be full or st-pilot, got '${EXPERIMENT_MODE}'" >&2
+        exit 2
+        ;;
+esac
 if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
     if (( TOTAL_STEPS != 234 || TRAIN_BATCH != 64 || ROLLOUT_N != 32 || MINI_BATCH != 64 || MAX_PROMPT_LEN != 1024 || MAX_RESPONSE_LEN != 4096 || SAVE_FREQ != 10 || HEALTH_INTERVAL != 10 || HEALTH_SLICE_SIZE != 500 || HEALTH_SCORING_MAX_TOKENS != 512 )); then
         echo "ERROR: the full Math recipe is fixed; the complete Math settings cannot be reduced" >&2
@@ -115,9 +191,24 @@ if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
         echo "ERROR: the full Math context and health generation budgets are fixed; the complete Math settings cannot be reduced" >&2
         exit 2
     fi
-    if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "rubric_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
-        echo "ERROR: the full rubric-rlcr method wiring is fixed; the complete Math settings cannot be changed" >&2
-        exit 2
+    if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+        if [[ "${AGENT_LOOP_MANAGER_CLASS}" != "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager" ]]; then
+            echo "ERROR: rubric-rlcr-st pins AGENT_LOOP_MANAGER_CLASS to cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager, got '${AGENT_LOOP_MANAGER_CLASS}'" >&2
+            exit 2
+        fi
+        if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "scoring_training_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml" || "${PPO_MINI_BATCH_SIZE}" != "128" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+            echo "ERROR: the full rubric-rlcr-st method wiring is fixed; the complete Math settings cannot be changed" >&2
+            exit 2
+        fi
+    else
+        if [[ "${AGENT_LOOP_MANAGER_CLASS}" != "cygnus.adapters.health.HealthAgentLoopManager" ]]; then
+            echo "ERROR: the rubric-rlcr arm pins AGENT_LOOP_MANAGER_CLASS to cygnus.adapters.health.HealthAgentLoopManager, got '${AGENT_LOOP_MANAGER_CLASS}'" >&2
+            exit 2
+        fi
+        if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "rubric_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/rubric_agent_loop.yaml" || "${PPO_MINI_BATCH_SIZE}" != "64" || "${HEALTH_REASK_MAX_TOKENS}" != "20" || "${HEALTH_SEED}" != "43" || "${HEALTH_TEMPERATURE}" != "0.7" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+            echo "ERROR: the full rubric-rlcr method wiring is fixed; the complete Math settings cannot be changed" >&2
+            exit 2
+        fi
     fi
     if [[ "${HEALTH_ENABLED}" != "1" || "${RESUME_MODE}" != "auto" ]]; then
         echo "ERROR: the full Math experiment requires HEALTH_ENABLED=1 and RESUME_MODE=auto" >&2
@@ -132,9 +223,31 @@ if [[ "${EXPERIMENT_MODE}" == "full" ]]; then
         exit 2
     fi
 fi
-if [[ "${PRECHECK_ONLY}" != "0" && "${PRECHECK_ONLY}" != "1" ]]; then
-    echo "ERROR: PRECHECK_ONLY must be 0 or 1" >&2
-    exit 2
+if [[ "${EXPERIMENT_MODE}" == "st-pilot" ]]; then
+    if [[ "${AGENT_LOOP_MANAGER_CLASS}" != "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager" ]]; then
+        echo "ERROR: st-pilot pins the dual-segment TQ manager" >&2
+        exit 2
+    fi
+    if [[ "${CONFIDENCE_SOURCE}" != "scoring_segment" || "${REWARD_NUM_WORKERS}" != "1" || "${DEFAULT_AGENT_LOOP}" != "scoring_training_agent" || "${AGENT_LOOP_CONFIG}" != "${REPO_ROOT}/configs/verl/scoring_training_agent_loop.yaml" || "${PPO_MINI_BATCH_SIZE}" != "$((MINI_BATCH * 2))" || "${RESUME_MODE}" != "disable" || "${OVERLONG_BUFFER_LEN}" != "" ]]; then
+        echo "ERROR: st-pilot fixes the ST method wiring and requires RESUME_MODE=disable" >&2
+        exit 2
+    fi
+    if [[ -n "${REWARD_ARM}" || "${CYGNUS_DEFERRED_SCORING:-}" == "1" ]]; then
+        echo "ERROR: st-pilot cannot combine the bimodal or deferred scoring paths" >&2
+        exit 2
+    fi
+    if (( TOTAL_STEPS != 1 || TRAIN_BATCH != 1 || ROLLOUT_N != 8 || MINI_BATCH != 1 || MAX_PROMPT_LEN != 1024 || MAX_RESPONSE_LEN != 4096 || SAVE_FREQ != 1 )); then
+        echo "ERROR: st-pilot performs exactly one shared actor update with TRAIN_BATCH=1 ROLLOUT_N=8 MINI_BATCH=1 and the fixed sequence budgets" >&2
+        exit 2
+    fi
+    if [[ "${HEALTH_ENABLED}" != "1" || "${HEALTH_SLICE_SIZE}" != "8" || "${HEALTH_INTERVAL}" != "1" || "${HEALTH_SCORING_MAX_TOKENS}" != "512" || "${HEALTH_ROLLOUTS_PER_QUESTION}" != "4" ]]; then
+        echo "ERROR: st-pilot fixes HEALTH_ENABLED=1, an eight-question smoke slice and its scoring budget" >&2
+        exit 2
+    fi
+    if [[ "${GPU_MEM_UTIL}" != "0.30" || "${TENSOR_PARALLEL}" != "1" || "${MICRO_BATCH}" != "1" || "${OPTIMIZER_OFFLOAD}" != "false" || "${FSDP_OFFLOAD_POLICY}" != "true" ]]; then
+        echo "ERROR: st-pilot keeps the fixed FSDP2 memory and eight-DCU deployment" >&2
+        exit 2
+    fi
 fi
 if [[ "${PLAN_ONLY}" != "0" && "${PLAN_ONLY}" != "1" ]]; then
     echo "ERROR: PLAN_ONLY must be 0 or 1" >&2
@@ -142,6 +255,10 @@ if [[ "${PLAN_ONLY}" != "0" && "${PLAN_ONLY}" != "1" ]]; then
 fi
 if [[ "${PLAN_ONLY}" == "1" && "${PRECHECK_ONLY}" == "1" ]]; then
     echo "ERROR: PLAN_ONLY and PRECHECK_ONLY are mutually exclusive" >&2
+    exit 2
+fi
+if [[ "${PRECHECK_ONLY}" != "0" && "${PRECHECK_ONLY}" != "1" ]]; then
+    echo "ERROR: PRECHECK_ONLY must be 0 or 1" >&2
     exit 2
 fi
 case "${REWARD_ARM}" in
@@ -192,6 +309,70 @@ if [[ -n "${REWARD_ARM}" ]]; then
     fi
 fi
 
+# The rubric-rlcr-st arm is selected explicitly and never silently falls back
+# to the old inference-only scoring segment. It cannot be combined with the
+# bimodal reward shape or with asynchronous/deferred scoring.
+case "${SCORING_ARM}" in
+    "")
+        ;;
+    rubric-rlcr-st)
+        if [[ -n "${REWARD_ARM}" ]]; then
+            if [[ "${REWARD_ARM}" == "b" ]]; then
+                echo "ERROR: rubric-rlcr-st cannot be combined with the bimodal reward shape (REWARD_ARM=b)" >&2
+            else
+                echo "ERROR: REWARD_ARM applies only to the existing rubric-rlcr arm; select rubric-rlcr-st with SCORING_ARM=rubric-rlcr-st" >&2
+            fi
+            exit 2
+        fi
+        if [[ -n "${CYGNUS_DEFERRED_SCORING:-}" && "${CYGNUS_DEFERRED_SCORING}" != "0" ]]; then
+            echo "ERROR: rubric-rlcr-st requires synchronous scoring training; deferred scoring is not supported" >&2
+            exit 2
+        fi
+        if [[ "${SEGMENT_LOSS_MODE}" != "joint_token_mean" ]]; then
+            echo "ERROR: rubric-rlcr-st fixes the segment loss mode at joint_token_mean, got '${SEGMENT_LOSS_MODE}'" >&2
+            exit 2
+        fi
+        ;;
+    *)
+        echo "ERROR: SCORING_ARM must be rubric-rlcr-st, got '${SCORING_ARM}'" >&2
+        exit 2
+        ;;
+esac
+RUBRIC_VERSION=""
+SCORING_PROMPT_HASH=""
+SCORING_TEMPERATURE=""
+SCORING_TOP_P=""
+SCORING_LOSS_WEIGHT=""
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    # Read the provenance from the versioned rubric in code, never from an
+    # ambient environment that could carry a stale hash or version.
+    if ! SCORING_PROVENANCE=$(env \
+        -u CYGNUS_SCORING_ARM \
+        -u CYGNUS_RUBRIC_VERSION \
+        -u CYGNUS_SCORING_PROMPT_HASH \
+        -u CYGNUS_SCORING_TEMPERATURE \
+        -u CYGNUS_SCORING_TOP_P \
+        -u CYGNUS_SCORING_LOSS_WEIGHT \
+        -u CYGNUS_TRAINER_MODE \
+        PYTHONPATH="${REPO_ROOT}" \
+        CYGNUS_SCORING_ARM="${SCORING_ARM}" \
+        CYGNUS_REWARD_SHAPE=paper \
+        CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}" \
+        CYGNUS_DEFERRED_SCORING="" \
+        "${PYTHON_BIN}" "${REPO_ROOT}/scripts/scoring_arm_provenance.py"); then
+        echo "ERROR: rubric-rlcr-st provenance validation failed" >&2
+        exit 2
+    fi
+    RUBRIC_VERSION=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^rubric_version=//p')
+    SCORING_PROMPT_HASH=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^prompt_hash=//p')
+    SCORING_TEMPERATURE=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_temperature=//p')
+    SCORING_TOP_P=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_top_p=//p')
+    SCORING_LOSS_WEIGHT=$(printf '%s\n' "${SCORING_PROVENANCE}" | sed -n 's/^scoring_loss_weight=//p')
+    if [[ -z "${RUBRIC_VERSION}" || -z "${SCORING_PROMPT_HASH}" ]]; then
+        echo "ERROR: rubric-rlcr-st provenance is missing the rubric version or prompt hash" >&2
+        exit 2
+    fi
+fi
 
 RECIPE_MODE_ARGS=()
 if [[ "${REQUIRE_FULL_MATH}" == "1" ]]; then
@@ -340,6 +521,10 @@ source "${REPO_ROOT}/scripts/source_revision.sh"
 SOURCE_REVISION=$(git -C "${REPO_ROOT}" rev-parse --short HEAD)
 CYGNUS_SOURCE_REVISION=$(source_revision "${REPO_ROOT}")
 export CYGNUS_SOURCE_REVISION
+if [[ "${PRECHECK_ONLY}" != "1" && "${PLAN_ONLY}" != "1" && "${CYGNUS_SOURCE_REVISION}" != "${SOURCE_REVISION}" ]]; then
+    echo "ERROR: real training requires a clean Git deployment at a fixed revision; commit and deploy the source before launching ${EXPERIMENT_MODE}" >&2
+    exit 2
+fi
 if [[ "${RUN_SHA}" != "${SOURCE_REVISION}" ]]; then
     if [[ -z "${RUN_SHA+x}" ]]; then
         RUN_SHA="${SOURCE_REVISION}"
@@ -362,8 +547,12 @@ if [[ ! -d "${CYGNUS_PYTHON_PACKAGES}" ]]; then
     echo "ERROR: verified project Python package directory is missing: ${CYGNUS_PYTHON_PACKAGES}" >&2
     exit 2
 fi
-if ! /usr/bin/python3 -c 'import torch, vllm, ray; import cygnus.adapters.verl_reward'; then
-    echo "ERROR: the frozen PYTHONPATH cannot import torch, vllm, ray and the Cygnus reward adapter" >&2
+ST_MODULE_IMPORT=":"
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    ST_MODULE_IMPORT="import cygnus.adapters.scoring_training_loop"
+fi
+if ! /usr/bin/python3 -c "import torch, vllm, ray; import cygnus.adapters.verl_reward; ${ST_MODULE_IMPORT}"; then
+    echo "ERROR: the frozen PYTHONPATH cannot import the training stack and selected Cygnus adapters" >&2
     exit 2
 fi
 if ! /usr/bin/python3 -c 'import torch; raise SystemExit(torch.cuda.device_count() != 8)' >/dev/null 2>&1; then
@@ -402,7 +591,8 @@ fi
 export CYGNUS_HEALTH_ATTEMPT_ID="${RUN_SHA}-$(date +%Y%m%d-%H%M%S)-$$"
 if [[ "${PRECHECK_ONLY}" == "1" ]]; then
     /usr/bin/python3 -c 'import os; from vllm.platforms import current_platform; print(f"PRECHECK PLATFORM: {type(current_platform).__module__}.{type(current_platform).__name__}; VLLM_PLUGINS={os.environ[\"VLLM_PLUGINS\"]!r}")'
-    echo "PRECHECK OK: complete Math recipe, external paths, volumes, source revisions and 8 GPUs"
+    echo "PRECHECK OK: mode=${EXPERIMENT_MODE}, required Math recipe, external paths, volumes, source revisions and 8 GPUs"
+    echo "PRECHECK PILOT: st_pilot=${ST_PILOT} gradient_pilot=${ST_GRADIENT_PILOT}"
     echo "PRECHECK NOTE: GPU exclusivity must be confirmed by the run coordinator"
     exit 0
 fi
@@ -464,12 +654,21 @@ if [[ "${SCRIPT_PATH}" != "${RUN_DIR}/launch.sh" && ! -f "${RUN_DIR}/launch.sh" 
     cp "${SCRIPT_PATH}" "${RUN_DIR}/launch.sh"
     sed -i "s|^RUN_NAME=.*|RUN_NAME=\"${RUN_NAME}\"|" "${RUN_DIR}/launch.sh"
     sed -i "s|^REPO_ROOT=.*|REPO_ROOT=\"${REPO_ROOT}\"|" "${RUN_DIR}/launch.sh"
+    sed -i "s|^EXPERIMENT_MODE=${EXPERIMENT_MODE:-full}$|EXPERIMENT_MODE=\"${EXPERIMENT_MODE}\"|" "${RUN_DIR}/launch.sh"
+    if [[ "${EXPERIMENT_MODE}" == "st-pilot" ]]; then
+        sed -i "s|^TOTAL_STEPS=.*|TOTAL_STEPS=\"${TOTAL_STEPS}\"|" "${RUN_DIR}/launch.sh"
+        sed -i "s|^SAVE_FREQ=.*|SAVE_FREQ=\"${SAVE_FREQ}\"|" "${RUN_DIR}/launch.sh"
+    fi
     # Pin the arm too, so resuming through the frozen script cannot drop it.
     if [[ -n "${REWARD_ARM}" ]]; then
         sed -i "s|^REWARD_ARM=.*|REWARD_ARM=\"${REWARD_ARM}\"|" "${RUN_DIR}/launch.sh"
         sed -i "s|^REWARD_TAU=.*|REWARD_TAU=\"${REWARD_TAU}\"|" "${RUN_DIR}/launch.sh"
         sed -i "s|^ARM_RECORD_DIR=.*|ARM_RECORD_DIR=\"${ARM_RECORD_DIR}\"|" "${RUN_DIR}/launch.sh"
     fi
+    if [[ -n "${SCORING_ARM}" ]]; then
+        sed -i "s|^SCORING_ARM=.*|SCORING_ARM=\"${SCORING_ARM}\"|" "${RUN_DIR}/launch.sh"
+    fi
+    sed -i "s|^AGENT_LOOP_MANAGER_CLASS=.*|AGENT_LOOP_MANAGER_CLASS=\"${AGENT_LOOP_MANAGER_CLASS}\"|" "${RUN_DIR}/launch.sh"
     chmod +x "${RUN_DIR}/launch.sh"
 fi
 
@@ -478,6 +677,13 @@ fi
 # switched arms or tau would leave the driver and the reward workers on two
 # different shapes.
 if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
+    for FROZEN_KEY in EXPERIMENT_MODE ST_PILOT; do
+        FROZEN_VALUE=$(sed -n "s/^${FROZEN_KEY}=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+        if [[ "${FROZEN_VALUE}" != "${!FROZEN_KEY}" ]]; then
+            echo "ERROR: this run directory was frozen with ${FROZEN_KEY}='${FROZEN_VALUE}'; use a new RUN_NAME for another experiment mode" >&2
+            exit 2
+        fi
+    done
     for FROZEN_KEY in REWARD_ARM REWARD_SHAPE REWARD_TAU ARM_RECORD_DIR; do
         FROZEN_VALUE=$(sed -n "s/^${FROZEN_KEY}=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
         if [[ "${FROZEN_VALUE}" != "${!FROZEN_KEY}" ]]; then
@@ -485,6 +691,23 @@ if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
             exit 2
         fi
     done
+    FROZEN_SCORING_ARM=$(sed -n "s/^SCORING_ARM=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+    if [[ "${FROZEN_SCORING_ARM}" != "${SCORING_ARM}" ]]; then
+        echo "ERROR: this run directory was frozen with SCORING_ARM='${FROZEN_SCORING_ARM}' but this launch sets '${SCORING_ARM}'; use a new RUN_NAME for another arm" >&2
+        exit 2
+    fi
+    # A run frozen before these keys were recorded keeps resuming; the full
+    # mode check above already pins both values for this launch.
+    FROZEN_MANAGER_CLASS=$(sed -n "s/^AGENT_LOOP_MANAGER_CLASS=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+    if [[ -n "${FROZEN_MANAGER_CLASS}" && "${FROZEN_MANAGER_CLASS}" != "${AGENT_LOOP_MANAGER_CLASS}" ]]; then
+        echo "ERROR: this run directory was frozen with AGENT_LOOP_MANAGER_CLASS='${FROZEN_MANAGER_CLASS}' but this launch sets '${AGENT_LOOP_MANAGER_CLASS}'; use a new RUN_NAME for another arm" >&2
+        exit 2
+    fi
+    FROZEN_MINI_BATCH=$(sed -n "s/^PPO_MINI_BATCH_SIZE=//p" "${RUN_DIR}/launch_env.txt" | head -n 1)
+    if [[ -n "${FROZEN_MINI_BATCH}" && "${FROZEN_MINI_BATCH}" != "${PPO_MINI_BATCH_SIZE}" ]]; then
+        echo "ERROR: this run directory was frozen with PPO_MINI_BATCH_SIZE='${FROZEN_MINI_BATCH}' but this launch sets '${PPO_MINI_BATCH_SIZE}'; use a new RUN_NAME for another arm" >&2
+        exit 2
+    fi
 fi
 
 # Record the effective environment once. A resume gets a new attempt id but
@@ -493,6 +716,8 @@ if [[ ! -f "${RUN_DIR}/launch_env.txt" ]]; then
 cat > "${RUN_DIR}/launch_env.txt" <<EOF
 EXPERIMENT_MODE=${EXPERIMENT_MODE}
 PRECHECK_ONLY=0
+ST_PILOT=${ST_PILOT}
+ST_GRADIENT_PILOT=${ST_GRADIENT_PILOT}
 CYGNUS_PYTHON_PACKAGES=${CYGNUS_PYTHON_PACKAGES}
 VLLM_PLUGINS=${VLLM_PLUGINS}
 REQUIRE_FULL_MATH=${REQUIRE_FULL_MATH}
@@ -512,6 +737,7 @@ DIAG_DIR=${DIAG_DIR}
 RECIPE_PATH=${RECIPE_PATH}
 AGENT_LOOP_CONFIG=${AGENT_LOOP_CONFIG}
 DEFAULT_AGENT_LOOP=${DEFAULT_AGENT_LOOP}
+AGENT_LOOP_MANAGER_CLASS=${AGENT_LOOP_MANAGER_CLASS}
 CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE}
 REWARD_ARM=${REWARD_ARM}
 REWARD_SHAPE=${REWARD_SHAPE}
@@ -524,6 +750,7 @@ RESUME_MODE=${RESUME_MODE}
 TRAIN_BATCH=${TRAIN_BATCH}
 ROLLOUT_N=${ROLLOUT_N}
 MINI_BATCH=${MINI_BATCH}
+PPO_MINI_BATCH_SIZE=${PPO_MINI_BATCH_SIZE}
 MICRO_BATCH=${MICRO_BATCH}
 MAX_PROMPT_LEN=${MAX_PROMPT_LEN}
 MAX_RESPONSE_LEN=${MAX_RESPONSE_LEN}
@@ -545,7 +772,19 @@ HEALTH_SCORING_MAX_TOKENS=${HEALTH_SCORING_MAX_TOKENS}
 HEALTH_REASK_MAX_TOKENS=${HEALTH_REASK_MAX_TOKENS}
 HEALTH_SEED=${HEALTH_SEED}
 HEALTH_TEMPERATURE=${HEALTH_TEMPERATURE}
+SCORING_ARM=${SCORING_ARM}
 EOF
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+cat >> "${RUN_DIR}/launch_env.txt" <<EOF
+RUBRIC_VERSION=${RUBRIC_VERSION}
+SCORING_PROMPT_HASH=${SCORING_PROMPT_HASH}
+SCORING_TEMPERATURE=${SCORING_TEMPERATURE}
+SCORING_TOP_P=${SCORING_TOP_P}
+SCORING_LOSS_WEIGHT=${SCORING_LOSS_WEIGHT}
+SEGMENT_LOSS_MODE=${SEGMENT_LOSS_MODE}
+SEGMENT_LOSS_INTEGRATION=pilot_validation_required
+EOF
+fi
 fi
 
 # Tee everything to the run log while keeping the exit code.
@@ -588,11 +827,38 @@ export CYGNUS_HEALTH_SCORING_MAX_TOKENS="${HEALTH_SCORING_MAX_TOKENS}"
 export CYGNUS_HEALTH_REASK_MAX_TOKENS="${HEALTH_REASK_MAX_TOKENS}"
 export CYGNUS_HEALTH_SEED="${HEALTH_SEED}"
 export CYGNUS_HEALTH_TEMPERATURE="${HEALTH_TEMPERATURE}"
+# The explicit scoring-gradient arm and its provenance reach the AgentLoop and
+# reward workers through the inherited environment and the rendered Ray env.
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    export CYGNUS_SCORING_ARM="${SCORING_ARM}"
+    export CYGNUS_RUBRIC_VERSION="${RUBRIC_VERSION}"
+    export CYGNUS_SCORING_PROMPT_HASH="${SCORING_PROMPT_HASH}"
+    export CYGNUS_SCORING_TEMPERATURE="${SCORING_TEMPERATURE}"
+    export CYGNUS_SCORING_TOP_P="${SCORING_TOP_P}"
+    export CYGNUS_SCORING_LOSS_WEIGHT="${SCORING_LOSS_WEIGHT}"
+    export CYGNUS_SEGMENT_LOSS_MODE="${SEGMENT_LOSS_MODE}"
+    export CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR="${DIAG_DIR}"
+fi
+# The full arm exports 0 above; only the isolated one-step ST pilot exports 1.
+export CYGNUS_ST_GRADIENT_PILOT
 # The shape (and, for the bimodal arm, its tau) must reach the reward workers.
 # The training process inherits these exports, and the rendered arm recipe also
 # carries them through ray_kwargs.ray_init.runtime_env.env_vars so remote actors
 # see the same values. Arm a must not carry a tau at all.
-export_reward_shape
+if [[ -n "${REWARD_ARM}" ]]; then
+    export CYGNUS_REWARD_SHAPE="${REWARD_SHAPE}"
+    if [[ "${REWARD_ARM}" == "b" ]]; then
+        export CYGNUS_REWARD_TAU="${REWARD_TAU}"
+    else
+        unset CYGNUS_REWARD_TAU
+    fi
+else
+    # The default single run pins the paper shape. An ambient
+    # CYGNUS_REWARD_SHAPE would otherwise switch this run to the bimodal shape
+    # while env.txt and launch_env.txt record an empty value.
+    export CYGNUS_REWARD_SHAPE=paper
+    unset CYGNUS_REWARD_TAU
+fi
 export VERL_FILE_LOGGER_PATH="${RUN_DIR}/metrics.jsonl"
 export TENSORBOARD_DIR="${RUN_DIR}/tensorboard"
 # Do not export HIP_VISIBLE_DEVICES: Ray assigns one card per actor.
@@ -601,6 +867,7 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
 {
     echo "run_name=${RUN_NAME}"
     echo "run_sha=${RUN_SHA}"
+    echo "experiment_mode=${EXPERIMENT_MODE} st_pilot=${ST_PILOT} gradient_pilot=${ST_GRADIENT_PILOT}"
     echo "date=$(date -Is)"
     echo "model_path=${MODEL_PATH}"
     echo "data_dir=${DATA_DIR}"
@@ -612,6 +879,9 @@ if [[ ! -f "${RUN_DIR}/env.txt" ]]; then
     # The default single run pins the paper shape even though REWARD_SHAPE is
     # empty, so env.txt records the effective shape.
     echo "reward_arm=${REWARD_ARM} reward_shape=${REWARD_SHAPE:-paper} reward_tau=${REWARD_TAU}"
+    if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+        echo "scoring_arm=${SCORING_ARM} rubric_version=${RUBRIC_VERSION} scoring_prompt_hash=${SCORING_PROMPT_HASH} scoring_temperature=${SCORING_TEMPERATURE} scoring_top_p=${SCORING_TOP_P} scoring_loss_weight=${SCORING_LOSS_WEIGHT} segment_loss_mode=${SEGMENT_LOSS_MODE} segment_loss_integration=pilot_validation_required agent_loop_manager=${AGENT_LOOP_MANAGER_CLASS} ppo_mini_batch_size=${PPO_MINI_BATCH_SIZE}"
+    fi
     echo "health_enabled=${HEALTH_ENABLED} health_interval=${HEALTH_INTERVAL} health_slice_size=${HEALTH_SLICE_SIZE} health_k=${HEALTH_ROLLOUTS_PER_QUESTION} health_concurrency=${HEALTH_CONCURRENCY}"
     echo "health_slice=${HEALTH_SLICE_PATH} health_output=${HEALTH_OUTPUT_DIR}"
     echo "health_solve_max_tokens=${HEALTH_SOLVE_MAX_TOKENS} health_scoring_max_tokens=${HEALTH_SCORING_MAX_TOKENS} health_reask_max_tokens=${HEALTH_REASK_MAX_TOKENS} health_seed=${HEALTH_SEED} health_temperature=${HEALTH_TEMPERATURE}"
@@ -644,6 +914,23 @@ fi
 # Render the recipe before touching Ray, so a bad recipe aborts early.
 render_recipe_overrides
 mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
+if [[ ! -f "${RECIPE_OVERRIDES}" || -n "${REWARD_ARM}" ]]; then
+    # An arm renders its shape override into the cached file, so a reused run
+    # directory must prove the cache belongs to this arm and tau; the render is
+    # deterministic for the same recipe and arm.
+    RECIPE_RENDER="${RUN_DIR}/recipe_overrides.rendered"
+    "${PYTHON_BIN}" "${REPO_ROOT}/scripts/render_verl_recipe.py" "${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_RENDER}"
+    if [[ ! -f "${RECIPE_OVERRIDES}" ]]; then
+        mv "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"
+    elif [[ -n "${REWARD_ARM}" ]] && ! cmp -s "${RECIPE_RENDER}" "${RECIPE_OVERRIDES}"; then
+        rm -f "${RECIPE_RENDER}"
+        echo "ERROR: ${RECIPE_OVERRIDES} does not match this arm's render (REWARD_ARM=${REWARD_ARM}); the run directory belongs to another arm or tau, use a new RUN_NAME" >&2
+        exit 2
+    else
+        rm -f "${RECIPE_RENDER}"
+    fi
+fi
+mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 
 # Before any cluster work, record this arm's deployment in the shared record
 # directory and, when the sibling arm has already recorded its own, prove the
@@ -671,6 +958,22 @@ if [[ -n "${OVERLONG_BUFFER_LEN}" ]]; then
     )
 fi
 
+# The st arm's provenance must reach remote Ray actors as well as the driver.
+SCORING_ENV_ARGS=()
+if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
+    SCORING_ENV_ARGS+=(
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_ARM=\"${SCORING_ARM}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_RUBRIC_VERSION=\"${RUBRIC_VERSION}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_PROMPT_HASH=\"${SCORING_PROMPT_HASH}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_TEMPERATURE=\"${SCORING_TEMPERATURE}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_TOP_P=\"${SCORING_TOP_P}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SCORING_LOSS_WEIGHT=\"${SCORING_LOSS_WEIGHT}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SEGMENT_LOSS_MODE=\"${SEGMENT_LOSS_MODE}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR=\"${DIAG_DIR}\""
+        "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_ST_GRADIENT_PILOT=\"${CYGNUS_ST_GRADIENT_PILOT}\""
+    )
+fi
+
 ray stop --force >/dev/null 2>&1 || true
 
 echo "RUN ${RUN_NAME}"
@@ -683,6 +986,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     --config-name=ppo_trainer \
     "${RECIPE_ARGS[@]}" \
     "${OVERLONG_ARGS[@]}" \
+    "${SCORING_ENV_ARGS[@]}" \
     data.train_files="${DATA_DIR}/train.parquet" \
     data.val_files="${DATA_DIR}/test.parquet" \
     data.train_batch_size="${TRAIN_BATCH}" \
@@ -692,7 +996,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     actor_rollout_ref.model.path="${MODEL_PATH}" \
     actor_rollout_ref.model.enable_gradient_checkpointing=True \
     actor_rollout_ref.model.use_remove_padding=True \
-    actor_rollout_ref.actor.ppo_mini_batch_size="${MINI_BATCH}" \
+    actor_rollout_ref.actor.ppo_mini_batch_size="${PPO_MINI_BATCH_SIZE}" \
     actor_rollout_ref.actor.ppo_micro_batch_size_per_gpu="${MICRO_BATCH}" \
     actor_rollout_ref.actor.use_dynamic_bsz=false \
     actor_rollout_ref.actor.fsdp_config.param_offload=false \
@@ -709,7 +1013,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     actor_rollout_ref.rollout.enforce_eager=True \
     actor_rollout_ref.rollout.agent.default_agent_loop="${DEFAULT_AGENT_LOOP}" \
     actor_rollout_ref.rollout.agent.agent_loop_config_path="${AGENT_LOOP_CONFIG}" \
-    +actor_rollout_ref.rollout.agent.agent_loop_manager_class="cygnus.adapters.health.HealthAgentLoopManager" \
+    +actor_rollout_ref.rollout.agent.agent_loop_manager_class="${AGENT_LOOP_MANAGER_CLASS}" \
     reward.num_workers="${REWARD_NUM_WORKERS}" \
     reward.reward_manager.source=importlib \
     reward.reward_manager.name=VerlRewardManager \
