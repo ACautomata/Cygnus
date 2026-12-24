@@ -12,6 +12,9 @@ from pathlib import Path
 from cygnus.adapters.datasets import DatasetSpec, EvalExample
 from cygnus.adapters.generator import GenerationRequest, GenerationResponse
 from cygnus.adapters.judge import JudgeCatalog
+from cygnus.adapters.prompts import GEN_PROMPT
+from cygnus.reward.model import RolloutRecord
+from cygnus.reward.reflective import ReflectiveRubric
 from cygnus.evaluation.prompt_comparison import (
     RubricPromptComparisonReporter,
     ScoringResponseQuality,
@@ -121,6 +124,10 @@ def test_one_saved_solve_feeds_old_and_new_single_user_requests(tmp_path):
     assert all(request.seed == 42 for request in generator.requests)
     assert [message.role for message in old_request.messages] == ["system", "user"]
     assert [message.role for message in new_request.messages] == ["system", "user"]
+    assert old_request.messages[0].content == GEN_PROMPT
+    assert new_request.messages[0].content == ReflectiveRubric.SYSTEM_PROMPT
+    assert "<think>" not in new_request.messages[0].content
+    assert "<answer>" not in new_request.messages[0].content
     for request in (old_request, new_request):
         content = request.messages[1].content
         assert content.count("What is 3 + 4?") == 1
@@ -144,12 +151,31 @@ def test_one_saved_solve_feeds_old_and_new_single_user_requests(tmp_path):
     ]
     assert [record["prompt_version"] for record in records] == [
         "legacy-single-user-v1",
-        "reflective-v1",
+        "reflective-v2",
     ]
     assert len({record["prompt_hash"] for record in records}) == 2
     assert all(len(record["messages"]) == 2 for record in records)
     assert all(record["outcome"] == 0 for record in records)
     assert all(record["confidence"] is not None for record in records)
+    assert all(record["finish_reason"] == "stop" for record in records)
+    assert all(record["truncated"] is False for record in records)
+    new_record = records[1]
+    assert new_record["response"].count("<analysis>") == 1
+    assert new_record["response"].count("</analysis>") == 1
+    assert new_record["response"].endswith("</confidence>")
+    assert new_record["parse_failure"] is None
+    assert new_record["messages"] == [
+        {"role": turn.role, "content": turn.content}
+        for turn in ReflectiveRubric().request(
+            RolloutRecord(
+                rollout_id="MATH-500:0",
+                group_id="MATH-500",
+                question="What is 3 + 4?",
+                solve_segment="<think>3 + 4 = 7</think><answer>7</answer>",
+                gold_answer="INDEPENDENT-GOLD-SENTINEL",
+            ),
+        ).turns
+    ]
 
 
 class ComparisonHarness:
@@ -334,7 +360,7 @@ def test_quality_report_separates_grounding_resolving_and_length(tmp_path):
 
     report = json.loads((harness.output / "summary.json").read_text())["report"]
     legacy = report["versions"]["legacy-single-user-v1"]
-    reflective = report["versions"]["reflective-v1"]
+    reflective = report["versions"]["reflective-v2"]
     assert legacy["concrete_evidence_rate"] == 1.0
     assert reflective["concrete_evidence_rate"] == 0.0
     assert legacy["re_solving_rate"] is None
@@ -352,7 +378,7 @@ def test_decision_uses_predeclared_format_and_calibration_thresholds():
             "n": 100, "valid_calibration_n": 95,
             "parse_rate": 0.95, "brier_score": 0.20, "auroc": 0.80,
         },
-        "reflective-v1": {
+        "reflective-v2": {
             "n": 100, "valid_calibration_n": 93,
             "parse_rate": 0.93, "brier_score": 0.22, "auroc": 0.77,
         },
@@ -361,7 +387,7 @@ def test_decision_uses_predeclared_format_and_calibration_thresholds():
     assert retained["status"] == "retain_reflective"
     assert retained["reasons"] == []
 
-    versions["reflective-v1"] = {
+    versions["reflective-v2"] = {
         "n": 100, "valid_calibration_n": 70,
         "parse_rate": 0.70, "brier_score": 0.30, "auroc": 0.60,
     }
@@ -441,7 +467,7 @@ def test_report_cli_renders_provenance_metrics_and_review_boundary(tmp_path):
     markdown = output.read_text()
     assert "Fixed-checkpoint rubric prompt comparison" in markdown
     assert "legacy-single-user-v1" in markdown
-    assert "reflective-v1" in markdown
+    assert "reflective-v2" in markdown
     assert "valid n" in markdown
     assert "quality_proxy_version" not in markdown
     assert "lexical-proxy-v1" in markdown
@@ -465,7 +491,7 @@ def test_single_outcome_or_missing_metric_cannot_auto_retain_prompt():
             "n": 2, "parse_rate": 1.0, "valid_calibration_n": 2,
             "brier_score": 0.1, "auroc": None,
         },
-        "reflective-v1": {
+        "reflective-v2": {
             "n": 2, "parse_rate": 1.0, "valid_calibration_n": 2,
             "brier_score": 0.1, "auroc": None,
         },
@@ -474,7 +500,7 @@ def test_single_outcome_or_missing_metric_cannot_auto_retain_prompt():
     assert decision["status"] == "insufficient_evidence"
     assert decision["reasons"] == ["undefined_auroc"]
 
-    versions["reflective-v1"]["valid_calibration_n"] = 0
+    versions["reflective-v2"]["valid_calibration_n"] = 0
     decision = RubricPromptComparisonReporter.decision(versions)
     assert decision["status"] == "insufficient_evidence"
     assert "missing_valid_calibration" in decision["reasons"]

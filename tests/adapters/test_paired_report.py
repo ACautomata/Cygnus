@@ -95,7 +95,7 @@ def test_report_renders_provenance_paths_pairing_and_bootstrap(tmp_path):
     assert "MATH-500 (id)" in markdown
     assert "training_prompt" in markdown
     assert "user_followup" in markdown
-    assert "reflective-v1" in markdown
+    assert "reflective-v2" in markdown
     assert "temperature=0.0" in markdown
     assert "seed=42" in markdown
     assert "| rubric-rlcr-st | training_prompt | MATH-500 | id | 2 | 2 |" in markdown

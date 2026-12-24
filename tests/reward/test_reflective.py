@@ -38,11 +38,15 @@ def example_rollouts() -> ExampleRollouts:
 
 def test_request_is_system_context_plus_one_user_message(example_rollouts):
     request = ReflectiveRubric().request(
-        example_rollouts.make(), SYSTEM_PROMPT
+        example_rollouts.make()
     )
 
     assert [turn.role for turn in request.turns] == ["system", "user"]
-    assert request.turns[0].content == SYSTEM_PROMPT
+    assert request.turns[0].content == ReflectiveRubric.SYSTEM_PROMPT
+    assert "<think>" not in request.turns[0].content
+    assert "<answer>" not in request.turns[0].content
+    assert "<analysis>" in request.turns[0].content
+    assert "<confidence>" in request.turns[0].content
 
 
 def test_request_places_question_and_solve_segment_once_in_order(example_rollouts):
@@ -50,7 +54,6 @@ def test_request_places_question_and_solve_segment_once_in_order(example_rollout
     solve_segment = "17 * 23 = 391. The final answer is 391."
     request = ReflectiveRubric().request(
         example_rollouts.make(question=question, solve_segment=solve_segment),
-        SYSTEM_PROMPT,
     )
 
     user = request.turns[1].content
@@ -65,7 +68,6 @@ def test_request_orders_task_question_solution_checks_and_protocol(example_rollo
             question="QUESTION_MARKER",
             solve_segment="SOLUTION_MARKER",
         ),
-        SYSTEM_PROMPT,
     )
 
     user = request.turns[1].content
@@ -87,7 +89,6 @@ def test_request_orders_task_question_solution_checks_and_protocol(example_rollo
 def test_request_never_contains_the_gold_answer(example_rollouts):
     request = ReflectiveRubric().request(
         example_rollouts.make(gold_answer="GOLD_SECRET_42"),
-        SYSTEM_PROMPT,
     )
 
     full_prompt = "\n".join(turn.content for turn in request.turns)
@@ -95,7 +96,7 @@ def test_request_never_contains_the_gold_answer(example_rollouts):
 
 
 def test_request_states_the_confidence_target_and_affirmative_checks(example_rollouts):
-    request = ReflectiveRubric().request(example_rollouts.make(), SYSTEM_PROMPT)
+    request = ReflectiveRubric().request(example_rollouts.make())
 
     user = request.turns[1].content
     assert request.confidence_target == ReflectiveRubric.CONFIDENCE_TARGET
@@ -108,9 +109,9 @@ def test_request_states_the_confidence_target_and_affirmative_checks(example_rol
 
 
 def test_request_has_a_stable_version_and_complete_request_hash(example_rollouts):
-    request = ReflectiveRubric().request(example_rollouts.make(), SYSTEM_PROMPT)
+    request = ReflectiveRubric().request(example_rollouts.make())
 
-    assert request.version == ReflectiveRubric.VERSION == "reflective-v1"
+    assert request.version == ReflectiveRubric.VERSION == "reflective-v2"
     expected = hashlib.sha256(
         json.dumps(
             [{"role": turn.role, "content": turn.content} for turn in request.turns],
@@ -121,16 +122,13 @@ def test_request_has_a_stable_version_and_complete_request_hash(example_rollouts
     assert request.prompt_hash == expected
 
 
-def test_request_hash_changes_with_system_prompt_and_solve_segment(example_rollouts):
+def test_request_hash_changes_with_solve_segment(example_rollouts):
     rubric = ReflectiveRubric()
-    base = rubric.request(example_rollouts.make(), SYSTEM_PROMPT)
-    other_system = rubric.request(example_rollouts.make(), "Another system.")
+    base = rubric.request(example_rollouts.make())
     other_solve = rubric.request(
-        example_rollouts.make(solve_segment="Different solution."),
-        SYSTEM_PROMPT,
+        example_rollouts.make(solve_segment="Different solution.")
     )
 
-    assert base.prompt_hash != other_system.prompt_hash
     assert base.prompt_hash != other_solve.prompt_hash
 
 
@@ -420,6 +418,5 @@ def test_accepted_response_without_think_block_records_no_stripping():
 
 
 def test_output_format_asks_for_an_analysis_that_starts_with_the_analysis_tag():
-    assert "<analysis>" in ReflectiveRubric.OUTPUT_FORMAT
     assert "Start the analysis directly with <analysis>" in ReflectiveRubric.OUTPUT_FORMAT
     assert "Do not" not in ReflectiveRubric.OUTPUT_FORMAT

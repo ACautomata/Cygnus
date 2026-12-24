@@ -583,7 +583,7 @@ def test_mode_one_request_is_byte_identical_to_the_reflective_training_request(
         solve_segment=solve.solve_segment,
         gold_answer=solve.gold_answer,
     )
-    expected = ReflectiveRubric().request(record, GEN_PROMPT)
+    expected = ReflectiveRubric().request(record)
     sent = generator.requests[1]
     assert [(message.role, message.content) for message in sent.messages] == [
         (turn.role, turn.content) for turn in expected.turns
@@ -714,7 +714,7 @@ def test_runner_defaults_to_the_reflective_training_prompt_builder(tmp_path):
         solve_segment=solve.solve_segment,
         gold_answer=solve.gold_answer,
     )
-    expected = ReflectiveRubric().request(record, GEN_PROMPT)
+    expected = ReflectiveRubric().request(record)
     sent = generator.requests[1]
     assert [(message.role, message.content) for message in sent.messages] == [
         (turn.role, turn.content) for turn in expected.turns

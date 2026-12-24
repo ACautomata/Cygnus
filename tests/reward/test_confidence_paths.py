@@ -81,7 +81,7 @@ def test_user_followup_first_user_turn_matches_the_solve_prompt_format():
 def test_reflective_training_prompt_reuses_the_training_request_verbatim():
     builder = ReflectiveTrainingPromptBuilder()
     request = builder.build(RECORD, "SYSTEM PROMPT")
-    training = ReflectiveRubric().request(RECORD, "SYSTEM PROMPT")
+    training = ReflectiveRubric().request(RECORD)
 
     assert request.path is ConfidenceRequestPath.TRAINING_PROMPT
     assert request.rubric_version == ReflectiveRubric.VERSION
@@ -91,7 +91,7 @@ def test_reflective_training_prompt_reuses_the_training_request_verbatim():
     assert request.prompt_hash == training.prompt_hash
     assert request.prompt_hash == ConfidencePathFixture.expected_hash(request.messages)
     assert [turn.role for turn in request.messages] == ["system", "user"]
-    assert request.messages[0].content == "SYSTEM PROMPT"
+    assert request.messages[0].content == ReflectiveRubric.SYSTEM_PROMPT
     user = request.messages[1].content
     assert user.count(RECORD.question) == 1
     assert user.count(RECORD.solve_segment) == 1

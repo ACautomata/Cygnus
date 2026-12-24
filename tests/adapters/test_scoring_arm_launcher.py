@@ -41,7 +41,7 @@ def test_scoring_training_agent_loop_config_targets_the_new_loop():
         entry["_target_"]
         == "cygnus.adapters.scoring_training_loop.ScoringTrainingAgentLoop"
     )
-    assert entry["scoring_max_tokens"] == 512
+    assert entry["scoring_max_tokens"] == 2048
 
 
 def test_provenance_command_prints_arm_rubric_hash_sampling_and_weight():
