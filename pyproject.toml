@@ -10,8 +10,11 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "openbayes-cli==0.28.2",
     "pytest>=8",
-    "ray==2.48.0",
+    "ray==2.48.0 ; python_full_version < '3.14'",
+    "tensordict==0.14.3",
+    "torch==2.9.1",
 ]
 
 [build-system]
