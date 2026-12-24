@@ -35,6 +35,7 @@ class StandardsRepo:
         for name in (
             "validate.py",
             "check_support.py",
+            "contribution_policy.py",
             "python_standards.py",
             "doc_layout.py",
             "requirement_trace.py",

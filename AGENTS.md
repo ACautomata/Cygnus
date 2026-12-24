@@ -1,31 +1,14 @@
 # Agent Guide
 
-## Agent skills
+- **Issue tracker** — issues and specs live as GitHub issues via `gh`: `docs/agents/issue-tracker.md`.
+- **Triage labels** — canonical role strings and `/wayfinder` ticket-type labels: `docs/agents/triage-labels.md`.
+- **Contribution policy** — Git Flow branches, Conventional Commits, issue-linked pull requests: `docs/agents/contribution-policy.md`. Install local hooks once with `bash scripts/install_git_hooks.sh`.
+- **Domain docs** — one `GLOSSARY.md` and root `docs/adr/`: `docs/agents/domain.md`.
+- **Workspace and validation** — worktree isolation, handoff, and `scripts/validate.py` scopes: `docs/agents/workspace-protocol.md`.
+- **Python standards** — the mechanical rules gate: `docs/agents/python-standards.md`.
+- **Gradient-policy research** — mandatory Lean 4 formalization, claim-to-theorem traceability, trust boundaries, proof completion gates: `docs/agents/gradient-policy-formalization.md`.
+- **RLCR paper wiki** — `docs/wiki/rlcr/README.md`.
+- **Completion and review** — completion states and review limits: `docs/agents/completion-protocol.md`; requirement-to-runtime trace: `docs/agents/requirement-to-runtime-trace.md`.
+- **Document policy** — what belongs in the tracked tree: `docs/agents/document-policy.md`.
 
-### Issue tracker
-
-Issues and specs live as GitHub issues, driven with the `gh` CLI. See `docs/agents/issue-tracker.md`.
-
-### Triage labels
-
-The five canonical triage roles keep their default label strings (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`); `/wayfinder` adds the `wayfinder:` ticket-type labels. See `docs/agents/triage-labels.md`.
-
-### Domain docs
-
-single-context — one root `GLOSSARY.md` and root `docs/adr/`. See `docs/agents/domain.md`.
-
-### Workspace and validation
-
-Fixed ticket worktrees, serialized coordinator merges, handoff contents, and layered validation scopes: see `docs/agents/workspace-protocol.md`. The shared validation entry point is `scripts/validate.py`.
-
-### Python standards gate
-
-Mechanical Python-standard rules, exemptions, and the incremental baseline. See `docs/agents/python-standards.md`.
-
-### Completion and review
-
-Four completion states, ready-for-review limits, closing conditions, and the requirement-to-runtime trace: see `docs/agents/completion-protocol.md` and `docs/agents/requirement-to-runtime-trace.md`.
-
-## Document policy
-
-Document categories, admission criteria, and out-of-tree rules: see `docs/agents/document-policy.md`.
+**Issues come first.** Create the GitHub issue once the requirement is clear from the conversation, then implement, then open the pull request. Before opening a pull request, confirm the issue exists and reference it per the contribution policy.

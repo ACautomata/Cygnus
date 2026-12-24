@@ -1,10 +1,11 @@
 name: PR Agent
 
-# PR-Agent (The-PR-Agent/pr-agent) runs /describe, /review and /improve automatically when a PR
-# is opened or receives new commits, and answers /commands posted as PR comments.
-# Draft PRs are skipped automatically; marking one ready for review fires ready_for_review,
-# which runs the commands for the first time.
-# Models: GLM Coding Plan (CN) primary, Kimi Code (CN) fallback, both over the OpenAI protocol.
+# One inexpensive, whole-PR review whenever a PR is opened or receives new commits.
+# `synchronize` reviews the complete PR diff after each push, rather than spending one
+# model call per individual commit in that push. Draft PRs are skipped.
+#
+# The structured review output is the machine-readable gate for claude-review.yml.
+# It deliberately does not publish a merge approval or merge the PR.
 
 on:
   pull_request:
@@ -20,27 +21,28 @@ permissions:
 jobs:
   pr_agent_job:
     name: PR Agent (GLM, Kimi fallback)
-    # issue_comment also fires for issue comments; only PR comments carry a pull_request object.
-    # Bot senders are skipped so the agent never replies to itself.
     if: >-
       github.event.sender.type != 'Bot' &&
       (github.event_name == 'pull_request' || github.event.issue.pull_request) &&
       !github.event.pull_request.draft
     runs-on: ubuntu-latest
+    outputs:
+      review: ${{ steps.pragent.outputs.review }}
     concurrency:
-      # One run per PR; a newer push cancels an older run instead of stacking model calls.
+      # A newer push cancels an older review instead of stacking model calls.
       group: pr-agent-${{ github.event.pull_request.number || github.event.issue.number }}
       cancel-in-progress: true
     steps:
       - name: PR Agent action step
         id: pragent
-        # v0.51.0
-        uses: the-pr-agent/pr-agent@e34269a5faca6de7c5ef29b0a8eee417ee3019d0
+        # Follow main for new features. The downstream gate consumes its structured
+        # `review` output, so changes to that contract fail closed.
+        uses: the-pr-agent/pr-agent@main
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
           # ---- models ----
-          # GLM-5.4 reviews; GLM-5.3-Flash handles the lighter /describe and /ask calls.
+          # GLM-5.4 reviews; GLM-5.3-Flash handles the lighter review metadata.
           # A rejected call (429, 5xx, connection error) is retried on the same model
           # (config.num_retries, default 4) before Kimi K3.1 Pro takes over.
           config.model: "openai/glm-5.4"
@@ -68,9 +70,63 @@ jobs:
           moonshot.key: ${{ secrets.KIMI_CODING_PLAN_API_KEY }}
           moonshot.api_base: "https://api.kimi.com/coding/v1"
 
-          # ---- automatic commands on PR events ----
-          # synchronize is skipped by default; listing it here covers "PR modified".
+          # ---- one automatic review on every PR event ----
           github_action_config.auto_review: "true"
-          github_action_config.auto_describe: "true"
-          github_action_config.auto_improve: "true"
+          github_action_config.auto_describe: "false"
+          github_action_config.auto_improve: "false"
           github_action_config.pr_actions: '["opened", "reopened", "ready_for_review", "synchronize"]'
+          github_action_config.fail_on_command_errors: "true"
+          # Exposes steps.pragent.outputs.review as JSON; comment text is never a gate.
+          github_action_config.enable_output: "true"
+
+          # ---- clean-review gate fields ----
+          # The structured gate requires no key issues, no security concern, and low
+          # model risk. merge_recommendation is intentionally not a gate: it also
+          # requires already-green CI, while this review runs alongside CI.
+          pr_reviewer.require_risk_assessment: "true"
+          pr_reviewer.require_security_review: "true"
+          # Bound model cost for unusually large diffs while preserving one review.
+          pr_reviewer.enable_large_pr_chunking: "true"
+          pr_reviewer.max_number_of_calls: "3"
+
+  # Publish only data for the following workflow_run. No executable content,
+  # credentials, model logs, or arbitrary PR files are included in this artifact.
+  clean-review-gate:
+    name: Validate clean structured review
+    needs: pr_agent_job
+    if: always() && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check findings and model risk
+        id: gate
+        env:
+          REVIEW: ${{ needs.pr_agent_job.outputs.review }}
+          HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          set -euo pipefail
+          proceed=false
+          if [[ '${{ needs.pr_agent_job.result }}' == success && "$HEAD_REPOSITORY" == "$GITHUB_REPOSITORY" && -n "$REVIEW" ]] && printf '%s' "$REVIEW" | jq -e '
+            (.key_issues_to_review | type == "array" and length == 0) and
+            # Model/YAML text fields can include trailing newlines (PR #171).
+            ((.security_concerns | type == "string") and
+             (.security_concerns | gsub("^\\s+|\\s+$"; "") | ascii_downcase == "no")) and
+            (.risk_level | type == "string" and ascii_downcase == "low")
+          ' >/dev/null; then
+            proceed=true
+          fi
+          jq -n \
+            --argjson proceed "$proceed" \
+            --argjson pr_number '${{ github.event.pull_request.number }}' \
+            --arg head_sha '${{ github.event.pull_request.head.sha }}' \
+            --arg head_repository "$HEAD_REPOSITORY" \
+            '{version: 1, proceed: $proceed, pr_number: $pr_number, head_sha: $head_sha, head_repository: $head_repository}' \
+            > review-gate.json
+          echo "proceed=${proceed}" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish one-day review gate artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-agent-review-gate-${{ github.run_id }}
+          path: review-gate.json
+          if-no-files-found: error
+          retention-days: 1

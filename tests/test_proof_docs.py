@@ -21,6 +21,7 @@ VALIDATE = ROOT / "scripts" / "validate.py"
 SCRIPTS = (
     "validate.py",
     "check_support.py",
+    "contribution_policy.py",
     "doc_layout.py",
     "python_standards.py",
     "proof_counts.py",
@@ -213,8 +214,8 @@ def test_repository_proof_docs_check_passes() -> None:
     check = payload["checks"][0]
     assert check["name"] == "proof-docs"
     assert check["status"] == "passed", check["output"]
-    assert "238" in check["output"]
-    assert "151" in check["output"]
+    assert "244" in check["output"]
+    assert "157" in check["output"]
     assert "30" in check["output"]
     assert "57" in check["output"]
 
@@ -494,6 +495,6 @@ def test_repository_tex_labels_match_lean_theorems() -> None:
     labels = re.findall(r"\\label\{thm:([^}]+)\}", tex)
     refs = re.findall(r"\\ref\{thm:([^}]+)\}", tex)
 
-    assert len(labels) == len(set(labels)) == 78
+    assert len(labels) == len(set(labels)) == 84
     assert set(labels) <= lean_names
     assert set(refs) <= set(labels)

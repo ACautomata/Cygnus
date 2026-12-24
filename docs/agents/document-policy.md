@@ -1,28 +1,11 @@
 # Document Policy
 
 This policy says which documents belong in the tracked repository tree, by
-audience and lifetime, and which content must stay outside Git. It is enforced
-mechanically by the `doc-layout` check in `scripts/validate.py`, which runs
-locally and in CI with the same command:
-
-```bash
-uv run python scripts/validate.py --scope full --check doc-layout
-```
-
-The machine-readable block at the end of this file is the single source of
-truth the check reads. Adding a document category means editing that block
-here; placing a file in a new directory does not admit it.
-
-## Categories
-
-| Category | Audience | Lifetime | Admission criteria |
-| --- | --- | --- | --- |
-| `agent-navigation` | Agents and maintainers | Durable; consulted every session or whenever an agent works in the repo | Navigation pointers to operative rules, shared domain vocabulary, and agent procedures. Must not duplicate procedures whose source of truth lives elsewhere, and must not carry status or task history. |
-| `adr` | Maintainers and agents | Durable; superseded rather than deleted | One architectural decision with context, considered options, and consequences, recorded under `docs/adr/`. |
-| `research` | Researchers | Durable research conclusion | Conclusions, audits, source fact checks, and proof boundaries that remain useful after the spec that produced them. Must state scope and evidence limits. Not a per-spec implementation report, not raw logs, not run results. |
-| `paper-wiki` | Researchers | Durable reference material | Structured paper or upstream-source reference material with provenance, under `docs/wiki/`. |
-| `operational-recipes` | Operators and maintainers | Durable operational procedure | Repeatable commands, configuration, and patch instructions for running experiments or applying patches. Must not contain run results or experiment logs. |
-| `proof-package` | Proof maintainers | Durable proof documentation | Theorem-package overview, proof boundaries, measurability notes, and TeX writeups under `proofs/`. |
+audience and lifetime, and which content must stay outside Git. The
+machine-readable block at the end of this file is the single source of truth
+read by the `doc-layout` check in `scripts/validate.py`, which runs locally
+and in CI. Adding a document category means editing that block here; placing a
+file in a new directory does not admit it.
 
 ## Out-of-tree content
 
@@ -36,59 +19,11 @@ to the tracked document tree:
   comments, not in `docs/`.
 - Experiment logs and final run records: publish them to **GitHub Releases**.
 - Large artifacts (checkpoints, samples, datasets): keep them on **persistent
-  mounted volumes**. They are never committed to Git, and the document check
-  does not require or permit committing them.
+  mounted volumes**. They are never committed to Git.
 
-The `doc-layout` check rejects transient content by path pattern (for example
-handoff, coordination, implementation-report, experiment-log, run-log, scratch,
-notes, runs, tickets, and `*.log`) and by heading marker (for example an
-`Implementation Report` or `Ticket Handoff` heading), even when the file sits
-inside an otherwise admitted directory.
-
-## Existing documents
-
-Existing durable documents are kept; this policy does not delete historical
-research to shrink the tree. Every tracked document is classified as follows:
-
-| Path | Category | Rationale |
-| --- | --- | --- |
-| `AGENTS.md`, `README.md`, `GLOSSARY.md` | `agent-navigation` | Repository entry point, always-loaded navigation, and shared domain vocabulary. |
-| `docs/agents/**` (including this policy) | `agent-navigation` | Navigation pointers and agent operating rules. |
-| `.claude/skills/**` | `agent-navigation` | Durable agent procedures and feature map. |
-| `.github/pull_request_template.md` | `agent-navigation` | Durable pull-request completion checklist for authors and reviewers, pointing to the completion protocol and requirement-to-runtime trace. |
-| `docs/adr/**` | `adr` | Architectural decision records. |
-| `docs/research/**` | `research` | Durable research conclusions and source audits (see below). |
-| `docs/wiki/**` | `paper-wiki` | RLCR paper wiki pages and their extracted data. |
-| `docs/two-arm-recipes.md` | `operational-recipes` | Repeatable two-arm experiment recipe. |
-| `patches/*/README.md` | `operational-recipes` | Patch application instructions. |
-| `proofs/README.md`, `proofs/docs/**`, `proofs/tex/**` | `proof-package` | Proof-package overview, measurability notes, and TeX writeups. |
-
-### Inspection of `docs/research/**` and `docs/wiki/**`
-
-- `docs/research/rlcr-upstream-metric-alignment.md` — durable source alignment
-  audit against a pinned upstream revision. Keep as `research`.
-- `docs/research/spec-125-final-report.md` — **durable research conclusion**,
-  not a per-spec implementation report. It records the spec #125 audit
-  conclusions (preferred direction, Lean/exact-arithmetic findings, evidence
-  boundaries, and reproduction commands), which remain the reference for later
-  estimator work. It does not enumerate changed files or hand off work. Keep as
-  `research`.
-- `docs/research/t10-health-diagnosis-20261211.md` — durable diagnosis of a
-  fixed run plus experiment design and protocol facts. Keep as `research`.
-- `docs/research/t2-joint-policy.md` — durable proof and counterexample
-  conclusions with explicit boundaries. Keep as `research`.
-- `docs/research/verl-off-policy-correction.md` and
-  `docs/research/verl-server-facts.md` — durable upstream and server source
-  facts. Keep as `research`.
-- `docs/wiki/rlcr/**` — durable paper reference pages, including
-  `12-verification-report.md` (claim verification against pinned sources) and
-  `data/*.json` (extracted tables and prototype results). Keep as
-  `paper-wiki`.
-
-No existing tracked document is demonstrably transient, so no existing document
-was migrated or removed by this policy. If a future inspection finds a
-demonstrably transient document, record its source path and destination
-(GitHub Release, issue/PR, or persistent volume) here before removing it.
+The `doc-layout` check rejects transient content by path pattern and by heading
+marker (see `transient` in the block), even when the file sits inside an
+otherwise admitted directory.
 
 ## Machine-readable policy
 

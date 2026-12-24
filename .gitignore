@@ -232,3 +232,6 @@ openbayes.yaml
 .lake/
 proofs/.lake/
 .elan/
+
+# Local transient research corpus and probes (never committed)
+.analysis/

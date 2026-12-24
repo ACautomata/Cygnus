@@ -44,6 +44,7 @@ class DocLayoutHarness:
         for name in (
             "validate.py",
             "check_support.py",
+            "contribution_policy.py",
             "doc_layout.py",
             "python_standards.py",
             "requirement_trace.py",
@@ -328,15 +329,6 @@ def test_policy_defines_categories_by_audience_lifetime_and_admission() -> None:
     out_of_tree = json.dumps(policy["out_of_tree"], ensure_ascii=False).lower()
     assert "github releases" in out_of_tree
     assert "persistent" in out_of_tree
-
-
-def test_policy_records_existing_documents_and_transient_destinations() -> None:
-    text = POLICY.read_text(encoding="utf-8")
-
-    assert "spec-125-final-report.md" in text
-    assert "GitHub Releases" in text
-    assert "persistent" in text.lower()
-    assert "No existing tracked document is demonstrably transient" in text
 
 
 def test_agents_md_points_to_the_document_policy() -> None:

@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Validate pushed branch names against the Git Flow policy. The local branch
+# is checked as well, so a bad name fails even before the first push.
+set -euo pipefail
+root="$(git rev-parse --show-toplevel)"
+status=0
+
+current="$(git symbolic-ref --quiet --short HEAD || true)"
+if [[ -n "$current" ]]; then
+  python3 "$root/scripts/contribution_policy.py" branch --branch "$current" || status=1
+fi
+
+while read -r local_ref local_sha remote_ref _remote_sha; do
+  # A delete push has an all-zero local object name and no local ref; removing
+  # an old branch must never be blocked by the naming policy.
+  if [[ "$local_sha" == "0000000000000000000000000000000000000000" ]]; then
+    continue
+  fi
+  case "$local_ref" in
+    refs/heads/*)
+      python3 "$root/scripts/contribution_policy.py" branch --branch "${local_ref#refs/heads/}" || status=1
+      ;;
+  esac
+done
+
+if [[ "$status" -ne 0 ]]; then
+  echo "pre-push: fix the branch name, or use 'git push --no-verify' for an" >&2
+  echo "emergency override; the pull-request workflow will still reject it." >&2
+fi
+exit "$status"

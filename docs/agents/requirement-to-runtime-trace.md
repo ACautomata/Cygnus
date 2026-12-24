@@ -1,25 +1,9 @@
 # Requirement-to-Runtime Trace
 
 Single source of truth for the requirement-to-runtime trace required by the
-completion protocol (`docs/agents/completion-protocol.md`). For each core
-functional definition-of-done requirement it records the production entry
-point, the call chain from that entry point to the runtime effect, and the
-tests that exercise the entry point.
-
-A component whose only callers are tests is not runtime complete. The
-`requirement-trace` check in `scripts/validate.py` enforces this mechanically:
-
-```bash
-uv run python scripts/validate.py --scope full --check requirement-trace
-```
-
-The check reads the machine-readable block below and verifies that every
-production entry point exists and is executable production code (under
-`scripts/` or `cygnus/cli.py`), that every marker is present in its file, that
-every call-chain component is referenced by production code outside `tests/`,
-and that every traced test exists and references the production path it
-exercises. Disconnecting a traced production caller therefore fails the check
-even when the component-level tests still pass.
+completion protocol (`docs/agents/completion-protocol.md`). The
+`requirement-trace` check in `scripts/validate.py` reads the machine-readable
+block below: a component whose only callers are tests is not runtime complete.
 
 ## Adding a requirement
 

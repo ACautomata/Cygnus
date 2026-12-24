@@ -28,6 +28,7 @@ from typing import Callable, Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_support import CheckOutcome, FileWalk, GitFiles  # noqa: E402
+from contribution_policy import ContributionPolicyCheck  # noqa: E402
 from doc_layout import DocumentLayoutCheck  # noqa: E402
 from proof_counts import ProofDocsCheck  # noqa: E402
 from python_standards import PythonStandardsCheck  # noqa: E402
@@ -108,6 +109,13 @@ class ValidationFacade:
                 "requirement-trace",
                 frozenset({"ticket", "merge", "full"}),
                 RequirementTraceCheck().run,
+            )
+        )
+        self.register(
+            Check(
+                "contribution-policy",
+                frozenset({"ticket", "merge", "full"}),
+                lambda ctx: ContributionPolicyCheck(ctx.root).run(),
             )
         )
         self.register(
