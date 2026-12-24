@@ -106,21 +106,34 @@ def test_st_patch_validates_expanded_rows_without_changing_the_old_arm(tmp_path)
 
 
 
-def test_fsdp_pilot_observes_retained_terms_before_the_shared_optimizer_step():
+def test_fsdp_pilot_passes_actual_actor_inputs_to_the_gradient_observer():
+    patch = PATCH.read_text(encoding="utf-8")
+    assert 'metrics.pop("segment_gradient_inputs", {})' in patch
+    assert "return terms, inputs" in patch
+    assert "solve_loss=terms[\"solve\"]" in patch
+    assert "scoring_loss=terms[\"scoring\"]" in patch
+    assert "input_metrics=inputs" in patch
+
+
+def test_fsdp_pilot_measures_before_the_joint_backward_and_restores_its_gradients():
     patch = PATCH.read_text(encoding="utf-8")
 
-    assert "retain_graph=terms is not None" in patch
     assert 'metrics.pop("segment_gradient_terms", None)' in patch
-    assert "DirectSegmentGradientEvidence().measure(" in patch
-    assert "_measure_segment_gradients(self, data, segment_terms)" in patch
+    assert "gradient_observer = DirectSegmentGradientEvidence()" in patch
     assert "SegmentGradientPilot.enabled(os.environ, global_step)" in patch
     assert "gradient_pilot = SEGMENT_LOSS_TRACE.activate(" in patch
-    assert "if gradient_pilot:" in patch
-    backward = patch.index("loss.backward(retain_graph=terms is not None)")
-    measure_call = patch.index(
-        "+            _measure_segment_gradients(self, data, segment_terms)"
+    observer = patch.index("_observe_segment_gradients(")
+    backward = patch.index("                        loss.backward()")
+    assert observer < backward
+    assert patch.index("gradient_observer.restore()", observer) < backward
+    record = patch.index("_record_segment_gradients(self, data, gradient_observer)")
+    assert backward < record
+    assert "get_requires_gradient_sync()" not in patch
+    assert "set_requires_gradient_sync(False)" in patch
+    assert patch.index("gradient_observer.restore()") < patch.index(
+        "scaler.scale(loss).backward()"
     )
-    assert backward < measure_call
+    assert "loss.backward(retain_graph=terms is not None)" not in patch
 
 
 def test_fsdp_and_policy_loss_share_the_worker_local_trace():

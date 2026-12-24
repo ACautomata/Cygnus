@@ -163,7 +163,10 @@
  
 --- a/verl/workers/engine/fsdp/transformer_impl.py
 +++ b/verl/workers/engine/fsdp/transformer_impl.py
-@@ -81,6 +81,54 @@
+@@ -78,12 +78,64 @@
+ from ..utils import enable_full_determinism, pad_packed_inputs, postprocess_batch_func, prepare_micro_batches
+ from .utils import create_device_mesh, get_sharding_strategy, unfuse_moe_params
+ 
  logger = logging.getLogger(__file__)
  logger.setLevel(os.getenv("VERL_LOGGING_LEVEL", "WARN"))
  
@@ -185,29 +188,33 @@
 +    """Remove private autograd terms before standard Metric aggregation."""
 +    metrics = meta_info["metrics"]
 +    terms = metrics.pop("segment_gradient_terms", None)
++    inputs = metrics.pop("segment_gradient_inputs", {})
 +    if not enabled:
 +        return None
 +    if not isinstance(terms, dict) or set(terms) != {"solve", "scoring"}:
 +        raise ValueError("ST gradient pilot requires both retained segment loss terms")
-+    return terms
++    return terms, inputs
 +
 +
-+def _measure_segment_gradients(self, data, segment_terms) -> None:
-+    """Direct first-step pilot evidence; the full run keeps one joint backward."""
++def _observe_segment_gradients(self, observer, terms, inputs) -> None:
++    """Observe both live segment terms before the shared joint backward."""
++    observer.observe(
++        self.module.parameters(),
++        solve_loss=terms["solve"],
++        scoring_loss=terms["scoring"],
++        input_metrics=inputs,
++    )
++
++
++def _record_segment_gradients(self, data, observer) -> None:
++    """Record accumulated direct evidence before clipping and optimizer_step."""
 +    from cygnus.adapters.segment_actor import SegmentGradientPilot
 +
 +    global_step = int(tu.get_non_tensor_data(data=data, key="global_steps", default=0))
 +    if not SegmentGradientPilot.enabled(os.environ, global_step):
 +        raise ValueError("ST segment gradients were retained outside the explicit pilot")
-+    if not segment_terms:
-+        raise ValueError("ST gradient pilot received no segment loss terms")
-+    from cygnus.adapters.segment_actor import DirectSegmentGradientEvidence
-+
-+    DirectSegmentGradientEvidence().measure(
++    observer.record(
 +        self.module.parameters(),
-+        solve_losses=[terms["solve"] for terms in segment_terms],
-+        scoring_losses=[terms["scoring"] for terms in segment_terms],
-+        module=self.module,
 +        dp_size=self.get_data_parallel_size(),
 +        rank=self.rank,
 +        partition_id="train",
@@ -218,7 +225,13 @@
  device_name = get_device_name()
  
  
-@@ -709,12 +752,20 @@
+ class FSDPEngine(BaseEngine):
+     """
+     Concrete Engine implementation using PyTorch FullyShardedDataParallel (FSDP).
+@@ -717,18 +769,30 @@
+         batch_num_tokens = data["loss_mask"].sum().to(get_device_id())
+         torch.distributed.all_reduce(
+             batch_num_tokens, op=torch.distributed.ReduceOp.SUM, group=self.get_data_parallel_group()
          )
          tu.assign_non_tensor(data, batch_num_tokens=batch_num_tokens.item())
          tu.assign_non_tensor(data, dp_size=self.get_data_parallel_size())
@@ -234,13 +247,22 @@
 +        ) if not forward_only else False
 +        if forward_only:
 +            SEGMENT_LOSS_TRACE.enabled = False
--        output_lst = []
-+        output_lst = []
-+        segment_terms = []
+         output_lst = []
++        gradient_observer = None
++        if gradient_pilot:
++            from cygnus.adapters.segment_actor import DirectSegmentGradientEvidence
++
++            gradient_observer = DirectSegmentGradientEvidence()
  
          ctx = torch.no_grad() if forward_only else nullcontext()
  
-@@ -731,11 +776,20 @@
+         # getattr fallback: some subclasses (e.g. VeOmniEngine) bypass FSDPEngine.__init__
+         # and _build_fsdp_module, so self.scaler may not be set.
+         scaler = getattr(self, "scaler", None)
+@@ -739,24 +803,48 @@
+                 if forward_only
+                 else self._gradient_sync_context(is_last_micro_batch=micro_batch_idx == len(micro_batches) - 1)
+             )
              with ctx, sync_ctx:
                  loss, meta_info = self.forward_step(micro_batch, loss_function=loss_function, forward_only=forward_only)
  
@@ -250,26 +272,39 @@
 +                    else None
 +                )
                  if not forward_only:
-                     if scaler is not None:
--                        scaler.scale(loss).backward()
-+                        scaler.scale(loss).backward(
-+                            retain_graph=terms is not None
-+                        )
-                     else:
--                        loss.backward()
-+                        loss.backward(retain_graph=terms is not None)
 +                    if terms is not None:
-+                        segment_terms.append(terms)
++                        # Do not wait for the last synchronized backward: its
++                        # FSDP reduce-scatter can leave parameter .grad empty.
++                        # Observe in no-sync mode, then restore exactly the
++                        # gradients from earlier micro-batches.
++                        # The last sync context owns the next joint backward's
++                        # FSDP flags. Temporarily disable them for observation,
++                        # then let the context restore its own last-microbatch
++                        # state; there is no public getter for these flags.
++                        self.module.set_requires_gradient_sync(False)
++                        try:
++                            _observe_segment_gradients(
++                                self, gradient_observer, terms[0], terms[1]
++                            )
++                        finally:
++                            gradient_observer.restore()
+                     if scaler is not None:
+                         scaler.scale(loss).backward()
+                     else:
+                         loss.backward()
                      if not return_model_output:
                          # Standard training discards model_output (train_batch pops it); keeping it accumulates
                          # full-length nested tensors across the mini-batch (∝ ppo_mini_batch * rollout_n) → OOM.
-@@ -743,6 +793,9 @@
+                         # Specialized callers such as Tinker may opt in when their response requires these outputs.
                          meta_info.pop("model_output", None)
  
              output_lst.append(meta_info)
 +
 +        if gradient_pilot:
-+            _measure_segment_gradients(self, data, segment_terms)
++            _record_segment_gradients(self, data, gradient_observer)
  
          # postprocess and return
          return postprocess_batch_func(output_lst=output_lst, indices=indices, data=data)
+ 
+     def forward_step(self, micro_batch: TensorDict, loss_function, forward_only):
+         raise NotImplementedError("forward_step must be implemented in subclass")

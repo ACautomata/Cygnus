@@ -814,6 +814,10 @@ class DualSegmentAgentLoopManager:
 class ScoredSegmentOutput:
     """One scored AgentLoop trajectory ready for TransferQueue storage."""
 
+    GENERATION_STEP_FIELDS = (
+        "global_steps", "min_global_steps", "max_global_steps"
+    )
+
     prompt_ids: list[int]
     response_ids: list[int]
     response_mask: list[int]
@@ -857,6 +861,19 @@ class DualSegmentAgentLoopWorker:
         """Expand one real AgentLoopOutput and store both scored segments."""
         data = self._rollout_data(output, kwargs)
         outputs = self.expand_completed_rollout(data)
+        steps = self._generation_steps(output.extra_fields)
+        outputs = [
+            ScoredSegmentOutput(
+                prompt_ids=item.prompt_ids,
+                response_ids=item.response_ids,
+                response_mask=item.response_mask,
+                response_logprobs=item.response_logprobs,
+                reward_score=item.reward_score,
+                segment_type=item.segment_type,
+                extra_fields={**steps, **item.extra_fields},
+            )
+            for item in outputs
+        ]
         return await self.writer.write(outputs, kwargs, validate)
 
     def _rollout_data(self, output: Any, kwargs: Mapping[str, Any]) -> Any:
@@ -945,6 +962,25 @@ class DualSegmentAgentLoopWorker:
             },
         )
 
+    @staticmethod
+    def _generation_steps(source: Mapping[str, Any]) -> dict[str, int]:
+        """Keep the rollout server's version metadata beside each segment."""
+        steps = {
+            key: source[key]
+            for key in ScoredSegmentOutput.GENERATION_STEP_FIELDS
+            if source.get(key) is not None
+        }
+        if "global_steps" not in steps:
+            raise ValueError(
+                "ST rollout output has no behavior-policy generation steps"
+            )
+        # LLMServerClient sets both bounds to the server-reported global step
+        # when a synchronous generation has no partial-rollout span.
+        for key in ("min_global_steps", "max_global_steps"):
+            if key not in steps:
+                steps[key] = steps["global_steps"]
+        return {key: int(value) for key, value in steps.items()}
+
 
 class DualSegmentTransferQueueWriter:
     """Store independently keyed solve/scoring trajectories in verl TQ."""
@@ -1008,16 +1044,27 @@ class DualSegmentTransferQueueWriter:
             field["rm_scores"] = rm_scores
             keys.append(key)
             fields.append(field)
-            extra = dict(kwargs.get("extra_fields") or {})
+            generation_steps = {
+                key: field["extra_fields"].get(key)
+                for key in ScoredSegmentOutput.GENERATION_STEP_FIELDS
+            }
+            missing = [
+                key for key, value in generation_steps.items() if value is None
+            ]
+            if missing:
+                raise ValueError(
+                    "ST TQ tags require the rollout generation steps; missing "
+                    f"{missing!r}"
+                )
             tags.append(
                 {
                     "status": "success",
                     "prompt_len": len(output.prompt_ids),
                     "response_len": len(output.response_ids),
                     "seq_len": len(output.prompt_ids) + len(output.response_ids),
-                    "global_steps": kwargs["global_steps"],
-                    "min_global_steps": extra.get("min_global_steps"),
-                    "max_global_steps": extra.get("max_global_steps"),
+                    "global_steps": int(kwargs["global_steps"]),
+                    "min_global_steps": generation_steps["min_global_steps"],
+                    "max_global_steps": generation_steps["max_global_steps"],
                 }
             )
         batch = td_utils.list_of_dict_to_tensordict(fields)

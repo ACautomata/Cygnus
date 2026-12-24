@@ -526,7 +526,12 @@ def test_tq_writer_keys_and_groups_two_scored_segments(monkeypatch):
             response_logprobs=[-0.1, -0.2, -0.3],
             reward_score=1.48,
             segment_type=SegmentType.SOLVE,
-            extra_fields={"reward_extra_info": {"segment_type": "solve"}},
+            extra_fields={
+                "global_steps": 7,
+                "min_global_steps": 7,
+                "max_global_steps": 7,
+                "reward_extra_info": {"segment_type": "solve"},
+            },
         ),
         ScoredSegmentOutput(
             prompt_ids=[2, 1445],
@@ -535,7 +540,12 @@ def test_tq_writer_keys_and_groups_two_scored_segments(monkeypatch):
             response_logprobs=[-0.4, -0.5],
             reward_score=0.96,
             segment_type=SegmentType.SCORING,
-            extra_fields={"reward_extra_info": {"segment_type": "scoring"}},
+            extra_fields={
+                "global_steps": 7,
+                "min_global_steps": 7,
+                "max_global_steps": 7,
+                "reward_extra_info": {"segment_type": "scoring"},
+            },
         ),
     ]
 

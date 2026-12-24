@@ -65,14 +65,24 @@ The ordinary actor update still performs one joint backward. For #150 only,
 the explicit `CYGNUS_ST_GRADIENT_PILOT=1` switch and real `global_steps=1`
 activate a worker-local `SegmentLossTrace`, which is shared by the patched
 `ppo_loss` and FSDP engine. The joint loss then retains its solve/scoring
-terms privately; the ordinary joint backward runs first, and
-`DirectSegmentGradientEvidence` suspends FSDP2 gradient sync to measure both
-terms before clipping and the shared optimizer step, restores the original
-joint gradients, and writes a `segment_gradient` JSONL event. The observation
-uses sum-of-squares-before-sqrt over parameters and DTensor shards, with the
-DP mean-of-squares scale recorded separately. A DP>1 non-DTensor gradient
-fails fast rather than being reported as a global norm. Full training exports
-`CYGNUS_ST_GRADIENT_PILOT=0` and retains no terms or extra backward. These
+terms privately. Before each ordinary joint backward,
+`DirectSegmentGradientEvidence` suspends FSDP2 gradient sync, observes both
+live segment terms, retains their gradients separately, and restores the
+exact accumulated gradients from earlier micro-batches. The ordinary joint
+backward then runs unchanged. This ordering avoids observing after the final
+synchronized backward has released its graph or reduce-scattered the local
+shards. Segment gradients are summed across micro-batches before their norm;
+the real joint norm is measured after the ordinary backward and before
+clipping. Observation uses sum-of-squares-before-sqrt over parameters and
+DTensor shards, with the DP mean-of-squares scale recorded separately. A
+DP>1 non-DTensor gradient fails fast rather than being reported as a global
+norm. The pilot alone retains the graph for these direct backward passes;
+full training exports
+`CYGNUS_ST_GRADIENT_PILOT=0` and retains no terms or extra backward. The
+pilot event also records per-microbatch effective tokens, nonzero advantage
+counts, old-logprob counts, masked ratio/clip statistics, and the retained
+solve/scoring loss scalars so a zero gradient cannot be mistaken for missing
+actor inputs. These
 mechanics are covered by local real-autograd and static patch tests; the
 actual patched FSDP2 event and shared optimizer update remain pending server
 pilot evidence. Framework-free `update_plan` gradient values do not count as
@@ -105,7 +115,15 @@ Invalid scoring rows remain visible in their group even though their zero
 response mask contributes no advantage or loss token. The stock Ray actor
 contains a narrow conditional delegation to the Cygnus adapter: it does not inherit from an actor class, and its manager still
 creates the stock actor. The ordinary arm keeps the unmodified postprocess and
-GRPO path.
+GRPO path. The ST adapter also copies the rollout server's
+`global_steps/min_global_steps/max_global_steps` into both segment
+`extra_fields`; TQ tags use the request's global step but preserve those real
+behavior-policy bounds, using the server-reported global step for a missing
+single-generation bound just as the pinned client does. A missing server
+version fails before writing rather than being replaced by the current
+request step. Consequently synthetic
+padding inherits integer-convertible tags from its real source and is still
+excluded from GRPO and loss by its independent UID and zero mask.
 
 `0009-st-expanded-batch-validation.patch` handles verl's pre-rollout
 `ActorConfig.validate` boundary for the explicit ST arm. The stock validator

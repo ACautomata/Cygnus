@@ -245,11 +245,8 @@ def test_full_run_joint_loss_does_not_retain_autograd_terms():
 
 def test_direct_segment_gradient_norms_measure_real_shared_parameters(tmp_path):
     parameter = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
-    joint = solve_loss = scoring_loss = None
     solve_loss = parameter.sum()
     scoring_loss = 2 * parameter[0] - parameter[1]
-    joint = solve_loss + scoring_loss
-    joint.backward(retain_graph=True)
     evidence = DirectSegmentGradientEvidenceFixture().measure(
         parameter=parameter,
         solve_loss=solve_loss,
@@ -271,6 +268,105 @@ def test_direct_segment_gradient_norms_measure_real_shared_parameters(tmp_path):
 
 
 
+def test_segment_gradients_accumulate_in_gradient_space_across_micro_batches(tmp_path):
+    parameter = torch.nn.Parameter(torch.tensor([3.0]))
+    observer = DirectSegmentGradientEvidence()
+    with patch.dict(
+        os.environ,
+        {"CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(tmp_path)},
+    ):
+        for solve_scale, scoring_scale in ((1.0, 2.0), (3.0, 4.0)):
+            solve_loss = parameter.sum() * solve_scale
+            scoring_loss = parameter.sum() * scoring_scale
+            observer.observe(
+                [parameter], solve_loss=solve_loss, scoring_loss=scoring_loss
+            )
+            observer.restore()
+            (solve_loss + scoring_loss).backward()
+        evidence = observer.record(
+            [parameter], dp_size=1, rank=0,
+            partition_id="train", global_step=1,
+        )
+
+    assert evidence["metrics"]["segment/solve/gradient_norm"] == pytest.approx(4.0)
+    assert evidence["metrics"]["segment/scoring/gradient_norm"] == pytest.approx(6.0)
+    assert evidence["metrics"]["segment/joint/gradient_norm"] == pytest.approx(10.0)
+    assert evidence["loss_values"] == {"solve": [3.0, 9.0], "scoring": [6.0, 12.0]}
+
+
+def test_pre_backward_observation_avoids_the_released_joint_graph():
+    parameter = torch.nn.Parameter(torch.tensor([3.0]))
+    solve_loss = parameter.sum() * 2
+    scoring_loss = parameter.sum() * 5
+    (solve_loss + scoring_loss).backward()
+
+    with pytest.raises(RuntimeError, match="backward through the graph a second time"):
+        scoring_loss.backward()
+
+    solve_loss = parameter.sum() * 2
+    scoring_loss = parameter.sum() * 5
+    observer = DirectSegmentGradientEvidence()
+    observer.observe(
+        [parameter], solve_loss=solve_loss, scoring_loss=scoring_loss
+    )
+    observer.restore()
+    (solve_loss + scoring_loss).backward()
+    evidence = observer.record(
+        [parameter], dp_size=1, rank=0,
+        partition_id="train", global_step=1,
+    )
+    assert evidence["metrics"]["segment/solve/gradient_norm"] == pytest.approx(2.0)
+    assert evidence["metrics"]["segment/scoring/gradient_norm"] == pytest.approx(5.0)
+
+
+def test_observation_restores_prior_gradients_before_the_real_joint_backward(tmp_path):
+    parameter = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
+    previous = torch.tensor([7.0, 11.0])
+    parameter.grad = previous
+    observer = DirectSegmentGradientEvidence()
+    with patch.dict(
+        os.environ, {"CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(tmp_path)}
+    ):
+        observer.observe(
+            [parameter],
+            solve_loss=parameter[0] * 2,
+            scoring_loss=parameter[1] * 5,
+        )
+        assert parameter.grad.tolist() == [0.0, 5.0]
+        observer.restore()
+        assert parameter.grad is previous
+        parameter.grad += torch.tensor([2.0, 5.0])
+        evidence = observer.record(
+            [parameter], dp_size=1, rank=0,
+            partition_id="train", global_step=1,
+        )
+    assert parameter.grad.tolist() == [9.0, 16.0]
+    assert evidence["metrics"]["segment/solve/gradient_norm"] == pytest.approx(2.0)
+    assert evidence["metrics"]["segment/scoring/gradient_norm"] == pytest.approx(5.0)
+    assert evidence["metrics"]["segment/joint/gradient_norm"] == pytest.approx(337.0**0.5)
+
+
+def test_pilot_input_metrics_distinguish_ppo_clipping_from_zero_advantage():
+    log_prob = torch.tensor([[0.5, -0.5, 0.0, 0.0]])
+    inputs = JointSegmentActorLoss._input_metrics(
+        advantages=torch.tensor([[2.0, 2.0, 0.0, 0.0]]),
+        old_log_prob=torch.zeros_like(log_prob),
+        log_prob=log_prob,
+        masks={
+            "solve": torch.zeros(1, 4, dtype=torch.bool),
+            "scoring": torch.tensor([[True, True, False, False]]),
+        },
+        global_counts=(0, 2),
+        clip_ratio_low=0.2,
+        clip_ratio_high=0.2,
+    )
+    assert inputs["segment/scoring/nonzero_advantage_tokens"] == 2
+    assert inputs["segment/scoring/clipped_tokens"] == 2
+    assert inputs["segment/scoring/clipped_token_fraction"] == pytest.approx(1.0)
+    assert inputs["segment/scoring/min_ratio"] == pytest.approx(torch.exp(torch.tensor(-0.5)).item())
+    assert inputs["segment/scoring/max_ratio"] == pytest.approx(torch.exp(torch.tensor(0.5)).item())
+
+
 def test_gradient_pilot_is_explicit_and_limited_to_the_first_step():
     environment = {"CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean"}
 
@@ -279,6 +375,50 @@ def test_gradient_pilot_is_explicit_and_limited_to_the_first_step():
         assert SegmentGradientPilot.enabled(environment, 1)
         with pytest.raises(ValueError, match="step 1"):
             SegmentGradientPilot.enabled(environment, 2)
+
+
+def test_gradient_pilot_records_the_actor_inputs_and_retained_loss_scalars(tmp_path):
+    parameter = torch.nn.Parameter(torch.tensor([3.0]))
+    batch = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
+        scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
+    )
+    trace = SegmentLossTrace()
+    trace.enabled = True
+
+    loss, metrics = SegmentActorFixture().compute(
+        batch,
+        ActorConfigFactory().create(ActorConfig, (2, 2)),
+        trace=trace,
+    )
+
+    assert loss.item() == pytest.approx(-7.0)
+    assert metrics["segment_gradient_terms"]["solve"].item() == pytest.approx(-2.0)
+    assert metrics["segment_gradient_terms"]["scoring"].item() == pytest.approx(-5.0)
+    inputs = metrics["segment_gradient_inputs"]
+    assert inputs["segment/solve/effective_tokens"] == 2
+    assert inputs["segment/scoring/effective_tokens"] == 2
+    assert inputs["segment/solve/nonzero_advantage_tokens"] == 2
+    assert inputs["segment/scoring/nonzero_advantage_tokens"] == 2
+    assert inputs["segment/scoring/advantage_sum"] == pytest.approx(10.0)
+    assert inputs["segment/solve/old_logprob_finite"] is True
+    assert inputs["segment/scoring/old_logprob_finite"] is True
+    with patch.dict(os.environ, {"CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(tmp_path)}):
+        observer = DirectSegmentGradientEvidence()
+        observer.observe(
+            [parameter],
+            solve_loss=parameter.sum() * 2,
+            scoring_loss=parameter.sum() * 5,
+            input_metrics=inputs,
+        )
+        observer.restore()
+        (parameter.sum() * 7).backward()
+        evidence = observer.record(
+            [parameter], dp_size=1, rank=0,
+            partition_id="train", global_step=1,
+        )
+    assert evidence["input_metrics"][0]["segment/scoring/effective_tokens"] == 2
+    assert evidence["loss_values"]["scoring"] == [pytest.approx(15.0)]
 
 
 def test_zero_scoring_gradient_is_real_evidence_not_an_unavailable_metric(tmp_path):
@@ -401,7 +541,7 @@ class PinnedVerlPolicyLoss:
 
 
 class DirectSegmentGradientEvidenceFixture:
-    """Execute the production observer with independent scalar gradients."""
+    """Drive the observer through the same backward order as the FSDP patch."""
 
     def measure(
         self,
@@ -410,36 +550,23 @@ class DirectSegmentGradientEvidenceFixture:
         scoring_loss,
         telemetry_dir,
     ):
-        sync = GradientSyncProbe()
-        with (
-            patch.dict(
-                os.environ,
-                {
-                    "CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean",
-                    "CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(telemetry_dir),
-                },
-            ),
+        with patch.dict(
+            os.environ,
+            {
+                "CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean",
+                "CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(telemetry_dir),
+            },
         ):
-            return DirectSegmentGradientEvidence().measure(
-                [parameter],
-                solve_losses=[solve_loss],
-                scoring_losses=[scoring_loss],
-                module=sync,
-                dp_size=1,
-                rank=0,
-                partition_id="train",
-                global_step=3,
+            observer = DirectSegmentGradientEvidence()
+            observer.observe(
+                [parameter], solve_loss=solve_loss, scoring_loss=scoring_loss
             )
-
-
-class GradientSyncProbe:
-    """FSDP2 gradient-sync switch used by the observer."""
-
-    def __init__(self):
-        self.enabled = True
-
-    def set_requires_gradient_sync(self, enabled):
-        self.enabled = enabled
+            observer.restore()
+            (solve_loss + scoring_loss).backward()
+            return observer.record(
+                [parameter], dp_size=1, rank=0,
+                partition_id="train", global_step=3,
+            )
 
 
 class SegmentMicroBatch:

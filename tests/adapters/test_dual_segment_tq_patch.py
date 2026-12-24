@@ -167,6 +167,30 @@ def test_completed_rollout_writes_replayable_real_tensordict_segments():
     assert sessions == {"group-1_solve_0", "group-1_scoring_0"}
 
 
+def test_dual_segments_preserve_the_rollout_generation_steps_in_tq_tags():
+    rollout = CompletedTqRollout()
+    rollout.output.extra_fields.update(
+        {"global_steps": 5, "min_global_steps": 3, "max_global_steps": 5}
+    )
+
+    rollout.run()
+
+    tags = rollout.queue.calls[0]["tags"]
+    assert [tag["global_steps"] for tag in tags] == [7, 7]
+    assert [tag["min_global_steps"] for tag in tags] == [3, 3]
+    assert [tag["max_global_steps"] for tag in tags] == [5, 5]
+
+
+def test_dual_segments_reject_missing_behavior_generation_steps_before_tq_write():
+    rollout = CompletedTqRollout()
+    del rollout.output.extra_fields["global_steps"]
+
+    with pytest.raises(ValueError, match="behavior-policy generation steps"):
+        rollout.run()
+
+    assert rollout.queue.calls == []
+
+
 def test_invalid_scoring_retains_tokens_but_masks_reward_and_loss():
     rollout = CompletedTqRollout(scoring_text="no protocol here")
 

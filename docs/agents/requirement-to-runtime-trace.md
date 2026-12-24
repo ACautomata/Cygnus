@@ -736,7 +736,7 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
     },
     {
       "id": "st-first-step-direct-gradient-evidence",
-      "requirement": "An explicit one-step ST pilot shares a worker-local loss trace, retains both segment terms only at real global step 1, performs the ordinary joint backward before direct segment observation, restores the joint gradients, and writes per-segment norms without making full training pay the extra backward.",
+      "requirement": "An explicit one-step ST pilot shares a worker-local loss trace, retains both segment terms only at real global step 1, observes both live segment graphs before each ordinary joint backward, restores the accumulated joint gradients for that backward, accumulates segment gradients across micro-batches, and writes their norms without making full training pay the extra backward.",
       "production_entry": {
         "path": "scripts/launch_rubric_rlcr_cygnus.sh",
         "markers": [
@@ -776,9 +776,9 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "marker": "metrics[\"segment_gradient_terms\"] = losses"
         },
         {
-          "step": "patched FSDP measures after joint backward and before optimizer step",
+          "step": "patched FSDP observes and restores before the ordinary joint backward",
           "path": "patches/verl/0007-segment-token-mean-loss.patch",
-          "marker": "DirectSegmentGradientEvidence().measure("
+          "marker": "gradient_observer.restore()"
         },
         {
           "step": "observer writes direct segment gradient events",
@@ -809,7 +809,7 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
         },
         {
           "path": "tests/adapters/test_segment_loss_patch.py",
-          "name": "test_fsdp_pilot_observes_retained_terms_before_the_shared_optimizer_step",
+          "name": "test_fsdp_pilot_measures_before_the_joint_backward_and_restores_its_gradients",
           "exercises": "patches/verl/0007-segment-token-mean-loss.patch"
         },
         {
