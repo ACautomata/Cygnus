@@ -8,8 +8,11 @@ TransferQueue service and FSDP update remain server-pilot validation scope.
 import asyncio
 
 import pytest
-import torch
-from tensordict import NonTensorStack, TensorDict
+
+torch = pytest.importorskip("torch")
+tensordict = pytest.importorskip("tensordict")
+NonTensorStack = tensordict.NonTensorStack
+TensorDict = tensordict.TensorDict
 
 from cygnus.adapters.dual_segment_training import (
     DualSegmentAgentLoopWorker,

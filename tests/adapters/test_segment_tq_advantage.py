@@ -7,10 +7,13 @@ server-pilot scope.
 
 from pathlib import Path
 
-import numpy as np
 import pytest
-import torch
-from tensordict import NonTensorStack, TensorDict
+
+np = pytest.importorskip("numpy")
+torch = pytest.importorskip("torch")
+tensordict = pytest.importorskip("tensordict")
+NonTensorStack = tensordict.NonTensorStack
+TensorDict = tensordict.TensorDict
 
 from cygnus.adapters.segment_loss_update import (
     SegmentTqAdvantageRecorder,

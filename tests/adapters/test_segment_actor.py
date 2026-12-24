@@ -5,8 +5,11 @@ import os
 from unittest.mock import patch
 
 import pytest
-import torch
-from tensordict import NonTensorStack, TensorDict
+
+torch = pytest.importorskip("torch")
+tensordict = pytest.importorskip("tensordict")
+NonTensorStack = tensordict.NonTensorStack
+TensorDict = tensordict.TensorDict
 
 from cygnus.adapters.segment_actor import (
     DirectSegmentGradientEvidence,
