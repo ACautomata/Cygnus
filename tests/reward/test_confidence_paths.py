@@ -80,7 +80,7 @@ def test_user_followup_first_user_turn_matches_the_solve_prompt_format():
 
 def test_reflective_training_prompt_reuses_the_training_request_verbatim():
     builder = ReflectiveTrainingPromptBuilder()
-    request = builder.build(RECORD, "SYSTEM PROMPT")
+    request = builder.build(RECORD)
     training = ReflectiveRubric().request(RECORD)
 
     assert request.path is ConfidenceRequestPath.TRAINING_PROMPT

@@ -823,9 +823,7 @@ class PairedEvaluationRun:
         system_prompt: str,
     ) -> ConfidenceRequest:
         if path is ConfidenceRequestPath.TRAINING_PROMPT:
-            request = self.training_prompt_builder.build(
-                record, system_prompt
-            )
+            request = self.training_prompt_builder.build(record)
         else:
             request = UserFollowupRequestBuilder().build(
                 record, system_prompt

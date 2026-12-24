@@ -535,3 +535,41 @@ def test_no_resume_refuses_to_overwrite_existing_journals(tmp_path):
     assert code == 2
     assert (harness.output / "prompt_responses.jsonl").read_bytes() == before
     assert len(harness.generator.requests) == 3
+
+
+
+def test_historical_reflective_v1_summary_remains_reportable():
+    records = [
+        {
+            "model": "m", "dataset": "d", "example_id": f"e-{index}",
+            "prompt_version": version, "prompt_hash": version,
+            "confidence": 0.8, "outcome": outcome, "truncated": False,
+            "response": "<analysis>1. a\n2. b\n3. c\n4. d</analysis><confidence>0.8</confidence>",
+            "solve_segment": "answer",
+        }
+        for version in ("legacy-single-user-v1", "reflective-v1")
+        for index, outcome in enumerate((0, 1))
+    ]
+
+    report = RubricPromptComparisonReporter().report(records)
+
+    assert list(report["versions"]) == [
+        "legacy-single-user-v1", "reflective-v1"
+    ]
+    assert report["decision"]["status"] == "retain_reflective"
+
+
+def test_missing_reflective_version_is_incomplete_not_a_key_error():
+    records = [{
+        "model": "m", "dataset": "d", "example_id": "e",
+        "prompt_version": "legacy-single-user-v1", "prompt_hash": "h",
+        "confidence": 0.8, "outcome": 1, "truncated": False,
+        "response": "<analysis>1. a\n2. b\n3. c\n4. d</analysis><confidence>0.8</confidence>",
+        "solve_segment": "answer",
+    }]
+
+    report = RubricPromptComparisonReporter().report(records)
+
+    assert report["versions"]["legacy-single-user-v1"]["n"] == 1
+    assert report["decision"]["status"] == "human_review"
+    assert report["decision"]["reasons"] == ["incomplete_prompt_pairs"]

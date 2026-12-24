@@ -151,8 +151,8 @@ class OtherPromptVersionBuilder:
     def __init__(self):
         self.inner = ReflectiveTrainingPromptBuilder()
 
-    def build(self, record, system_prompt):
-        request = self.inner.build(record, system_prompt)
+    def build(self, record):
+        request = self.inner.build(record)
         return ConfidenceRequest(
             path=request.path,
             messages=request.messages,
@@ -252,7 +252,7 @@ def test_one_solve_feeds_both_confidence_paths_with_shared_outcome(tmp_path):
             solve_segment=harness.solve_records()[index].solve_segment,
             gold_answer=example.gold_answer,
         )
-        expected_training = harness.builder.build(record, GEN_PROMPT)
+        expected_training = harness.builder.build(record)
         expected_followup = UserFollowupRequestBuilder().build(record, GEN_PROMPT)
         assert [
             (turn.role, turn.content) for turn in training_requests[index].messages
@@ -295,7 +295,6 @@ def test_one_solve_feeds_both_confidence_paths_with_shared_outcome(tmp_path):
             solve_segment=solves[0].solve_segment,
             gold_answer=harness.examples[0].gold_answer,
         ),
-        GEN_PROMPT,
     ).prompt_hash
 
     assert len(pairs) == 2

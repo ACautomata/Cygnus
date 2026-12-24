@@ -26,12 +26,10 @@ class PromptComparisonRequest:
 
 
 class ComparisonPromptBuilder(Protocol):
-    """Builds one of the two prompt versions for a saved solve segment."""
+    """Builds one request with the context owned by that prompt version."""
 
-    def build(
-        self, record: RolloutRecord, system_prompt: str
-    ) -> PromptComparisonRequest:
-        """Return the full request, including the system context."""
+    def build(self, record: RolloutRecord, **kwargs: str) -> PromptComparisonRequest:
+        """Return the full request and its versioned provenance."""
 
 
 class LegacySingleUserRubricBuilder:
@@ -43,7 +41,7 @@ class LegacySingleUserRubricBuilder:
         self.rubric = rubric or Rubric()
 
     def build(
-        self, record: RolloutRecord, system_prompt: str
+        self, record: RolloutRecord, *, system_prompt: str
     ) -> PromptComparisonRequest:
         content = (
             "Evaluate the solution to the original problem with the rubric below.\n\n"
@@ -74,9 +72,7 @@ class ReflectiveRubricComparisonBuilder:
     def __init__(self, rubric: ReflectiveRubric | None = None) -> None:
         self.rubric = rubric or ReflectiveRubric()
 
-    def build(
-        self, record: RolloutRecord, system_prompt: str
-    ) -> PromptComparisonRequest:
+    def build(self, record: RolloutRecord) -> PromptComparisonRequest:
         request = self.rubric.request(record)
         return PromptComparisonRequest(
             prompt_version=request.version,
@@ -101,6 +97,5 @@ class RubricComparisonPromptCatalog:
     def build(
         self, record: RolloutRecord, system_prompt: str
     ) -> tuple[PromptComparisonRequest, ...]:
-        return tuple(
-            builder.build(record, system_prompt) for builder in self.builders
-        )
+        legacy, reflective = self.builders
+        return legacy.build(record, system_prompt=system_prompt), reflective.build(record)

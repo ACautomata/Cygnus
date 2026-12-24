@@ -52,11 +52,9 @@ class ConfidenceRequest:
 
 
 class TrainingPromptRequestBuilder(Protocol):
-    """Builds the training-time scoring request for one solve segment."""
+    """Builds the independent training-time request for one solve segment."""
 
-    def build(
-        self, record: RolloutRecord, system_prompt: str
-    ) -> ConfidenceRequest:
+    def build(self, record: RolloutRecord) -> ConfidenceRequest:
         """Return the training-prompt confidence request."""
 
 
@@ -71,9 +69,7 @@ class ReflectiveTrainingPromptBuilder:
     def __init__(self, rubric: ReflectiveRubric | None = None) -> None:
         self.rubric = rubric or ReflectiveRubric()
 
-    def build(
-        self, record: RolloutRecord, system_prompt: str
-    ) -> ConfidenceRequest:
+    def build(self, record: RolloutRecord) -> ConfidenceRequest:
         training = self.rubric.request(record)
         return ConfidenceRequest(
             path=ConfidenceRequestPath.TRAINING_PROMPT,
