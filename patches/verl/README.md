@@ -104,3 +104,19 @@ parse/truncation diagnostics. It never computes or replaces an advantage.
 Invalid scoring rows remain visible in their group even though their zero
 response mask contributes no advantage or loss token. The ordinary arm keeps
 the unmodified worker, manager and GRPO path.
+
+`0009-st-expanded-batch-validation.patch` handles verl's pre-rollout
+`ActorConfig.validate` boundary for the explicit ST arm. The stock validator
+compares the configured mini batch with the unexpanded prompt count, while ST
+creates one solve and one scoring prompt per input prompt. Only when
+`CYGNUS_SCORING_ARM=rubric-rlcr-st` and
+`CYGNUS_SEGMENT_LOSS_MODE=joint_token_mean` are both selected, the patched
+validator uses `SegmentExpandedBatchValidation` to validate against twice the
+input prompt count. Any ambiguous partial mode fails. Ordinary arms keep the
+original count.
+
+This does not change the actor mini batch: `ppo_mini_batch_size=2` and
+`rollout.n=8` still yield 16 segment rows for the one-prompt pilot. TransferQueue
+pads its two segment groups to eight DP dispatch groups; the synthetic rows
+have zero loss masks. All real solve/scoring rows therefore remain in one
+shared optimizer step rather than being split into two updates.

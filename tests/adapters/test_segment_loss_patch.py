@@ -86,7 +86,23 @@ def test_apply_script_includes_the_segment_loss_patch():
     text = APPLY_SCRIPT.read_text(encoding="utf-8")
 
     assert "0007-segment-token-mean-loss.patch" in text
+    assert "0009-st-expanded-batch-validation.patch" in text
     assert "M verl/workers/utils/losses.py" in text
+    assert "M verl/utils/config.py" in text
+
+
+def test_st_patch_validates_expanded_rows_without_changing_the_old_arm(tmp_path):
+    fixture = AuditedBaseFixture(tmp_path)
+    fixture.apply_audited_patches()
+    source = (
+        fixture.submodule / "verl" / "utils" / "config.py"
+    ).read_text(encoding="utf-8")
+
+    assert "SegmentExpandedBatchValidation().prompt_rows(" in source
+    assert "train_batch_size=config.data.train_batch_size" in source
+    assert "actor_config.validate(n_gpus, prompt_rows," in source
+    assert "actor_config.validate(n_gpus, config.data.train_batch_size," not in source
+
 
 
 

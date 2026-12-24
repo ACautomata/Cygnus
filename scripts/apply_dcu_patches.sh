@@ -7,6 +7,7 @@
 #                              M verl/trainer/ppo/rollout_corr_helper.py
 #                              M verl/trainer/ppo/v1/agent_loop_tq.py
 #                              M verl/trainer/ppo/v1/trainer_base.py
+#                              M verl/utils/config.py
 #                              M verl/utils/torch_functional.py
 #                              M verl/utils/vllm/rocm_vllm_moe_expert_map.py
 #                              M verl/workers/config/optimizer.py
@@ -59,6 +60,7 @@ sub_patches=(
     "${PATCH_DIR_VERL}/0006-rollout-corr-distribution.patch"
     "${PATCH_DIR_VERL}/0007-segment-token-mean-loss.patch"
     "${PATCH_DIR_VERL}/0008-dual-segment-tq-rollout.patch"
+    "${PATCH_DIR_VERL}/0009-st-expanded-batch-validation.patch"
 )
 root_patches=("${PATCH_DIR}/0002-hcu-adaptor-optional-megatron.patch")
 inspect_patches "${VERL_SUBMODULE}" sub_state "${sub_patches[@]}"

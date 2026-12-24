@@ -14,6 +14,7 @@ SUBMODULE_PATCHES = (
     ROOT / "patches" / "verl" / "0006-rollout-corr-distribution.patch",
     ROOT / "patches" / "verl" / "0007-segment-token-mean-loss.patch",
     ROOT / "patches" / "verl" / "0008-dual-segment-tq-rollout.patch",
+    ROOT / "patches" / "verl" / "0009-st-expanded-batch-validation.patch",
 )
 ROOT_PATCH = ROOT / "patches" / "dcu" / "0002-hcu-adaptor-optional-megatron.patch"
 

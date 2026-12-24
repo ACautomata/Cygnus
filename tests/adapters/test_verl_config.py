@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cygnus.adapters.verl_config import GrpoRecipe, PaperMathRecipe
+from cygnus.adapters.verl_config import (
+    GrpoRecipe,
+    PaperMathRecipe,
+    SegmentExpandedBatchValidation,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,6 +41,35 @@ def test_recipe_matches_the_paper_grpo_math_config():
     assert values["data.seed"] == 43
     assert values["actor_rollout_ref.rollout.seed"] == 43
     assert values["actor_rollout_ref.actor.strategy"] == "fsdp2"
+
+
+def test_st_validation_uses_expanded_prompt_rows_only_for_the_explicit_arm():
+    policy = SegmentExpandedBatchValidation()
+
+    assert policy.prompt_rows(
+        train_batch_size=1,
+        scoring_arm="rubric-rlcr-st",
+        segment_loss_mode="joint_token_mean",
+    ) == 2
+    assert policy.prompt_rows(
+        train_batch_size=64,
+        scoring_arm="rubric-rlcr-st",
+        segment_loss_mode="joint_token_mean",
+    ) == 128
+    assert policy.prompt_rows(
+        train_batch_size=1, scoring_arm="", segment_loss_mode=""
+    ) == 1
+
+
+def test_st_validation_rejects_ambiguous_expansion_modes():
+    policy = SegmentExpandedBatchValidation()
+
+    with pytest.raises(ValueError, match="two segment rows"):
+        policy.prompt_rows(
+            train_batch_size=1,
+            scoring_arm="",
+            segment_loss_mode="joint_token_mean",
+        )
 
 
 def test_recipe_renders_hydra_override_arguments():
