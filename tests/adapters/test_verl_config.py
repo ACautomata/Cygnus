@@ -349,6 +349,22 @@ def test_rubric_launcher_retains_every_checkpoint_of_the_complete_run():
     assert "trainer.del_local_ckpt_after_load=False" in text
 
 
+
+def test_frozen_st_pilot_resolves_its_source_before_run_directory():
+    launcher = Path(
+        os.environ.get(
+            "CYGNUS_TEST_LAUNCHER",
+            ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh",
+        )
+    )
+    text = launcher.read_text()
+    guard = 'if [[ "${SCRIPT_PATH}" == */runs/launch.sh'
+    provenance = text.index("SCORING_PROVENANCE=$(env")
+    assert text.index(guard) < provenance
+    assert 'if [[ -n "${REPO_ROOT:-}" ]]; then' in text
+    assert 'elif [[ "${SCRIPT_PATH%/*}" == */scripts ]]; then' in text
+
+
 def test_rubric_launcher_freezes_the_run_mode_and_external_output_paths():
     text = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(
         encoding="utf-8"

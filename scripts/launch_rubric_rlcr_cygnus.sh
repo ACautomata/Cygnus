@@ -41,11 +41,26 @@
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
-REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
+if [[ -n "${REPO_ROOT:-}" ]]; then
+    REPO_ROOT=$(cd "${REPO_ROOT}" && pwd)
+elif [[ "${SCRIPT_PATH%/*}" == */scripts ]]; then
+    REPO_ROOT=$(cd "${SCRIPT_PATH%/*}/.." && pwd)
+else
+    echo "ERROR: a relocated or frozen launcher requires REPO_ROOT" >&2
+    exit 2
+fi
+if [[ "${SCORING_ARM:-}" == "rubric-rlcr-st" && ! -f "${REPO_ROOT}/scripts/scoring_arm_provenance.py" ]]; then
+    echo "ERROR: REPO_ROOT does not contain the deployed scoring provenance: ${REPO_ROOT}" >&2
+    exit 2
+fi
 PROJECT_ROOT=${PROJECT_ROOT:-$(cd "${REPO_ROOT}/.." && pwd)}
 VERL_DAS_ROOT=${VERL_DAS_ROOT:-${PROJECT_ROOT}/src/third_party/verl-das}
 PATCH_STATE_CHECKED=0
 MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
+if [[ "${SCRIPT_PATH}" == */runs/launch.sh && ! -f "${REPO_ROOT}/scripts/scoring_arm_provenance.py" ]]; then
+    echo "ERROR: frozen launcher does not name the deployed source tree: ${REPO_ROOT}" >&2
+    exit 2
+fi
 DATA_DIR=${DATA_DIR:?"set DATA_DIR to the external dataset mount"}
 SCORING_ARM=${SCORING_ARM:-}
 SEGMENT_LOSS_MODE=${SEGMENT_LOSS_MODE:-}
@@ -631,6 +646,8 @@ if [[ "${PLAN_ONLY}" == "1" ]]; then
     echo "PLAN OK: arm=${REWARD_ARM:-single} shape=${CYGNUS_REWARD_SHAPE} tau=${CYGNUS_REWARD_TAU-}"
     exit 0
 fi
+
+
 
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}"
 if [[ -n "${ARM_RECORD_DIR}" ]]; then
