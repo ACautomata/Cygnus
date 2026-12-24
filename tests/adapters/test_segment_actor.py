@@ -1,7 +1,10 @@
 """Real-torch numerical contracts of the ST actor normalization adapter."""
 
+import collections
+import dataclasses
 import json
 import os
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 from unittest.mock import patch
@@ -52,25 +55,34 @@ class VanillaPpoSurrogate:
         return (token_loss * response_mask).sum() * dp_size, {}
 
 
+@dataclass
 class ActorConfig:
     """Only the actor fields consumed by the numerical contract."""
 
-    def __init__(self, counts, dp_size=1):
-        self.global_batch_info = {
-            "segment_batch_num_tokens": counts,
-            "dp_size": dp_size,
-            "batch_num_tokens": sum(counts),
-            "global_batch_size": 2,
-            "loss_scale_factor": 4,
-        }
-        self.clip_ratio = 0.2
-        self.clip_ratio_low = None
-        self.clip_ratio_high = None
+    global_batch_info: dict = field(default_factory=dict)
+    clip_ratio: float = 0.2
+    clip_ratio_low: Optional[float] = None
+    clip_ratio_high: Optional[float] = None
 
     def get(self, key, default=None):
         if key == "clip_ratio_c":
             return 3.0
         raise AssertionError(f"unexpected actor config lookup: {key}")
+
+
+class ActorConfigFactory:
+    """Supply the same standard and private denominator entries for both configs."""
+
+    def create(self, config_type, counts, dp_size=1):
+        return config_type(
+            global_batch_info={
+                "segment_batch_num_tokens": counts,
+                "dp_size": dp_size,
+                "batch_num_tokens": sum(counts),
+                "global_batch_size": 2,
+                "loss_scale_factor": 4,
+            }
+        )
 
 
 class DistributedProbe:
@@ -105,7 +117,7 @@ class MetricProbe:
 
 
 def test_unequal_micro_batches_accumulate_one_global_token_mean():
-    config = ActorConfig((8, 3))
+    config = ActorConfigFactory().create(ActorConfig, (8, 3))
     # dp_size=1 here; FSDP's token-sum scaling is exercised by the PPO fake.
     # ratio=1 and positive advantages, so the worked example is a sum of
     # negative advantages. solve: (2+2+2) + (4+4+4) over 8 tokens;
@@ -130,7 +142,7 @@ def test_unequal_micro_batches_accumulate_one_global_token_mean():
 
 
 def test_invalid_scoring_rows_add_no_tokens_or_gradient():
-    config = ActorConfig((2, 0))
+    config = ActorConfigFactory().create(ActorConfig, (2, 0))
     batch = SegmentMicroBatch(
         solve_surrogates=[[3.0, 3.0, 0.0, 0.0]],
         scoring_surrogates=[[99.0, 99.0, 0.0, 0.0]],
@@ -186,7 +198,7 @@ def test_nontensor_denominators_survive_preparation_and_dp_averaging():
         solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
         scoring_surrogates=[[5.0, 0, 0, 0]],
     )
-    config = ActorConfig(counts, dp_size=2)
+    config = ActorConfigFactory().create(ActorConfig, counts, dp_size=2)
     loss, metrics = SegmentActorFixture().compute(batch, config)
 
     # token-sum multiplies the local sum by dp_size. FSDP later averages
@@ -198,7 +210,7 @@ def test_nontensor_denominators_survive_preparation_and_dp_averaging():
 
 
 def test_joint_loss_retains_each_segment_term_only_for_gradient_observation():
-    config = ActorConfig((2, 2))
+    config = ActorConfigFactory().create(ActorConfig, (2, 2))
     batch = SegmentMicroBatch(
         solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
         scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
@@ -220,7 +232,7 @@ def test_joint_loss_retains_each_segment_term_only_for_gradient_observation():
 
 
 def test_full_run_joint_loss_does_not_retain_autograd_terms():
-    config = ActorConfig((2, 2))
+    config = ActorConfigFactory().create(ActorConfig, (2, 2))
     batch = SegmentMicroBatch(
         solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
         scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
@@ -292,14 +304,67 @@ def test_joint_loss_uses_pinned_verl_without_leaking_private_denominator():
         solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
         scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
     )
-    config = ActorConfig((2, 2))
+    config = FrozenActorConfig(
+        global_batch_info={
+            "segment_batch_num_tokens": (2, 2),
+            "dp_size": 1,
+            "batch_num_tokens": 4,
+            "global_batch_size": 2,
+            "loss_scale_factor": 4,
+        }
+    )
 
     loss, _ = SegmentActorFixture().compute(
         batch, config, policy_loss_fn=PinnedVerlPolicyLoss().function
     )
 
     assert loss.item() == pytest.approx(-7.0)
-    assert config.global_batch_info["segment_batch_num_tokens"] == (2, 2)
+    assert config.global_batch_info == {
+        "segment_batch_num_tokens": (2, 2),
+        "dp_size": 1,
+        "batch_num_tokens": 4,
+        "global_batch_size": 2,
+        "loss_scale_factor": 4,
+    }
+
+
+class PinnedVerlBaseConfig:
+    """Load the exact pinned verl BaseConfig, including FrozenInstanceError."""
+
+    SOURCE = Path(__file__).resolve().parents[1] / (
+        "fixtures/verl/base_config.py.txt"
+    )
+
+    def load(self):
+        namespace = {
+            "collections": collections,
+            "FrozenInstanceError": dataclasses.FrozenInstanceError,
+            "dataclass": dataclass,
+            "fields": dataclasses.fields,
+            "Any": Any,
+        }
+        exec(compile(self.SOURCE.read_text(), str(self.SOURCE), "exec"), namespace)
+        return namespace["BaseConfig"]
+
+
+FrozenActorConfig = dataclass(
+    type(
+        "FrozenActorConfig",
+        (PinnedVerlBaseConfig().load(),),
+        {
+            "__annotations__": {
+                "global_batch_info": dict,
+                "clip_ratio": float,
+                "clip_ratio_low": Optional[float],
+                "clip_ratio_high": Optional[float],
+            },
+            "global_batch_info": field(default_factory=dict),
+            "clip_ratio": 0.2,
+            "clip_ratio_low": 0.2,
+            "clip_ratio_high": 0.2,
+        },
+    )
+)
 
 
 class PinnedVerlPolicyLoss:
