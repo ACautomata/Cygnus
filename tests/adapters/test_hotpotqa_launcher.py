@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -27,10 +28,10 @@ MATH_LAUNCHERS = (
 class LauncherInvocation:
     def __init__(self, tmp_path: Path) -> None:
         self.tmp_path = tmp_path
-        self.model = tmp_path / "model"
-        self.data = tmp_path / "data"
-        self.persistent_root = PersistentTestRoot("launch")
-        self.persistent = self.persistent_root.path
+        self.persistent_root = PersistentTestRoot("launcher-inputs")
+        self.model = self.persistent_root.path / "model"
+        self.data = self.persistent_root.path / "data"
+        self.persistent = self.persistent_root.path / "persistent"
         self.packages = tmp_path / "python-packages"
         self.verl_das = tmp_path / "verl-das"
         for directory in (self.model, self.data, self.persistent, self.packages):
@@ -382,7 +383,9 @@ def test_valid_smoke_allows_full_to_reach_read_only_host_precheck(tmp_path):
     smoke.layout.frozen_manifest.unlink()
     HotpotQaFrozenArtifactManifest().write(smoke.run_dir)
     invocation = LauncherInvocation(tmp_path / "smoke" / "full")
+    unused_persistent = invocation.persistent
     invocation.persistent = smoke.persistent
+    shutil.rmtree(unused_persistent, ignore_errors=True)
     marker = tmp_path / "host-precheck-reached"
     dtk = tmp_path / "dtk-env.sh"
     dtk.write_text(f"touch {marker}\n", encoding="utf-8")
