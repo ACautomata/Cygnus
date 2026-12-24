@@ -335,11 +335,14 @@ class ScoringArmLauncherFixture:
 
     @staticmethod
     def launcher_env(tmp_path, **overrides):
+        base = Path("/var/tmp/cygnus-launcher-nonexistent") / str(
+            abs(hash(tmp_path))
+        )
         values = {
-            "MODEL_PATH": "/var/tmp/cygnus-nonexistent-model-for-launcher-test",
-            "DATA_DIR": str(tmp_path / "data"),
-            "HEALTH_SLICE_PATH": str(tmp_path / "health.jsonl"),
-            "CKPT_ROOT": str(tmp_path / "checkpoints"),
+            "MODEL_PATH": str(base / "model"),
+            "DATA_DIR": str(base / "data"),
+            "HEALTH_SLICE_PATH": str(base / "health.jsonl"),
+            "CKPT_ROOT": str(base / "checkpoints"),
             "RUBRIC_LOG_TEE": "0",
         }
         values.update(overrides)
