@@ -1,13 +1,18 @@
 """Executable Cygnus-side contracts for the pinned verl TQ integration.
 
 These tests execute the production adapter with real torch and TensorDict.
-They deliberately do not execute patched external verl source: the Ray worker,
-TransferQueue service and FSDP update remain server-pilot validation scope.
+The worker import regression executes the complete pinned external source with
+real Ray. TransferQueue service and FSDP update remain server-pilot scope.
 """
 
 import asyncio
+import subprocess
+import sys
+import types
+from pathlib import Path
 
 import pytest
+import ray
 
 torch = pytest.importorskip("torch")
 tensordict = pytest.importorskip("tensordict")
@@ -16,6 +21,7 @@ TensorDict = tensordict.TensorDict
 
 from cygnus.adapters.dual_segment_training import (
     DualSegmentAgentLoopWorker,
+    DualSegmentAgentLoopManager,
     DualSegmentBatchExpander,
     DualSegmentTransferQueueWriter,
 )
@@ -193,3 +199,146 @@ def test_missing_scoring_pair_fails_before_writing_an_outcome_only_solve_row():
         rollout.run()
 
     assert rollout.queue.calls == []
+
+
+class PatchedTqWorkerSource:
+    """Apply the production patch to the complete pinned verl worker module."""
+
+    PINNED_VERL = "88512193628b95f24916c0898d51a8a877d09203"
+    ORIGINAL = (
+        Path(__file__).resolve().parents[1]
+        / "fixtures/verl/agent_loop_tq.py.txt"
+    )
+    PATCH = (
+        Path(__file__).resolve().parents[2]
+        / "patches/verl/0008-dual-segment-tq-rollout.patch"
+    )
+
+    def __init__(self, tmp_path):
+        self.root = tmp_path / "pinned-verl"
+        self.path = self.root / "verl/trainer/ppo/v1/agent_loop_tq.py"
+        self.path.parent.mkdir(parents=True)
+        self.path.write_bytes(self.ORIGINAL.read_bytes())
+        subprocess.run(
+            [
+                "git", "apply",
+                "--include=verl/trainer/ppo/v1/agent_loop_tq.py",
+                str(self.PATCH),
+            ],
+            cwd=self.root,
+            check=True,
+        )
+        self.source = self.path.read_text(encoding="utf-8")
+
+    def namespace(self, monkeypatch):
+        agent_loop = types.ModuleType("verl.experimental.agent_loop")
+        agent_loop.AgentLoopWorker = type("AgentLoopWorker", (), {})
+        agent_loop.AgentLoopManager = type("AgentLoopManager", (), {})
+        agent_loop.AgentLoopOutput = object
+        agent_loop.get_trajectory_info = object()
+        ray_utils = types.ModuleType("verl.utils.ray_utils")
+        ray_utils.auto_await = lambda method: method
+        tensordict_utils = types.ModuleType("verl.utils.tensordict_utils")
+        tensordict_utils.list_of_dict_to_tensordict = object()
+        queue = types.ModuleType("transfer_queue")
+        queue.init = lambda: None
+        modules = {
+            "transfer_queue": queue,
+            "verl": types.ModuleType("verl"),
+            "verl.experimental": types.ModuleType("verl.experimental"),
+            "verl.experimental.agent_loop": agent_loop,
+            "verl.utils": types.ModuleType("verl.utils"),
+            "verl.utils.ray_utils": ray_utils,
+            "verl.utils.tensordict_utils": tensordict_utils,
+        }
+        for name, module in modules.items():
+            monkeypatch.setitem(sys.modules, name, module)
+        namespace = {"__name__": "patched_agent_loop_tq"}
+        exec(compile(self.source, str(self.path), "exec"), namespace)
+        return namespace
+
+
+def test_patched_tq_worker_composes_st_postprocess_without_actor_inheritance(
+    tmp_path, monkeypatch
+):
+    tree = PatchedTqWorkerSource(tmp_path)
+
+    namespace = tree.namespace(monkeypatch)
+
+    worker = namespace["AgentLoopWorkerTQ"]
+    assert "DualSegmentAgentLoopWorkerTQ" not in namespace
+    assert "class DualSegmentAgentLoopWorkerTQ(" not in tree.source
+    original = next(
+        line for line in tree.source.splitlines()
+        if "class AgentLoopWorkerTQ(" in line
+    )
+    assert original == "class AgentLoopWorkerTQ(AgentLoopWorker):"
+
+    manager_module = types.ModuleType("verl.trainer.ppo.v1.agent_loop_tq")
+    manager_module.AgentLoopManagerTQ = namespace["AgentLoopManagerTQ"]
+    monkeypatch.setitem(
+        sys.modules, "verl.trainer.ppo.v1.agent_loop_tq", manager_module
+    )
+    assert (
+        DualSegmentAgentLoopManager._verl_manager_class()
+        is namespace["AgentLoopManagerTQ"]
+    )
+
+
+class RecordingDualSegmentAdapter:
+    """Observe the composition boundary without starting TransferQueue."""
+
+    calls = []
+
+    @classmethod
+    def from_verl(cls, worker):
+        return cls()
+
+    async def postprocess(self, output, kwargs, validate):
+        self.calls.append((output, dict(kwargs), validate))
+        return "stored"
+
+
+def test_patched_worker_keeps_legacy_path_and_delegates_only_explicit_st(
+    tmp_path, monkeypatch
+):
+    tree = PatchedTqWorkerSource(tmp_path)
+    namespace = tree.namespace(monkeypatch)
+    implementation = namespace[
+        "AgentLoopWorkerTQ"
+    ].__ray_metadata__.modified_class
+    worker = object.__new__(implementation)
+    imported = []
+    monkeypatch.setattr(
+        namespace["importlib"], "import_module", imported.append
+    )
+
+    monkeypatch.delenv("CYGNUS_SCORING_ARM", raising=False)
+    result = asyncio.run(
+        implementation._agent_loop_postprocess(
+            worker, [], False, uid="legacy", session_id=0
+        )
+    )
+
+    assert result is None
+    assert imported == []
+
+    RecordingDualSegmentAdapter.calls = []
+    monkeypatch.setenv("CYGNUS_SCORING_ARM", "rubric-rlcr-st")
+    monkeypatch.setattr(
+        namespace["importlib"], "import_module",
+        lambda name: types.SimpleNamespace(
+            DualSegmentAgentLoopWorker=RecordingDualSegmentAdapter
+        ),
+    )
+    output = object()
+    result = asyncio.run(
+        implementation._agent_loop_postprocess(
+            worker, output, False, uid="group", session_id=0
+        )
+    )
+
+    assert result == "stored"
+    assert RecordingDualSegmentAdapter.calls == [
+        (output, {"uid": "group", "session_id": 0}, False)
+    ]

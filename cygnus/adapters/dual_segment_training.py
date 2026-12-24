@@ -797,7 +797,7 @@ class DualSegmentAgentLoopManager:
     @staticmethod
     def _verl_manager_class() -> Any:
         module = importlib.import_module("verl.trainer.ppo.v1.agent_loop_tq")
-        return getattr(module, "DualSegmentAgentLoopManagerTQ")
+        return getattr(module, "AgentLoopManagerTQ")
 
     def generate_sequences(self, prompts: Any) -> None:
         """Delegate generation, then expand the batch into solve/scoring rows."""

@@ -102,8 +102,10 @@ written back to TQ. It records the actual replay-sampled groups, reward and
 nonzero-advantage proportions, effective tokens, confidence diversity and
 parse/truncation diagnostics. It never computes or replaces an advantage.
 Invalid scoring rows remain visible in their group even though their zero
-response mask contributes no advantage or loss token. The ordinary arm keeps
-the unmodified worker, manager and GRPO path.
+response mask contributes no advantage or loss token. The stock Ray actor
+contains a narrow conditional delegation to the Cygnus adapter: it does not inherit from an actor class, and its manager still
+creates the stock actor. The ordinary arm keeps the unmodified postprocess and
+GRPO path.
 
 `0009-st-expanded-batch-validation.patch` handles verl's pre-rollout
 `ActorConfig.validate` boundary for the explicit ST arm. The stock validator
@@ -117,6 +119,6 @@ original count.
 
 This does not change the actor mini batch: `ppo_mini_batch_size=2` and
 `rollout.n=8` still yield 16 segment rows for the one-prompt pilot. TransferQueue
-pads its two segment groups to eight DP dispatch groups; the synthetic rows
-have zero loss masks. All real solve/scoring rows therefore remain in one
-shared optimizer step rather than being split into two updates.
+pads its two real segment groups with 14 synthetic groups, yielding 16 group
+keys (128 rows, 16 per DP rank); the synthetic rows have zero loss masks. All
+real solve/scoring rows therefore remain in one shared optimizer step rather than being split into two updates.
