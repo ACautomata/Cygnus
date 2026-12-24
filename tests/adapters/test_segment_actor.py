@@ -2,6 +2,8 @@
 
 import json
 import os
+from pathlib import Path
+from typing import Any, Optional
 from unittest.mock import patch
 
 import pytest
@@ -55,9 +57,20 @@ class ActorConfig:
 
     def __init__(self, counts, dp_size=1):
         self.global_batch_info = {
-            "segment_batch_num_tokens": counts, "dp_size": dp_size
+            "segment_batch_num_tokens": counts,
+            "dp_size": dp_size,
+            "batch_num_tokens": sum(counts),
+            "global_batch_size": 2,
+            "loss_scale_factor": 4,
         }
         self.clip_ratio = 0.2
+        self.clip_ratio_low = None
+        self.clip_ratio_high = None
+
+    def get(self, key, default=None):
+        if key == "clip_ratio_c":
+            return 3.0
+        raise AssertionError(f"unexpected actor config lookup: {key}")
 
 
 class DistributedProbe:
@@ -272,6 +285,56 @@ def test_zero_scoring_gradient_is_real_evidence_not_an_unavailable_metric(tmp_pa
     )
 
 
+
+
+def test_joint_loss_uses_pinned_verl_without_leaking_private_denominator():
+    batch = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
+        scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
+    )
+    config = ActorConfig((2, 2))
+
+    loss, _ = SegmentActorFixture().compute(
+        batch, config, policy_loss_fn=PinnedVerlPolicyLoss().function
+    )
+
+    assert loss.item() == pytest.approx(-7.0)
+    assert config.global_batch_info["segment_batch_num_tokens"] == (2, 2)
+
+
+class PinnedVerlPolicyLoss:
+    """Execute the pinned verl policy loss and its real agg_loss signature."""
+
+    SOURCE = Path(__file__).resolve().parents[1] / (
+        "fixtures/verl/core_algos_policy_loss.py.txt"
+    )
+
+    class UnsupportedAlgoConfig:
+        pass
+
+    class MaskedArithmetic:
+        @staticmethod
+        def masked_sum(values, mask):
+            return (values * mask).sum()
+
+        @staticmethod
+        def masked_mean(values, mask):
+            return (values * mask).sum() / mask.sum().clamp_min(1)
+
+    def __init__(self):
+        namespace = {
+            "torch": torch,
+            "Optional": Optional,
+            "Any": Any,
+            "ActorConfig": ActorConfig,
+            "AlgoConfig": self.UnsupportedAlgoConfig,
+            "verl_F": self.MaskedArithmetic,
+            "register_policy_loss": lambda _: lambda function: function,
+        }
+        exec(compile(self.SOURCE.read_text(), str(self.SOURCE), "exec"), namespace)
+        self.function = namespace["compute_policy_loss_vanilla"]
+
+
 class DirectSegmentGradientEvidenceFixture:
     """Execute the production observer with independent scalar gradients."""
 
@@ -338,7 +401,7 @@ class SegmentActorFixture:
             total = total + loss
         return total.item()
 
-    def compute(self, batch, config, trace=None):
+    def compute(self, batch, config, trace=None, policy_loss_fn=None):
         rows = []
         for values, mask, segment_type in (
             (batch.solve_surrogates, batch.solve_mask, "solve"),
@@ -358,7 +421,7 @@ class SegmentActorFixture:
         return JointSegmentActorLoss(
             metric_module=MetricProbe, trace=trace
         ).compute(
-                policy_loss_fn=VanillaPpoSurrogate(),
+                policy_loss_fn=policy_loss_fn or VanillaPpoSurrogate(),
                 old_log_prob=old_log_probs,
                 log_prob=log_probs,
                 advantages=advantages,

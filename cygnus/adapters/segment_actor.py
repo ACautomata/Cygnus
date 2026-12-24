@@ -8,6 +8,7 @@ real torch without pretending that a local test exercised Ray or FSDP.
 
 from __future__ import annotations
 
+import copy
 import importlib
 import math
 import os
@@ -264,6 +265,13 @@ class JointSegmentActorLoss:
                 device=device,
             )
             masks[segment_type] = response_mask & rows.unsqueeze(-1)
+        global_counts = config.global_batch_info["segment_batch_num_tokens"]
+        verl_config = copy.copy(config)
+        verl_config.global_batch_info = {
+            key: value
+            for key, value in config.global_batch_info.items()
+            if key != "segment_batch_num_tokens"
+        }
         results = {}
         for segment_type in SEGMENT_TYPES:
             results[segment_type] = policy_loss_fn(
@@ -272,10 +280,9 @@ class JointSegmentActorLoss:
                 advantages=advantages,
                 response_mask=masks[segment_type],
                 loss_agg_mode="token-sum",
-                config=config,
+                config=verl_config,
                 rollout_is_weights=rollout_is_weights,
             )
-        global_counts = config.global_batch_info["segment_batch_num_tokens"]
         denominators = self._denominators(global_counts)
         losses = {
             segment_type: results[segment_type][0] / denominators[segment_type]
