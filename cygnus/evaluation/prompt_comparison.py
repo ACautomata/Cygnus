@@ -159,7 +159,7 @@ class RubricPromptComparisonReporter:
     """Builds per-version summaries and a predeclared review decision."""
 
     LEGACY = "legacy-single-user-v1"
-    REFLECTIVE = "reflective-v1"
+    REFLECTIVE = "reflective-v2"
 
     def __init__(self, summary: PromptComparisonSummary | None = None) -> None:
         self.summary = summary or PromptComparisonSummary()
@@ -198,7 +198,7 @@ class RubricPromptComparisonReporter:
     @staticmethod
     def decision(versions: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
         legacy = versions["legacy-single-user-v1"]
-        reflective = versions["reflective-v1"]
+        reflective = versions["reflective-v2"]
         reasons = []
         if not reflective["n"] or not legacy["n"]:
             reasons.append("incomplete_prompt_pairs")

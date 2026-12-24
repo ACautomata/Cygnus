@@ -74,7 +74,7 @@ class ReflectiveTrainingPromptBuilder:
     def build(
         self, record: RolloutRecord, system_prompt: str
     ) -> ConfidenceRequest:
-        training = self.rubric.request(record, system_prompt)
+        training = self.rubric.request(record)
         return ConfidenceRequest(
             path=ConfidenceRequestPath.TRAINING_PROMPT,
             messages=training.turns,

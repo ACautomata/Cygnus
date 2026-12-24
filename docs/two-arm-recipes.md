@@ -197,8 +197,10 @@ launcher 通过 `scripts/scoring_arm_provenance.py` 从 `cygnus.reward.reflectiv
 `CYGNUS_SCORING_PROMPT_HASH` 等值），写入 `launch_env.txt` 与 `env.txt`，导出为
 `CYGNUS_*` 环境变量并经 `ray_kwargs.ray_init.runtime_env.env_vars` 送到 Ray actor：
 
-- `RUBRIC_VERSION`：`ReflectiveRubric.VERSION`（当前 `reflective-v1`）；
+- `RUBRIC_VERSION`：`ReflectiveRubric.VERSION`（当前 `reflective-v2`）；
 - `SCORING_PROMPT_HASH`：`ReflectiveRubric().template_hash()`（版本化 rubric 模板哈希）；
+- 打分段 system context 独立于解题段的 `gen` 协议；训练、训练同款评测与固定 checkpoint 对照逐字复用 `ReflectiveRubric` 的完整请求。
+- 新臂 `scoring_max_tokens=2048`；固定 checkpoint 对照的两种提示各使用相同 greedy 预算 2048。旧 `rubric-rlcr` 的 512 配置不变。
 - `SCORING_TEMPERATURE=0.7`、`SCORING_TOP_P=1.0`：打分段采样参数（非 greedy）；
 - `SCORING_LOSS_WEIGHT=1.0`：`λ`；
 - `SEGMENT_LOSS_MODE=joint_token_mean`；

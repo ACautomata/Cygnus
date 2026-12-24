@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from cygnus.adapters.prompts import GEN_PROMPT
 from cygnus.adapters.scoring_segment import TextGeneration
 from cygnus.adapters.scoring_training_loop import ScoringTrainingAgentLoop
 from cygnus.reward.model import RolloutRecord
@@ -174,7 +175,6 @@ def test_both_trajectories_retain_tokens_mask_logprobs_and_weight_step():
             solve_segment=SOLVE_TEXT,
             gold_answer=GOLD_ANSWER,
         ),
-        SYSTEM_PROMPT,
     ).turns[1].content))
     assert scoring.response_ids == (20, 21)
     assert scoring.response_mask == (1, 1)
@@ -195,17 +195,28 @@ def test_scoring_request_is_the_reflective_request_verbatim_without_gold():
         solve_segment=SOLVE_TEXT,
         gold_answer=GOLD_ANSWER,
     )
-    request = ReflectiveRubric().request(record, SYSTEM_PROMPT)
+    request = ReflectiveRubric().request(record)
     sent = tokenizer.template_requests[0]
     assert sent == [
         {"role": turn.role, "content": turn.content} for turn in request.turns
     ]
     assert [message["role"] for message in sent] == ["system", "user"]
-    assert sent[0]["content"] == SYSTEM_PROMPT
+    assert sent[0]["content"] == ReflectiveRubric.SYSTEM_PROMPT
     assert GOLD_ANSWER not in sent[1]["content"]
     assert output.extra_fields["scoring_prompt_hash"] == request.prompt_hash
     assert output.extra_fields["rubric_version"] == ReflectiveRubric.VERSION
     assert output.extra_fields["scoring_arm"] == "rubric-rlcr-st"
+
+
+def test_scoring_request_ignores_the_solve_protocol_system_prompt():
+    loop, _, _, tokenizer = Harness().make()
+    raw_prompt = [{"role": "system", "content": GEN_PROMPT}, *RAW_PROMPT[1:]]
+    asyncio.run(loop.run({}, raw_prompt=raw_prompt))
+
+    sent = tokenizer.template_requests[0]
+    assert sent[0]["content"] == ReflectiveRubric.SYSTEM_PROMPT
+    assert sent[0]["content"] != GEN_PROMPT
+    assert "<think>" not in sent[0]["content"]
 
 
 def test_scoring_generation_samples_at_temperature_0_7_and_top_p_1_0():
@@ -217,7 +228,7 @@ def test_scoring_generation_samples_at_temperature_0_7_and_top_p_1_0():
     assert sampling_params["temperature"] == 0.7
     assert sampling_params["top_p"] == 1.0
     assert sampling_params["top_k"] == -1
-    assert sampling_params["max_tokens"] == 512
+    assert sampling_params["max_tokens"] == 2048
     assert sampling_params["temperature"] != 0.0
 
 

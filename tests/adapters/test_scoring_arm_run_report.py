@@ -21,7 +21,7 @@ class ScoringArmRunFixture(RunFixture):
     def __init__(
         self,
         run_dir,
-        rubric_version="reflective-v1",
+        rubric_version="reflective-v2",
         prompt_hash="abc123template",
         mode="full",
         steps=234,
@@ -123,7 +123,7 @@ def test_the_st_arm_report_names_provenance_and_telemetry(tmp_path):
     report = ScoringArmRunReportFixture.report_of(tmp_path)
 
     assert report["scoring_arm"] == "rubric-rlcr-st"
-    assert report["rubric_version"] == "reflective-v1"
+    assert report["rubric_version"] == "reflective-v2"
     assert report["prompt_hash"] == "abc123template"
     assert report["scoring_temperature"] == "0.7"
     assert report["scoring_top_p"] == "1.0"
@@ -144,7 +144,7 @@ def test_the_st_arm_report_names_provenance_and_telemetry(tmp_path):
     assert "criteria" not in report
     markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
     assert "rubric-rlcr-st" in markdown
-    assert "reflective-v1" in markdown
+    assert "reflective-v2" in markdown
     assert "abc123template" in markdown
     assert f"reward_diagnostics/{TELEMETRY_FILE}" in markdown
     assert "证据缺口" in markdown

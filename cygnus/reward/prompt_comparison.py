@@ -77,7 +77,7 @@ class ReflectiveRubricComparisonBuilder:
     def build(
         self, record: RolloutRecord, system_prompt: str
     ) -> PromptComparisonRequest:
-        request = self.rubric.request(record, system_prompt)
+        request = self.rubric.request(record)
         return PromptComparisonRequest(
             prompt_version=request.version,
             turns=request.turns,
