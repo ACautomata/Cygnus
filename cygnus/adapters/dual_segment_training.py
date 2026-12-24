@@ -879,12 +879,25 @@ class DualSegmentAgentLoopWorker:
             fields["rollout_log_probs"] = torch.tensor(
                 output.response_logprobs, dtype=torch.float32
             ).unsqueeze(0)
-        non_tensor = dict(kwargs)
-        non_tensor["tool_extra_fields"] = [dict(output.extra_fields)]
+        numpy = importlib.import_module("numpy")
+        non_tensor = {
+            key: self._non_tensor_row(numpy, value)
+            for key, value in kwargs.items()
+        }
+        non_tensor["tool_extra_fields"] = self._non_tensor_row(
+            numpy, dict(output.extra_fields)
+        )
         return protocol.DataProto(
             batch=tensordict.TensorDict(fields, batch_size=[1]),
             non_tensor_batch=non_tensor,
         )
+
+    @staticmethod
+    def _non_tensor_row(numpy: Any, value: Any) -> Any:
+        """Keep one scalar or nested message value in a shape-(1,) row."""
+        row = numpy.empty(1, dtype=object)
+        row[0] = value
+        return row
 
     def expand_completed_rollout(self, data: Any) -> list[ScoredSegmentOutput]:
         """Return separately rewarded solve and scoring AgentLoop outputs."""

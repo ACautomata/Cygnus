@@ -12,7 +12,8 @@ import types
 from pathlib import Path
 
 import pytest
-import ray
+
+ray = pytest.importorskip("ray")
 
 torch = pytest.importorskip("torch")
 tensordict = pytest.importorskip("tensordict")
@@ -37,16 +38,7 @@ class TqRolloutData:
 
     def __init__(self, batch, non_tensor_batch):
         self.batch = batch
-        self.non_tensor_batch = {
-            key: value if self._is_one_row(value) else [value]
-            for key, value in non_tensor_batch.items()
-        }
-
-    @staticmethod
-    def _is_one_row(value):
-        return isinstance(value, list) and len(value) == 1 and isinstance(
-            value[0], dict
-        )
+        self.non_tensor_batch = non_tensor_batch
 
     def __len__(self):
         return self.batch.batch_size[0]
@@ -342,3 +334,47 @@ def test_patched_worker_keeps_legacy_path_and_delegates_only_explicit_st(
     assert RecordingDualSegmentAdapter.calls == [
         (output, {"uid": "group", "session_id": 0}, False)
     ]
+
+
+class StrictDataProto:
+    """The pinned DataProto non-tensor contract at the production boundary."""
+
+    def __init__(self, batch, non_tensor_batch):
+        numpy = pytest.importorskip("numpy")
+
+        for key, value in non_tensor_batch.items():
+            assert isinstance(value, numpy.ndarray), key
+            assert value.shape == (1,), (key, value.shape)
+        self.batch = batch
+        self.non_tensor_batch = non_tensor_batch
+
+    def __len__(self):
+        return 1
+
+    def __getitem__(self, index):
+        assert index == 0
+        return TqRolloutRow(
+            batch=self.batch[index],
+            non_tensor_batch={
+                key: value[index]
+                for key, value in self.non_tensor_batch.items()
+            },
+        )
+
+
+def test_rollout_input_uses_one_row_object_arrays_at_the_dataproto_seam():
+    rollout = CompletedTqRollout()
+    rollout.worker.protocol_module = type(
+        "Protocol", (), {"DataProto": StrictDataProto}
+    )
+    kwargs = DualSegmentRolloutFixture.make_kwargs(0)
+    kwargs["reward_model"] = {"style": "rule", "ground_truth": "7"}
+
+    data = rollout.worker._rollout_data(rollout.output, kwargs)
+
+    assert data.non_tensor_batch["uid"].tolist() == ["group-1"]
+    assert data.non_tensor_batch["session_id"].tolist() == [0]
+    assert data.non_tensor_batch["tool_extra_fields"].item() == rollout.output.extra_fields
+    assert data[0].non_tensor_batch["reward_model"] == {
+        "style": "rule", "ground_truth": "7"
+    }
