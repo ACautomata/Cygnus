@@ -216,7 +216,7 @@
 +    observer.record(
 +        self.module.parameters(),
 +        dp_size=self.get_data_parallel_size(),
-+        rank=self.rank,
++        rank=self.get_data_parallel_rank(),
 +        partition_id="train",
 +        global_step=global_step,
 +    )

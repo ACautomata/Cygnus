@@ -738,6 +738,11 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "exercises": "cygnus/adapters/segment_actor.py"
         },
         {
+          "path": "tests/adapters/test_segment_actor.py",
+          "name": "test_empty_segment_microbatches_keep_verl_dp_metric_lengths_aligned",
+          "exercises": "cygnus/adapters/segment_actor.py"
+        },
+        {
           "path": "tests/adapters/test_segment_loss_patch.py",
           "name": "test_patch_delegates_per_row_segment_parsing_to_the_adapter",
           "exercises": "patches/verl/0007-segment-token-mean-loss.patch"
@@ -806,6 +811,11 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "marker": "\"event\": \"segment_gradient\","
         },
         {
+          "step": "patched FSDP identifies the actual DP rank of each event",
+          "path": "patches/verl/0007-segment-token-mean-loss.patch",
+          "marker": "rank=self.get_data_parallel_rank(),"
+        },
+        {
           "step": "run report distinguishes direct patched actor evidence from framework-free diagnostics",
           "path": "scripts/report_rubric_rlcr_run.py",
           "marker": "record.get(\"event\") == \"segment_gradient\""
@@ -815,6 +825,11 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
         {
           "path": "tests/adapters/test_segment_actor.py",
           "name": "test_direct_segment_gradient_norms_measure_real_shared_parameters",
+          "exercises": "cygnus/adapters/segment_actor.py"
+        },
+        {
+          "path": "tests/adapters/test_segment_actor.py",
+          "name": "test_nonzero_dp_rank_also_persists_its_direct_gradient_evidence",
           "exercises": "cygnus/adapters/segment_actor.py"
         },
         {

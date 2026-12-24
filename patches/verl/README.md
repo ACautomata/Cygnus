@@ -83,7 +83,9 @@ DP>1 non-DTensor gradient fails fast rather than being reported as a global
 norm. The pilot alone retains the graph for these direct backward passes;
 full training exports
 `CYGNUS_ST_GRADIENT_PILOT=0` and retains no terms or extra backward. The
-pilot event also records per-microbatch effective tokens, nonzero advantage
+Every DP rank appends its own event to the pilot telemetry JSONL, tagged with
+its actual data-parallel rank; rank 0 is not a whole-batch gradient summary.
+The pilot event also records per-microbatch effective tokens, nonzero advantage
 counts, old-logprob counts, masked ratio/clip statistics, and the retained
 solve/scoring loss scalars so a zero gradient cannot be mistaken for missing
 actor inputs. These
@@ -94,6 +96,16 @@ that evidence. `cygnus/adapters/segment_loss_update.py` remains the
 framework-independent audit and telemetry seam for the same math; the patch is
 the runtime implementation that actually reaches the shared actor update.
 
+
+Every ST micro-batch emits the vanilla PPO metric keys for both segments,
+including an empty segment mask. The pinned PPO implementation returns zero
+for those masked means; retaining that value keeps each DP rank's
+``Metric.values`` list the same length before ``Metric.aggregate_dp``. Skipping
+an empty segment previously aborted actor training when different ranks
+received different solve/scoring micro-batch layouts. This telemetry rule does
+not add tokens, change either loss denominator, or alter the joint backward.
+The regression executes the pinned vanilla PPO and ``Metric`` implementations
+with solve-only/scoring-only micro-batches on opposite DP ranks.
 
 `0008-dual-segment-tq-rollout.patch` moves rubric-rlcr-st expansion to the
 actual `AgentLoopWorkerTQ._agent_loop_postprocess` seam. The normal TQ manager

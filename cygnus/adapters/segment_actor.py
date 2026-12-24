@@ -160,8 +160,7 @@ class DirectSegmentGradientEvidence:
             "input_metrics": self._input_metrics,
             "loss_values": self._loss_values,
         }
-        if int(rank) == 0:
-            SegmentUpdateTelemetryLog.from_environment(os.environ).append(payload)
+        SegmentUpdateTelemetryLog.from_environment(os.environ).append(payload)
         self._gradients = {segment_type: [] for segment_type in SEGMENT_TYPES}
         self._loss_values = {segment_type: [] for segment_type in SEGMENT_TYPES}
         self._input_metrics = []
@@ -330,14 +329,16 @@ class JointSegmentActorLoss:
         joint_loss = losses["solve"] + scoring_weight * losses["scoring"]
         metrics = {}
         for segment_type in SEGMENT_TYPES:
-            local_count = int(masks[segment_type].sum())
-            if local_count > 0:
-                for key, value in results[segment_type][1].items():
-                    name = key.removeprefix("actor/")
-                    metrics[f"segment/{segment_type}/{name}"] = metric_module.Metric(
-                        value=value,
-                        aggregation=metric_module.AggregationType.MEAN,
-                    )
+            # Every DP rank and micro-batch must emit the same keys, even
+            # when its segment mask is empty. verl's vanilla PPO defines the
+            # empty-mask values as zero; omitting them makes Metric.aggregate_dp
+            # see unequal value counts across ranks and aborts actor training.
+            for key, value in results[segment_type][1].items():
+                name = key.removeprefix("actor/")
+                metrics[f"segment/{segment_type}/{name}"] = metric_module.Metric(
+                    value=value,
+                    aggregation=metric_module.AggregationType.MEAN,
+                )
             metrics[f"segment/{segment_type}/loss"] = metric_module.Metric(
                 value=losses[segment_type], aggregation=metric_aggregation
             )

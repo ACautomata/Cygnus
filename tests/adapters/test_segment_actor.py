@@ -2,11 +2,12 @@
 
 import collections
 import dataclasses
+import enum
 import json
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, Union
 from unittest.mock import patch
 
 import pytest
@@ -114,6 +115,92 @@ class MetricProbe:
         def __init__(self, value, aggregation):
             self.value = value
             self.aggregation = aggregation
+
+
+class PinnedVerlMetrics:
+    """Execute the pinned DP aggregator, not a permissive local stand-in."""
+
+    SOURCE = Path(__file__).resolve().parents[1] / (
+        "fixtures/verl/metric_utils.py.txt"
+    )
+
+    def __init__(self):
+        namespace = {
+            "enum": enum,
+            "Any": Any,
+            "Optional": Optional,
+            "Union": Union,
+            "np": pytest.importorskip("numpy"),
+            "torch": torch,
+        }
+        exec(
+            compile(self.SOURCE.read_text(), str(self.SOURCE), "exec"),
+            namespace,
+        )
+        self.metric = namespace["Metric"]
+
+    def aggregate(self, rank_outputs):
+        """Mirror append_to_dict, DP allgather, then Metric.aggregate_dp."""
+        rank_metrics = []
+        for rank in rank_outputs:
+            metrics = {}
+            for output in rank:
+                for key, value in output.items():
+                    assert isinstance(value, MetricProbe.Metric)
+                    metric = self.metric(
+                        value=value.value,
+                        aggregation=value.aggregation,
+                    )
+                    if key not in metrics:
+                        metrics[key] = metric.init_list()
+                    metrics[key].extend(metric)
+            rank_metrics.append(metrics)
+        gathered = {}
+        for metrics in rank_metrics:
+            for key, value in metrics.items():
+                gathered.setdefault(key, []).append(value)
+        return {
+            key: self.metric.aggregate_dp(values)
+            for key, values in gathered.items()
+        }
+
+
+def test_empty_segment_microbatches_keep_verl_dp_metric_lengths_aligned():
+    """Reproduce unequal DP Metric.values counts for segment-empty microbatches."""
+    config = ActorConfigFactory().create(ActorConfig, (2, 1))
+    solve = SegmentMicroBatch(
+        solve_surrogates=[[2.0, 2.0, 0.0, 0.0]],
+        scoring_surrogates=[],
+    )
+    scoring = SegmentMicroBatch(
+        solve_surrogates=[],
+        scoring_surrogates=[[5.0, 5.0, 0.0, 0.0]],
+    )
+    fixture = SegmentActorFixture()
+    policy_loss = PinnedVerlPolicyLoss().function
+    rank_outputs = [
+        [
+            fixture.compute(
+                batch,
+                config,
+                policy_loss_fn=policy_loss,
+                log_prob_shift=0.25,
+            )[1]
+            for batch in rank
+        ]
+        for rank in ((solve, scoring), (solve, solve))
+    ]
+
+    reduced = PinnedVerlMetrics().aggregate(rank_outputs)
+
+    expected = {
+        "solve": {"ppo_kl": -0.1875, "pg_clipfrac": 0.75},
+        "scoring": {"ppo_kl": -0.0625, "pg_clipfrac": 0.25},
+    }
+    for segment, metrics in expected.items():
+        for name, value in metrics.items():
+            assert reduced[f"segment/{segment}/{name}"] == pytest.approx(value)
+        assert reduced[f"segment/{segment}/pg_clipfrac_lower"] == pytest.approx(0.0)
 
 
 def test_unequal_micro_batches_accumulate_one_global_token_mean():
@@ -266,6 +353,40 @@ def test_direct_segment_gradient_norms_measure_real_shared_parameters(tmp_path):
     assert record["scope"] == "pre_clip_full_parameter_microbatch_accumulated"
     assert parameter.grad.tolist() == [3.0, 0.0]
 
+
+
+def test_nonzero_dp_rank_also_persists_its_direct_gradient_evidence(tmp_path):
+    parameter = torch.nn.Parameter(torch.tensor([3.0]))
+    observer = DirectSegmentGradientEvidence()
+    with patch.dict(
+        os.environ, {"CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(tmp_path)}
+    ):
+        observer.observe(
+            [parameter],
+            solve_loss=parameter.sum() * 0,
+            scoring_loss=parameter.sum() * 5,
+        )
+        observer.restore()
+        (parameter.sum() * 5).backward()
+        evidence = observer.record(
+            [parameter],
+            dp_size=1,
+            rank=3,
+            partition_id="train",
+            global_step=1,
+        )
+
+    records = [
+        json.loads(line)
+        for line in (tmp_path / "segment_update_telemetry.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert len(records) == 1
+    assert records[0]["rank"] == 3
+    assert records[0]["metrics"] == evidence["metrics"]
+    assert records[0]["metrics"]["segment/solve/gradient_norm"] == 0.0
+    assert records[0]["metrics"]["segment/scoring/gradient_norm"] == 5.0
 
 
 def test_segment_gradients_accumulate_in_gradient_space_across_micro_batches(tmp_path):
@@ -536,7 +657,10 @@ class PinnedVerlPolicyLoss:
             "verl_F": self.MaskedArithmetic,
             "register_policy_loss": lambda _: lambda function: function,
         }
-        exec(compile(self.SOURCE.read_text(), str(self.SOURCE), "exec"), namespace)
+        exec(
+            compile(self.SOURCE.read_text(), str(self.SOURCE), "exec"),
+            namespace,
+        )
         self.function = namespace["compute_policy_loss_vanilla"]
 
 
@@ -593,7 +717,14 @@ class SegmentActorFixture:
             total = total + loss
         return total.item()
 
-    def compute(self, batch, config, trace=None, policy_loss_fn=None):
+    def compute(
+        self,
+        batch,
+        config,
+        trace=None,
+        policy_loss_fn=None,
+        log_prob_shift=0.0,
+    ):
         rows = []
         for values, mask, segment_type in (
             (batch.solve_surrogates, batch.solve_mask, "solve"),
@@ -602,12 +733,13 @@ class SegmentActorFixture:
             for row, row_mask in zip(values, mask):
                 if any(row_mask):
                     rows.append((row, row_mask, segment_type))
-        log_probs = torch.tensor([row for row, _, _ in rows])
-        # Keep ratios at one: current = old = -advantage. The adapter only
+        surrogates = torch.tensor([row for row, _, _ in rows])
+        log_probs = surrogates + log_prob_shift
+        # Ratios default to one: current = old = -advantage. The adapter only
         # chooses row masks and denominators; this fixture supplies the
         # independent PPO surrogate arithmetic.
-        old_log_probs = log_probs.clone()
-        advantages = log_probs.clone()
+        old_log_probs = surrogates.clone()
+        advantages = surrogates.clone()
         response_mask = torch.tensor([mask for _, mask, _ in rows])
         segment_types = [segment for _, _, segment in rows]
         return JointSegmentActorLoss(
