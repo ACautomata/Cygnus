@@ -22,7 +22,10 @@ from cygnus.adapters.health_audit import (
     HealthAuditReader,
     HealthRolloutAudit,
 )
-from cygnus.adapters.reward_entry import RewardEntryFactory
+from cygnus.adapters.reward_entry import (
+    RecordedReplayPolicy,
+    RewardEntryFactory,
+)
 from cygnus.health.attempts import LEGACY_ATTEMPT_ID
 from cygnus.reward.model import (
     ConfidenceSource,
@@ -174,7 +177,12 @@ class HealthObservationReader:
             shape=shape,
             tau=tau,
         )
-        batch = RecordedBatchScoring(config).score(records, recordings)
+        batch = RecordedBatchScoring(
+            config,
+            policy=RecordedReplayPolicy().for_factory(
+                self.entry_factory, config
+            ),
+        ).score(records, recordings)
         observations = []
         source_indices = set()
         for audit, reward in zip(audits, batch.entries):

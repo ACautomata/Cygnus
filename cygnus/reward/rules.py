@@ -12,6 +12,7 @@ from concurrent.futures.process import BrokenProcessPool
 
 from math_verify import parse, verify
 
+from cygnus.reward.formula import RewardFormula
 from cygnus.reward.parse import ConfidenceParser
 
 LOGGER = logging.getLogger("cygnus.reward.verifier")
@@ -75,6 +76,26 @@ class NormalizedExactMatch:
         )
         without_articles = self.ARTICLES.sub(" ", without_punctuation)
         return " ".join(without_articles.split())
+
+
+class NormalizedExactMatchJudge:
+    """Grades an extracted answer with HotPotQA's normalized exact match.
+
+    Surface differences are normalized by :class:`NormalizedExactMatch`. No
+    math equivalence, semantic rewriting, or LLM judgement is applied. An
+    answer that normalizes to the empty string is always incorrect, and extra
+    explanation text is compared as part of the answer rather than stripped.
+    """
+
+    def __init__(self, normalized: NormalizedExactMatch | None = None) -> None:
+        self.normalized = normalized or NormalizedExactMatch()
+
+    def is_correct(self, gold_answer: str, answer: str) -> bool:
+        gold = self.normalized.normalize(gold_answer)
+        candidate = self.normalized.normalize(answer)
+        if not gold or not candidate:
+            return False
+        return gold == candidate
 
 
 class AnswerExtractor:
@@ -233,27 +254,3 @@ class OutcomeJudge:
             raise MathVerificationError(
                 f"math verification failed; answer={answer[:160]!r}: {error}"
             ) from error
-
-
-class RewardFormula:
-    """The Brier term and the reward composition from the paper code."""
-
-    def brier_term(self, outcome: int, confidence: float) -> float:
-        """Return ``1 - (outcome - confidence) ** 2``."""
-        return 1.0 - (float(outcome) - float(confidence)) ** 2
-
-    def compose(
-        self,
-        format_valid: bool,
-        outcome: int,
-        brier: float,
-        brier_coefficient: float,
-    ) -> float:
-        """Compose the paper-code reward.
-
-        Format failure zeroes all three terms. The outcome term and the Brier
-        term are already zero in that case, so the reward is zero.
-        """
-        if not format_valid:
-            return 0.0
-        return 0.5 + 0.5 * float(outcome) + brier_coefficient * brier

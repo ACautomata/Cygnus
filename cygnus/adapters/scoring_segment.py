@@ -14,7 +14,7 @@ from typing import Any, Mapping, Protocol, Sequence
 
 from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
+from cygnus.reward.policy import RubricPolicy
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class TextGeneration:
     token_ids: tuple[int, ...]
     stop_reason: str | None = None
     weight_step: int | None = None
+    logprobs: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -87,7 +88,7 @@ class ScoringSegmentRunner:
         template: ChatTokenizer,
         generator: TextGenerator,
         parser: ConfidenceParser,
-        rubric: Rubric,
+        rubric: RubricPolicy,
         config: ScoringSegmentConfig,
         clock: Any = time.perf_counter,
     ) -> None:

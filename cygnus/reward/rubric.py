@@ -6,6 +6,7 @@ contract; the reward entry must not rewrite the solve segment.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 from cygnus.reward.model import RolloutRecord
@@ -30,7 +31,7 @@ class ScoringRequest:
 
 
 class Rubric:
-    """The fixed global rubric and the scoring request it produces."""
+    """The fixed global Math rubric and the scoring request it produces."""
 
     CHECKS = (
         "Which reasoning steps are you not sure about? Point to the specific places.",
@@ -52,9 +53,12 @@ class Rubric:
         "is correct. Do not write anything after the confidence tag."
     )
 
+    def __init__(self, checks: Sequence[str] | None = None) -> None:
+        self.checks = tuple(checks) if checks is not None else self.CHECKS
+
     def text(self) -> str:
         checks = "\n".join(
-            f"{index}. {check}" for index, check in enumerate(self.CHECKS, start=1)
+            f"{index}. {check}" for index, check in enumerate(self.checks, start=1)
         )
         rules = "\n".join(f"- {rule}" for rule in self.RULES)
         return f"Rubric:\n{checks}\n\nRules:\n{rules}"
@@ -75,3 +79,34 @@ class Rubric:
             record=record,
             turns=(ChatTurn(role="user", content=content),),
         )
+
+
+class QaRubric:
+    """The fixed global rubric for HotPotQA question answering.
+
+    It keeps the Math rubric's numbering, self-reflection protocol, rules, and
+    confidence output protocol. Only the Math computation check is replaced by
+    QA checks: evidence entailment, paragraph or entity confusion, and
+    contradiction with the provided context.
+    """
+
+    CHECKS = (
+        "Which reasoning steps are you not sure about? Point to the specific places.",
+        "Could the answer be wrong because the supporting information or evidence "
+        "does not entail it, because a paragraph or entity was confused, or "
+        "because the solution contradicts the provided context?",
+        "Did you do an independent check? Do the results agree?",
+        "Does the final answer answer what the question asks?",
+    )
+    RULES = Rubric.RULES
+    OUTPUT_FORMAT = Rubric.OUTPUT_FORMAT
+
+    def __init__(self) -> None:
+        self.rubric = Rubric(self.CHECKS)
+
+    def text(self) -> str:
+        return self.rubric.text()
+
+    def scoring_request(self, record: RolloutRecord) -> ScoringRequest:
+        """Build the scoring request with the QA checks and verbatim solution."""
+        return self.rubric.scoring_request(record)

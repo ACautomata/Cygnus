@@ -16,6 +16,7 @@ import importlib
 import uuid
 from typing import Any, Mapping, Sequence
 
+from cygnus.adapters.reward_entry import RewardEntryFactory
 from cygnus.adapters.scoring_segment import (
     ScoringSegmentConfig,
     ScoringSegmentResult,
@@ -24,7 +25,6 @@ from cygnus.adapters.scoring_segment import (
 )
 from cygnus.reward.model import RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
-from cygnus.reward.rubric import Rubric
 
 
 class AgentLoopRolloutRecordFactory:
@@ -130,15 +130,45 @@ class RolloutServerGenerator:
         )
         token_ids = list(output.token_ids)
         extra_fields = getattr(output, "extra_fields", None) or {}
-        weight_step = extra_fields.get("global_steps")
         return TextGeneration(
             text=self.tokenizer.decode(token_ids, skip_special_tokens=True),
             token_ids=tuple(token_ids),
             stop_reason=self._stop_reason(output, extra_fields),
-            weight_step=(
-                int(weight_step) if weight_step is not None else None
-            ),
+            weight_step=self._weight_step(extra_fields),
+            logprobs=self._logprobs(output, extra_fields),
         )
+
+    @staticmethod
+    def _weight_step(extra_fields: Mapping[str, Any]) -> int | None:
+        """The behavior-policy step the server reports for the generation."""
+        for key in ("global_steps", "min_global_steps", "max_global_steps"):
+            step = extra_fields.get(key)
+            if step is not None:
+                return int(step)
+        return None
+
+    @staticmethod
+    def _logprobs(
+        output: Any, extra_fields: Mapping[str, Any]
+    ) -> tuple[float, ...] | None:
+        """Keep generation-side token logprobs when the server returns them."""
+        raw = getattr(output, "log_probs", None)
+        if raw is None:
+            raw = getattr(output, "logprobs", None)
+        if raw is None:
+            raw = extra_fields.get("logprobs")
+        if raw is None:
+            return None
+        if hasattr(raw, "tolist"):
+            raw = raw.tolist()
+        values: list[float] = []
+        for item in raw:
+            if isinstance(item, Mapping):
+                item = item.get("logprob")
+            if item is None:
+                return None
+            values.append(float(item))
+        return tuple(values)
 
     @staticmethod
     def _stop_reason(output: Any, extra_fields: Mapping[str, Any]) -> Any:
@@ -268,7 +298,7 @@ class RubricAgentLoop:
             template=TokenizerChatTemplate(tokenizer, template_kwargs),
             generator=RolloutServerGenerator(server_manager, tokenizer),
             parser=ConfidenceParser(),
-            rubric=Rubric(),
+            rubric=RewardEntryFactory().policy().rubric,
             config=ScoringSegmentConfig(
                 max_tokens=int(scoring_max_tokens),
                 reask_max_tokens=int(reask_max_tokens),

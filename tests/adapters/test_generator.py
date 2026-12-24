@@ -94,7 +94,14 @@ class ChatCompletionHandler(BaseHTTPRequestHandler):
         payload = json.loads(self.rfile.read(length))
         self.server.payloads.append(payload)
         body = json.dumps(
-            {"choices": [{"message": {"content": "ok"}}]}
+            {
+                "choices": [
+                    {
+                        "message": {"content": "ok"},
+                        "finish_reason": self.server.finish_reason,
+                    }
+                ]
+            }
         ).encode("utf-8")
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -114,6 +121,7 @@ class FakeChatServer:
             ("127.0.0.1", 0), ChatCompletionHandler
         )
         self.server.payloads = []
+        self.server.finish_reason = None
         self.thread = threading.Thread(
             target=self.server.serve_forever, daemon=True
         )
@@ -252,3 +260,11 @@ def test_openai_generator_asks_for_a_new_assistant_message_by_default():
         generator.generate(REQUEST)
 
     assert server.payloads[0]["add_generation_prompt"] is True
+
+
+def test_openai_generator_reads_finish_reason_and_defaults_to_none():
+    with FakeChatServer() as server:
+        generator = OpenAICompatibleGenerator(server.base_url, "model")
+        assert generator.generate(REQUEST).finish_reason is None
+        server.server.finish_reason = "length"
+        assert generator.generate(REQUEST).finish_reason == "length"

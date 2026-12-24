@@ -314,24 +314,6 @@
       "symbol": "summary_rows"
     },
     {
-      "file": "tests/adapters/test_rubric_agent_loop.py",
-      "line": 273,
-      "rule": "function-local-import",
-      "symbol": "test_rollout_server_generator_records_the_policy_weight_step:cygnus.adapters.rubric_agent_loop.RolloutServerGenerator"
-    },
-    {
-      "file": "tests/adapters/test_rubric_agent_loop.py",
-      "line": 288,
-      "rule": "function-local-import",
-      "symbol": "test_rollout_server_generator_reports_no_weight_step_without_the_field:cygnus.adapters.rubric_agent_loop.RolloutServerGenerator"
-    },
-    {
-      "file": "tests/adapters/test_rubric_agent_loop.py",
-      "line": 299,
-      "rule": "function-local-import",
-      "symbol": "test_rollout_server_generator_preserves_finish_reason_from_extra_fields:cygnus.adapters.rubric_agent_loop.RolloutServerGenerator"
-    },
-    {
       "file": "tests/adapters/test_run_report_bimodal.py",
       "line": 68,
       "rule": "free-function",
@@ -450,24 +432,6 @@
       "line": 60,
       "rule": "free-function",
       "symbol": "shared_deployment"
-    },
-    {
-      "file": "tests/adapters/test_verl_reward.py",
-      "line": 110,
-      "rule": "free-function",
-      "symbol": "score"
-    },
-    {
-      "file": "tests/adapters/test_verl_reward.py",
-      "line": 279,
-      "rule": "free-function",
-      "symbol": "rlcr_manager"
-    },
-    {
-      "file": "tests/adapters/test_verl_reward.py",
-      "line": 420,
-      "rule": "free-function",
-      "symbol": "scoring_manager"
     },
     {
       "file": "tests/audit/test_estimator_comparison.py",

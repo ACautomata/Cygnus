@@ -15,6 +15,9 @@ talks to the network or to GitHub.  For every traced requirement it verifies:
 * every call-chain step is production code (not under ``tests/``) and, when it
   is not the entry point itself, is referenced by another production file, so a
   component whose only callers are tests cannot count as runtime complete;
+  audited patch files count only their added Python import lines, including
+  literal ``importlib.import_module`` calls. Removed lines, unchanged context
+  and comments never count as callers;
 * every traced test exists under ``tests/``, defines the named test function,
   and its module references the production path it exercises.
 
@@ -33,7 +36,7 @@ from check_support import CheckOutcome, FencedBlock
 
 TRACE_PATH = "docs/agents/requirement-to-runtime-trace.md"
 TRACE_FENCE = "json requirement-runtime-trace"
-PRODUCTION_ROOTS = ("scripts", "cygnus")
+PRODUCTION_ROOTS = ("scripts", "cygnus", "patches")
 PRODUCTION_ENTRY_PREFIX = "scripts/"
 PRODUCTION_ENTRY_FILES = ("cygnus/cli.py",)
 SKIPPED_DIRECTORIES = frozenset({"__pycache__", ".git", ".venv", ".lake"})
@@ -369,7 +372,7 @@ class TraceValidator:
                     continue
                 if any(part in SKIPPED_DIRECTORIES for part in path.parts):
                     continue
-                if path.suffix not in (".py", ".sh"):
+                if path.suffix not in (".py", ".sh", ".patch"):
                     continue
                 found.append(path)
         return sorted(found)
@@ -491,6 +494,42 @@ class TraceValidator:
                     return True
             elif path.suffix == ".sh":
                 if self._shell_references(text, relative, module):
+                    return True
+            elif path.suffix == ".patch" and module is not None:
+                if self._patch_references_module(text, module):
+                    return True
+        return False
+
+    @staticmethod
+    def _patch_references_module(source: str, module: str) -> bool:
+        """Match executable imports introduced by an audited patch."""
+        for line in source.splitlines():
+            if not line.startswith("+") or line.startswith("+++"):
+                continue
+            statement = line[1:].strip()
+            if statement.startswith("#"):
+                continue
+            if TraceValidator._python_references_module(statement, module):
+                return True
+            try:
+                tree = ast.parse(statement)
+            except SyntaxError:
+                continue
+            for node in ast.walk(tree):
+                if not isinstance(node, ast.Call):
+                    continue
+                function = node.func
+                if not (
+                    isinstance(function, ast.Attribute)
+                    and function.attr == "import_module"
+                    and isinstance(function.value, ast.Name)
+                    and function.value.id == "importlib"
+                ):
+                    continue
+                if not node.args:
+                    continue
+                argument = node.args[0]
+                if isinstance(argument, ast.Constant) and argument.value == module:
                     return True
         return False
 

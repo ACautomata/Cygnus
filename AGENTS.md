@@ -8,6 +8,7 @@
 - **Python standards** — the mechanical rules gate: `docs/agents/python-standards.md`.
 - **Gradient-policy research** — mandatory Lean 4 formalization, claim-to-theorem traceability, trust boundaries, proof completion gates: `docs/agents/gradient-policy-formalization.md`.
 - **RLCR paper wiki** — `docs/wiki/rlcr/README.md`.
+- **Related-paper wiki** — `docs/wiki/related/README.md`.
 - **Completion and review** — completion states and review limits: `docs/agents/completion-protocol.md`; requirement-to-runtime trace: `docs/agents/requirement-to-runtime-trace.md`.
 - **Document policy** — what belongs in the tracked tree: `docs/agents/document-policy.md`.
 

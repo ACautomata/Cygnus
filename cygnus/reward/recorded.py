@@ -11,6 +11,7 @@ from cygnus.reward.model import (
     RewardConfig,
     RolloutRecord,
 )
+from cygnus.reward.policy import DomainPolicy
 from cygnus.reward.scorer import ReaskRequest
 
 
@@ -69,7 +70,9 @@ class RecordedBatchScoring:
     or tau environment variables, so replay and tau scans stay auditable.
     """
 
-    def __init__(self, config: RewardConfig) -> None:
+    def __init__(
+        self, config: RewardConfig, policy: DomainPolicy | None = None
+    ) -> None:
         if config.confidence_source is not ConfidenceSource.SCORING_SEGMENT:
             raise ValueError(
                 "RecordedBatchScoring requires confidence_source="
@@ -77,6 +80,7 @@ class RecordedBatchScoring:
                 f"got {config.confidence_source.value!r}"
             )
         self.config = config
+        self.policy = policy
 
     def score(
         self,
@@ -84,5 +88,5 @@ class RecordedBatchScoring:
         recordings: Mapping[str, RolloutScoreRecording],
     ) -> BatchResult:
         return RewardEntry.create(
-            RecordedScorer(recordings), self.config
+            RecordedScorer(recordings), self.config, policy=self.policy
         ).score_batch(records)
