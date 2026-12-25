@@ -295,7 +295,6 @@ def test_nontensor_denominators_survive_preparation_and_dp_averaging():
     assert metrics["segment/scoring/effective_tokens"].value == 3
 
 
-
 def test_joint_loss_retains_each_segment_term_only_for_gradient_observation():
     config = ActorConfigFactory().create(ActorConfig, (2, 2))
     batch = SegmentMicroBatch(
@@ -315,7 +314,6 @@ def test_joint_loss_retains_each_segment_term_only_for_gradient_observation():
     assert metrics["segment_gradient_terms"]["scoring"].item() == pytest.approx(
         -5.0
     )
-
 
 
 def test_full_run_joint_loss_does_not_retain_autograd_terms():
@@ -352,7 +350,6 @@ def test_direct_segment_gradient_norms_measure_real_shared_parameters(tmp_path):
     assert record["metrics"] == metrics
     assert record["scope"] == "pre_clip_full_parameter_microbatch_accumulated"
     assert parameter.grad.tolist() == [3.0, 0.0]
-
 
 
 def test_nonzero_dp_rank_also_persists_its_direct_gradient_evidence(tmp_path):
@@ -415,6 +412,33 @@ def test_segment_gradients_accumulate_in_gradient_space_across_micro_batches(tmp
     assert evidence["loss_values"] == {"solve": [3.0, 9.0], "scoring": [6.0, 12.0]}
 
 
+def test_autograd_observation_keeps_unsharded_gradients_out_of_parameter_grad(tmp_path):
+    """FSDP2 unsharded leaves must not require parameter.grad population."""
+    sharded = torch.nn.Parameter(torch.tensor([0.0]))
+    unsharded = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
+    observer = DirectSegmentGradientEvidence()
+    with patch.dict(
+        os.environ, {"CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(tmp_path)}
+    ):
+        observer.observe(
+            [sharded],
+            solve_loss=unsharded[0] * 2,
+            scoring_loss=unsharded[1] * 5,
+            gradient_parameters=[unsharded],
+        )
+        assert sharded.grad is None
+        assert unsharded.grad is None
+        evidence = observer.record(
+            [sharded], dp_size=1, rank=0,
+            partition_id="train", global_step=1,
+        )
+
+    assert evidence["metrics"]["segment/solve/gradient_norm"] == pytest.approx(2.0)
+    assert evidence["metrics"]["segment/scoring/gradient_norm"] == pytest.approx(5.0)
+    assert sharded.grad is None
+    assert unsharded.grad is None
+
+
 def test_pre_backward_observation_avoids_the_released_joint_graph():
     parameter = torch.nn.Parameter(torch.tensor([3.0]))
     solve_loss = parameter.sum() * 2
@@ -453,7 +477,8 @@ def test_observation_restores_prior_gradients_before_the_real_joint_backward(tmp
             solve_loss=parameter[0] * 2,
             scoring_loss=parameter[1] * 5,
         )
-        assert parameter.grad.tolist() == [0.0, 5.0]
+        assert parameter.grad is previous
+        assert parameter.grad.tolist() == [7.0, 11.0]
         observer.restore()
         assert parameter.grad is previous
         parameter.grad += torch.tensor([2.0, 5.0])
@@ -556,8 +581,6 @@ def test_zero_scoring_gradient_is_real_evidence_not_an_unavailable_metric(tmp_pa
     assert evidence["metrics"]["segment/scoring/gradient_norm_status"] == (
         "available"
     )
-
-
 
 
 def test_joint_loss_uses_pinned_verl_without_leaking_private_denominator():

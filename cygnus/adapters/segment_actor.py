@@ -93,23 +93,41 @@ class DirectSegmentGradientEvidence:
         solve_loss: Any,
         scoring_loss: Any,
         input_metrics: Mapping[str, Any] | None = None,
+        gradient_parameters: Sequence[Any] | None = None,
+        gradient_shards: Sequence[Any] | None = None,
     ) -> None:
         """Retain both local gradients while leaving the live graph intact."""
+        torch = importlib.import_module("torch")
         self._parameters = list(parameters)
         self._original = [parameter.grad for parameter in self._parameters]
+        gradient_parameters = list(gradient_parameters or self._parameters)
+        if gradient_shards is not None:
+            gradient_shards = list(gradient_shards)
+            if len(gradient_shards) != len(gradient_parameters):
+                raise ValueError("ST gradient shard mapping must cover every input")
         losses = (solve_loss, scoring_loss)
         if any(not loss.requires_grad or loss.grad_fn is None for loss in losses):
             raise ValueError("ST direct gradient evidence requires live loss graphs")
         self._input_metrics.append(dict(input_metrics or {}))
         for segment_type, loss in zip(SEGMENT_TYPES, losses, strict=True):
-            self._zero(self._parameters)
-            # The caller's ordinary joint backward follows ``restore`` and
-            # shares this graph, so the observation cannot release it here.
-            loss.backward(retain_graph=True)
-            self._accumulate(
-                segment_type,
-                [parameter.grad for parameter in self._parameters],
+            # FSDP2 moves autograd's unsharded gradients into private buffers;
+            # reading sharded parameter.grad here reports a false zero. Direct
+            # autograd.grad reads the real graph leaves without populating any
+            # .grad or changing the following ordinary joint backward.
+            gradients = torch.autograd.grad(
+                loss,
+                gradient_parameters,
+                retain_graph=True,
+                allow_unused=True,
             )
+            if gradient_shards is not None:
+                gradients = [
+                    None if gradient is None else shard.map(gradient)
+                    for gradient, shard in zip(
+                        gradients, gradient_shards, strict=True
+                    )
+                ]
+            self._accumulate(segment_type, gradients)
             self._loss_values[segment_type].append(float(loss.detach().item()))
 
     def restore(self) -> None:
@@ -129,7 +147,7 @@ class DirectSegmentGradientEvidence:
         partition_id: str,
         global_step: int,
     ) -> dict[str, Any]:
-        """Measure accumulated segment gradients and the real joint gradient."""
+        """Measure DP-mean segment gradients and the real joint gradient."""
         torch = importlib.import_module("torch")
         if int(dp_size) < 1:
             raise ValueError("ST gradient evidence requires a positive DP size")
@@ -139,7 +157,6 @@ class DirectSegmentGradientEvidence:
             metrics[f"segment/{segment_type}/gradient_norm"] = self._norm(
                 torch,
                 gradients,
-                scale=int(dp_size) ** 2,
                 dp_size=int(dp_size),
             )
             metrics[f"segment/{segment_type}/gradient_norm_status"] = "available"
@@ -152,6 +169,7 @@ class DirectSegmentGradientEvidence:
             "event": "segment_gradient",
             "scope": self.SCOPE,
             "gradient_aggregation": "microbatch_gradients_summed_before_norm",
+            "dp_gradient_aggregation": "mean_before_shard_and_norm",
             "partition_id": partition_id,
             "global_step": int(global_step),
             "dp_size": int(dp_size),
@@ -185,11 +203,6 @@ class DirectSegmentGradientEvidence:
                 accumulated[index].add_(gradient.detach())
 
     @staticmethod
-    def _zero(parameters: Sequence[Any]) -> None:
-        for parameter in parameters:
-            parameter.grad = None
-
-    @staticmethod
     def _restore(parameters: Sequence[Any], original: Sequence[Any]) -> None:
         for parameter, gradient in zip(parameters, original, strict=True):
             parameter.grad = gradient
@@ -198,7 +211,6 @@ class DirectSegmentGradientEvidence:
     def _norm(
         torch: Any,
         gradients: Sequence[Any],
-        scale: float = 1.0,
         dp_size: int = 1,
     ) -> float:
         squares = []
@@ -212,13 +224,30 @@ class DirectSegmentGradientEvidence:
                 )
             if not gradient.isfinite().all().item():
                 raise ValueError("ST segment gradients must be finite")
-            square = gradient.detach().pow(2).sum()
-            if hasattr(square, "full_tensor"):
-                square = square.full_tensor()
+            is_dtensor = hasattr(gradient, "to_local")
+            dp_group = gradient.device_mesh.get_group() if is_dtensor else None
+            if is_dtensor:
+                # A DTensor full_tensor() gathers the full parameter on every
+                # rank; summing those replicas would count each shard twice.
+                # Reduce each local shard first, on the accelerator, then sum
+                # the scalar shard contributions. This also works with CPU
+                # offload, where no CPU collective backend is available.
+                gradient = gradient.to_local().detach().to("cuda")
+            square = gradient.detach().float().pow(2).sum()
+            if is_dtensor:
+                # DTensor scalar collectives in this pinned runtime are not
+                # a portable global-square reduction. Explicitly sum the
+                # local scalar over the same DP mesh before taking the root.
+                dist = importlib.import_module("torch.distributed")
+                dist.all_reduce(
+                    square,
+                    op=dist.ReduceOp.SUM,
+                    group=dp_group,
+                )
             squares.append(square)
         if not squares:
             return 0.0
-        norm = float((torch.stack(squares).sum() * scale).sqrt().item())
+        norm = float(torch.stack(squares).sum().sqrt().item())
         if not math.isfinite(norm):
             raise ValueError("ST segment gradient norm must be finite")
         return norm
@@ -240,7 +269,6 @@ class SegmentGradientPilot:
         return True
 
 
-
 class SegmentLossTrace:
     """Worker-local switch for retaining terms only during the first pilot."""
 
@@ -250,7 +278,6 @@ class SegmentLossTrace:
     def activate(self, environ: Mapping[str, str], global_step: int) -> bool:
         self.enabled = SegmentGradientPilot.enabled(environ, global_step)
         return self.enabled
-
 
 
 class JointSegmentActorLoss:

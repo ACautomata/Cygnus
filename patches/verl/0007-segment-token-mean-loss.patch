@@ -163,7 +163,7 @@
  
 --- a/verl/workers/engine/fsdp/transformer_impl.py
 +++ b/verl/workers/engine/fsdp/transformer_impl.py
-@@ -78,12 +78,64 @@
+@@ -78,12 +78,133 @@
  from ..utils import enable_full_determinism, pad_packed_inputs, postprocess_batch_func, prepare_micro_batches
  from .utils import create_device_mesh, get_sharding_strategy, unfuse_moe_params
  
@@ -196,13 +196,82 @@
 +    return terms, inputs
 +
 +
++class FSDPDirectGradientShard:
++    """DP-average an unsharded gradient before mapping its real FSDP shard."""
++
++    def __init__(self, fsdp_param, dp_group, dp_size):
++        from torch.distributed.fsdp._fully_shard._fsdp_common import (
++            _chunk_with_empty,
++            _from_local_no_grad,
++        )
++
++        self._fsdp_param = fsdp_param
++        self._dp_group = dp_group
++        self._dp_size = int(dp_size)
++        self._chunk = _chunk_with_empty
++        self._from_local = _from_local_no_grad
++
++    def map(self, gradient):
++        fsdp_param = self._fsdp_param
++        if fsdp_param.is_dtensor:
++            raise ValueError("ST gradient pilot currently requires plain FSDP2, not FSDP+TP")
++        gradient = fsdp_param._get_grad_inner_tensor(gradient)
++        if self._dp_size > 1:
++            # Each rank's autograd result is a full parameter gradient. Average
++            # those full tensors before choosing this rank's parameter shard;
++            # averaging already-sharded tensors mixes different parameter regions.
++            import torch.distributed as dist
++
++            # autograd.grad may return a bf16 tensor sharing FSDP's
++            # ephemeral unsharded storage. Clone and upcast before the
++            # collective so observing one segment cannot overwrite another.
++            gradient = gradient.to(device="cuda", dtype=torch.float32).clone()
++            dist.all_reduce(
++                gradient,
++                op=dist.ReduceOp.AVG,
++                group=self._dp_group,
++            )
++        mesh = fsdp_param.mesh_info
++        shard = self._chunk(
++            gradient,
++            mesh.shard_mesh_size,
++            dim=fsdp_param.fsdp_placement.dim,
++        )[mesh.shard_mesh_rank]
++        if tuple(shard.shape) != tuple(fsdp_param.sharded_size):
++            raise ValueError("ST direct gradient shard does not match FSDP metadata")
++        return self._from_local(shard, fsdp_param._sharding_spec)
++
++
 +def _observe_segment_gradients(self, observer, terms, inputs) -> None:
 +    """Observe both live segment terms before the shared joint backward."""
++    gradient_parameters = []
++    gradient_shards = []
++    seen = set()
++    for module in self.module.modules():
++        state = getattr(module, "_get_fsdp_state", lambda: None)()
++        group = getattr(state, "_fsdp_param_group", None)
++        if group is None:
++            continue
++        for fsdp_param in group.fsdp_params:
++            parameter = fsdp_param.sharded_param
++            if id(parameter) in seen:
++                continue
++            seen.add(id(parameter))
++            gradient_parameters.append(fsdp_param.unsharded_param)
++            gradient_shards.append(
++                FSDPDirectGradientShard(
++                    fsdp_param,
++                    self.get_data_parallel_group(),
++                    self.get_data_parallel_size(),
++                )
++            )
 +    observer.observe(
 +        self.module.parameters(),
 +        solve_loss=terms["solve"],
 +        scoring_loss=terms["scoring"],
 +        input_metrics=inputs,
++        gradient_parameters=gradient_parameters,
++        gradient_shards=gradient_shards,
 +    )
 +
 +
@@ -228,7 +297,7 @@
  class FSDPEngine(BaseEngine):
      """
      Concrete Engine implementation using PyTorch FullyShardedDataParallel (FSDP).
-@@ -717,18 +769,30 @@
+@@ -717,18 +825,30 @@
          batch_num_tokens = data["loss_mask"].sum().to(get_device_id())
          torch.distributed.all_reduce(
              batch_num_tokens, op=torch.distributed.ReduceOp.SUM, group=self.get_data_parallel_group()
@@ -259,7 +328,7 @@
          # getattr fallback: some subclasses (e.g. VeOmniEngine) bypass FSDPEngine.__init__
          # and _build_fsdp_module, so self.scaler may not be set.
          scaler = getattr(self, "scaler", None)
-@@ -739,24 +803,53 @@
+@@ -739,24 +859,53 @@
                  if forward_only
                  else self._gradient_sync_context(is_last_micro_batch=micro_batch_idx == len(micro_batches) - 1)
              )

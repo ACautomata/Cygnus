@@ -796,6 +796,21 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "marker": "metrics[\"segment_gradient_terms\"] = losses"
         },
         {
+          "step": "patched FSDP reads unsharded autograd gradients and maps them to the actual DTensor shard",
+          "path": "patches/verl/0007-segment-token-mean-loss.patch",
+          "marker": "FSDPDirectGradientShard("
+        },
+        {
+          "step": "observer computes direct gradients without populating parameter.grad",
+          "path": "cygnus/adapters/segment_actor.py",
+          "marker": "gradients = torch.autograd.grad("
+        },
+        {
+          "step": "direct evidence averages full gradients before shard selection and sums local-shard scalar squares",
+          "path": "cygnus/adapters/segment_actor.py",
+          "marker": "gradient = gradient.to_local().detach().to(\"cuda\")"
+        },
+        {
           "step": "patched FSDP observes and restores before the ordinary joint backward",
           "path": "patches/verl/0007-segment-token-mean-loss.patch",
           "marker": "gradient_observer.restore()"
@@ -831,6 +846,16 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "path": "tests/adapters/test_segment_actor.py",
           "name": "test_nonzero_dp_rank_also_persists_its_direct_gradient_evidence",
           "exercises": "cygnus/adapters/segment_actor.py"
+        },
+        {
+          "path": "tests/adapters/test_segment_actor.py",
+          "name": "test_autograd_observation_keeps_unsharded_gradients_out_of_parameter_grad",
+          "exercises": "cygnus/adapters/segment_actor.py"
+        },
+        {
+          "path": "tests/adapters/test_segment_loss_patch.py",
+          "name": "test_fsdp_pilot_maps_unsharded_autograd_gradients_to_real_dtensor_shards",
+          "exercises": "patches/verl/0007-segment-token-mean-loss.patch"
         },
         {
           "path": "tests/adapters/test_segment_actor.py",

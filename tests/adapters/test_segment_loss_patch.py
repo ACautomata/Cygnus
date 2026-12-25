@@ -126,6 +126,25 @@ def test_fsdp_pilot_passes_actual_actor_inputs_to_the_gradient_observer():
     assert "input_metrics=inputs" in patch
 
 
+def test_fsdp_pilot_maps_unsharded_autograd_gradients_to_real_dtensor_shards(tmp_path):
+    source = PatchedLossTree(tmp_path).transformer_source()
+
+    assert "class FSDPDirectGradientShard:" in source
+    assert "gradient_parameters.append(fsdp_param.unsharded_param)" in source
+    assert "gradient_shards.append(" in source
+    assert "self.get_data_parallel_group()" in source
+    assert "self.get_data_parallel_size()" in source
+    assert "_chunk_with_empty" in source and "_from_local_no_grad" in source
+    average = source.index("dist.all_reduce(")
+    chunk = source.index("shard = self._chunk(")
+    assert average < chunk
+    assert "op=dist.ReduceOp.AVG" in source
+    assert "scale=int(dp_size) ** 2" not in PATCH.read_text(encoding="utf-8")
+    assert "tuple(shard.shape) != tuple(fsdp_param.sharded_size)" in source
+    assert "return self._from_local(shard, fsdp_param._sharding_spec)" in source
+    assert "if fsdp_param.is_dtensor:" in source
+
+
 def test_fsdp_pilot_measures_before_the_joint_backward_and_restores_its_gradients():
     patch = PATCH.read_text(encoding="utf-8")
 
