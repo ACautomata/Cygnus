@@ -50,7 +50,7 @@
 pytest 数量与耗时没有写入其输出，因此此处不沿用初版的 14 个测试或 509.57 秒作为本次
 结果。`tests/audit/test_frontier_segment_training.py` 对 12 条公开声明逐条执行
 `#print axioms`；依赖只能是 `propext`、`Classical.choice`、`Quot.sound` 的子集，
-其中 ST-C04 不依赖任何公理。当前 `proof-docs` 也已通过：263 条定理（174 条主陈述、
+其中 ST-C04 不依赖任何公理。当时统计为 263 条定理（174 条主陈述、
 30 条 `_rat`、59 条辅助引理）、31 个叶子模块和 84 个 TeX 标签。
 
 以下保持 `empirical` / pending，不能由上述代数推出：完成 TQ rollout 的真实展开顺序、

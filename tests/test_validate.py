@@ -13,21 +13,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / "scripts" / "validate.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
 STABLE_CHECKS = {
-    "contribution-policy",
     "python-tests",
     "shell-syntax",
     "proof",
-    "doc-layout",
-    "python-standards",
-    "requirement-trace",
-    "proof-docs",
 }
 SHARED_CONTRACT_TESTS = (
     "tests/adapters/test_arm_launcher_wiring.py",
@@ -50,29 +44,11 @@ class FacadeHarness:
         for name in (
             "validate.py",
             "check_support.py",
-            "contribution_policy.py",
-            "doc_layout.py",
-            "python_standards.py",
-            "requirement_trace.py",
-            "proof_counts.py",
         ):
             shutil.copy(
                 ROOT / "scripts" / name, root / "scripts" / name
             )
         return root
-
-    @staticmethod
-    def install_contribution_policy(root: Path) -> None:
-        """Give a temporary root the real policy documents.
-
-        The document policy comes along because ``doc-layout`` classifies every
-        tracked Markdown file; without it the contribution policy document
-        itself would be reported as unclassified.
-        """
-        for name in ("contribution-policy.md", "document-policy.md"):
-            policy = root / "docs" / "agents" / name
-            policy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / "docs" / "agents" / name, policy)
 
     @staticmethod
     def run_facade(
@@ -105,7 +81,6 @@ class FacadeHarness:
 
     @classmethod
     def init_git_repo(cls, root: Path) -> None:
-        cls.install_contribution_policy(root)
         cls.git(root, "init", "-q")
         cls.git(root, "config", "user.email", "test@example.com")
         cls.git(root, "config", "user.name", "Test")
@@ -119,7 +94,6 @@ class FacadeHarness:
 
 def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     root = FacadeHarness.make_root(tmp_path)
-    FacadeHarness.install_contribution_policy(root)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     (root / "tests" / "test_proof_ok.py").write_text(
@@ -138,17 +112,8 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     by_name = FacadeHarness.checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     assert by_name["proof"]["status"] == "passed"
-    # The policy documents are installed, so both policy checks really run.
-    assert by_name["doc-layout"]["status"] == "passed"
-    assert by_name["contribution-policy"]["status"] == "passed"
-    for name in (
-        "shell-syntax",
-        "python-standards",
-        "proof-docs",
-        "requirement-trace",
-    ):
-        assert by_name[name]["status"] == "skipped"
-        assert by_name[name]["reason"]
+    assert by_name["shell-syntax"]["status"] == "skipped"
+    assert by_name["shell-syntax"]["reason"]
 
 
 def test_proof_scope_selects_only_the_proof_check(tmp_path: Path) -> None:
@@ -220,18 +185,18 @@ def test_skipped_check_is_never_reported_as_passed(tmp_path: Path) -> None:
     root = FacadeHarness.make_root(tmp_path)
 
     result, payload = FacadeHarness.run_json(
-        root, "--scope", "full", "--check", "doc-layout", "--check", "python-standards"
+        root, "--scope", "full", "--check", "shell-syntax"
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["summary"]["passed"] == 0
-    assert payload["summary"]["skipped"] == 2
+    assert payload["summary"]["skipped"] == 1
     for check in payload["checks"]:
         assert check["status"] == "skipped"
         assert check["reason"]
 
     text = FacadeHarness.run_facade(
-        root, "--scope", "full", "--check", "doc-layout", "--check", "python-standards"
+        root, "--scope", "full", "--check", "shell-syntax"
     )
     assert text.returncode == 0
     assert "SKIPPED" in text.stdout
@@ -360,7 +325,7 @@ def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> Non
 
 def test_existing_ai_review_workflows_are_preserved() -> None:
     assert (ROOT / ".github" / "workflows" / "claude-code.yml").is_file()
-    assert (ROOT / ".github" / "workflows" / "pr-agent.yml").is_file()
+    assert (ROOT / ".github" / "workflows" / "ai-review.yml").is_file()
 
 
 def test_facade_does_not_reference_remote_or_personal_paths() -> None:

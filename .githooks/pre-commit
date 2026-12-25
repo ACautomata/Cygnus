@@ -1,0 +1,6 @@
+#!/bin/sh
+# Reject commits on protected/non-Git-Flow branches and enforce Python OOP rules on staged files.
+set -eu
+repo_root=$(git rev-parse --show-toplevel)
+python3 "$repo_root/.githooks/lib/lint_git.py" branch
+python3 "$repo_root/.githooks/lib/lint_python.py" --staged

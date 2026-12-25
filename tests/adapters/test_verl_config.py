@@ -382,19 +382,6 @@ def test_rubric_launcher_freezes_the_run_mode_and_external_output_paths():
     assert "trainer.project_name=cygnus-rubric-rlcr" in text
 
 
-def test_rubric_launcher_applies_the_audited_lr_and_truncation_patches():
-    launcher = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(
-        encoding="utf-8"
-    )
-    patch_script = (ROOT / "scripts" / "apply_dcu_patches.sh").read_text(
-        encoding="utf-8"
-    )
-
-    assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in launcher
-    assert "0004-linear-lr-scheduler.patch" in patch_script
-    assert "0005-truncated-rollout-mask.patch" in patch_script
-
-
 def test_full_math_contract_rejects_a_custom_recipe_with_changed_values():
     values = dict(
         GrpoRecipe.load(ROOT / "configs" / "verl" / "rubric-rlcr.yaml").values
@@ -419,9 +406,9 @@ def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
         line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
     assert "REQUIRE_FULL_MATH=1" in code
-    assert 'VERL_DAS_ROOT="${VERL_DAS_ROOT}" CHECK_ONLY=1 bash' in code
-    assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in code
-    assert code.index("CHECK_ONLY=1 bash") < code.index(
+    assert 'VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash' in code
+    assert 'bash "${REPO_ROOT}/scripts/check_verl.sh"' in code
+    assert code.index("check_verl.sh") < code.index(
         'if [[ "${PRECHECK_ONLY}" == "1" ]]'
     )
     assert code.index('if [[ "${PRECHECK_ONLY}" == "1" ]]') < code.index("mkdir -p")

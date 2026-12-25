@@ -572,7 +572,7 @@ class MutationFixture:
             "render_verl_recipe.py",
             "check_arm_symmetry.py",
             "source_revision.sh",
-            "apply_dcu_patches.sh",
+            "check_verl.sh",
             "report_rubric_rlcr_run.py",
         ):
             (scripts / name).symlink_to(ROOT / "scripts" / name)

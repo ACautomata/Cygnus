@@ -13,7 +13,7 @@
 # explicit st-pilot mode performs one shared ST actor update for #150; it is
 # never a substitute for the full experiment.
 # PRECHECK_ONLY=1 performs read-only checks and exits before any run directory,
-# framework patch, Ray process, vLLM server, or training process is started.
+# Ray process, vLLM server, or training process is started.
 #
 # Overridable environment variables:
 #   EXPERIMENT_MODE (full or st-pilot; pilot requires SCORING_ARM=rubric-rlcr-st),
@@ -37,7 +37,6 @@
 #     with REWARD_ARM or deferred scoring). AGENT_LOOP_MANAGER_CLASS is pinned
 #     per arm (the health manager for the old arm, the dual segment manager
 #     for the st arm); any other value is rejected in full mode.
-# Internal CHECK_ONLY=1 is used by the audited verl patch validator.
 set -eo pipefail
 
 SCRIPT_PATH=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
@@ -55,7 +54,6 @@ if [[ "${SCORING_ARM:-}" == "rubric-rlcr-st" && ! -f "${REPO_ROOT}/scripts/scori
 fi
 PROJECT_ROOT=${PROJECT_ROOT:-$(cd "${REPO_ROOT}/.." && pwd)}
 VERL_DAS_ROOT=${VERL_DAS_ROOT:-${PROJECT_ROOT}/src/third_party/verl-das}
-PATCH_STATE_CHECKED=0
 MODEL_PATH=${MODEL_PATH:?"set MODEL_PATH to the external model mount"}
 if [[ "${SCRIPT_PATH}" == */runs/launch.sh && ! -f "${REPO_ROOT}/scripts/scoring_arm_provenance.py" ]]; then
     echo "ERROR: frozen launcher does not name the deployed source tree: ${REPO_ROOT}" >&2
@@ -169,6 +167,7 @@ OVERLONG_BUFFER_LEN=${OVERLONG_BUFFER_LEN:-}
 CYGNUS_PYTHON_PACKAGES=${CYGNUS_PYTHON_PACKAGES:-${PROJECT_ROOT}/python-packages}
 export VLLM_PLUGINS=""
 export PYTHONDONTWRITEBYTECODE=1
+export VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin
 export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 
 case "${EXPERIMENT_MODE}" in
@@ -562,11 +561,15 @@ if [[ ! -d "${CYGNUS_PYTHON_PACKAGES}" ]]; then
     echo "ERROR: verified project Python package directory is missing: ${CYGNUS_PYTHON_PACKAGES}" >&2
     exit 2
 fi
-ST_MODULE_IMPORT=":"
+if ! VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/check_verl.sh"; then
+    echo "ERROR: verl-das must be clean and pinned" >&2
+    exit 2
+fi
+ST_MODULE_IMPORT="pass"
 if [[ "${SCORING_ARM}" == "rubric-rlcr-st" ]]; then
     ST_MODULE_IMPORT="import cygnus.adapters.scoring_training_loop"
 fi
-if ! /usr/bin/python3 -c "import torch, vllm, ray; import cygnus.adapters.verl_reward; ${ST_MODULE_IMPORT}"; then
+if ! /usr/bin/python3 -c "import torch, vllm, ray, verl; import cygnus.adapters.verl_reward; ${ST_MODULE_IMPORT}"; then
     echo "ERROR: the frozen PYTHONPATH cannot import the training stack and selected Cygnus adapters" >&2
     exit 2
 fi
@@ -578,11 +581,6 @@ if ! PYTHONPATH="${REPO_ROOT}" /usr/bin/python3     "${REPO_ROOT}/scripts/render
     echo "ERROR: recipe does not match the complete Math contract" >&2
     exit 2
 fi
-if ! VERL_DAS_ROOT="${VERL_DAS_ROOT}" CHECK_ONLY=1 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"; then
-    echo "ERROR: verl-das must be pristine or contain exactly the audited patches" >&2
-    exit 2
-fi
-PATCH_STATE_CHECKED=1
 if ! /usr/bin/python3 - <<'PLATFORM_CHECK'
 import importlib.metadata as md
 from vllm.platforms import current_platform
@@ -812,6 +810,7 @@ fi
 
 export VLLM_PLUGINS=""
 export PYTHONDONTWRITEBYTECODE=1
+export VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin
 export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
@@ -959,10 +958,6 @@ mapfile -t RECIPE_ARGS < "${RECIPE_OVERRIDES}"
 # its file.
 record_arm_deployment
 
-if [[ "${PATCH_STATE_CHECKED}" == "1" ]]; then
-    VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
-fi
-
 # DAPO's overlong penalty is defined for the paper's 4096-token response
 # limit. Smoke runs lower data.max_response_length, so scale the buffer and
 # the limit the penalty reads to the run-time response length. Leave
@@ -1056,6 +1051,7 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so \
     +ray_kwargs.ray_init.runtime_env.env_vars.VLLM_PLUGINS=\"${VLLM_PLUGINS}\" \
     +ray_kwargs.ray_init.runtime_env.env_vars.PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin \
     +ray_kwargs.ray_init.runtime_env.env_vars.PYTHONPATH="${PYTHONPATH}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_ROLLOUT_N=\"${ROLLOUT_N}\" \

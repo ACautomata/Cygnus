@@ -54,7 +54,8 @@ if [[ "${GRPO_LOG_TEE:-1}" == "1" ]]; then
 fi
 
 source /opt/dtk/env.sh
-export PYTHONPATH="${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
+export VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin
+export PYTHONPATH="${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 export PYTHONDONTWRITEBYTECODE=1
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
@@ -147,6 +148,8 @@ echo "CKPT_DIR ${CKPT_DIR}"
     trainer.max_actor_ckpt_to_keep=2 \
     trainer.resume_mode=disable \
     trainer.default_local_dir="${CKPT_DIR}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin \
+    +ray_kwargs.ray_init.runtime_env.env_vars.PYTHONPATH="${PYTHONPATH}" \
     +ray_kwargs.ray_init.num_gpus=8 \
     +ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_CLANG_PATH=/opt/dtk/aillvm/bin/clang \
     +ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_LLD_PATH=/opt/dtk/aillvm/bin/ld.lld \

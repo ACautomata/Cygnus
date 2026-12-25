@@ -1,6 +1,6 @@
 """CI proof job: pinned Lean toolchain, dependency cache, and failure visibility.
 
-These tests read the checked-in workflow, ignore rules, and protocol document.
+These tests read the checked-in workflow and ignore rules.
 They never run Lean or contact GitHub; the coordinator collects real cold/warm
 CI timings from the job summary after merge.
 """
@@ -17,7 +17,6 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
-WORKSPACE_PROTOCOL = ROOT / "docs" / "agents" / "workspace-protocol.md"
 IDENTITY_INPUTS = ("proofs/lean-toolchain", "proofs/lake-manifest.json")
 
 
@@ -174,10 +173,6 @@ def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
     assert "elapsed" in summary
     assert summary_steps[0].get("if") == "always()"
 
-    document = WORKSPACE_PROTOCOL.read_text(encoding="utf-8")
-    assert "GITHUB_STEP_SUMMARY" in document
-    assert "cold" in document.lower()
-    assert "warm" in document.lower()
 
 
 def test_build_outputs_and_dependency_caches_are_not_tracked(tmp_path: Path) -> None:

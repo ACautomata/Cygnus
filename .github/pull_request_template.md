@@ -39,6 +39,6 @@ Record the trace for each core functional definition-of-done requirement; see
 ## Linked issue
 
 Every pull request must reference a real GitHub issue; CI enforces the
-base-branch rules in `docs/agents/contribution-policy.md`.
+base-branch rules in `docs/agents/git-flow.md`.
 
 Linked issue: <!-- e.g. Closes #174 -->

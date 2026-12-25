@@ -71,7 +71,7 @@ class SegmentMiniBatchNormalizer:
 class DirectSegmentGradientEvidence:
     """Accumulate segment gradients without changing the joint update.
 
-    The FSDP patch invokes ``observe`` before each ordinary joint backward,
+    The FSDP plugin invokes ``observe`` before each ordinary joint backward,
     then ``restore`` so that backward sees exactly the gradients it would have
     seen without the pilot. The two observed gradient sets are accumulated in
     gradient space across micro-batches; only their final norms are reported.
@@ -418,7 +418,7 @@ class JointSegmentActorLoss:
             value=scoring_weight, aggregation=metric_module.AggregationType.MEAN
         )
         if self.trace.enabled:
-            # The FSDP patch pops these private entries before normal Metric
+            # The FSDP plugin pops these private entries before normal Metric
             # aggregation. Full runs never retain these autograd terms.
             metrics["segment_gradient_terms"] = losses
             metrics["segment_gradient_inputs"] = self._input_metrics(

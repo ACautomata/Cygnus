@@ -220,28 +220,20 @@ def test_cache_identity_tracks_exact_toolchain_and_manifest(tmp_path: Path) -> N
     assert changed_manifest != changed_toolchain
 
 
-def test_source_fingerprint_tracks_lean_inputs_not_proof_documentation(
+def test_source_fingerprint_tracks_lean_inputs(
     tmp_path: Path,
 ) -> None:
     proofs = LeanProject.create(tmp_path)
-    (proofs / "README.md").write_text("# Proofs\n", encoding="utf-8")
-    (proofs / "tex").mkdir()
-    (proofs / "tex" / "main.tex").write_text("main\n", encoding="utf-8")
     (proofs / "theorem-classification.json").write_text(
         "{}\n", encoding="utf-8"
     )
-    (proofs / "docs").mkdir()
-    (proofs / "docs" / "notes.md").write_text("notes\n", encoding="utf-8")
 
     baseline = prepare_proofs.ProofCache.source_fingerprint(proofs)
     assert baseline == prepare_proofs.ProofCache.source_fingerprint(proofs)
 
-    (proofs / "README.md").write_text("# Proofs\n\nchanged\n", encoding="utf-8")
-    (proofs / "tex" / "main.tex").write_text("changed\n", encoding="utf-8")
     (proofs / "theorem-classification.json").write_text(
         '{"version": 1}\n', encoding="utf-8"
     )
-    (proofs / "docs" / "notes.md").write_text("changed\n", encoding="utf-8")
     assert prepare_proofs.ProofCache.source_fingerprint(proofs) == baseline
 
     (proofs / "Frontier" / "Basic.lean").write_text(
@@ -256,18 +248,16 @@ def test_source_fingerprint_tracks_lean_inputs_not_proof_documentation(
     assert prepare_proofs.ProofCache.source_fingerprint(proofs) != after_lean
 
 
-def test_editing_proof_documentation_does_not_rebuild_frontier(
+def test_frontier_rebuilds_only_after_input_changes(
     tmp_path: Path,
 ) -> None:
     proofs = LeanProject.create(tmp_path)
-    (proofs / "README.md").write_text("# Proofs\n", encoding="utf-8")
     env = FakeLake.environment(tmp_path)
 
     first = PrepareScript.run(proofs, env)
     assert first.returncode == 0, first.stdout + first.stderr
     assert len(LakeLog.exact(tmp_path, "build")) == 1
 
-    (proofs / "README.md").write_text("# Proofs\n\nedited\n", encoding="utf-8")
     second = PrepareScript.run(proofs, env)
     assert second.returncode == 0, second.stdout + second.stderr
     assert len(LakeLog.exact(tmp_path, "build")) == 1

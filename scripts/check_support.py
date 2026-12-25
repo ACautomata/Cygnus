@@ -1,8 +1,6 @@
 """Shared helpers for the deterministic validation checks.
 
-The facade and the individual checks share one result shape, one fenced-block
-extractor, and one read-only git file listing so the checks report the same
-fields and interpret the same document format.
+The facade and checks share a result shape and read-only Git file listings.
 """
 
 from __future__ import annotations
@@ -20,28 +18,6 @@ class CheckOutcome:
     command: list[str] = field(default_factory=list)
     returncode: int | None = None
     output: str = ""
-
-
-class FencedBlock:
-    """Extract the body of a fenced block identified by its info string."""
-
-    @staticmethod
-    def extract(
-        text: str,
-        fence: str,
-        *,
-        error_type: type[Exception],
-        label: str,
-    ) -> str:
-        marker = f"```{fence}"
-        start = text.find(marker)
-        if start == -1:
-            raise error_type(f"{label} ```{fence} not found")
-        start += len(marker)
-        end = text.find("```", start)
-        if end == -1:
-            raise error_type(f"{label} ```{fence} is not closed")
-        return text[start:end]
 
 
 class GitFiles:
