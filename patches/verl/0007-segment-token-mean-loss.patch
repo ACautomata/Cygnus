@@ -197,7 +197,7 @@
 +
 +
 +class FSDPDirectGradientShard:
-+    """Read FSDP2 no-sync accumulated gradients and map the local shard."""
++    """Capture one segment's full gradient during FSDP2 no-sync backward."""
 +
 +    CHUNK_ELEMENTS = 16 * 1024 * 1024
 +
@@ -212,44 +212,44 @@
 +        self._dp_size = int(dp_size)
 +        self._chunk = _chunk_with_empty
 +        self._from_local = _from_local_no_grad
++        self._handle = None
++        self._captured = None
 +
-+    def snapshot(self):
-+        """Return the private accumulation state before observation."""
-+        fsdp_param = self._fsdp_param
-+        return (
-+            fsdp_param.unsharded_accumulated_grad,
-+            fsdp_param.unsharded_param.grad,
-+            fsdp_param.sharded_param.grad,
++    def begin(self):
++        if self._handle is not None:
++            raise ValueError("ST gradient capture is already active")
++        self._captured = None
++        self._handle = self._fsdp_param.unsharded_param.register_post_accumulate_grad_hook(
++            self._capture
 +        )
 +
-+    def clear(self):
-+        fsdp_param = self._fsdp_param
-+        fsdp_param.unsharded_accumulated_grad = None
-+        fsdp_param.unsharded_param.grad = None
-+        fsdp_param.sharded_param.grad = None
++    def collect(self):
++        captured = self._captured
++        self._captured = None
++        return captured
 +
-+    def restore(self, state):
-+        fsdp_param = self._fsdp_param
-+        (
-+            fsdp_param.unsharded_accumulated_grad,
-+            fsdp_param.unsharded_param.grad,
-+            fsdp_param.sharded_param.grad,
-+        ) = state
++    def end(self):
++        if self._handle is not None:
++            self._handle.remove()
++            self._handle = None
++        self._captured = None
 +
-+    def read(self):
-+        """Read the full gradient stored by FSDP2's no-sync post-backward."""
-+        fsdp_param = self._fsdp_param
-+        gradient = fsdp_param.unsharded_accumulated_grad
++    def _capture(self, parameter):
++        gradient = parameter.grad
 +        if gradient is None:
-+            gradient = fsdp_param.unsharded_param.grad
-+        if gradient is None:
-+            return None
-+        return fsdp_param._get_grad_inner_tensor(gradient)
++            return
++        # Clear the unsharded leaf gradient before FSDP2's post-backward
++        # would add this observation into its shared no-sync accumulation
++        # buffer (as a full float32 copy) or reduce-scatter it. The ordinary
++        # joint backward therefore keeps the exact stock accumulation state.
++        parameter.grad = None
++        self._captured = self.map(gradient)
 +
 +    def map(self, gradient):
 +        fsdp_param = self._fsdp_param
 +        if fsdp_param.is_dtensor:
 +            raise ValueError("ST gradient pilot currently requires plain FSDP2, not FSDP+TP")
++        gradient = fsdp_param._get_grad_inner_tensor(gradient)
 +        mesh = fsdp_param.mesh_info
 +        chunks = self._chunk(
 +            gradient,
@@ -257,8 +257,8 @@
 +            dim=fsdp_param.fsdp_placement.dim,
 +        )
 +        if self._dp_size > 1:
-+            # Each rank's no-sync gradient is a full parameter gradient. Only
-+            # the rows owned by this FSDP shard are retained, but every rank
++            # Each rank's gradient is a full parameter gradient. Only the
++            # rows owned by this FSDP shard are retained, but every rank
 +            # reduces the same row region so the mean covers identical
 +            # parameter coordinates.
 +            shard = self._averaged_shard(chunks, mesh)
@@ -277,10 +277,10 @@
 +        owner = mesh.shard_mesh_rank
 +        result = None
 +        for rank, shard in enumerate(chunks):
-+            # Under CPU offload or mixed precision the full gradient can be a
-+            # 2 GiB float32 tensor while the actor update has under 1 GiB free.
-+            # Average one bounded accelerator chunk at a time and keep the
-+            # accumulated shard on CPU.
++            # The full gradient can be a 1 GiB bfloat16 tensor while the
++            # actor update has little free device memory. Average one bounded
++            # accelerator chunk at a time and keep only this rank's shard on
++            # CPU in float32.
 +            averaged = (
 +                torch.empty(shard.shape, dtype=torch.float32, device="cpu")
 +                if rank == owner

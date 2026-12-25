@@ -796,14 +796,14 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "marker": "metrics[\"segment_gradient_terms\"] = losses"
         },
         {
-          "step": "patched FSDP reads FSDP2 no-sync accumulated gradients and maps them to the actual DTensor shard",
+          "step": "patched FSDP captures FSDP2 leaf gradients through post-accumulate hooks and maps them to the actual DTensor shard",
           "path": "patches/verl/0007-segment-token-mean-loss.patch",
-          "marker": "FSDPDirectGradientShard("
+          "marker": "register_post_accumulate_grad_hook("
         },
         {
-          "step": "observer snapshots and restores FSDP2 private accumulation around each real segment backward",
+          "step": "observer binds the capture hooks around each real segment backward without touching shared accumulation",
           "path": "cygnus/adapters/segment_actor.py",
-          "marker": "states = [shard.snapshot() for shard in gradient_shards]"
+          "marker": "return [shard.collect() for shard in gradient_shards]"
         },
         {
           "step": "patched FSDP DP-averages each shard row region in bounded accelerator chunks and keeps the local shard on CPU",
@@ -858,8 +858,13 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "exercises": "cygnus/adapters/segment_actor.py"
         },
         {
+          "path": "tests/adapters/test_segment_actor.py",
+          "name": "test_fsdp_observation_captures_leaf_gradient_and_clears_shared_grad",
+          "exercises": "cygnus/adapters/segment_actor.py"
+        },
+        {
           "path": "tests/adapters/test_segment_loss_patch.py",
-          "name": "test_fsdp_pilot_maps_unsharded_accumulated_gradients_to_real_dtensor_shards",
+          "name": "test_fsdp_pilot_captures_leaf_gradients_without_touching_shared_accumulation",
           "exercises": "patches/verl/0007-segment-token-mean-loss.patch"
         },
         {

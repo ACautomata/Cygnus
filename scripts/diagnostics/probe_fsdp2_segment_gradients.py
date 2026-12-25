@@ -97,8 +97,36 @@ class FSDPSegmentGradientProbe:
             raise ValueError("disjoint segment gradient squares do not sum to the joint")
         if any(metrics[f"segment/{segment}/gradient_norm"] <= 0 for segment in ("solve", "scoring")):
             raise ValueError("both direct segment gradients must be nonzero")
+        observed = [
+            None if parameter.grad is None
+            else parameter.grad.to_local().detach().float().clone()
+            for parameter in model.parameters()
+        ]
+        reference = self.reference_gradients(x)
+        if any(
+            (left is None) != (right is None)
+            or (
+                left is not None
+                and not torch.allclose(left, right, atol=1e-4, rtol=1e-4)
+            )
+            for left, right in zip(observed, reference, strict=True)
+        ):
+            raise ValueError("direct observation changed the shared joint gradient")
         print("FSDP2_SEGMENT_PROBE " + json.dumps({"rank": rank, **evidence}), flush=True)
         dist.destroy_process_group()
+
+    def reference_gradients(self, x):
+        """Run the same joint backward on a fresh model without observation."""
+        model = self.model()
+        output = model(x).float()
+        solve = output[:, :4].square().mean()
+        scoring = output[:, 4:].square().mean() * 2
+        (solve + scoring).backward()
+        return [
+            None if parameter.grad is None
+            else parameter.grad.to_local().detach().float().clone()
+            for parameter in model.parameters()
+        ]
 
     @staticmethod
     def model():

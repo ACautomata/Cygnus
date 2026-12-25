@@ -68,17 +68,20 @@ activate a worker-local `SegmentLossTrace`, which is shared by the patched
 terms privately. Before each ordinary joint backward,
 `DirectSegmentGradientEvidence` suspends FSDP2 gradient sync, observes both
 live segment terms, runs one real no-sync segment backward for each term,
-retains their gradients separately, and restores the exact accumulated
-gradients from earlier micro-batches. FSDP2 does not expose these gradients
-on the sharded parameter's ``.grad`` in this no-sync window: its
+retains their gradients separately, and leaves the exact accumulated
+gradients from earlier micro-batches untouched. FSDP2 does not expose these
+gradients on the sharded parameter's ``.grad`` in this no-sync window: its
 post-backward hook moves them into the private ``unsharded_accumulated_grad``
 buffer. A real ``backward`` is required for that hook to reshard parameters;
 ``torch.autograd.grad`` skips ``AccumulateGrad`` and leaves every parameter
 unsharded, which ran the fixed DCU pilot out of memory on the second segment
-pass. The patched shard reader snapshots, clears, reads and restores the
-private accumulation state (plus sharded/unsharded ``.grad``) around each
-observed pass so the ordinary joint backward sees exactly the original
-accumulation. It maps each full gradient back to the real local DTensor shard
+pass. The patched shard reader registers a PyTorch post-accumulate-grad hook
+on each ``unsharded_param``. The hook runs before FSDP2's post-backward,
+captures the full leaf gradient, and sets the leaf ``.grad`` to ``None`` so
+FSDP2 neither adds the observation into its shared no-sync accumulation
+buffer (as a full float32 copy) nor reduce-scatters it; the ordinary joint
+backward therefore sees exactly the stock accumulation. It maps each full
+gradient back to the real local DTensor shard
 with the pinned PyTorch chunk/spec implementation. Every rank
 reduces the same parameter row region for each FSDP shard, so the DP mean
 covers identical coordinates; the reduction runs on bounded accelerator
@@ -87,9 +90,9 @@ Qwen2.5-7B gradient is 2 GiB in float32 while the actor update has under
 1 GiB free. Norms are computed from local-shard scalar square sums in bounded
 chunks; gathering a full tensor on every rank before the square sum would
 duplicate every shard. Unsupported FSDP+TP layouts and non-DP shard meshes
-fail fast. Direct observation does not write ``.grad`` or perform a segment
-reduce-scatter; the ordinary joint backward still owns the actual shared
-update. CPU-offload DTensor norms move only the scalar square sum to the
+fail fast. Direct observation clears each leaf ``.grad`` before FSDP2's
+post-backward and does not perform a segment reduce-scatter; the ordinary
+joint backward still owns the actual shared update. CPU-offload DTensor norms move only the scalar square sum to the
 accelerator before scalar reduction because the fixed DCU runtime has no CPU
 DTensor collective backend. It also explicitly
 restores FSDP2 gradient sync for the last micro batch (and leaves it disabled

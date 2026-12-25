@@ -451,6 +451,31 @@ def test_chunked_square_sum_matches_a_full_tensor_sum():
     assert empty.item() == 0.0
 
 
+def test_fsdp_observation_captures_leaf_gradient_and_clears_shared_grad(tmp_path):
+    sharded = torch.nn.Parameter(torch.tensor([0.0]))
+    unsharded = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
+    observer = DirectSegmentGradientEvidence()
+    shard = LeafGradientCapture(unsharded)
+    with patch.dict(
+        os.environ, {"CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR": str(tmp_path)}
+    ):
+        observer.observe(
+            [sharded],
+            solve_loss=unsharded[0] * 2,
+            scoring_loss=unsharded[1] * 5,
+            gradient_shards=[shard],
+        )
+        evidence = observer.record(
+            [sharded], dp_size=1, rank=0,
+            partition_id="train", global_step=1,
+        )
+
+    assert evidence["metrics"]["segment/solve/gradient_norm"] == pytest.approx(2.0)
+    assert evidence["metrics"]["segment/scoring/gradient_norm"] == pytest.approx(5.0)
+    assert unsharded.grad is None
+    assert shard.handle is None
+
+
 def test_pre_backward_observation_avoids_the_released_joint_graph():
     parameter = torch.nn.Parameter(torch.tensor([3.0]))
     solve_loss = parameter.sum() * 2
@@ -697,6 +722,39 @@ class PinnedVerlPolicyLoss:
             namespace,
         )
         self.function = namespace["compute_policy_loss_vanilla"]
+
+
+class LeafGradientCapture:
+    """Mimic the patched FSDP capture with a real post-accumulate hook."""
+
+    def __init__(self, parameter):
+        self.parameter = parameter
+        self.handle = None
+        self.captured = None
+
+    def begin(self):
+        self.captured = None
+        self.handle = self.parameter.register_post_accumulate_grad_hook(
+            self.capture
+        )
+
+    def capture(self, parameter):
+        gradient = parameter.grad
+        if gradient is None:
+            return
+        parameter.grad = None
+        self.captured = gradient.detach().clone()
+
+    def collect(self):
+        captured = self.captured
+        self.captured = None
+        return captured
+
+    def end(self):
+        if self.handle is not None:
+            self.handle.remove()
+            self.handle = None
+        self.captured = None
 
 
 class DirectSegmentGradientEvidenceFixture:

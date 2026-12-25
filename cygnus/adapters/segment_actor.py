@@ -109,12 +109,12 @@ class DirectSegmentGradientEvidence:
             raise ValueError("ST direct gradient evidence requires live loss graphs")
         self._input_metrics.append(dict(input_metrics or {}))
         for segment_type, loss in zip(SEGMENT_TYPES, losses, strict=True):
-            # FSDP2 no-sync backward stores the full gradient in its private
-            # accumulation buffer. A real backward is required: autograd.grad
-            # skips the post-backward hook that reshards the parameters, so two
-            # segment passes plus the joint backward exhaust device memory.
-            # Observation snapshots and restores that private state around
-            # each pass, leaving the shared joint backward unchanged.
+            # A real backward is required: autograd.grad skips the FSDP2
+            # post-backward hook that reshards the parameters, so two segment
+            # passes plus the joint backward exhaust device memory. Each FSDP
+            # gradient shard captures its full gradient leaf hook and clears
+            # the leaf before FSDP2 would accumulate it into the shared no-sync
+            # buffer, leaving the ordinary joint backward unchanged.
             if gradient_shards is not None:
                 gradients = self._observe_fsdp(loss, gradient_shards)
             else:
@@ -141,21 +141,14 @@ class DirectSegmentGradientEvidence:
 
     @staticmethod
     def _observe_fsdp(loss: Any, gradient_shards: Sequence[Any]) -> list[Any]:
-        states = [shard.snapshot() for shard in gradient_shards]
+        for shard in gradient_shards:
+            shard.begin()
         try:
-            for shard in gradient_shards:
-                shard.clear()
             loss.backward(retain_graph=True)
-            gradients = []
-            for shard in gradient_shards:
-                gradient = shard.read()
-                gradients.append(
-                    None if gradient is None else shard.map(gradient)
-                )
-            return gradients
+            return [shard.collect() for shard in gradient_shards]
         finally:
-            for shard, state in zip(gradient_shards, states, strict=True):
-                shard.restore(state)
+            for shard in gradient_shards:
+                shard.end()
 
     def restore(self) -> None:
         """Return every parameter to its pre-observation gradient state."""
