@@ -135,10 +135,16 @@ def test_fsdp_pilot_captures_leaf_gradients_without_touching_shared_accumulation
     assert "self.get_data_parallel_size()" in source
     assert "fsdp_param.unsharded_param.register_post_accumulate_grad_hook(" in source
     assert "def begin(self):" in source
-    assert "def collect(self):" in source
+    assert "def process(self):" in source
     assert "def end(self):" in source
     assert "self._handle.remove()" in source
     assert "parameter.grad = None" in source
+    assert 'gradient.detach().to(device="cpu", copy=True)' in source
+    capture = source.index("def _capture(self, parameter):")
+    end = source.index("def map(self, gradient):", capture)
+    assert "all_reduce" not in source[capture:end]
+    process = source.index("def process(self):")
+    assert "return self.map(captured)" in source[process:]
     assert "_chunk_with_empty" in source and "_from_local_no_grad" in source
     assert "shard = self._averaged_shard(chunks, mesh)" in source
     assert "if mesh.shard_mesh_size != self._dp_size:" in source

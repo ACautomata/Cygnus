@@ -77,12 +77,15 @@ buffer. A real ``backward`` is required for that hook to reshard parameters;
 unsharded, which ran the fixed DCU pilot out of memory on the second segment
 pass. The patched shard reader registers a PyTorch post-accumulate-grad hook
 on each ``unsharded_param``. The hook runs before FSDP2's post-backward,
-captures the full leaf gradient, and sets the leaf ``.grad`` to ``None`` so
-FSDP2 neither adds the observation into its shared no-sync accumulation
-buffer (as a full float32 copy) nor reduce-scatters it; the ordinary joint
-backward therefore sees exactly the stock accumulation. It maps each full
-gradient back to the real local DTensor shard
-with the pinned PyTorch chunk/spec implementation. Every rank
+captures the full leaf gradient to CPU, and sets the leaf ``.grad`` to
+``None`` so FSDP2 neither adds the observation into its shared no-sync
+accumulation buffer (as a full float32 copy) nor reduce-scatters it; the
+ordinary joint backward therefore sees exactly the stock accumulation.
+Collectives run only after `backward` returns, in the deterministic FSDP
+parameter traversal order: autograd leaf order can differ across ranks under
+asynchronous unshard/offload, and an all-reduce inside the hook deadlocked
+the 8-rank DCU pilot. It maps each full gradient back to the real local
+DTensor shard with the pinned PyTorch chunk/spec implementation. Every rank
 reduces the same parameter row region for each FSDP shard, so the DP mean
 covers identical coordinates; the reduction runs on bounded accelerator
 chunks and the accumulated local shard stays on CPU because the largest

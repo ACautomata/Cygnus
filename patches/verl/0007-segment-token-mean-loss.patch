@@ -163,7 +163,7 @@
  
 --- a/verl/workers/engine/fsdp/transformer_impl.py
 +++ b/verl/workers/engine/fsdp/transformer_impl.py
-@@ -78,12 +78,203 @@
+@@ -78,12 +78,214 @@
  from ..utils import enable_full_determinism, pad_packed_inputs, postprocess_batch_func, prepare_micro_batches
  from .utils import create_device_mesh, get_sharding_strategy, unfuse_moe_params
  
@@ -223,16 +223,19 @@
 +            self._capture
 +        )
 +
-+    def collect(self):
-+        captured = self._captured
-+        self._captured = None
-+        return captured
-+
 +    def end(self):
 +        if self._handle is not None:
 +            self._handle.remove()
 +            self._handle = None
 +        self._captured = None
++
++    def process(self):
++        """Average the captured shard in deterministic parameter order."""
++        captured = self._captured
++        self._captured = None
++        if captured is None:
++            return None
++        return self.map(captured)
 +
 +    def _capture(self, parameter):
 +        gradient = parameter.grad
@@ -243,13 +246,21 @@
 +        # buffer (as a full float32 copy) or reduce-scatter it. The ordinary
 +        # joint backward therefore keeps the exact stock accumulation state.
 +        parameter.grad = None
-+        self._captured = self.map(gradient)
++        gradient = self._fsdp_param._get_grad_inner_tensor(gradient)
++        # No collective here: autograd leaf order can differ across ranks
++        # with asynchronous unshard/offload, which deadlocks NCCL collectives.
++        # Move the full gradient off the device instead and reduce later in
++        # the deterministic FSDP parameter traversal order.
++        detached = gradient.detach().to(device="cpu", copy=True)
++        if self._captured is None:
++            self._captured = detached
++        else:
++            self._captured += detached
 +
 +    def map(self, gradient):
 +        fsdp_param = self._fsdp_param
 +        if fsdp_param.is_dtensor:
 +            raise ValueError("ST gradient pilot currently requires plain FSDP2, not FSDP+TP")
-+        gradient = fsdp_param._get_grad_inner_tensor(gradient)
 +        mesh = fsdp_param.mesh_info
 +        chunks = self._chunk(
 +            gradient,

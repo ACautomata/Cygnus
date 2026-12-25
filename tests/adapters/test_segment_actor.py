@@ -745,7 +745,7 @@ class LeafGradientCapture:
         parameter.grad = None
         self.captured = gradient.detach().clone()
 
-    def collect(self):
+    def process(self):
         captured = self.captured
         self.captured = None
         return captured

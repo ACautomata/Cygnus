@@ -145,7 +145,10 @@ class DirectSegmentGradientEvidence:
             shard.begin()
         try:
             loss.backward(retain_graph=True)
-            return [shard.collect() for shard in gradient_shards]
+            # Reduce only after backward, in the deterministic FSDP parameter
+            # traversal order. Autograd leaf order can differ across ranks
+            # under asynchronous unshard/offload, which deadlocks collectives.
+            return [shard.process() for shard in gradient_shards]
         finally:
             for shard in gradient_shards:
                 shard.end()

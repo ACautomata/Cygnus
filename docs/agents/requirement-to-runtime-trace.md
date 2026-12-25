@@ -801,9 +801,9 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "marker": "register_post_accumulate_grad_hook("
         },
         {
-          "step": "observer binds the capture hooks around each real segment backward without touching shared accumulation",
+          "step": "observer binds the capture hooks around each real segment backward and reduces after backward in deterministic parameter order",
           "path": "cygnus/adapters/segment_actor.py",
-          "marker": "return [shard.collect() for shard in gradient_shards]"
+          "marker": "return [shard.process() for shard in gradient_shards]"
         },
         {
           "step": "patched FSDP DP-averages each shard row region in bounded accelerator chunks and keeps the local shard on CPU",
