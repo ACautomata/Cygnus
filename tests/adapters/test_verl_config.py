@@ -6,7 +6,11 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cygnus.adapters.verl_config import GrpoRecipe, PaperMathRecipe
+from cygnus.adapters.verl_config import (
+    GrpoRecipe,
+    PaperMathRecipe,
+    SegmentExpandedBatchValidation,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,6 +41,35 @@ def test_recipe_matches_the_paper_grpo_math_config():
     assert values["data.seed"] == 43
     assert values["actor_rollout_ref.rollout.seed"] == 43
     assert values["actor_rollout_ref.actor.strategy"] == "fsdp2"
+
+
+def test_st_validation_uses_expanded_prompt_rows_only_for_the_explicit_arm():
+    policy = SegmentExpandedBatchValidation()
+
+    assert policy.prompt_rows(
+        train_batch_size=1,
+        scoring_arm="rubric-rlcr-st",
+        segment_loss_mode="joint_token_mean",
+    ) == 2
+    assert policy.prompt_rows(
+        train_batch_size=64,
+        scoring_arm="rubric-rlcr-st",
+        segment_loss_mode="joint_token_mean",
+    ) == 128
+    assert policy.prompt_rows(
+        train_batch_size=1, scoring_arm="", segment_loss_mode=""
+    ) == 1
+
+
+def test_st_validation_rejects_ambiguous_expansion_modes():
+    policy = SegmentExpandedBatchValidation()
+
+    with pytest.raises(ValueError, match="two segment rows"):
+        policy.prompt_rows(
+            train_batch_size=1,
+            scoring_arm="",
+            segment_loss_mode="joint_token_mean",
+        )
 
 
 def test_recipe_renders_hydra_override_arguments():
@@ -316,6 +349,22 @@ def test_rubric_launcher_retains_every_checkpoint_of_the_complete_run():
     assert "trainer.del_local_ckpt_after_load=False" in text
 
 
+
+def test_frozen_st_pilot_resolves_its_source_before_run_directory():
+    launcher = Path(
+        os.environ.get(
+            "CYGNUS_TEST_LAUNCHER",
+            ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh",
+        )
+    )
+    text = launcher.read_text()
+    guard = 'if [[ "${SCRIPT_PATH}" == */runs/launch.sh'
+    provenance = text.index("SCORING_PROVENANCE=$(env")
+    assert text.index(guard) < provenance
+    assert 'if [[ -n "${REPO_ROOT:-}" ]]; then' in text
+    assert 'elif [[ "${SCRIPT_PATH%/*}" == */scripts ]]; then' in text
+
+
 def test_rubric_launcher_freezes_the_run_mode_and_external_output_paths():
     text = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(
         encoding="utf-8"
@@ -331,19 +380,6 @@ def test_rubric_launcher_freezes_the_run_mode_and_external_output_paths():
     ):
         assert entry in text
     assert "trainer.project_name=cygnus-rubric-rlcr" in text
-
-
-def test_rubric_launcher_applies_the_audited_lr_and_truncation_patches():
-    launcher = (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(
-        encoding="utf-8"
-    )
-    patch_script = (ROOT / "scripts" / "apply_dcu_patches.sh").read_text(
-        encoding="utf-8"
-    )
-
-    assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in launcher
-    assert "0004-linear-lr-scheduler.patch" in patch_script
-    assert "0005-truncated-rollout-mask.patch" in patch_script
 
 
 def test_full_math_contract_rejects_a_custom_recipe_with_changed_values():
@@ -370,9 +406,9 @@ def test_rubric_launcher_requires_the_full_math_contract_in_full_mode():
         line for line in text.splitlines() if not line.lstrip().startswith("#")
     )
     assert "REQUIRE_FULL_MATH=1" in code
-    assert 'VERL_DAS_ROOT="${VERL_DAS_ROOT}" CHECK_ONLY=1 bash' in code
-    assert 'bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"' in code
-    assert code.index("CHECK_ONLY=1 bash") < code.index(
+    assert 'VERL_DAS_ROOT="${VERL_DAS_ROOT}" bash' in code
+    assert 'bash "${REPO_ROOT}/scripts/check_verl.sh"' in code
+    assert code.index("check_verl.sh") < code.index(
         'if [[ "${PRECHECK_ONLY}" == "1" ]]'
     )
     assert code.index('if [[ "${PRECHECK_ONLY}" == "1" ]]') < code.index("mkdir -p")

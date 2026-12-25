@@ -48,6 +48,7 @@ class SolveSegmentRecord:
     temperature: float
     max_tokens: int
     seed: int | None
+    saved_training_provenance: Mapping[str, object] | None = None
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -67,6 +68,11 @@ class SolveSegmentRecord:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "seed": self.seed,
+            "saved_training_provenance": (
+                None
+                if self.saved_training_provenance is None
+                else dict(self.saved_training_provenance)
+            ),
         }
 
     @classmethod
@@ -95,6 +101,7 @@ class SolveSegmentRecord:
             temperature=float(payload["temperature"]),
             max_tokens=int(payload["max_tokens"]),
             seed=None if seed is None else int(seed),
+            saved_training_provenance=payload.get("saved_training_provenance"),
         )
 
 

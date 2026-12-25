@@ -36,13 +36,13 @@ class OverlongConfig:
 
     def __init__(self, reward_kwargs=None, max_response_length=4096):
         self.reward = {"reward_kwargs": dict(reward_kwargs or {})}
-        self.data = {"max_response_length": max_response_length}
+        self.max_response_length = max_response_length
 
     def get(self, key):
         if key == "reward":
             return self.reward
         if key == "data":
-            return self.data
+            return {"max_response_length": self.max_response_length}
         return None
 
 
@@ -112,8 +112,12 @@ class OverlongHarness:
         )
 
 
-def score(manager, data):
-    return asyncio.run(manager.run_single(data))
+class OverlongPenaltyScenario:
+    def score(self, manager, data):
+        return asyncio.run(manager.run_single(data))
+
+
+scenario = OverlongPenaltyScenario()
 
 
 def test_penalty_matches_the_verl_dapo_formula():
@@ -207,7 +211,7 @@ def test_run_single_applies_the_penalty_and_reports_it(tmp_path):
         .build()
     )
 
-    result = score(harness.manager(config), harness.data)
+    result = scenario.score(harness.manager(config), harness.data)
 
     assert result["reward_score"] == pytest.approx(0.0)
     extra = result["reward_extra_info"]
@@ -224,7 +228,7 @@ def test_diagnostics_record_the_penalized_reward(tmp_path):
     )
     path = tmp_path / "diagnostics.jsonl"
 
-    score(harness.manager(config, path), harness.data)
+    scenario.score(harness.manager(config, path), harness.data)
 
     row = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
     assert row["reward"] == pytest.approx(0.0)
@@ -241,7 +245,7 @@ def test_scoring_segment_group_path_applies_the_penalty_once(tmp_path):
         .build()
     )
 
-    result = score(
+    result = scenario.score(
         harness.manager(config, scoring=True), harness.data
     )
 
@@ -256,7 +260,7 @@ def test_manager_without_overlong_config_keeps_the_reward(tmp_path):
     harness = OverlongHarness(response_length=4)
     path = tmp_path / "diagnostics.jsonl"
 
-    result = score(harness.manager(None, path), harness.data)
+    result = scenario.score(harness.manager(None, path), harness.data)
 
     assert result["reward_score"] == pytest.approx(1.0)
     assert result["reward_extra_info"]["overlong_penalty"] == 0.0

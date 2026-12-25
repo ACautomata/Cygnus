@@ -37,6 +37,8 @@ from tests.adapters.test_deferred_scoring import (
     RecordingSink,
 )
 
+from cygnus.adapters import health, health_audit
+
 
 class ConfigOnlyEntryFactory:
     """Factory double that only resolves config, rejecting entry creation."""
@@ -122,7 +124,6 @@ def test_group_coordinator_replays_through_the_config_interface():
 
 
 def test_health_check_runner_replays_through_the_config_interface(monkeypatch):
-    from cygnus.adapters import health
 
     factory = ConfigOnlyEntryFactory()
     original = health.RewardEntryFactory
@@ -141,7 +142,6 @@ def test_health_check_runner_replays_through_the_config_interface(monkeypatch):
 def test_health_audit_recorder_replays_through_the_config_interface(
     tmp_path, monkeypatch
 ):
-    from cygnus.adapters import health, health_audit
 
     factory = ConfigOnlyEntryFactory()
     original_health = health.RewardEntryFactory

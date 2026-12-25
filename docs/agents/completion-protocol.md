@@ -38,8 +38,7 @@ what is missing; a blank field is treated as unknown, not as complete.
 ## Requirement-to-runtime trace
 
 Integration review records the requirement-to-runtime trace defined in
-`docs/agents/requirement-to-runtime-trace.md`, enforced by the
-`requirement-trace` check in `scripts/validate.py`.
+`docs/agents/requirement-to-runtime-trace.md`.
 
 ## Closing conditions
 

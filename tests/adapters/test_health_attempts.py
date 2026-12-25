@@ -12,6 +12,8 @@ from cygnus.adapters.health_audit import HealthAuditReader
 from cygnus.adapters.run_report import AcceptanceEvaluator
 from tests.adapters.test_health_audit import AuditFixture
 
+from cygnus.adapters import health_reconciliation
+
 
 def test_service_selects_latest_complete_attempt_and_reports_discarded_attempts(
     tmp_path,
@@ -723,6 +725,5 @@ def test_service_selects_recorded_health_rows_once_per_step_with_issues():
 
 
 def test_health_metrics_reader_is_removed():
-    from cygnus.adapters import health_reconciliation
 
     assert "Health" + "MetricsReader" not in vars(health_reconciliation)

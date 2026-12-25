@@ -97,12 +97,16 @@ def bimodal_entry() -> BimodalEntryHarness:
     return BimodalEntryHarness()
 
 
-def bimodal_config(tau: float = 0.2) -> RewardConfig:
-    return RewardConfig(
-        ConfidenceSource.SCORING_SEGMENT,
-        reward_shape=RewardShapeKind.BIMODAL,
-        reward_tau=tau,
-    )
+class EntryBimodalScenario:
+    def bimodal_config(self, tau: float = 0.2) -> RewardConfig:
+        return RewardConfig(
+            ConfidenceSource.SCORING_SEGMENT,
+            reward_shape=RewardShapeKind.BIMODAL,
+            reward_tau=tau,
+        )
+
+
+scenario = EntryBimodalScenario()
 
 
 def test_config_defaults_to_the_paper_shape_at_tau_two_tenths():
@@ -132,7 +136,7 @@ def test_config_rejects_bimodal_without_a_confidence_source():
 
 
 def test_bimodal_entry_takes_the_four_corner_rewards_exactly(bimodal_entry):
-    result = bimodal_entry.four_corners(bimodal_config())
+    result = bimodal_entry.four_corners(scenario.bimodal_config())
 
     assert [entry.reward for entry in result.entries] == pytest.approx(
         [1.5, 1.3, 0.7, 0.05]
@@ -140,7 +144,7 @@ def test_bimodal_entry_takes_the_four_corner_rewards_exactly(bimodal_entry):
 
 
 def test_bimodal_entry_reports_the_gate_and_the_shape_term(bimodal_entry):
-    result = bimodal_entry.four_corners(bimodal_config())
+    result = bimodal_entry.four_corners(scenario.bimodal_config())
 
     assert [entry.diagnostic.gate for entry in result.entries] == pytest.approx(
         [1.0, 0.0, 0.0, 1.0]
@@ -187,7 +191,7 @@ def test_bimodal_entry_still_zeroes_a_format_failure(
     )
     scorer = FakeScorer(scores={"r1": "<confidence>0.9</confidence>"})
 
-    result = bimodal_entry.score([record], scorer, bimodal_config())
+    result = bimodal_entry.score([record], scorer, scenario.bimodal_config())
 
     entry = result.entries[0]
     assert entry.reward == 0.0
@@ -215,7 +219,7 @@ def test_bimodal_entry_keeps_the_group_mean_imputation(
         reasks={"r2": "bad"},
     )
 
-    result = bimodal_entry.score(records, scorer, bimodal_config())
+    result = bimodal_entry.score(records, scorer, scenario.bimodal_config())
 
     entry = result.entries[1]
     assert entry.diagnostic.parse_status is ParseStatus.IMPUTED
@@ -232,10 +236,10 @@ def test_bimodal_entry_reads_tau_from_the_config(
     scorer = FakeScorer(scores={"r1": "<confidence>0.8</confidence>"})
 
     narrow = bimodal_entry.score(
-        [bimodal_rollouts.make()], scorer, bimodal_config(tau=0.2)
+        [bimodal_rollouts.make()], scorer, scenario.bimodal_config(tau=0.2)
     )
     wide = bimodal_entry.score(
-        [bimodal_rollouts.make()], scorer, bimodal_config(tau=0.3)
+        [bimodal_rollouts.make()], scorer, scenario.bimodal_config(tau=0.3)
     )
 
     assert narrow.entries[0].diagnostic.gate == pytest.approx(
@@ -247,7 +251,7 @@ def test_bimodal_entry_reads_tau_from_the_config(
 
 
 def test_bimodal_entry_produces_a_calibration_report(bimodal_entry):
-    result = bimodal_entry.four_corners(bimodal_config())
+    result = bimodal_entry.four_corners(scenario.bimodal_config())
 
     report = result.calibration
     assert report.n == 4
@@ -273,7 +277,7 @@ def test_calibration_is_identical_across_shapes(
     paper = bimodal_entry.score(
         records, scorer, RewardConfig(ConfidenceSource.SCORING_SEGMENT)
     )
-    bimodal = bimodal_entry.score(records, scorer, bimodal_config())
+    bimodal = bimodal_entry.score(records, scorer, scenario.bimodal_config())
 
     assert isinstance(bimodal.calibration, CalibrationReport)
     assert bimodal.calibration == paper.calibration

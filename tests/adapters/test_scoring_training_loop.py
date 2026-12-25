@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 import pytest
 
+from cygnus.adapters.prompts import GEN_PROMPT
 from cygnus.adapters.scoring_segment import TextGeneration
 from cygnus.adapters.scoring_training_loop import ScoringTrainingAgentLoop
 from cygnus.reward.model import RolloutRecord
@@ -91,10 +92,10 @@ class Harness:
     def make(self, generations=None, solve_outputs=None, config=None):
         tokenizer = FakeTokenizer({2: "3 + 4 = 7", 3: ", so ", 4: "the answer is 7."})
         solve_loop = FakeSolveLoop(
-            solve_outputs if solve_outputs is not None else [ScoringTrainingLoopFixture.make_solve_output()]
+            solve_outputs if solve_outputs is not None else [ScoringTrainingLoopFixture().make_solve_output()]
         )
         generator = FakeScoringGenerator(
-            generations if generations is not None else [ScoringTrainingLoopFixture.make_generation()]
+            generations if generations is not None else [ScoringTrainingLoopFixture().make_generation()]
         )
         loop = ScoringTrainingAgentLoop(
             solve_loop=solve_loop,
@@ -109,11 +110,11 @@ class Harness:
 
 def test_each_rollout_produces_one_solve_and_one_matching_scoring_trajectory():
     loop, _, generator, tokenizer = Harness().make(
-        generations=[ScoringTrainingLoopFixture.make_generation() for _ in range(3)],
-        solve_outputs=[ScoringTrainingLoopFixture.make_solve_output() for _ in range(3)],
+        generations=[ScoringTrainingLoopFixture().make_generation() for _ in range(3)],
+        solve_outputs=[ScoringTrainingLoopFixture().make_solve_output() for _ in range(3)],
     )
 
-    outputs = ScoringTrainingLoopFixture.run_rollouts(loop, count=3)
+    outputs = ScoringTrainingLoopFixture().run_rollouts(loop, count=3)
 
     solves = [
         SegmentTrajectory.from_dict(output.extra_fields["solve_trajectory"])
@@ -155,7 +156,7 @@ def test_each_rollout_produces_one_solve_and_one_matching_scoring_trajectory():
 def test_both_trajectories_retain_tokens_mask_logprobs_and_weight_step():
     loop, _, _, _ = Harness().make()
 
-    output = ScoringTrainingLoopFixture.run_rollouts(loop)[0]
+    output = ScoringTrainingLoopFixture().run_rollouts(loop)[0]
 
     solve = SegmentTrajectory.from_dict(output.extra_fields["solve_trajectory"])
     scoring = SegmentTrajectory.from_dict(
@@ -174,7 +175,6 @@ def test_both_trajectories_retain_tokens_mask_logprobs_and_weight_step():
             solve_segment=SOLVE_TEXT,
             gold_answer=GOLD_ANSWER,
         ),
-        SYSTEM_PROMPT,
     ).turns[1].content))
     assert scoring.response_ids == (20, 21)
     assert scoring.response_mask == (1, 1)
@@ -186,7 +186,7 @@ def test_both_trajectories_retain_tokens_mask_logprobs_and_weight_step():
 def test_scoring_request_is_the_reflective_request_verbatim_without_gold():
     loop, _, generator, tokenizer = Harness().make()
 
-    output = ScoringTrainingLoopFixture.run_rollouts(loop)[0]
+    output = ScoringTrainingLoopFixture().run_rollouts(loop)[0]
 
     record = RolloutRecord(
         rollout_id="group-1:0",
@@ -195,38 +195,49 @@ def test_scoring_request_is_the_reflective_request_verbatim_without_gold():
         solve_segment=SOLVE_TEXT,
         gold_answer=GOLD_ANSWER,
     )
-    request = ReflectiveRubric().request(record, SYSTEM_PROMPT)
+    request = ReflectiveRubric().request(record)
     sent = tokenizer.template_requests[0]
     assert sent == [
         {"role": turn.role, "content": turn.content} for turn in request.turns
     ]
     assert [message["role"] for message in sent] == ["system", "user"]
-    assert sent[0]["content"] == SYSTEM_PROMPT
+    assert sent[0]["content"] == ReflectiveRubric.SYSTEM_PROMPT
     assert GOLD_ANSWER not in sent[1]["content"]
     assert output.extra_fields["scoring_prompt_hash"] == request.prompt_hash
     assert output.extra_fields["rubric_version"] == ReflectiveRubric.VERSION
     assert output.extra_fields["scoring_arm"] == "rubric-rlcr-st"
 
 
+def test_scoring_request_ignores_the_solve_protocol_system_prompt():
+    loop, _, _, tokenizer = Harness().make()
+    raw_prompt = [{"role": "system", "content": GEN_PROMPT}, *RAW_PROMPT[1:]]
+    asyncio.run(loop.run({}, raw_prompt=raw_prompt))
+
+    sent = tokenizer.template_requests[0]
+    assert sent[0]["content"] == ReflectiveRubric.SYSTEM_PROMPT
+    assert sent[0]["content"] != GEN_PROMPT
+    assert "<think>" not in sent[0]["content"]
+
+
 def test_scoring_generation_samples_at_temperature_0_7_and_top_p_1_0():
     loop, _, generator, _ = Harness().make()
 
-    ScoringTrainingLoopFixture.run_rollouts(loop)
+    ScoringTrainingLoopFixture().run_rollouts(loop)
 
     _, sampling_params = generator.requests[0]
     assert sampling_params["temperature"] == 0.7
     assert sampling_params["top_p"] == 1.0
     assert sampling_params["top_k"] == -1
-    assert sampling_params["max_tokens"] == 512
+    assert sampling_params["max_tokens"] == 2048
     assert sampling_params["temperature"] != 0.0
 
 
 def test_truncated_scoring_segment_gets_a_zero_response_mask():
     loop, _, _, _ = Harness().make(
-        generations=[ScoringTrainingLoopFixture.make_generation(stop_reason="length")]
+        generations=[ScoringTrainingLoopFixture().make_generation(stop_reason="length")]
     )
 
-    output = ScoringTrainingLoopFixture.run_rollouts(loop)[0]
+    output = ScoringTrainingLoopFixture().run_rollouts(loop)[0]
 
     scoring = SegmentTrajectory.from_dict(
         output.extra_fields["scoring_trajectory"]
@@ -240,7 +251,7 @@ def test_solve_generation_requests_logprobs_without_mutating_caller_params():
     loop, solve_loop, _, _ = Harness().make()
     caller_params = {"temperature": 1.0, "max_tokens": 16}
 
-    asyncio.run(loop.run(caller_params, **ScoringTrainingLoopFixture.make_kwargs()))
+    asyncio.run(loop.run(caller_params, **ScoringTrainingLoopFixture().make_kwargs()))
 
     sent_params, _ = solve_loop.requests[0]
     assert sent_params["logprobs"] is True
@@ -250,20 +261,20 @@ def test_solve_generation_requests_logprobs_without_mutating_caller_params():
 
 
 def test_solve_output_without_logprobs_is_an_explicit_error():
-    solve_output = ScoringTrainingLoopFixture.make_solve_output()
+    solve_output = ScoringTrainingLoopFixture().make_solve_output()
     solve_output.response_logprobs = None
     loop, _, _, _ = Harness().make(solve_outputs=[solve_output])
 
     with pytest.raises(ValueError, match="old logprobs"):
-        ScoringTrainingLoopFixture.run_rollouts(loop)
+        ScoringTrainingLoopFixture().run_rollouts(loop)
 
 
 def test_mismatched_weight_step_records_a_missing_scoring_pair():
     loop, _, _, _ = Harness().make(
-        generations=[ScoringTrainingLoopFixture.make_generation(weight_step=8)]
+        generations=[ScoringTrainingLoopFixture().make_generation(weight_step=8)]
     )
 
-    output = ScoringTrainingLoopFixture.run_rollouts(loop)[0]
+    output = ScoringTrainingLoopFixture().run_rollouts(loop)[0]
 
     assert "scoring_trajectory" not in output.extra_fields
     assert output.extra_fields["scoring_failure"] == "weight_step_mismatch"
@@ -278,10 +289,10 @@ def test_mismatched_weight_step_records_a_missing_scoring_pair():
 
 def test_missing_scoring_weight_step_records_a_missing_scoring_pair():
     loop, _, _, _ = Harness().make(
-        generations=[ScoringTrainingLoopFixture.make_generation(weight_step=None)]
+        generations=[ScoringTrainingLoopFixture().make_generation(weight_step=None)]
     )
 
-    output = ScoringTrainingLoopFixture.run_rollouts(loop)[0]
+    output = ScoringTrainingLoopFixture().run_rollouts(loop)[0]
 
     assert "scoring_trajectory" not in output.extra_fields
     assert output.extra_fields["scoring_failure"] == "weight_step_missing"
@@ -290,9 +301,9 @@ def test_missing_scoring_weight_step_records_a_missing_scoring_pair():
 
 
 def test_missing_solve_weight_step_records_a_missing_scoring_pair():
-    solve_output = ScoringTrainingLoopFixture.make_solve_output()
+    solve_output = ScoringTrainingLoopFixture().make_solve_output()
     solve_output.extra_fields = {}
-    kwargs = ScoringTrainingLoopFixture.make_kwargs()
+    kwargs = ScoringTrainingLoopFixture().make_kwargs()
     kwargs.pop("global_steps")
     loop, _, _, _ = Harness().make(solve_outputs=[solve_output])
 
@@ -313,13 +324,13 @@ class FailingGenerator:
 def test_scoring_generation_failure_keeps_the_solve_trajectory_and_a_missing_marker():
     tokenizer = FakeTokenizer({2: "3 + 4 = 7", 3: ", so ", 4: "the answer is 7."})
     loop = ScoringTrainingAgentLoop(
-        solve_loop=FakeSolveLoop([ScoringTrainingLoopFixture.make_solve_output()]),
+        solve_loop=FakeSolveLoop([ScoringTrainingLoopFixture().make_solve_output()]),
         scoring_generator=FailingGenerator(),
         tokenizer=tokenizer,
         config=ScoringTrainingConfig(),
     )
 
-    output = ScoringTrainingLoopFixture.run_rollouts(loop)[0]
+    output = ScoringTrainingLoopFixture().run_rollouts(loop)[0]
 
     assert "scoring_error" in output.extra_fields
     assert output.extra_fields["scoring_failure"] == "generation_error"
@@ -359,8 +370,7 @@ def test_construction_rejects_bimodal_and_deferred_scoring_environment(
 class ScoringTrainingLoopFixture:
     """Deterministic construction for this module's external-contract tests."""
 
-    @staticmethod
-    def make_solve_output():
+    def make_solve_output(self):
         return FakeSolveOutput(
             prompt_ids=[1, 2],
             response_ids=[2, 3, 4],
@@ -369,8 +379,7 @@ class ScoringTrainingLoopFixture:
             extra_fields={"global_steps": 7},
         )
 
-    @staticmethod
-    def make_generation(**overrides):
+    def make_generation(self, **overrides):
         values = {
             "text": "<analysis>1. ok</analysis><confidence>0.8</confidence>",
             "token_ids": (20, 21),
@@ -381,8 +390,7 @@ class ScoringTrainingLoopFixture:
         values.update(overrides)
         return TextGeneration(**values)
 
-    @staticmethod
-    def make_kwargs(session_id=0):
+    def make_kwargs(self, session_id=0):
         return {
             "raw_prompt": [dict(message) for message in RAW_PROMPT],
             "uid": "group-1",
@@ -392,9 +400,8 @@ class ScoringTrainingLoopFixture:
             "reward_model": {"ground_truth": GOLD_ANSWER},
         }
 
-    @staticmethod
-    def run_rollouts(loop, count=1):
+    def run_rollouts(self, loop, count=1):
         return [
-            asyncio.run(loop.run({}, **ScoringTrainingLoopFixture.make_kwargs(session_id)))
+            asyncio.run(loop.run({}, **ScoringTrainingLoopFixture().make_kwargs(session_id)))
             for session_id in range(count)
         ]

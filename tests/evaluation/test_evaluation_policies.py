@@ -7,13 +7,17 @@ from cygnus.evaluation.criteria import (
 from cygnus.evaluation.hypothesis import HypothesisVerdictPolicy
 
 
-def criterion(criterion_id: str, status: str) -> CriterionResult:
-    return CriterionResult(
-        criterion_id=criterion_id,
-        title=criterion_id,
-        status=CriterionStatus(status),
-        evidence="evidence",
-    )
+class EvaluationPoliciesScenario:
+    def criterion(self, criterion_id: str, status: str) -> CriterionResult:
+        return CriterionResult(
+            criterion_id=criterion_id,
+            title=criterion_id,
+            status=CriterionStatus(status),
+            evidence="evidence",
+        )
+
+
+scenario = EvaluationPoliciesScenario()
 
 
 def test_criterion_status_policy_prefers_fail_over_incomplete_and_pass():
@@ -87,7 +91,7 @@ def test_hypothesis_policy_uses_metric_direction_including_accuracy():
 
     evidence = policy.calibration_evidence(rubric, upstream)
     verdict, reasons = policy.verdict(
-        [criterion("training", "PASS"), criterion("auroc", "PASS"), criterion("parse", "PASS")],
+        [scenario.criterion("training", "PASS"), scenario.criterion("auroc", "PASS"), scenario.criterion("parse", "PASS")],
         True,
         evidence,
     )
@@ -115,7 +119,7 @@ def test_hypothesis_policy_keeps_fail_priority_over_missing_data():
     )
 
     verdict, reasons = policy.verdict(
-        [criterion("training", "PASS"), criterion("auroc", "FAIL"), criterion("parse", "INCOMPLETE")],
+        [scenario.criterion("training", "PASS"), scenario.criterion("auroc", "FAIL"), scenario.criterion("parse", "INCOMPLETE")],
         False,
         evidence,
     )

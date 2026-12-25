@@ -8,8 +8,6 @@ change the old training arm or its assistant-history scoring conversation.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Protocol
-
 from cygnus.reward.model import RolloutRecord
 from cygnus.reward.prompt_hash import RequestPromptHash
 from cygnus.reward.reflective import ReflectiveRubric
@@ -25,15 +23,6 @@ class PromptComparisonRequest:
     prompt_hash: str
 
 
-class ComparisonPromptBuilder(Protocol):
-    """Builds one of the two prompt versions for a saved solve segment."""
-
-    def build(
-        self, record: RolloutRecord, system_prompt: str
-    ) -> PromptComparisonRequest:
-        """Return the full request, including the system context."""
-
-
 class LegacySingleUserRubricBuilder:
     """Adapts the frozen original rubric to one self-contained user turn."""
 
@@ -43,7 +32,7 @@ class LegacySingleUserRubricBuilder:
         self.rubric = rubric or Rubric()
 
     def build(
-        self, record: RolloutRecord, system_prompt: str
+        self, record: RolloutRecord, *, system_prompt: str
     ) -> PromptComparisonRequest:
         content = (
             "Evaluate the solution to the original problem with the rubric below.\n\n"
@@ -74,10 +63,8 @@ class ReflectiveRubricComparisonBuilder:
     def __init__(self, rubric: ReflectiveRubric | None = None) -> None:
         self.rubric = rubric or ReflectiveRubric()
 
-    def build(
-        self, record: RolloutRecord, system_prompt: str
-    ) -> PromptComparisonRequest:
-        request = self.rubric.request(record, system_prompt)
+    def build(self, record: RolloutRecord) -> PromptComparisonRequest:
+        request = self.rubric.request(record)
         return PromptComparisonRequest(
             prompt_version=request.version,
             turns=request.turns,
@@ -90,8 +77,8 @@ class RubricComparisonPromptCatalog:
 
     def __init__(
         self,
-        legacy: ComparisonPromptBuilder | None = None,
-        reflective: ComparisonPromptBuilder | None = None,
+        legacy: LegacySingleUserRubricBuilder | None = None,
+        reflective: ReflectiveRubricComparisonBuilder | None = None,
     ) -> None:
         self.builders = (
             legacy or LegacySingleUserRubricBuilder(),
@@ -101,6 +88,5 @@ class RubricComparisonPromptCatalog:
     def build(
         self, record: RolloutRecord, system_prompt: str
     ) -> tuple[PromptComparisonRequest, ...]:
-        return tuple(
-            builder.build(record, system_prompt) for builder in self.builders
-        )
+        legacy, reflective = self.builders
+        return legacy.build(record, system_prompt=system_prompt), reflective.build(record)

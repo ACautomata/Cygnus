@@ -10,7 +10,7 @@
 # switch, or env-var downgrade is rejected before a run directory is created.
 #
 # PRECHECK_ONLY=1 performs the read-only checks and exits before creating any
-# run directory, applying framework patches, or starting Ray / vLLM / training.
+# run directory, or starting Ray / vLLM / training.
 # Run artifacts are written directly to the persistent layout:
 #   ${PERSISTENT_ROOT}/cygnus/${RUN_NAME}/runs
 #   ${PERSISTENT_ROOT}/cygnus/${RUN_NAME}/checkpoints
@@ -163,6 +163,7 @@ FROZEN_SCRIPT="${RUN_DIR}/launch.sh"
 
 export VLLM_PLUGINS=""
 export PYTHONDONTWRITEBYTECODE=1
+export VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin
 export PYTHONPATH="${CYGNUS_PYTHON_PACKAGES}:${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
 export VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so
@@ -202,8 +203,8 @@ if [[ "${PRECHECK_ONLY}" == "1" ]]; then
     exit 0
 fi
 
-VERL_DAS_ROOT="${VERL_DAS_ROOT}" CHECK_ONLY=0 bash "${REPO_ROOT}/scripts/apply_dcu_patches.sh"
 
+bash "${REPO_ROOT}/scripts/check_experiment_release.sh"
 if ! "${PYTHON_EXECUTABLE}" \
     "${REPO_ROOT}/scripts/prepare_hotpotqa_run.py"; then
     echo "ERROR: cannot prepare or resume the frozen HotPotQA launch record" >&2

@@ -1,5 +1,6 @@
 """The explicit rubric-rlcr-st arm configuration, launcher, and provenance."""
 
+import ast
 import os
 import subprocess
 import sys
@@ -41,7 +42,7 @@ def test_scoring_training_agent_loop_config_targets_the_new_loop():
         entry["_target_"]
         == "cygnus.adapters.scoring_training_loop.ScoringTrainingAgentLoop"
     )
-    assert entry["scoring_max_tokens"] == 512
+    assert entry["scoring_max_tokens"] == 2048
 
 
 def test_provenance_command_prints_arm_rubric_hash_sampling_and_weight():
@@ -94,7 +95,7 @@ def test_provenance_command_rejects_bimodal_and_deferred_scoring():
 
 
 def test_an_unknown_scoring_arm_is_rejected_before_any_path_check(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(tmp_path, SCORING_ARM="c")
+    result = ScoringArmLauncherFixture().run_sync(tmp_path, SCORING_ARM="c")
 
     assert result.returncode == 2
     assert "SCORING_ARM must be rubric-rlcr-st" in result.stderr
@@ -102,7 +103,7 @@ def test_an_unknown_scoring_arm_is_rejected_before_any_path_check(tmp_path):
 
 
 def test_the_st_arm_rejects_the_bimodal_reward_arm(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         REWARD_ARM="b",
@@ -116,7 +117,7 @@ def test_the_st_arm_rejects_the_bimodal_reward_arm(tmp_path):
 
 
 def test_the_st_arm_rejects_deferred_scoring(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         CYGNUS_DEFERRED_SCORING="1",
@@ -128,7 +129,7 @@ def test_the_st_arm_rejects_deferred_scoring(tmp_path):
 
 
 def test_the_st_arm_passes_provenance_validation_before_path_checks(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(tmp_path, SCORING_ARM="rubric-rlcr-st")
+    result = ScoringArmLauncherFixture().run_sync(tmp_path, SCORING_ARM="rubric-rlcr-st")
 
     assert result.returncode == 2
     assert "model path is not readable" in result.stderr
@@ -219,7 +220,7 @@ def test_the_sync_launcher_pins_the_manager_class_per_arm():
 
 
 def test_the_old_arm_rejects_an_ambient_manager_class(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(tmp_path, AGENT_LOOP_MANAGER_CLASS="evil.Manager")
+    result = ScoringArmLauncherFixture().run_sync(tmp_path, AGENT_LOOP_MANAGER_CLASS="evil.Manager")
 
     assert result.returncode == 2
     assert "AGENT_LOOP_MANAGER_CLASS" in result.stderr
@@ -227,7 +228,7 @@ def test_the_old_arm_rejects_an_ambient_manager_class(tmp_path):
 
 
 def test_the_st_arm_rejects_the_old_arm_manager_class(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         AGENT_LOOP_MANAGER_CLASS="cygnus.adapters.health.HealthAgentLoopManager",
@@ -239,7 +240,7 @@ def test_the_st_arm_rejects_the_old_arm_manager_class(tmp_path):
 
 
 def test_the_old_arm_rejects_the_dual_segment_manager_class(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         AGENT_LOOP_MANAGER_CLASS=(
             "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager"
@@ -282,7 +283,7 @@ def test_the_st_arm_doubles_the_ppo_mini_batch_for_one_optimizer_step():
 
 
 def test_the_st_arm_provenance_ignores_ambient_provenance_values(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         CYGNUS_SCORING_PROMPT_HASH="stale-hash",
@@ -333,8 +334,7 @@ def test_the_async_launcher_rejects_the_st_arm(tmp_path):
 class ScoringArmLauncherFixture:
     """Deterministic construction for this module's external-contract tests."""
 
-    @staticmethod
-    def launcher_env(tmp_path, **overrides):
+    def launcher_env(self, tmp_path, **overrides):
         base = Path("/var/tmp/cygnus-launcher-nonexistent") / str(
             abs(hash(tmp_path))
         )
@@ -348,11 +348,10 @@ class ScoringArmLauncherFixture:
         values.update(overrides)
         return {**os.environ, **values}
 
-    @staticmethod
-    def run_sync(tmp_path, **overrides):
+    def run_sync(self, tmp_path, **overrides):
         return subprocess.run(
             ["bash", str(SYNC_LAUNCHER)],
-            env=ScoringArmLauncherFixture.launcher_env(tmp_path, **overrides),
+            env=ScoringArmLauncherFixture().launcher_env(tmp_path, **overrides),
             capture_output=True,
             text=True,
             check=False,
@@ -360,7 +359,7 @@ class ScoringArmLauncherFixture:
 
 
 def test_the_old_arm_clears_st_environment_before_selecting_its_recipe(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         CYGNUS_SCORING_ARM="rubric-rlcr-st",
         CYGNUS_SEGMENT_LOSS_MODE="joint_token_mean",
@@ -405,7 +404,7 @@ def test_the_st_pilot_mode_is_explicit_and_keeps_the_real_deployment_checks():
 
 
 def test_full_mode_rejects_an_ambient_gradient_pilot_before_path_checks(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         CYGNUS_ST_GRADIENT_PILOT="1",
@@ -417,7 +416,7 @@ def test_full_mode_rejects_an_ambient_gradient_pilot_before_path_checks(tmp_path
 
 
 def test_pilot_mode_is_only_for_the_st_arm_before_path_checks(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         EXPERIMENT_MODE="st-pilot",
     )
@@ -428,7 +427,7 @@ def test_pilot_mode_is_only_for_the_st_arm_before_path_checks(tmp_path):
 
 
 def test_pilot_mode_rejects_a_second_training_step_before_path_checks(tmp_path):
-    result = ScoringArmLauncherFixture.run_sync(
+    result = ScoringArmLauncherFixture().run_sync(
         tmp_path,
         SCORING_ARM="rubric-rlcr-st",
         EXPERIMENT_MODE="st-pilot",
@@ -438,6 +437,20 @@ def test_pilot_mode_rejects_a_second_training_step_before_path_checks(tmp_path):
     assert result.returncode == 2
     assert "one shared actor update" in result.stderr
     assert not list(tmp_path.iterdir())
+
+
+def test_pilot_precheck_platform_command_supports_python310():
+    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
+    prefix = "    /usr/bin/python3 -c '"
+    command = next(
+        line
+        for line in text.splitlines()
+        if line.startswith(prefix) and "PRECHECK PLATFORM" in line
+    )
+
+    assert command.endswith("'")
+    source = command[len(prefix) : -1]
+    ast.parse(source, feature_version=(3, 10))
 
 
 def test_real_training_requires_a_clean_fixed_source_revision():

@@ -35,13 +35,17 @@ ALGORITHM_KEYS = frozenset(
 )
 
 
-def load_preset(name):
-    return GrpoRecipe.load(CONFIG_DIR / f"{name}.yaml")
+class AlgorithmPresetsScenario:
+    def load_preset(self, name):
+        return GrpoRecipe.load(CONFIG_DIR / f"{name}.yaml")
+
+
+scenario = AlgorithmPresetsScenario()
 
 
 def test_each_preset_is_a_complete_recipe_that_renders_hydra_overrides():
     for name in PRESET_NAMES:
-        recipe = load_preset(name)
+        recipe = scenario.load_preset(name)
 
         recipe.validate()
 
@@ -54,7 +58,7 @@ def test_each_preset_is_a_complete_recipe_that_renders_hydra_overrides():
 
 
 def test_dapo_preset_uses_clip_higher_token_mean_and_overlong_penalty():
-    values = load_preset("dapo").values
+    values = scenario.load_preset("dapo").values
 
     assert values["actor_rollout_ref.actor.policy_loss.loss_mode"] == "vanilla"
     assert values["actor_rollout_ref.actor.clip_ratio_low"] == 0.2
@@ -71,7 +75,7 @@ def test_dapo_preset_uses_clip_higher_token_mean_and_overlong_penalty():
 
 
 def test_gspo_preset_uses_sequence_loss_tight_clip_and_dual_clip():
-    values = load_preset("gspo").values
+    values = scenario.load_preset("gspo").values
 
     assert values["actor_rollout_ref.actor.policy_loss.loss_mode"] == "gspo"
     assert (
@@ -84,7 +88,7 @@ def test_gspo_preset_uses_sequence_loss_tight_clip_and_dual_clip():
 
 
 def test_presets_differ_only_in_loss_clipping_and_dapo_overlong_penalty():
-    values = {name: load_preset(name).values for name in PRESET_NAMES}
+    values = {name: scenario.load_preset(name).values for name in PRESET_NAMES}
     shared_keys = set(values["grpo"]) - ALGORITHM_KEYS
 
     for name in PRESET_NAMES:
@@ -101,7 +105,7 @@ def test_presets_differ_only_in_loss_clipping_and_dapo_overlong_penalty():
 
 
 def test_presets_share_data_prompt_and_rollout_keys():
-    values = {name: load_preset(name).values for name in PRESET_NAMES}
+    values = {name: scenario.load_preset(name).values for name in PRESET_NAMES}
     shared_prefixes = (
         "data.",
         "actor_rollout_ref.rollout.",
@@ -121,7 +125,7 @@ def test_presets_share_data_prompt_and_rollout_keys():
 
 
 def test_dapo_overlong_keys_render_as_hydra_additions():
-    overrides = load_preset("dapo").overrides()
+    overrides = scenario.load_preset("dapo").overrides()
 
     assert "+reward.reward_kwargs.overlong_buffer_cfg.enable=true" in overrides
     assert "+reward.reward_kwargs.overlong_buffer_cfg.len=1024" in overrides
@@ -129,13 +133,13 @@ def test_dapo_overlong_keys_render_as_hydra_additions():
 
 
 def test_gspo_loss_mode_renders_as_a_plain_hydra_override():
-    overrides = load_preset("gspo").overrides()
+    overrides = scenario.load_preset("gspo").overrides()
 
     assert "actor_rollout_ref.actor.policy_loss.loss_mode=gspo" in overrides
 
 
 def test_algorithm_keys_are_exactly_the_loss_and_clipping_keys():
-    values = {name: load_preset(name).values for name in PRESET_NAMES}
+    values = {name: scenario.load_preset(name).values for name in PRESET_NAMES}
     keys_that_differ = {
         key
         for key in set().union(*(values[name] for name in PRESET_NAMES))

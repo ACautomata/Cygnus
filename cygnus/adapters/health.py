@@ -622,6 +622,12 @@ class HealthCheckRecord:
     audit_errors: tuple[dict[str, str], ...] = ()
 
 
+@dataclass(frozen=True)
+class HealthAuditOutput:
+    factory: HealthAuditFactory
+    writer: HealthAuditSink | None
+
+
 class HealthCheckRunner:
     """Generate solve segments and score them with the T5 scoring flow."""
 
@@ -643,8 +649,9 @@ class HealthCheckRunner:
         self.generator = generator
         self.scoring_runner = scoring_runner
         self.report_builder = report_builder or HealthReportBuilder()
-        self.audit_factory = audit_factory or HealthAuditFactory()
-        self.audit_writer = audit_writer
+        self.audit_output = HealthAuditOutput(
+            audit_factory or HealthAuditFactory(), audit_writer
+        )
         self.clock = clock
         self.audit_errors: list[dict[str, str]] = []
         self.audit_context: ContextVar[HealthAuditRecorder | None] = ContextVar(
@@ -662,10 +669,10 @@ class HealthCheckRunner:
                 run_name=self.config.run_name,
                 source_revision=self.config.source_revision,
                 attempt_id=self.config.attempt_id,
-                sink=self.audit_writer,
-                factory=self.audit_factory,
+                sink=self.audit_output.writer,
+                factory=self.audit_output.factory,
             )
-            if self.audit_writer is not None
+            if self.audit_output.writer is not None
             else None
         )
         start = self.clock()
@@ -903,7 +910,7 @@ class HealthCheckRunner:
         ]
         if recorder is None:
             audits = tuple(
-                self.audit_factory.build(
+                self.audit_output.factory.build(
                     step,
                     entry,
                     rollout_index,

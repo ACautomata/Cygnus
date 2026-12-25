@@ -44,10 +44,13 @@ class RubricPromptComparisonRun:
         self.output_dir = Path(output_dir)
         self.solve_log = JsonlRecordLog(self.output_dir / "solve_segments.jsonl")
         self.response_log = JsonlRecordLog(self.output_dir / "prompt_responses.jsonl")
-        self.summary_path = self.output_dir / "summary.json"
         self.parser = StrictConfidenceParser()
         self.training_gate = ScoringTrainingGate()
         self.reporter = RubricPromptComparisonReporter()
+
+    @property
+    def summary_path(self) -> Path:
+        return self.output_dir / "summary.json"
 
     def run(
         self,

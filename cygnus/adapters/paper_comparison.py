@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from cygnus.evaluation.formatting import MetricFormat
+from cygnus.evaluation.formatting import metric_format
 
 RUBRIC_RLCR_MODEL = "rubric-rlcr"
 METRIC_NAMES = ("accuracy", "auroc", "brier_score", "ece")
@@ -28,6 +28,9 @@ class ComparisonMetrics:
     auroc: float | None
     brier_score: float | None
     ece: float | None
+
+    def value(self, metric: str) -> float | None:
+        return getattr(self, metric)
 
     @classmethod
     def from_dict(
@@ -68,6 +71,14 @@ class EvaluationSummaryRow:
     parse_failures: int
     reask_count: int
     judge_parse_failures: int
+
+    def validate_size(self, dataset: ReferenceDataset, model_name: str) -> None:
+        if self.n != dataset.n:
+            raise ValueError(
+                f"{model_name}: {dataset.name} full evaluation "
+                f"requires n={dataset.n}, found n={self.n}; "
+                "refusing a smoke or partial result"
+            )
 
     @classmethod
     def from_dict(
@@ -121,6 +132,36 @@ class EvaluationAverage:
 
     datasets: int
     metrics: ComparisonMetrics
+
+    def validate_rows(
+        self, rows: list[EvaluationSummaryRow], expected_model: str, partition: str
+    ) -> None:
+        if self.datasets != len(rows) or not rows:
+            raise ValueError(
+                f"{expected_model}: {partition}_average expected "
+                f"{len(rows)} datasets, found {self.datasets}"
+            )
+        for metric in METRIC_NAMES:
+            present = [
+                row.metrics.value(metric)
+                for row in rows
+                if row.metrics.value(metric) is not None
+            ]
+            expected = (
+                sum(present) / len(present) if present else None
+            )
+            actual = self.metrics.value(metric)
+            if expected is None or actual is None:
+                if expected is not actual:
+                    raise ValueError(
+                        f"{expected_model}: {partition}_average "
+                        f"{metric} does not match its dataset rows"
+                    )
+            elif abs(actual - expected) > 1e-6:
+                raise ValueError(
+                    f"{expected_model}: {partition}_average {metric} "
+                    f"is {actual}, but dataset rows average to {expected}"
+                )
 
     @classmethod
     def from_dict(
@@ -306,32 +347,7 @@ class EvaluationSummary:
                 row for name, row in self.rows.items()
                 if self.metadata_domain(name) == partition
             ]
-            if average.datasets != len(rows) or not rows:
-                raise ValueError(
-                    f"{expected_model}: {partition}_average expected "
-                    f"{len(rows)} datasets, found {average.datasets}"
-                )
-            for metric in METRIC_NAMES:
-                present = [
-                    getattr(row.metrics, metric)
-                    for row in rows
-                    if getattr(row.metrics, metric) is not None
-                ]
-                expected = (
-                    sum(present) / len(present) if present else None
-                )
-                actual = getattr(average.metrics, metric)
-                if expected is None or actual is None:
-                    if expected is not actual:
-                        raise ValueError(
-                            f"{expected_model}: {partition}_average "
-                            f"{metric} does not match its dataset rows"
-                        )
-                elif abs(actual - expected) > 1e-6:
-                    raise ValueError(
-                        f"{expected_model}: {partition}_average {metric} "
-                        f"is {actual}, but dataset rows average to {expected}"
-                    )
+            average.validate_rows(rows, expected_model, partition)
 
     def metadata_domain(self, dataset_name: str) -> str | None:
         for entry in self.metadata["datasets"]:
@@ -365,6 +381,23 @@ class PaperReference:
     source: str
     datasets: tuple[ReferenceDataset, ...]
     models: Mapping[str, ReferenceModel]
+
+    def validate_models(self, results: Mapping[str, EvaluationSummary]) -> None:
+        required_models = set(self.models) - {RUBRIC_RLCR_MODEL}
+        allowed_models = set(self.models) | {RUBRIC_RLCR_MODEL}
+        unknown = sorted(set(results) - allowed_models)
+        if unknown:
+            raise ValueError(
+                "unknown model results (expected "
+                f"{', '.join(sorted(allowed_models))}): "
+                + ", ".join(unknown)
+            )
+        missing_models = sorted(required_models - set(results))
+        if missing_models:
+            raise ValueError(
+                "comparison is missing model results: "
+                + ", ".join(missing_models)
+            )
 
     @classmethod
     def load(cls, path: Path) -> PaperReference:
@@ -593,21 +626,7 @@ class PaperComparison:
 
     def validate_counts(self, results: Mapping[str, EvaluationSummary]) -> None:
         """Refuse partial, mislabeled, or unknown artifacts."""
-        required_models = set(self.reference.models) - {RUBRIC_RLCR_MODEL}
-        allowed_models = set(self.reference.models) | {RUBRIC_RLCR_MODEL}
-        unknown = sorted(set(results) - allowed_models)
-        if unknown:
-            raise ValueError(
-                "unknown model results (expected "
-                f"{', '.join(sorted(allowed_models))}): "
-                + ", ".join(unknown)
-            )
-        missing_models = sorted(required_models - set(results))
-        if missing_models:
-            raise ValueError(
-                "comparison is missing model results: "
-                + ", ".join(missing_models)
-            )
+        self.reference.validate_models(results)
         expected_datasets = {dataset.name for dataset in self.reference.datasets}
         for model_name, result in results.items():
             if result.model != model_name:
@@ -643,12 +662,7 @@ class PaperComparison:
                 raise ValueError(f"{model_name}: " + "; ".join(details))
             for dataset in self.reference.datasets:
                 measured = result.rows[dataset.name]
-                if measured.n != dataset.n:
-                    raise ValueError(
-                        f"{model_name}: {dataset.name} full evaluation "
-                        f"requires n={dataset.n}, found n={measured.n}; "
-                        "refusing a smoke or partial result"
-                    )
+                measured.validate_size(dataset, model_name)
             for domain in ("id", "ood"):
                 count = sum(
                     dataset.domain == domain
@@ -671,12 +685,12 @@ class PaperComparison:
     ) -> str:
         return (
             f"| {model} | {dataset} | {n} | "
-            f"{MetricFormat.percent(paper.accuracy if paper else None)} | "
-            f"{MetricFormat.percent(measured.accuracy)} | "
-            f"{MetricFormat.metric(paper.auroc if paper else None)} | "
-            f"{MetricFormat.precise_metric(measured.auroc)} | "
-            f"{MetricFormat.metric(paper.brier_score if paper else None)} | "
-            f"{MetricFormat.precise_metric(measured.brier_score)} | "
-            f"{MetricFormat.metric(paper.ece if paper else None)} | "
-            f"{MetricFormat.precise_metric(measured.ece)} |"
+            f"{metric_format.percent(paper.accuracy if paper else None)} | "
+            f"{metric_format.percent(measured.accuracy)} | "
+            f"{metric_format.metric(paper.auroc if paper else None)} | "
+            f"{metric_format.precise_metric(measured.auroc)} | "
+            f"{metric_format.metric(paper.brier_score if paper else None)} | "
+            f"{metric_format.precise_metric(measured.brier_score)} | "
+            f"{metric_format.metric(paper.ece if paper else None)} | "
+            f"{metric_format.precise_metric(measured.ece)} |"
         )

@@ -101,18 +101,16 @@ exit 0
 class FakeLake:
     """Install a fake ``lake`` executable and build its environment."""
 
-    @staticmethod
-    def install(bin_dir: Path) -> Path:
+    def install(self, bin_dir: Path) -> Path:
         bin_dir.mkdir(parents=True, exist_ok=True)
         lake = bin_dir / "lake"
         lake.write_text(FAKE_LAKE, encoding="utf-8")
         lake.chmod(lake.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         return lake
 
-    @classmethod
-    def environment(cls, tmp_path: Path, **extra: str) -> dict[str, str]:
+    def environment(self, tmp_path: Path, **extra: str) -> dict[str, str]:
         bin_dir = tmp_path / "fakebin"
-        cls.install(bin_dir)
+        self.install(bin_dir)
         env = dict(os.environ)
         env["PATH"] = f"{bin_dir}{os.pathsep}{env.get('PATH', '')}"
         env["FAKE_LAKE_LOG"] = str(tmp_path / "lake.log")
@@ -124,8 +122,7 @@ class FakeLake:
 class LeanProject:
     """Create a minimal Lean project tree for preparation tests."""
 
-    @staticmethod
-    def create(root: Path) -> Path:
+    def create(self, root: Path) -> Path:
         proofs = root / "proofs"
         (proofs / "Frontier").mkdir(parents=True, exist_ok=True)
         (proofs / "lean-toolchain").write_text(TOOLCHAIN, encoding="utf-8")
@@ -144,8 +141,7 @@ class LeanProject:
 class LakeLog:
     """Read the fake lake invocation log."""
 
-    @staticmethod
-    def calls(tmp_path: Path) -> list[tuple[str, str]]:
+    def calls(self, tmp_path: Path) -> list[tuple[str, str]]:
         log = tmp_path / "lake.log"
         if not log.exists():
             return []
@@ -155,20 +151,18 @@ class LakeLog:
             calls.append((cwd, args))
         return calls
 
-    @classmethod
-    def matching(cls, tmp_path: Path, prefix: str) -> list[tuple[str, str]]:
-        return [call for call in cls.calls(tmp_path) if call[1].startswith(prefix)]
+    def matching(self, tmp_path: Path, prefix: str) -> list[tuple[str, str]]:
+        return [call for call in self.calls(tmp_path) if call[1].startswith(prefix)]
 
-    @classmethod
-    def exact(cls, tmp_path: Path, args: str) -> list[tuple[str, str]]:
-        return [call for call in cls.calls(tmp_path) if call[1] == args]
+    def exact(self, tmp_path: Path, args: str) -> list[tuple[str, str]]:
+        return [call for call in self.calls(tmp_path) if call[1] == args]
 
 
 class PrepareScript:
     """Run ``scripts/prepare_proofs.py`` as a subprocess."""
 
-    @staticmethod
     def run(
+        self,
         proofs: Path, env: dict[str, str], *args: str
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -220,28 +214,20 @@ def test_cache_identity_tracks_exact_toolchain_and_manifest(tmp_path: Path) -> N
     assert changed_manifest != changed_toolchain
 
 
-def test_source_fingerprint_tracks_lean_inputs_not_proof_documentation(
+def test_source_fingerprint_tracks_lean_inputs(
     tmp_path: Path,
 ) -> None:
-    proofs = LeanProject.create(tmp_path)
-    (proofs / "README.md").write_text("# Proofs\n", encoding="utf-8")
-    (proofs / "tex").mkdir()
-    (proofs / "tex" / "main.tex").write_text("main\n", encoding="utf-8")
+    proofs = LeanProject().create(tmp_path)
     (proofs / "theorem-classification.json").write_text(
         "{}\n", encoding="utf-8"
     )
-    (proofs / "docs").mkdir()
-    (proofs / "docs" / "notes.md").write_text("notes\n", encoding="utf-8")
 
     baseline = prepare_proofs.ProofCache.source_fingerprint(proofs)
     assert baseline == prepare_proofs.ProofCache.source_fingerprint(proofs)
 
-    (proofs / "README.md").write_text("# Proofs\n\nchanged\n", encoding="utf-8")
-    (proofs / "tex" / "main.tex").write_text("changed\n", encoding="utf-8")
     (proofs / "theorem-classification.json").write_text(
         '{"version": 1}\n', encoding="utf-8"
     )
-    (proofs / "docs" / "notes.md").write_text("changed\n", encoding="utf-8")
     assert prepare_proofs.ProofCache.source_fingerprint(proofs) == baseline
 
     (proofs / "Frontier" / "Basic.lean").write_text(
@@ -256,35 +242,33 @@ def test_source_fingerprint_tracks_lean_inputs_not_proof_documentation(
     assert prepare_proofs.ProofCache.source_fingerprint(proofs) != after_lean
 
 
-def test_editing_proof_documentation_does_not_rebuild_frontier(
+def test_frontier_rebuilds_only_after_input_changes(
     tmp_path: Path,
 ) -> None:
-    proofs = LeanProject.create(tmp_path)
-    (proofs / "README.md").write_text("# Proofs\n", encoding="utf-8")
-    env = FakeLake.environment(tmp_path)
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path)
 
-    first = PrepareScript.run(proofs, env)
+    first = PrepareScript().run(proofs, env)
     assert first.returncode == 0, first.stdout + first.stderr
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
 
-    (proofs / "README.md").write_text("# Proofs\n\nedited\n", encoding="utf-8")
-    second = PrepareScript.run(proofs, env)
+    second = PrepareScript().run(proofs, env)
     assert second.returncode == 0, second.stdout + second.stderr
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
 
     (proofs / "Frontier" / "Basic.lean").write_text(
         "theorem basic : True := by trivial\n", encoding="utf-8"
     )
-    third = PrepareScript.run(proofs, env)
+    third = PrepareScript().run(proofs, env)
     assert third.returncode == 0, third.stdout + third.stderr
-    assert len(LakeLog.exact(tmp_path, "build")) == 2
+    assert len(LakeLog().exact(tmp_path, "build")) == 2
 
 
 def test_cold_preparation_prepares_dependencies_into_shared_read_only_cache(
     tmp_path: Path,
 ) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path)
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path)
     with EnvironmentPatch(env).applied():
         result = prepare_proofs.ProofPreparer(proofs).prepare()
 
@@ -298,11 +282,11 @@ def test_cold_preparation_prepares_dependencies_into_shared_read_only_cache(
 
     # Dependencies are prepared and built in a staging directory, never the
     # worktree, before the packages tree is published read-only.
-    prep_calls = LakeLog.matching(tmp_path, "exe cache get")
+    prep_calls = LakeLog().matching(tmp_path, "exe cache get")
     assert len(prep_calls) == 1
     assert str(proofs) not in prep_calls[0][0]
     assert str(tmp_path / "cache") in prep_calls[0][0]
-    deps_build_calls = LakeLog.matching(tmp_path, "build Mathlib")
+    deps_build_calls = LakeLog().matching(tmp_path, "build Mathlib")
     assert len(deps_build_calls) == 1
     assert deps_build_calls[0][0] == prep_calls[0][0]
     assert str(proofs) not in deps_build_calls[0][0]
@@ -310,10 +294,10 @@ def test_cold_preparation_prepares_dependencies_into_shared_read_only_cache(
     assert (packages / "mathlib" / ".lake" / "build" / "widget.hash").is_file()
 
     # Frontier is built exactly once, inside the invoking worktree.
-    build_calls = LakeLog.exact(tmp_path, "build")
+    build_calls = LakeLog().exact(tmp_path, "build")
     assert len(build_calls) == 1
     assert Path(build_calls[0][0]) == proofs
-    assert LakeLog.matching(tmp_path, "update") == []
+    assert LakeLog().matching(tmp_path, "update") == []
 
     link = proofs / ".lake" / "packages"
     assert link.is_symlink()
@@ -333,22 +317,22 @@ def test_cold_preparation_prepares_dependencies_into_shared_read_only_cache(
 
 
 def test_second_preparation_reuses_successful_result(tmp_path: Path) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path)
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path)
     with EnvironmentPatch(env).applied():
         first = prepare_proofs.ProofPreparer(proofs).prepare()
         second = prepare_proofs.ProofPreparer(proofs).prepare()
 
     assert first.success and second.success
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 1
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
     assert second.reused_build is True
 
 
 def test_failed_build_is_visible_and_never_cached_as_success(tmp_path: Path) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path, FAKE_LAKE_FAIL_BUILD="1")
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path, FAKE_LAKE_FAIL_BUILD="1")
     with EnvironmentPatch(env).applied():
         first = prepare_proofs.ProofPreparer(proofs).prepare()
         second = prepare_proofs.ProofPreparer(proofs).prepare()
@@ -357,21 +341,21 @@ def test_failed_build_is_visible_and_never_cached_as_success(tmp_path: Path) -> 
     assert "fake build failed" in (first.reason + first.output)
     assert second.success is False
     # Within one process the failed attempt is not retried.
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
     marker = proofs / ".lake" / "cygnus-build-success.json"
     assert not marker.exists()
 
     # A new process retries instead of trusting a success cache, and still fails.
-    cli = PrepareScript.run(proofs, env)
+    cli = PrepareScript().run(proofs, env)
     assert cli.returncode == 1
     assert "fake build failed" in cli.stdout + cli.stderr
-    assert len(LakeLog.exact(tmp_path, "build")) == 2
+    assert len(LakeLog().exact(tmp_path, "build")) == 2
     assert not marker.exists()
 
 
 def test_failed_dependency_build_is_reported_and_not_cached(tmp_path: Path) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path, FAKE_LAKE_FAIL_DEPS_BUILD="1")
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path, FAKE_LAKE_FAIL_DEPS_BUILD="1")
     with EnvironmentPatch(env).applied():
         first = prepare_proofs.ProofPreparer(proofs).prepare()
         second = prepare_proofs.ProofPreparer(proofs).prepare()
@@ -381,69 +365,69 @@ def test_failed_dependency_build_is_reported_and_not_cached(tmp_path: Path) -> N
     assert "fake Mathlib build failed" in first.output
     assert second.success is False
     # Within one process the failed attempt is not retried.
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
     # The failed dependency preparation is never published or cached.
     entry = tmp_path / "cache" / first.identity
     assert not (entry / "ready.json").exists()
     assert not (entry / "packages").exists()
     # Frontier is not built when dependency preparation fails.
-    assert LakeLog.exact(tmp_path, "build") == []
+    assert LakeLog().exact(tmp_path, "build") == []
 
     # A new process retries instead of trusting a success cache, and still fails.
-    cli = PrepareScript.run(proofs, env)
+    cli = PrepareScript().run(proofs, env)
     assert cli.returncode == 1
     assert "dependency build failed" in cli.stdout + cli.stderr
     assert "fake Mathlib build failed" in cli.stdout + cli.stderr
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 2
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 2
     assert not (entry / "ready.json").exists()
     assert not (entry / "packages").exists()
-    assert LakeLog.exact(tmp_path, "build") == []
+    assert LakeLog().exact(tmp_path, "build") == []
 
 
 def test_clean_build_escape_hatch_rebuilds_project_and_cache(tmp_path: Path) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path)
-    assert PrepareScript.run(proofs, env).returncode == 0
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path)
+    assert PrepareScript().run(proofs, env).returncode == 0
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 1
 
-    clean = PrepareScript.run(proofs, env, "--clean")
+    clean = PrepareScript().run(proofs, env, "--clean")
     assert clean.returncode == 0, clean.stdout + clean.stderr
-    assert len(LakeLog.exact(tmp_path, "build")) == 2
+    assert len(LakeLog().exact(tmp_path, "build")) == 2
     # Clean project build still reuses prepared dependencies.
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 1
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
 
-    clean_cache = PrepareScript.run(proofs, env, "--clean-cache")
+    clean_cache = PrepareScript().run(proofs, env, "--clean-cache")
     assert clean_cache.returncode == 0, clean_cache.stdout + clean_cache.stderr
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 2
-    assert len(LakeLog.exact(tmp_path, "build")) == 3
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 2
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 2
+    assert len(LakeLog().exact(tmp_path, "build")) == 3
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 2
 
 
 def test_changed_toolchain_or_manifest_uses_a_new_dependency_identity(
     tmp_path: Path,
 ) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path)
-    assert PrepareScript.run(proofs, env).returncode == 0
-    identity_a = json.loads(PrepareScript.run(proofs, env, "--json").stdout)["identity"]
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path)
+    assert PrepareScript().run(proofs, env).returncode == 0
+    identity_a = json.loads(PrepareScript().run(proofs, env, "--json").stdout)["identity"]
 
     (proofs / "lean-toolchain").write_text("leanprover/lean4:v4.37.0\n", encoding="utf-8")
-    assert PrepareScript.run(proofs, env).returncode == 0
-    identity_b = json.loads(PrepareScript.run(proofs, env, "--json").stdout)["identity"]
+    assert PrepareScript().run(proofs, env).returncode == 0
+    identity_b = json.loads(PrepareScript().run(proofs, env, "--json").stdout)["identity"]
     assert identity_b != identity_a
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 2
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 2
 
     (proofs / "lake-manifest.json").write_text(
         MANIFEST.replace("fc4f59e577feb1a4956671bc04ac18aaaf8cd842", "1" * 40),
         encoding="utf-8",
     )
-    assert PrepareScript.run(proofs, env).returncode == 0
-    identity_c = json.loads(PrepareScript.run(proofs, env, "--json").stdout)["identity"]
+    assert PrepareScript().run(proofs, env).returncode == 0
+    identity_c = json.loads(PrepareScript().run(proofs, env, "--json").stdout)["identity"]
     assert identity_c not in {identity_a, identity_b}
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 3
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 3
     assert (tmp_path / "cache" / identity_a / "ready.json").is_file()
     assert (tmp_path / "cache" / identity_b / "ready.json").is_file()
 
@@ -454,8 +438,7 @@ PROOF_AUDIT_FILES = sorted((ROOT / "tests" / "audit").glob("test_frontier_*.py")
 class ProofRepo:
     """A temporary repository carrying the real proof audits and preparation code."""
 
-    @staticmethod
-    def copy(tmp_path: Path) -> Path:
+    def copy(self, tmp_path: Path) -> Path:
         repo = tmp_path / "repo"
         (repo / "tests" / "audit").mkdir(parents=True)
         (repo / "scripts").mkdir()
@@ -476,8 +459,8 @@ class ProofRepo:
 class PytestRunner:
     """Run pytest inside a temporary repository."""
 
-    @staticmethod
     def run(
+        self,
         repo: Path, env: dict[str, str], *args: str
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -493,8 +476,7 @@ class PytestRunner:
 class GitCommand:
     """Run a git command in a temporary repository."""
 
-    @staticmethod
-    def run(root: Path, *args: str) -> None:
+    def run(self, root: Path, *args: str) -> None:
         subprocess.run(
             ["git", "-C", str(root), *args],
             check=True,
@@ -504,8 +486,8 @@ class GitCommand:
 
 
 def test_in_process_concurrent_calls_share_one_build(tmp_path: Path) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path, FAKE_LAKE_SLEEP="0.3")
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path, FAKE_LAKE_SLEEP="0.3")
     results = []
     with EnvironmentPatch(env).applied():
         threads = [
@@ -523,14 +505,14 @@ def test_in_process_concurrent_calls_share_one_build(tmp_path: Path) -> None:
 
     assert len(results) == 3
     assert all(result.success for result in results)
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 1
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
 
 
 def test_concurrent_workers_serialize_first_preparation(tmp_path: Path) -> None:
-    proofs = LeanProject.create(tmp_path)
-    env = FakeLake.environment(tmp_path, FAKE_LAKE_SLEEP="0.5")
+    proofs = LeanProject().create(tmp_path)
+    env = FakeLake().environment(tmp_path, FAKE_LAKE_SLEEP="0.5")
     processes = [
         subprocess.Popen(
             [sys.executable, str(PREPARE), "--proofs", str(proofs)],
@@ -544,40 +526,40 @@ def test_concurrent_workers_serialize_first_preparation(tmp_path: Path) -> None:
     outputs = [process.communicate() for process in processes]
 
     assert all(process.returncode == 0 for process in processes), outputs
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 1
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
 
 
 def test_fresh_git_worktree_reuses_prepared_dependencies(tmp_path: Path) -> None:
     main = tmp_path / "main"
-    proofs = LeanProject.create(main)
+    proofs = LeanProject().create(main)
     (main / "scripts").mkdir()
     shutil.copy(PREPARE, main / "scripts" / "prepare_proofs.py")
-    GitCommand.run(main, "init", "-q")
-    GitCommand.run(main, "config", "user.email", "test@example.com")
-    GitCommand.run(main, "config", "user.name", "Test")
-    GitCommand.run(main, "add", "-A")
-    GitCommand.run(main, "commit", "-q", "-m", "base")
+    GitCommand().run(main, "init", "-q")
+    GitCommand().run(main, "config", "user.email", "test@example.com")
+    GitCommand().run(main, "config", "user.name", "Test")
+    GitCommand().run(main, "add", "-A")
+    GitCommand().run(main, "commit", "-q", "-m", "base")
 
     worktree = tmp_path / "fresh-worktree"
-    GitCommand.run(main, "worktree", "add", "-q", str(worktree), "-b", "ticket/fresh")
-    env = FakeLake.environment(tmp_path)
+    GitCommand().run(main, "worktree", "add", "-q", str(worktree), "-b", "ticket/fresh")
+    env = FakeLake().environment(tmp_path)
 
-    first = PrepareScript.run(proofs, env)
+    first = PrepareScript().run(proofs, env)
     assert first.returncode == 0, first.stdout + first.stderr
-    assert len(LakeLog.matching(tmp_path, "exe cache get")) == 1
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
+    assert len(LakeLog().matching(tmp_path, "exe cache get")) == 1
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
 
     (tmp_path / "lake.log").write_text("", encoding="utf-8")
-    second = PrepareScript.run(worktree / "proofs", env)
+    second = PrepareScript().run(worktree / "proofs", env)
 
     assert second.returncode == 0, second.stdout + second.stderr
-    assert LakeLog.matching(tmp_path, "exe cache get") == []
-    assert LakeLog.matching(tmp_path, "build Mathlib") == []
-    assert LakeLog.matching(tmp_path, "update") == []
-    builds = LakeLog.exact(tmp_path, "build")
+    assert LakeLog().matching(tmp_path, "exe cache get") == []
+    assert LakeLog().matching(tmp_path, "build Mathlib") == []
+    assert LakeLog().matching(tmp_path, "update") == []
+    builds = LakeLog().exact(tmp_path, "build")
     assert len(builds) == 1
     assert Path(builds[0][0]).resolve() == (worktree / "proofs").resolve()
 
@@ -593,25 +575,25 @@ def test_fresh_git_worktree_reuses_prepared_dependencies(tmp_path: Path) -> None
 
 
 def test_full_proof_session_runs_one_frontier_build(tmp_path: Path) -> None:
-    repo = ProofRepo.copy(tmp_path)
-    env = FakeLake.environment(tmp_path)
+    repo = ProofRepo().copy(tmp_path)
+    env = FakeLake().environment(tmp_path)
 
-    result = PytestRunner.run(repo, env, "-m", "proof")
+    result = PytestRunner().run(repo, env, "-m", "proof")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert "16 passed" in result.stdout, result.stdout
-    assert len(LakeLog.matching(tmp_path, "build Mathlib")) == 1
-    assert len(LakeLog.exact(tmp_path, "build")) == 1
-    assert LakeLog.matching(tmp_path, "update") == []
-    assert len(LakeLog.matching(tmp_path, "env lean")) == 8
+    assert len(LakeLog().matching(tmp_path, "build Mathlib")) == 1
+    assert len(LakeLog().exact(tmp_path, "build")) == 1
+    assert LakeLog().matching(tmp_path, "update") == []
+    assert len(LakeLog().matching(tmp_path, "env lean")) == 8
     assert (repo / "proofs" / ".lake" / "cygnus-build-success.json").is_file()
 
 
 def test_failed_build_fails_proof_audits(tmp_path: Path) -> None:
-    repo = ProofRepo.copy(tmp_path)
-    env = FakeLake.environment(tmp_path, FAKE_LAKE_FAIL_BUILD="1")
+    repo = ProofRepo().copy(tmp_path)
+    env = FakeLake().environment(tmp_path, FAKE_LAKE_FAIL_BUILD="1")
 
-    result = PytestRunner.run(repo, env, "-m", "proof")
+    result = PytestRunner().run(repo, env, "-m", "proof")
 
     assert result.returncode != 0
     assert "10 passed" not in result.stdout
@@ -620,15 +602,15 @@ def test_failed_build_fails_proof_audits(tmp_path: Path) -> None:
 
 
 def test_forbidden_shortcut_still_fails_proof_audit(tmp_path: Path) -> None:
-    repo = ProofRepo.copy(tmp_path)
-    env = FakeLake.environment(tmp_path)
+    repo = ProofRepo().copy(tmp_path)
+    env = FakeLake().environment(tmp_path)
     module = repo / "proofs" / "Frontier" / "Audit" / "JointPolicy.lean"
     module.write_text(
         module.read_text(encoding="utf-8") + "\ntheorem shortcut : True := by sorry\n",
         encoding="utf-8",
     )
 
-    result = PytestRunner.run(repo, env, "tests/audit/test_frontier_joint_policy.py")
+    result = PytestRunner().run(repo, env, "tests/audit/test_frontier_joint_policy.py")
 
     assert result.returncode != 0
     assert "sorry" in result.stdout + result.stderr

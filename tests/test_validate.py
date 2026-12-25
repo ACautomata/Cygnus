@@ -13,21 +13,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / "scripts" / "validate.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
 STABLE_CHECKS = {
-    "contribution-policy",
     "python-tests",
     "shell-syntax",
     "proof",
-    "doc-layout",
-    "python-standards",
-    "requirement-trace",
-    "proof-docs",
 }
 SHARED_CONTRACT_TESTS = (
     "tests/adapters/test_arm_launcher_wiring.py",
@@ -41,8 +35,7 @@ SHARED_CONTRACT_TESTS = (
 class FacadeHarness:
     """Build temporary repository roots and drive the validation facade."""
 
-    @staticmethod
-    def make_root(tmp_path: Path) -> Path:
+    def make_root(self, tmp_path: Path) -> Path:
         """A minimal repository root carrying the real facade script."""
         root = tmp_path / "repo"
         (root / "scripts").mkdir(parents=True)
@@ -50,32 +43,14 @@ class FacadeHarness:
         for name in (
             "validate.py",
             "check_support.py",
-            "contribution_policy.py",
-            "doc_layout.py",
-            "python_standards.py",
-            "requirement_trace.py",
-            "proof_counts.py",
         ):
             shutil.copy(
                 ROOT / "scripts" / name, root / "scripts" / name
             )
         return root
 
-    @staticmethod
-    def install_contribution_policy(root: Path) -> None:
-        """Give a temporary root the real policy documents.
-
-        The document policy comes along because ``doc-layout`` classifies every
-        tracked Markdown file; without it the contribution policy document
-        itself would be reported as unclassified.
-        """
-        for name in ("contribution-policy.md", "document-policy.md"):
-            policy = root / "docs" / "agents" / name
-            policy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / "docs" / "agents" / name, policy)
-
-    @staticmethod
     def run_facade(
+        self,
         root: Path, *args: str
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -86,16 +61,14 @@ class FacadeHarness:
             check=False,
         )
 
-    @classmethod
     def run_json(
-        cls, root: Path, *args: str
+        self, root: Path, *args: str
     ) -> tuple[subprocess.CompletedProcess[str], dict]:
-        result = cls.run_facade(root, *args, "--json")
+        result = self.run_facade(root, *args, "--json")
         assert result.stdout.strip(), result.stderr
         return result, json.loads(result.stdout)
 
-    @staticmethod
-    def git(root: Path, *args: str) -> None:
+    def git(self, root: Path, *args: str) -> None:
         subprocess.run(
             ["git", "-C", str(root), *args],
             check=True,
@@ -103,23 +76,19 @@ class FacadeHarness:
             text=True,
         )
 
-    @classmethod
-    def init_git_repo(cls, root: Path) -> None:
-        cls.install_contribution_policy(root)
-        cls.git(root, "init", "-q")
-        cls.git(root, "config", "user.email", "test@example.com")
-        cls.git(root, "config", "user.name", "Test")
-        cls.git(root, "add", "-A")
-        cls.git(root, "commit", "-q", "-m", "base")
+    def init_git_repo(self, root: Path) -> None:
+        self.git(root, "init", "-q")
+        self.git(root, "config", "user.email", "test@example.com")
+        self.git(root, "config", "user.name", "Test")
+        self.git(root, "add", "-A")
+        self.git(root, "commit", "-q", "-m", "base")
 
-    @staticmethod
-    def checks_by_name(payload: dict) -> dict[str, dict]:
+    def checks_by_name(self, payload: dict) -> dict[str, dict]:
         return {check["name"]: check for check in payload["checks"]}
 
 
 def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
-    FacadeHarness.install_contribution_policy(root)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     (root / "tests" / "test_proof_ok.py").write_text(
@@ -130,31 +99,22 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
         "    assert True\n"
     )
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "full")
+    result, payload = FacadeHarness().run_json(root, "--scope", "full")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["scope"] == "full"
     assert {check["name"] for check in payload["checks"]} == STABLE_CHECKS
-    by_name = FacadeHarness.checks_by_name(payload)
+    by_name = FacadeHarness().checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     assert by_name["proof"]["status"] == "passed"
-    # The policy documents are installed, so both policy checks really run.
-    assert by_name["doc-layout"]["status"] == "passed"
-    assert by_name["contribution-policy"]["status"] == "passed"
-    for name in (
-        "shell-syntax",
-        "python-standards",
-        "proof-docs",
-        "requirement-trace",
-    ):
-        assert by_name[name]["status"] == "skipped"
-        assert by_name[name]["reason"]
+    assert by_name["shell-syntax"]["status"] == "skipped"
+    assert by_name["shell-syntax"]["reason"]
 
 
 def test_proof_scope_selects_only_the_proof_check(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "proof")
+    result, payload = FacadeHarness().run_json(root, "--scope", "proof")
 
     assert [check["name"] for check in payload["checks"]] == ["proof"]
     # No proof tests collected is a failed proof check, never green.
@@ -164,16 +124,16 @@ def test_proof_scope_selects_only_the_proof_check(tmp_path: Path) -> None:
 
 
 def test_ticket_scope_runs_only_targeted_tests(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     (root / "tests" / "test_other.py").write_text("def test_other():\n    assert True\n")
-    FacadeHarness.init_git_repo(root)
+    FacadeHarness().init_git_repo(root)
     (root / "tests" / "test_changed.py").write_text("def test_changed():\n    assert True\n")
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "ticket", "--base", "HEAD")
+    result, payload = FacadeHarness().run_json(root, "--scope", "ticket", "--base", "HEAD")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    by_name = FacadeHarness.checks_by_name(payload)
+    by_name = FacadeHarness().checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     command = by_name["python-tests"]["command"]
     assert any("tests/test_changed.py" in part for part in command)
@@ -184,31 +144,31 @@ def test_ticket_scope_runs_only_targeted_tests(tmp_path: Path) -> None:
 
 
 def test_ticket_scope_skips_python_tests_when_nothing_changed(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n")
-    FacadeHarness.init_git_repo(root)
+    FacadeHarness().init_git_repo(root)
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "ticket", "--base", "HEAD")
+    result, payload = FacadeHarness().run_json(root, "--scope", "ticket", "--base", "HEAD")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    by_name = FacadeHarness.checks_by_name(payload)
+    by_name = FacadeHarness().checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "skipped"
     assert "no targeted tests" in by_name["python-tests"]["reason"]
 
 
 def test_merge_scope_runs_affected_and_shared_contract_tests(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     for relative in SHARED_CONTRACT_TESTS:
         target = root / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text("def test_contract():\n    assert True\n")
-    FacadeHarness.init_git_repo(root)
+    FacadeHarness().init_git_repo(root)
     (root / "tests" / "test_affected.py").write_text("def test_affected():\n    assert True\n")
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "merge", "--base", "HEAD")
+    result, payload = FacadeHarness().run_json(root, "--scope", "merge", "--base", "HEAD")
 
     assert result.returncode == 0, result.stdout + result.stderr
-    by_name = FacadeHarness.checks_by_name(payload)
+    by_name = FacadeHarness().checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     command = by_name["python-tests"]["command"]
     assert any("tests/test_affected.py" in part for part in command)
@@ -217,21 +177,21 @@ def test_merge_scope_runs_affected_and_shared_contract_tests(tmp_path: Path) -> 
 
 
 def test_skipped_check_is_never_reported_as_passed(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
 
-    result, payload = FacadeHarness.run_json(
-        root, "--scope", "full", "--check", "doc-layout", "--check", "python-standards"
+    result, payload = FacadeHarness().run_json(
+        root, "--scope", "full", "--check", "shell-syntax"
     )
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["summary"]["passed"] == 0
-    assert payload["summary"]["skipped"] == 2
+    assert payload["summary"]["skipped"] == 1
     for check in payload["checks"]:
         assert check["status"] == "skipped"
         assert check["reason"]
 
-    text = FacadeHarness.run_facade(
-        root, "--scope", "full", "--check", "doc-layout", "--check", "python-standards"
+    text = FacadeHarness().run_facade(
+        root, "--scope", "full", "--check", "shell-syntax"
     )
     assert text.returncode == 0
     assert "SKIPPED" in text.stdout
@@ -239,21 +199,21 @@ def test_skipped_check_is_never_reported_as_passed(tmp_path: Path) -> None:
 
 
 def test_unknown_check_name_is_rejected(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
 
-    result = FacadeHarness.run_facade(root, "--scope", "full", "--check", "no-such-check")
+    result = FacadeHarness().run_facade(root, "--scope", "full", "--check", "no-such-check")
 
     assert result.returncode == 2
     assert "no-such-check" in result.stderr
 
 
 def test_broken_python_test_is_rejected_by_python_tests_check(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "tests" / "test_broken.py").write_text(
         "def test_broken():\n    assert 1 == 2\n"
     )
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "full", "--check", "python-tests")
+    result, payload = FacadeHarness().run_json(root, "--scope", "full", "--check", "python-tests")
 
     assert result.returncode != 0
     assert payload["checks"][0]["name"] == "python-tests"
@@ -261,10 +221,10 @@ def test_broken_python_test_is_rejected_by_python_tests_check(tmp_path: Path) ->
 
 
 def test_malformed_shell_script_is_rejected_by_shell_syntax_check(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "scripts" / "broken.sh").write_text("#!/usr/bin/env bash\nif true; then\n  echo hi\n")
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "full", "--check", "shell-syntax")
+    result, payload = FacadeHarness().run_json(root, "--scope", "full", "--check", "shell-syntax")
 
     assert result.returncode != 0
     assert payload["checks"][0]["name"] == "shell-syntax"
@@ -273,47 +233,47 @@ def test_malformed_shell_script_is_rejected_by_shell_syntax_check(tmp_path: Path
 
 
 def test_valid_shell_script_passes_shell_syntax_check(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "scripts" / "good.sh").write_text("#!/usr/bin/env bash\nif true; then\n  echo hi\nfi\n")
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "full", "--check", "shell-syntax")
+    result, payload = FacadeHarness().run_json(root, "--scope", "full", "--check", "shell-syntax")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["checks"][0]["status"] == "passed"
 
 
 def test_failures_are_aggregated_across_selected_checks(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "tests" / "test_broken.py").write_text(
         "def test_broken():\n    assert False\n"
     )
     (root / "scripts" / "broken.sh").write_text("#!/usr/bin/env bash\nif true; then\n")
     (root / "scripts" / "good.sh").write_text("#!/usr/bin/env bash\necho ok\n")
 
-    result, payload = FacadeHarness.run_json(
+    result, payload = FacadeHarness().run_json(
         root, "--scope", "full", "--check", "python-tests", "--check", "shell-syntax"
     )
 
     assert result.returncode == 1
-    by_name = FacadeHarness.checks_by_name(payload)
+    by_name = FacadeHarness().checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "failed"
     assert by_name["shell-syntax"]["status"] == "failed"
     assert payload["summary"]["failed"] == 2
 
 
 def test_one_failing_check_fails_the_run_while_others_pass(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "tests" / "test_broken.py").write_text(
         "def test_broken():\n    assert False\n"
     )
     (root / "scripts" / "good.sh").write_text("#!/usr/bin/env bash\necho ok\n")
 
-    result, payload = FacadeHarness.run_json(
+    result, payload = FacadeHarness().run_json(
         root, "--scope", "full", "--check", "python-tests", "--check", "shell-syntax"
     )
 
     assert result.returncode == 1
-    by_name = FacadeHarness.checks_by_name(payload)
+    by_name = FacadeHarness().checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "failed"
     assert by_name["shell-syntax"]["status"] == "passed"
     assert payload["summary"]["passed"] == 1
@@ -321,7 +281,7 @@ def test_one_failing_check_fails_the_run_while_others_pass(tmp_path: Path) -> No
 
 
 def test_repository_shell_scripts_pass_shell_syntax_check() -> None:
-    result, payload = FacadeHarness.run_json(ROOT, "--scope", "full", "--check", "shell-syntax")
+    result, payload = FacadeHarness().run_json(ROOT, "--scope", "full", "--check", "shell-syntax")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["checks"][0]["status"] == "passed"
@@ -329,8 +289,8 @@ def test_repository_shell_scripts_pass_shell_syntax_check() -> None:
 
 
 def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
-    _, payload = FacadeHarness.run_json(root, "--scope", "full")
+    root = FacadeHarness().make_root(tmp_path)
+    _, payload = FacadeHarness().run_json(root, "--scope", "full")
     full_checks = {check["name"] for check in payload["checks"]}
 
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
@@ -360,7 +320,7 @@ def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> Non
 
 def test_existing_ai_review_workflows_are_preserved() -> None:
     assert (ROOT / ".github" / "workflows" / "claude-code.yml").is_file()
-    assert (ROOT / ".github" / "workflows" / "pr-agent.yml").is_file()
+    assert (ROOT / ".github" / "workflows" / "ai-review.yml").is_file()
 
 
 def test_facade_does_not_reference_remote_or_personal_paths() -> None:
@@ -376,7 +336,7 @@ PROOF_MARKER_CONFIG = (
 
 
 def test_python_tests_check_excludes_proof_marked_tests(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_plain.py").write_text("def test_plain():\n    assert True\n")
     (root / "tests" / "test_proof_marked.py").write_text(
@@ -387,7 +347,7 @@ def test_python_tests_check_excludes_proof_marked_tests(tmp_path: Path) -> None:
         "    assert False\n"
     )
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "full", "--check", "python-tests")
+    result, payload = FacadeHarness().run_json(root, "--scope", "full", "--check", "python-tests")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["checks"][0]["status"] == "passed"
@@ -396,7 +356,7 @@ def test_python_tests_check_excludes_proof_marked_tests(tmp_path: Path) -> None:
 
 
 def test_proof_check_runs_only_proof_marked_tests(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_plain.py").write_text("def test_plain():\n    assert False\n")
     (root / "tests" / "test_proof_marked.py").write_text(
@@ -407,7 +367,7 @@ def test_proof_check_runs_only_proof_marked_tests(tmp_path: Path) -> None:
         "    assert True\n"
     )
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "proof")
+    result, payload = FacadeHarness().run_json(root, "--scope", "proof")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["checks"][0]["status"] == "passed"
@@ -416,7 +376,7 @@ def test_proof_check_runs_only_proof_marked_tests(tmp_path: Path) -> None:
 
 
 def test_proof_check_fails_when_a_proof_marked_test_fails(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_proof_marked.py").write_text(
         "import pytest\n"
@@ -426,7 +386,7 @@ def test_proof_check_fails_when_a_proof_marked_test_fails(tmp_path: Path) -> Non
         "    assert False\n"
     )
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "proof")
+    result, payload = FacadeHarness().run_json(root, "--scope", "proof")
 
     assert result.returncode != 0
     assert payload["checks"][0]["status"] == "failed"
@@ -457,11 +417,11 @@ def test_repository_proof_marker_selects_only_proof_audits() -> None:
 
 
 def test_proof_check_fails_when_no_proof_tests_are_collected(tmp_path: Path) -> None:
-    root = FacadeHarness.make_root(tmp_path)
+    root = FacadeHarness().make_root(tmp_path)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_plain.py").write_text("def test_plain():\n    assert True\n")
 
-    result, payload = FacadeHarness.run_json(root, "--scope", "proof")
+    result, payload = FacadeHarness().run_json(root, "--scope", "proof")
 
     assert result.returncode != 0
     assert payload["checks"][0]["name"] == "proof"

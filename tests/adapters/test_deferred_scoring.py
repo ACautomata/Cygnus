@@ -24,6 +24,17 @@ from cygnus.hotpotqa.model import HotpotQaDeferredWeightPolicy
 from cygnus.reward.entry import RolloutReward
 from cygnus.reward.model import Diagnostic, ParseStatus
 
+import asyncio
+from cygnus.adapters.deferred_scoring import (
+    CygnusDeferredScoringReplayBuffer,
+)
+from cygnus.adapters.deferred_sampling import (
+    CygnusDeferredScoringReplayBuffer as EntryPointClass,
+)
+from cygnus.adapters.deferred_scoring import (
+    CygnusDeferredScoringReplayBuffer as AdapterClass,
+)
+
 TRACED_DEFERRED = "cygnus/adapters/deferred_scoring.py"
 
 
@@ -334,7 +345,6 @@ class SegmentResultFactory:
 
 
 def test_runner_copies_scoring_fields_and_weight_steps():
-    import asyncio
 
     rows = [
         DeferredRowFactory().make("g1", 0),
@@ -368,7 +378,6 @@ def test_runner_copies_scoring_fields_and_weight_steps():
 
 
 def test_runner_records_a_failed_generation_without_stopping_the_batch():
-    import asyncio
 
     rows = [
         DeferredRowFactory().make("g1", 0),
@@ -543,9 +552,6 @@ class SamplerHarness:
         config = DeferredScoringConfig(
             enabled=enabled, evidence_dir="", diagnostics_dir=""
         )
-        from cygnus.adapters.deferred_scoring import (
-            CygnusDeferredScoringReplayBuffer,
-        )
 
         sampler = CygnusDeferredScoringReplayBuffer(
             trainer_mode="colocate_async",
@@ -654,12 +660,6 @@ def test_reward_extra_info_matches_the_t5_reward_manager_fields():
 
 
 def test_custom_sampler_entry_point_reexports_the_same_class():
-    from cygnus.adapters.deferred_sampling import (
-        CygnusDeferredScoringReplayBuffer as EntryPointClass,
-    )
-    from cygnus.adapters.deferred_scoring import (
-        CygnusDeferredScoringReplayBuffer as AdapterClass,
-    )
 
     assert EntryPointClass is AdapterClass
 

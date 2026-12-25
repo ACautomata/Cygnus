@@ -54,7 +54,7 @@ class RecordingRevisionProbe:
         return self.head, self.description
 
 
-class RecordingPatchProbe:
+class RecordingVerlProbe:
     def __init__(self, error: str | None = None):
         self.error = error
         self.calls = 0
@@ -118,12 +118,7 @@ class RowFactory:
 class PrecheckFixture:
     def __init__(self, tmp_path: Path):
         self.tmp_path = tmp_path
-        self.model = tmp_path / "model"
-        self.data = tmp_path / "data"
         self.persistent_root = PersistentTestRoot("precheck")
-        self.persistent = self.persistent_root.path
-        self.verl_das = tmp_path / "verl-das"
-        self.python_packages = tmp_path / "python-packages"
         for directory in (
             self.model,
             self.data,
@@ -134,19 +129,42 @@ class PrecheckFixture:
             directory.mkdir(parents=True, exist_ok=True)
         for name in ("train", "test"):
             (self.data / f"{name}.parquet").write_bytes(b"placeholder")
-        self.launcher = tmp_path / "launch.sh"
         self.launcher.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
         self.rows = RowFactory()
         self.mounts = RecordingMountProbe()
         self.gpus = RecordingGpuProbe()
         self.revision = RecordingRevisionProbe("abcdef1", "abcdef1")
-        self.patches = RecordingPatchProbe()
+        self.verl_checkout = RecordingVerlProbe()
         self.environment = RecordingEnvironmentProbe()
         self.plugins = RecordingPluginProbe()
         self.reader = StaticRowReader(
             self.rows.split("train", 20_000),
             self.rows.split("test", 500),
         )
+
+    @property
+    def model(self) -> Path:
+        return self.tmp_path / "model"
+
+    @property
+    def data(self) -> Path:
+        return self.tmp_path / "data"
+
+    @property
+    def persistent(self) -> Path:
+        return self.persistent_root.path
+
+    @property
+    def verl_das(self) -> Path:
+        return self.tmp_path / "verl-das"
+
+    @property
+    def python_packages(self) -> Path:
+        return self.tmp_path / "python-packages"
+
+    @property
+    def launcher(self) -> Path:
+        return self.tmp_path / "launch.sh"
 
     def env(self, **overrides: str) -> dict[str, str]:
         values = {
@@ -176,7 +194,7 @@ class PrecheckFixture:
             mounts=self.mounts,
             gpus=self.gpus,
             revision=self.revision,
-            patches=self.patches,
+            verl_checkout=self.verl_checkout,
             environment=self.environment,
             plugins=self.plugins,
             row_reader=self.reader,
@@ -196,12 +214,12 @@ def test_precheck_passes_read_only_and_touches_no_run_directory(tmp_path):
     assert "volumes" in report.checks
     assert "gpus" in report.checks
     assert "source_revision" in report.checks
-    assert "patches" in report.checks
+    assert "verl_checkout" in report.checks
     assert "python_environment" in report.checks
     assert "vllm_plugins" in report.checks
     assert "input_rows" in report.checks
     assert fixture.gpus.calls == 1
-    assert fixture.patches.calls == 1
+    assert fixture.verl_checkout.calls == 1
     assert fixture.environment.calls == 1
     assert fixture.plugins.calls == 1
     mounted_roles = [role for _, role in fixture.mounts.paths]
@@ -216,7 +234,7 @@ def test_precheck_reports_the_injected_probe_failures_without_creating_files(
 ):
     fixture = PrecheckFixture(tmp_path)
     fixture.gpus.count = 4
-    fixture.patches.error = "unreviewed changes in verl-das"
+    fixture.verl_checkout.error = "unreviewed changes in verl-das"
     fixture.plugins.error = "selected plugins ['vllm_hcu']"
     settings = fixture.settings()
 

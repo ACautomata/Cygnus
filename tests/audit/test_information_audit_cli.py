@@ -14,69 +14,113 @@ ROOT = Path(__file__).resolve().parents[2]
 COMMAND = ROOT / "scripts" / "audit_information_state.py"
 
 
-def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(COMMAND), *args],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+class InformationAuditCliScenario:
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(COMMAND), *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
+    def write_json(self, path: Path, payload: dict[str, object]) -> Path:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return path
 
-def write_json(path: Path, payload: dict[str, object]) -> Path:
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return path
-
-
-def det_verifier_claim() -> dict[str, object]:
-    """Two solve segments with known binary correctness, each scored at its condition rate."""
-    return {
-        "schema_version": 1,
-        "witness_id": "det-verifier-minimal",
-        "information_state": {
-            "id": "F_solve",
-            "sigma_algebra": "sigma(solve_segment)",
-            "contains": ["solve_segment"],
-            "excludes": ["latent_correctness"],
-        },
-        "environment": {
-            "kind": "deterministic_verifier",
-            "latent_correctness_symbol": "c_det(F_solve)",
-            "verifier": {
-                "kind": "deterministic_exact_match",
-                "mapping": {"y1": 1, "y0": 0},
+    def det_verifier_claim(self) -> dict[str, object]:
+        """Two solve segments with known binary correctness, each scored at its condition rate."""
+        return {
+            "schema_version": 1,
+            "witness_id": "det-verifier-minimal",
+            "information_state": {
+                "id": "F_solve",
+                "sigma_algebra": "sigma(solve_segment)",
+                "contains": ["solve_segment"],
+                "excludes": ["latent_correctness"],
             },
-        },
-        "joint_distribution": [
-            {
-                "solve_segment": "y1",
-                "confidence": {"kind": "deterministic_scoring", "value": "1/1"},
-                "weight": "1/2",
+            "environment": {
+                "kind": "deterministic_verifier",
+                "latent_correctness_symbol": "c_det(F_solve)",
+                "verifier": {
+                    "kind": "deterministic_exact_match",
+                    "mapping": {"y1": 1, "y0": 0},
+                },
             },
-            {
-                "solve_segment": "y0",
-                "confidence": {"kind": "deterministic_scoring", "value": "0/1"},
-                "weight": "1/2",
+            "joint_distribution": [
+                {
+                    "solve_segment": "y1",
+                    "confidence": {"kind": "deterministic_scoring", "value": "1/1"},
+                    "weight": "1/2",
+                },
+                {
+                    "solve_segment": "y0",
+                    "confidence": {"kind": "deterministic_scoring", "value": "0/1"},
+                    "weight": "1/2",
+                },
+            ],
+            "reward": {"kind": "paper_code", "format_valid": True},
+            "claims": [
+                {
+                    "id": "det_zero_cond_brier",
+                    "kind": "conditional_brier_optimal",
+                    "information_state": "F_solve",
+                    "expected": "0/1",
+                }
+            ],
+        }
+
+    def stochastic_latent_claim(self) -> dict[str, object]:
+        """Two solve segments whose latent correctness stays Bernoulli given y."""
+        return {
+            "schema_version": 1,
+            "witness_id": "stochastic-latent-minimal",
+            "information_state": {
+                "id": "F_solve",
+                "sigma_algebra": "sigma(solve_segment)",
+                "contains": ["solve_segment"],
+                "excludes": ["latent_correctness"],
             },
-        ],
-        "reward": {"kind": "paper_code", "format_valid": True},
-        "claims": [
-            {
-                "id": "det_zero_cond_brier",
-                "kind": "conditional_brier_optimal",
-                "information_state": "F_solve",
-                "expected": "0/1",
-            }
-        ],
-    }
+            "environment": {
+                "kind": "stochastic_latent_correctness",
+                "latent_correctness_symbol": "C | F_solve",
+                "conditional_laws": {
+                    "y_half": {"kind": "bernoulli", "p_cond": "1/2"},
+                    "y_third": {"kind": "bernoulli", "p_cond": "1/3"},
+                },
+            },
+            "joint_distribution": [
+                {
+                    "solve_segment": "y_half",
+                    "confidence": {"kind": "deterministic_scoring", "value": "1/2"},
+                    "weight": "1/2",
+                },
+                {
+                    "solve_segment": "y_third",
+                    "confidence": {"kind": "deterministic_scoring", "value": "1/4"},
+                    "weight": "1/2",
+                },
+            ],
+            "reward": {"kind": "paper_code", "format_valid": True},
+            "claims": [
+                {
+                    "id": "properness_control",
+                    "kind": "conditional_brier_optimal",
+                    "information_state": "F_solve",
+                    "expected": "17/72",
+                }
+            ],
+        }
+
+
+scenario = InformationAuditCliScenario()
 
 
 def test_cli_runs_deterministic_verifier_witness_with_exact_rationals(tmp_path: Path) -> None:
-    claim_path = write_json(tmp_path / "claim.json", det_verifier_claim())
+    claim_path = scenario.write_json(tmp_path / "claim.json", scenario.det_verifier_claim())
     output_path = tmp_path / "report.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
@@ -113,54 +157,11 @@ def test_cli_runs_deterministic_verifier_witness_with_exact_rationals(tmp_path: 
     assert "确定性 verifier" in result.stdout
 
 
-def stochastic_latent_claim() -> dict[str, object]:
-    """Two solve segments whose latent correctness stays Bernoulli given y."""
-    return {
-        "schema_version": 1,
-        "witness_id": "stochastic-latent-minimal",
-        "information_state": {
-            "id": "F_solve",
-            "sigma_algebra": "sigma(solve_segment)",
-            "contains": ["solve_segment"],
-            "excludes": ["latent_correctness"],
-        },
-        "environment": {
-            "kind": "stochastic_latent_correctness",
-            "latent_correctness_symbol": "C | F_solve",
-            "conditional_laws": {
-                "y_half": {"kind": "bernoulli", "p_cond": "1/2"},
-                "y_third": {"kind": "bernoulli", "p_cond": "1/3"},
-            },
-        },
-        "joint_distribution": [
-            {
-                "solve_segment": "y_half",
-                "confidence": {"kind": "deterministic_scoring", "value": "1/2"},
-                "weight": "1/2",
-            },
-            {
-                "solve_segment": "y_third",
-                "confidence": {"kind": "deterministic_scoring", "value": "1/4"},
-                "weight": "1/2",
-            },
-        ],
-        "reward": {"kind": "paper_code", "format_valid": True},
-        "claims": [
-            {
-                "id": "properness_control",
-                "kind": "conditional_brier_optimal",
-                "information_state": "F_solve",
-                "expected": "17/72",
-            }
-        ],
-    }
-
-
 def test_cli_runs_stochastic_latent_witness_and_preserves_brier_properness(tmp_path: Path) -> None:
-    claim_path = write_json(tmp_path / "claim.json", stochastic_latent_claim())
+    claim_path = scenario.write_json(tmp_path / "claim.json", scenario.stochastic_latent_claim())
     output_path = tmp_path / "report.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 1, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
@@ -197,13 +198,13 @@ def test_cli_runs_stochastic_latent_witness_and_preserves_brier_properness(tmp_p
 
 
 def test_cli_accepts_brier_properness_positive_control(tmp_path: Path) -> None:
-    claim = stochastic_latent_claim()
+    claim = scenario.stochastic_latent_claim()
     claim["witness_id"] = "brier-properness-positive-control"
     claim["joint_distribution"][1]["confidence"]["value"] = "1/3"
-    claim_path = write_json(tmp_path / "proper.json", claim)
+    claim_path = scenario.write_json(tmp_path / "proper.json", claim)
     output_path = tmp_path / "proper-report.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
@@ -214,7 +215,7 @@ def test_cli_accepts_brier_properness_positive_control(tmp_path: Path) -> None:
 
 def test_cli_rejects_false_cross_layer_implication_marginal_to_conditional(tmp_path: Path) -> None:
     """Constant confidence q = 1/2 matches the marginal rate 1/2, yet misses both conditional rates."""
-    claim = stochastic_latent_claim()
+    claim = scenario.stochastic_latent_claim()
     claim["witness_id"] = "marginal-not-conditional-negative-control"
     claim["joint_distribution"][0]["confidence"]["value"] = "1/2"
     claim["joint_distribution"][1]["confidence"]["value"] = "1/2"
@@ -226,10 +227,10 @@ def test_cli_rejects_false_cross_layer_implication_marginal_to_conditional(tmp_p
             "expected": "1/2",
         }
     ]
-    claim_path = write_json(tmp_path / "false-implication.json", claim)
+    claim_path = scenario.write_json(tmp_path / "false-implication.json", claim)
     output_path = tmp_path / "false-implication-report.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 1, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
@@ -247,12 +248,12 @@ def test_cli_rejects_false_cross_layer_implication_marginal_to_conditional(tmp_p
 
 
 def test_cli_fails_incompatible_information_state_without_writing_report(tmp_path: Path) -> None:
-    claim = det_verifier_claim()
+    claim = scenario.det_verifier_claim()
     claim["information_state"]["contains"] = ["solve_segment", "latent_correctness"]
-    claim_path = write_json(tmp_path / "bad-state.json", claim)
+    claim_path = scenario.write_json(tmp_path / "bad-state.json", claim)
     output_path = tmp_path / "should-not-exist.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 2
     assert not output_path.exists()
@@ -262,12 +263,12 @@ def test_cli_fails_incompatible_information_state_without_writing_report(tmp_pat
 
 
 def test_cli_fails_missing_conditional_distribution_without_inventing_p(tmp_path: Path) -> None:
-    claim = stochastic_latent_claim()
+    claim = scenario.stochastic_latent_claim()
     del claim["environment"]["conditional_laws"]["y_third"]
-    claim_path = write_json(tmp_path / "missing-law.json", claim)
+    claim_path = scenario.write_json(tmp_path / "missing-law.json", claim)
     output_path = tmp_path / "should-not-exist.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 2
     assert not output_path.exists()
@@ -276,13 +277,13 @@ def test_cli_fails_missing_conditional_distribution_without_inventing_p(tmp_path
 
 
 def test_cli_fails_unqualified_cross_layer_p_replacement(tmp_path: Path) -> None:
-    claim = stochastic_latent_claim()
+    claim = scenario.stochastic_latent_claim()
     claim["environment"]["latent_correctness_symbol"] = "p"
     claim["environment"]["p"] = "5/12"
-    claim_path = write_json(tmp_path / "cross-layer-p.json", claim)
+    claim_path = scenario.write_json(tmp_path / "cross-layer-p.json", claim)
     output_path = tmp_path / "should-not-exist.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 2
     assert not output_path.exists()
@@ -293,11 +294,11 @@ RECOMPUTE_COMMAND = ROOT / "scripts" / "recompute_information_witness.py"
 
 
 def test_independent_exact_rational_recomputation_matches_audit(tmp_path: Path) -> None:
-    claim = stochastic_latent_claim()
+    claim = scenario.stochastic_latent_claim()
     claim["joint_distribution"][1]["confidence"]["value"] = "1/3"
-    claim_path = write_json(tmp_path / "proper.json", claim)
+    claim_path = scenario.write_json(tmp_path / "proper.json", claim)
     output_path = tmp_path / "proper-report.json"
-    audit_result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    audit_result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
     assert audit_result.returncode == 0, audit_result.stderr
 
     recompute = subprocess.run(
@@ -339,7 +340,7 @@ def test_checked_in_witnesses_run_and_match_independent_recomputation(tmp_path: 
     for filename, expected_code, expected_risk, expected_reward in cases:
         input_path = ROOT / "examples" / "audit" / filename
         output_path = tmp_path / f"{filename}.report.json"
-        result = run_cli("--input", str(input_path), "--output", str(output_path))
+        result = scenario.run_cli("--input", str(input_path), "--output", str(output_path))
         assert result.returncode == expected_code, result.stderr
 
         recompute = subprocess.run(

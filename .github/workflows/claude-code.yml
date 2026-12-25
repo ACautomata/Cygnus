@@ -9,7 +9,7 @@ name: Claude Code
 # provider succeeds. A GLM outage therefore does not leave a red cross on the PR.
 #
 #   @claude in a comment, a review, or an issue -> the standard mention flow.
-#   Automatic gated reviews live in pr-agent.yml + claude-review.yml.
+#   Automatic gated reviews live in ai-review.yml.
 
 on:
   issue_comment:

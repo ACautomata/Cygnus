@@ -25,14 +25,18 @@ REQUIRED_FIELDS = (
 )
 
 
-def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(COMMAND), *args],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+class RealMaterialAuditCliScenario:
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(COMMAND), *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+
+scenario = RealMaterialAuditCliScenario()
 
 
 def test_unified_command_reports_insufficient_evidence_without_real_trajectory_input(
@@ -40,7 +44,7 @@ def test_unified_command_reports_insufficient_evidence_without_real_trajectory_i
 ) -> None:
     output_path = tmp_path / "real-material-report.json"
 
-    result = run_cli("--input", str(DECLARATION), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(DECLARATION), "--output", str(output_path))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
@@ -100,8 +104,8 @@ def test_real_material_report_is_reproducible_and_does_not_touch_other_inputs(
 ) -> None:
     first = tmp_path / "first.json"
     second = tmp_path / "second.json"
-    first_result = run_cli("--input", str(DECLARATION), "--output", str(first))
-    second_result = run_cli("--input", str(DECLARATION), "--output", str(second))
+    first_result = scenario.run_cli("--input", str(DECLARATION), "--output", str(first))
+    second_result = scenario.run_cli("--input", str(DECLARATION), "--output", str(second))
 
     assert first_result.returncode == 0
     assert second_result.returncode == 0
@@ -115,7 +119,7 @@ def test_complete_witness_trajectory_measures_frequency_and_gradient_exactly(
     declaration = ROOT / "examples" / "audit" / "real-material-witness-complete.json"
     output = tmp_path / "complete-report.json"
 
-    result = run_cli("--input", str(declaration), "--output", str(output))
+    result = scenario.run_cli("--input", str(declaration), "--output", str(output))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output.read_text(encoding="utf-8"))
@@ -170,7 +174,7 @@ def test_degraded_witness_degrades_gradient_field_by_field_without_fabrication(
     declaration = ROOT / "examples" / "audit" / "real-material-witness-degraded.json"
     output = tmp_path / "degraded-report.json"
 
-    result = run_cli("--input", str(declaration), "--output", str(output))
+    result = scenario.run_cli("--input", str(declaration), "--output", str(output))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output.read_text(encoding="utf-8"))
@@ -202,7 +206,7 @@ def test_witness_missing_confidence_degrades_frequency_while_gradient_stays_meas
     declaration = ROOT / "examples" / "audit" / "real-material-witness-no-confidence.json"
     output = tmp_path / "no-confidence-report.json"
 
-    result = run_cli("--input", str(declaration), "--output", str(output))
+    result = scenario.run_cli("--input", str(declaration), "--output", str(output))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output.read_text(encoding="utf-8"))
@@ -262,7 +266,7 @@ def test_trajectory_input_rejects_json_float_as_invalid_declaration(tmp_path: Pa
     )
     output = tmp_path / "report.json"
 
-    result = run_cli("--input", str(declaration_path), "--output", str(output))
+    result = scenario.run_cli("--input", str(declaration_path), "--output", str(output))
 
     assert result.returncode == 2
     assert "float" in result.stderr

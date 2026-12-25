@@ -17,19 +17,6 @@ from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch, OutcomeJu
 UPSTREAM_REFERENCE_REVISION = "be2624b1753d738b9552df4dd6d50ac33b3668ee"
 
 
-def confidence_for_view(readout, confidence_view: str) -> float | None:
-    """Apply one rule to a restored confidence readout in every view."""
-    if confidence_view == "group_imputed":
-        return readout.audit.confidence_final
-    if confidence_view == "parse_failure_zero":
-        return (
-            readout.confidence_scored
-            if readout.confidence_scored is not None
-            else 0.0
-        )
-    raise ValueError(f"unknown confidence protocol: {confidence_view}")
-
-
 @dataclass(frozen=True)
 class RolloutLabelComparison:
     """Independent training, math-only, and fallback-inclusive labels."""
@@ -154,6 +141,18 @@ class SavedConfidenceReadout:
     audit: object
     confidence_scored: float | None
 
+    def for_view(self, confidence_view: str) -> float | None:
+        """Apply one rule to a restored confidence readout in every view."""
+        if confidence_view == "group_imputed":
+            return self.audit.confidence_final
+        if confidence_view == "parse_failure_zero":
+            return (
+                self.confidence_scored
+                if self.confidence_scored is not None
+                else 0.0
+            )
+        raise ValueError(f"unknown confidence protocol: {confidence_view}")
+
 
 class SavedConfidenceParser:
     """Restore pre-imputation confidence from adapter-supplied saved text."""
@@ -194,7 +193,7 @@ class HealthCalibrationComparison:
     ) -> ProtocolMetrics:
         outcomes = [getattr(record, outcome_name) for _, record in pairs]
         confidences = [
-            self._confidence(readout, confidence_view) for readout, _ in pairs
+            readout.for_view(confidence_view) for readout, _ in pairs
         ]
         calibration = self.calibrator.report(confidences, outcomes)
         return ProtocolMetrics(
@@ -204,9 +203,6 @@ class HealthCalibrationComparison:
             ece=calibration.ece,
             effective_sample_count=calibration.n,
         )
-
-    def _confidence(self, readout, confidence_view: str) -> float | None:
-        return confidence_for_view(readout, confidence_view)
 
 
 class UpstreamLabeler:

@@ -44,6 +44,7 @@ from cygnus.adapters.eval import (
 from cygnus.adapters.generator import (
     Generator,
     OpenAICompatibleGenerator,
+    OpenAIModelCatalog,
     RoundRobinGenerator,
 )
 from cygnus.adapters.judge import (
@@ -55,6 +56,7 @@ from cygnus.adapters.judge import (
 )
 from cygnus.adapters.paired_eval import PairedEvaluationRun
 from cygnus.adapters.paired_records import PairedExample
+from cygnus.adapters.saved_solve_pairing import SavedTrainingSolveImporter
 from cygnus.adapters.prompts import PaperPromptCatalog
 from cygnus.reward.confidence_paths import TrainingPromptRequestBuilder
 from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
@@ -75,10 +77,13 @@ class PairedConfidenceEvalCommand:
         judge_catalog_factory: JudgeCatalogFactory | None = None,
         dataset_loader: DatasetLoader | None = None,
         training_prompt_builder: TrainingPromptRequestBuilder | None = None,
+        model_catalog: OpenAIModelCatalog | None = None,
     ) -> None:
         self.environment = (
             dict(os.environ) if environment is None else dict(environment)
         )
+        self.real_model_evidence = generator_factory is None
+        self.model_catalog = model_catalog or OpenAIModelCatalog()
         self.generator_factory = (
             generator_factory or self.build_generator
         )
@@ -155,6 +160,25 @@ class PairedConfidenceEvalCommand:
             help="per-request HTTP timeout in seconds",
         )
         parser.add_argument(
+            "--saved-training-solve",
+            default=None,
+            help=(
+                "actor-batch material JSONL; reuse its exact sampled solve "
+                "and outcome instead of generating a new greedy solve"
+            ),
+        )
+        parser.add_argument(
+            "--saved-training-provenance",
+            default=None,
+            help="frozen launch_env.txt for the saved training rollout",
+        )
+        parser.add_argument(
+            "--saved-solve-key",
+            default=None,
+            required="--saved-training-solve" in sys.argv[1:],
+            help="the one solve rollout key to reuse for the two-path smoke",
+        )
+        parser.add_argument(
             "--no-resume",
             dest="resume",
             action="store_false",
@@ -175,23 +199,75 @@ class PairedConfidenceEvalCommand:
             needs_llm_judge = any(
                 dataset.correctness == "llm" for dataset in datasets
             )
+            output_dir = (
+                Path(args.output)
+                if args.output is not None
+                else Path(config.output_dir) / model.name
+            )
+            saved_metadata = None
+            if (args.saved_training_solve is None) != (
+                args.saved_training_provenance is None
+            ):
+                raise ValueError(
+                    "--saved-training-solve and --saved-training-provenance "
+                    "must be provided together"
+                )
+            importer = None
+            served_models = None
+            if args.saved_training_solve is not None:
+                if not args.resume:
+                    raise ValueError(
+                        "saved training solve import requires resume so the "
+                        "exact journal cannot be discarded"
+                    )
+                if args.limit is not None:
+                    raise ValueError(
+                        "saved training solve import selects its own examples; "
+                        "--limit is not supported"
+                    )
+                importer = SavedTrainingSolveImporter(
+                    Path(args.saved_training_solve),
+                    Path(args.saved_training_provenance),
+                    args.saved_solve_key,
+                )
+                importer.validate_model(model)
+                self.model_catalog.verify_checkpoint(
+                    urls, served_model, model.model_id, args.timeout
+                )
+                served_models = [
+                    {
+                        "base_url": url,
+                        "models": [
+                            row
+                            for row in self.model_catalog.list_models(
+                                url, args.timeout
+                            )
+                            if row.get("id") == served_model
+                        ],
+                    }
+                    for url in urls
+                ]
+            elif args.saved_solve_key is not None:
+                raise ValueError(
+                    "--saved-solve-key requires --saved-training-solve"
+                )
             generator = self.generator_factory(
                 urls, served_model, args.timeout
             )
             judge_catalog = self.judge_catalog_factory(
                 config, args, needs_llm_judge
             )
-            output_dir = (
-                Path(args.output)
-                if args.output is not None
-                else Path(config.output_dir) / model.name
-            )
+            if importer is not None:
+                saved_metadata = importer.import_solves(
+                    model, datasets, self.dataset_loader, output_dir
+                )
             run = PairedEvaluationRun(
                 generator=generator,
                 judge_catalog=judge_catalog,
                 prompt_catalog=PaperPromptCatalog(),
                 output_dir=output_dir,
                 training_prompt_builder=self.training_prompt_builder,
+                saved_training_solve=saved_metadata is not None,
             )
             pairs = run.run(
                 [model],
@@ -199,12 +275,27 @@ class PairedConfidenceEvalCommand:
                 self.dataset_loader,
                 config.generation,
                 resume=args.resume,
-                run_metadata=self.run_metadata(
-                    args, urls, served_model, needs_llm_judge, config
-                ),
+                run_metadata={
+                    **self.run_metadata(
+                        args, urls, served_model, needs_llm_judge, config
+                    ),
+                    **(
+                        {"saved_training_solve": saved_metadata}
+                        if saved_metadata is not None
+                        else {}
+                    ),
+                    **(
+                        {
+                            "checkpoint_verified": self.real_model_evidence,
+                            "served_models": served_models,
+                        }
+                        if served_models is not None
+                        else {}
+                    ),
+                },
                 concurrency=config.concurrency,
             )
-        except (OSError, ValueError, KeyError) as error:
+        except (OSError, ValueError, KeyError, RuntimeError) as error:
             print(f"error: {error}", file=sys.stderr)
             return 2
         self.print_summary(pairs, output_dir)

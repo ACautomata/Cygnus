@@ -159,7 +159,7 @@ class RubricPromptComparisonReporter:
     """Builds per-version summaries and a predeclared review decision."""
 
     LEGACY = "legacy-single-user-v1"
-    REFLECTIVE = "reflective-v1"
+    REFLECTIVE = "reflective-v2"
 
     def __init__(self, summary: PromptComparisonSummary | None = None) -> None:
         self.summary = summary or PromptComparisonSummary()
@@ -168,9 +168,13 @@ class RubricPromptComparisonReporter:
         grouped: dict[str, list[Mapping[str, object]]] = {}
         for record in records:
             grouped.setdefault(str(record["prompt_version"]), []).append(record)
+        names = [self.LEGACY]
+        names.extend(sorted(
+            version for version in grouped if version != self.LEGACY
+        ))
         versions = {
             version: self.summary.build(grouped.get(version, []))
-            for version in (self.LEGACY, self.REFLECTIVE)
+            for version in names
         }
         return {
             "quality_proxy_version": ScoringResponseQuality.VERSION,
@@ -197,8 +201,21 @@ class RubricPromptComparisonReporter:
 
     @staticmethod
     def decision(versions: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
-        legacy = versions["legacy-single-user-v1"]
-        reflective = versions["reflective-v1"]
+        empty = PromptComparisonSummary().build([])
+        legacy = versions.get(RubricPromptComparisonReporter.LEGACY, empty)
+        reflective = versions.get(RubricPromptComparisonReporter.REFLECTIVE)
+        if reflective is None:
+            candidates = [
+                row for version, row in versions.items()
+                if version != RubricPromptComparisonReporter.LEGACY
+            ]
+            if len(candidates) != 1:
+                return {
+                    "status": "human_review",
+                    "reasons": ["incomplete_prompt_pairs"],
+                    "prompt_search_performed": False,
+                }
+            reflective = candidates[0]
         reasons = []
         if not reflective["n"] or not legacy["n"]:
             reasons.append("incomplete_prompt_pairs")

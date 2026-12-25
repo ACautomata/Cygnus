@@ -16,26 +16,29 @@ from cygnus.reward.model import (
 )
 
 
-def kernel_error(**kwargs):
-    with pytest.raises(ValueError) as excinfo:
-        RewardConfig(**kwargs)
-    return str(excinfo.value)
+class ArmDelegationScenario:
+    def kernel_error(self, **kwargs):
+        with pytest.raises(ValueError) as excinfo:
+            RewardConfig(**kwargs)
+        return str(excinfo.value)
+
+    def arm_error(self, **kwargs):
+        with pytest.raises(ValueError) as excinfo:
+            RewardArm(name="b", **kwargs)
+        return str(excinfo.value)
 
 
-def arm_error(**kwargs):
-    with pytest.raises(ValueError) as excinfo:
-        RewardArm(name="b", **kwargs)
-    return str(excinfo.value)
+scenario = ArmDelegationScenario()
 
 
 @pytest.mark.parametrize("tau", [0.0, -0.2])
 def test_arm_reports_the_kernel_message_for_a_non_positive_tau(tau):
-    expected = kernel_error(
+    expected = scenario.kernel_error(
         confidence_source=ConfidenceSource.SCORING_SEGMENT,
         reward_shape=RewardShapeKind.BIMODAL,
         reward_tau=tau,
     )
-    actual = arm_error(
+    actual = scenario.arm_error(
         reward_shape=RewardShapeKind.BIMODAL,
         reward_tau=tau,
         confidence_source=ConfidenceSource.SCORING_SEGMENT,
@@ -46,12 +49,12 @@ def test_arm_reports_the_kernel_message_for_a_non_positive_tau(tau):
 
 
 def test_arm_reports_the_kernel_message_for_bimodal_without_a_source():
-    expected = kernel_error(
+    expected = scenario.kernel_error(
         confidence_source=ConfidenceSource.NONE,
         reward_shape=RewardShapeKind.BIMODAL,
         reward_tau=0.2,
     )
-    actual = arm_error(
+    actual = scenario.arm_error(
         reward_shape=RewardShapeKind.BIMODAL,
         reward_tau=0.2,
         confidence_source=ConfidenceSource.NONE,

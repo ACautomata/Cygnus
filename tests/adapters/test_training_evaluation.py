@@ -2,8 +2,8 @@ import json
 import sys
 import threading
 import urllib.error
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from wsgiref.simple_server import make_server
 
 import pytest
 
@@ -11,7 +11,30 @@ from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
 from scripts.eval_math import EvaluationRun, PaperEvalCommand
 from scripts.report_rubric_rlcr_run import RunReportCommand
 
+from cygnus.adapters.generator import OpenAIModelCatalog
+from cygnus.adapters import generator
+
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class ModelsEndpoint:
+    def __init__(self, checkpoint):
+        self.checkpoint = checkpoint
+        self.requests = []
+
+    def __call__(self, environ, start_response):
+        self.requests.append(environ["PATH_INFO"])
+        body = json.dumps(
+            {"data": [{"id": "policy", "root": str(self.checkpoint)}]}
+        ).encode()
+        start_response(
+            "200 OK",
+            [
+                ("Content-Type", "application/json"),
+                ("Content-Length", str(len(body))),
+            ],
+        )
+        return [body]
 
 
 class TrainingRunFixture:
@@ -133,15 +156,19 @@ def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tm
     assert captured["launch"]["argv"] == real_argv[1:]
 
 
-def bound_arguments(run_dir, extra=()):
-    return [
-        "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-        "--model", "rubric-rlcr",
-        "--training-run-dir", str(run_dir),
-        "--judge-base-url", "http://127.0.0.1:8007/v1",
-        "--judge-served-model", "llama-judge",
-        *extra,
-    ]
+class TrainingEvaluationScenario:
+    def bound_arguments(self, run_dir, extra=()):
+        return [
+            "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
+            "--model", "rubric-rlcr",
+            "--training-run-dir", str(run_dir),
+            "--judge-base-url", "http://127.0.0.1:8007/v1",
+            "--judge-served-model", "llama-judge",
+            *extra,
+        ]
+
+
+scenario = TrainingEvaluationScenario()
 
 
 def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generations(
@@ -165,7 +192,7 @@ def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generati
 
     monkeypatch.setattr(EvaluationRun, "run", unexpected_run)
     with pytest.raises(SystemExit, match="different checkpoint"):
-        PaperEvalCommand().run(bound_arguments(run_dir))
+        PaperEvalCommand().run(scenario.bound_arguments(run_dir))
 
     assert called is False
     assert str(checkpoint) not in json.loads((output / "launch.json").read_text())["checkpoint_dir"]
@@ -185,7 +212,7 @@ def test_bound_evaluation_has_a_fixed_output_and_auditable_argv(tmp_path, monkey
 
     monkeypatch.setattr(EvaluationRun, "run", record_run)
     monkeypatch.setattr(RunReportCommand, "run", lambda self, argv: reports.append(argv) or 0)
-    argv = bound_arguments(run_dir)
+    argv = scenario.bound_arguments(run_dir)
     assert PaperEvalCommand().run(argv) == 0
 
     launch = json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())
@@ -193,7 +220,7 @@ def test_bound_evaluation_has_a_fixed_output_and_auditable_argv(tmp_path, monkey
     assert reports == [[str(run_dir)]]
 
     with pytest.raises(SystemExit, match="--output"):
-        PaperEvalCommand().run(bound_arguments(run_dir, ["--output", str(tmp_path / "other")]))
+        PaperEvalCommand().run(scenario.bound_arguments(run_dir, ["--output", str(tmp_path / "other")]))
 
 
 def test_bound_evaluation_does_not_guess_the_source_of_an_unlabelled_journal(tmp_path):
@@ -218,7 +245,7 @@ def test_training_binding_rejects_an_export_without_actual_weights(tmp_path):
 
 def test_bound_evaluation_reports_a_missing_run_without_a_traceback(tmp_path):
     with pytest.raises(SystemExit, match="launch_env.txt") as caught:
-        PaperEvalCommand().run(bound_arguments(tmp_path / "missing-run"))
+        PaperEvalCommand().run(scenario.bound_arguments(tmp_path / "missing-run"))
 
     assert "Traceback" not in str(caught.value)
 
@@ -297,7 +324,6 @@ def test_eval_command_rejects_a_served_model_from_another_checkpoint(
 
 
 def test_model_catalog_rejects_a_different_root():
-    from cygnus.adapters.generator import OpenAIModelCatalog
 
     catalog = OpenAIModelCatalog()
     catalog.list_models = lambda base_url, timeout: [
@@ -308,7 +334,6 @@ def test_model_catalog_rejects_a_different_root():
 
 
 def test_model_catalog_checks_every_replica_and_the_exact_served_name():
-    from cygnus.adapters.generator import OpenAIModelCatalog
 
     models = {
         "http://first/v1": [{"id": "policy", "root": "/checkpoint/final"}],
@@ -328,7 +353,6 @@ def test_model_catalog_checks_every_replica_and_the_exact_served_name():
 
 
 def test_model_catalog_rejects_a_non_string_root():
-    from cygnus.adapters.generator import OpenAIModelCatalog
 
     catalog = OpenAIModelCatalog()
     catalog.list_models = lambda base_url, timeout: [{"id": "policy", "root": 7}]
@@ -338,7 +362,6 @@ def test_model_catalog_rejects_a_non_string_root():
 
 
 def test_model_catalog_rejects_a_missing_root():
-    from cygnus.adapters.generator import OpenAIModelCatalog
 
     catalog = OpenAIModelCatalog()
     catalog.list_models = lambda base_url, timeout: [{"id": "policy"}]
@@ -348,7 +371,6 @@ def test_model_catalog_rejects_a_missing_root():
 
 
 def test_model_catalog_wraps_an_unreachable_endpoint():
-    from cygnus.adapters import generator
 
     def refuse(*args, **kwargs):
         raise urllib.error.URLError(ConnectionRefusedError("connection refused"))
@@ -361,7 +383,6 @@ def test_model_catalog_wraps_an_unreachable_endpoint():
 
 
 def test_model_catalog_normalizes_existing_local_and_remote_paths(tmp_path):
-    from cygnus.adapters.generator import OpenAIModelCatalog
 
     checkpoint = tmp_path / "final"
     checkpoint.mkdir()
@@ -383,28 +404,11 @@ def test_model_catalog_normalizes_existing_local_and_remote_paths(tmp_path):
 
 
 def test_model_catalog_reads_the_real_models_endpoint(tmp_path):
-    from cygnus.adapters.generator import OpenAIModelCatalog
 
     checkpoint = tmp_path / "final"
     checkpoint.mkdir()
-    requests = []
-
-    class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
-            requests.append(self.path)
-            body = json.dumps(
-                {"data": [{"id": "policy", "root": str(checkpoint)}]}
-            ).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-
-        def log_message(self, *args):
-            pass
-
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    endpoint = ModelsEndpoint(checkpoint)
+    server = make_server("127.0.0.1", 0, endpoint)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
@@ -415,7 +419,7 @@ def test_model_catalog_reads_the_real_models_endpoint(tmp_path):
         server.server_close()
         thread.join()
 
-    assert requests == ["/v1/models"]
+    assert endpoint.requests == ["/v1/models"]
 
 
 def test_eval_command_rejects_output_that_would_be_ignored(tmp_path):

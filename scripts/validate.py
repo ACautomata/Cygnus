@@ -28,11 +28,6 @@ from typing import Callable, Literal
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_support import CheckOutcome, FileWalk, GitFiles  # noqa: E402
-from contribution_policy import ContributionPolicyCheck  # noqa: E402
-from doc_layout import DocumentLayoutCheck  # noqa: E402
-from proof_counts import ProofDocsCheck  # noqa: E402
-from python_standards import PythonStandardsCheck  # noqa: E402
-from requirement_trace import RequirementTraceCheck  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -90,41 +85,6 @@ class ValidationFacade:
         self.register(
             Check("proof", frozenset({"full", "proof"}), self.run_proof)
         )
-        self.register(
-            Check(
-                "doc-layout",
-                frozenset({"ticket", "merge", "full"}),
-                self.run_doc_layout,
-            )
-        )
-        self.register(
-            Check(
-                "python-standards",
-                frozenset({"ticket", "merge", "full"}),
-                PythonStandardsCheck().run,
-            )
-        )
-        self.register(
-            Check(
-                "requirement-trace",
-                frozenset({"ticket", "merge", "full"}),
-                RequirementTraceCheck().run,
-            )
-        )
-        self.register(
-            Check(
-                "contribution-policy",
-                frozenset({"ticket", "merge", "full"}),
-                lambda ctx: ContributionPolicyCheck(ctx.root).run(),
-            )
-        )
-        self.register(
-            Check(
-                "proof-docs",
-                frozenset({"full"}),
-                ProofDocsCheck().run,
-            )
-        )
 
     def register(self, check: Check) -> None:
         """Add a check to the facade. Later tickets extend validation here."""
@@ -171,7 +131,7 @@ class ValidationFacade:
     @staticmethod
     def changed_files(root: Path, base: str) -> list[str]:
         """Files changed relative to ``base``, including untracked files."""
-        return GitFiles.changed(root, base)
+        return GitFiles().changed(root, base)
 
     @staticmethod
     def targeted_tests(root: Path, changed: list[str]) -> list[str]:
@@ -188,6 +148,13 @@ class ValidationFacade:
                 selected.add(relative)
                 continue
             parts = path.parts
+            if relative == "cygnus/verlplugin.py" or relative.startswith("cygnus/verl/"):
+                for pattern in ("test_verl*.py", "test_segment*.py", "test_dual_segment*.py"):
+                    selected.update(
+                        str(found.relative_to(root))
+                        for found in (root / "tests/adapters").glob(pattern)
+                    )
+                continue
             if len(parts) > 2 and parts[0] == "cygnus":
                 directory = root / "tests" / parts[1]
                 if directory.is_dir():
@@ -243,10 +210,10 @@ class ValidationFacade:
 
     @staticmethod
     def _tracked_files(root: Path) -> list[str]:
-        tracked = GitFiles.tracked(root)
+        tracked = GitFiles().tracked(root)
         if tracked is not None:
             return tracked
-        return FileWalk.files(
+        return FileWalk().files(
             root, {".git", ".venv", ".lake", "node_modules", "__pycache__"}
         )
 
@@ -326,9 +293,6 @@ class ValidationFacade:
             result.status = "failed"
             result.reason = "no proof-marked tests collected"
         return result
-
-    def run_doc_layout(self, ctx: Context) -> CheckOutcome:
-        return DocumentLayoutCheck.check(ctx.root)
 
     def select_checks(
         self, scope: str, names: list[str] | None

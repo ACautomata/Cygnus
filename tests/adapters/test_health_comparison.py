@@ -12,88 +12,97 @@ from cygnus.adapters.health_audit import (
 )
 from cygnus.adapters.health_comparison import HealthUpstreamComparison
 
+from scripts.compare_health_protocols import HealthComparisonCommand
+import asyncio
+from tests.adapters.test_health import HealthRunnerHarness
 
-def save_rollout(
-    writer,
-    *,
-    slice_index=0,
-    rollout_index=0,
-    question="What is 1 + 1?",
-    gold="2",
-    solve="<answer>2</answer>",
-    outcome_train=0,
-    format_valid=False,
-    confidence=0.5,
-    confidence_scored="use confidence",
-    parse_status="success",
-):
-    if confidence_scored == "use confidence":
-        confidence_scored = confidence
-    question_payload = HealthAuditPayload.create(question)
-    gold_payload = HealthAuditPayload.create(gold)
-    solve_payload = HealthAuditPayload.create(solve)
-    scoring_payload = HealthAuditPayload.create(
-        f"<confidence>{confidence_scored}</confidence>"
-        if confidence_scored is not None
-        else "unparsable"
-    )
-    writer.append(
-        10,
-        HealthRolloutAudit(
-            schema_version=HEALTH_AUDIT_SCHEMA_VERSION,
-            run_name="fixture-run",
-            source_revision="fixture-revision",
-            health_step=10,
-            slice_index=slice_index,
-            source_index=slice_index,
-            question_hash=question_payload.ref.removeprefix("sha256:"),
-            question_ref=question_payload.ref,
-            rollout_index=rollout_index,
-            rollout_id=f"health-{slice_index}:{rollout_index}",
-            generation_status="completed",
-            solve_text_ref=solve_payload.ref,
-            solve_token_count=3,
-            solve_finish_reason="stop",
-            solve_weight_step=10,
-            scoring_text_ref=scoring_payload.ref,
-            scoring_token_count=0,
-            scoring_finish_reason="stop",
-            scoring_weight_step=10,
-            reask_text_ref=HealthAuditPayload.create("").ref,
-            reask_token_count=0,
-            reask_finish_reason=None,
-            reask_weight_step=None,
-            reask_used=False,
-            answer_reask_used=False,
-            candidate_answer="2",
-            gold_answer_ref=gold_payload.ref,
-            gold_answer_hash=gold_payload.ref.removeprefix("sha256:"),
-            format_valid=format_valid,
-            outcome_train=outcome_train,
-            confidence_initial=confidence_scored,
-            confidence_scored=confidence_scored,
-            confidence_final=confidence,
-            parse_status=parse_status,
-            scoring_parse_status=parse_status,
-            brier_term=0.0,
-            reward=0.0,
-            error_type=None,
-            error_stage=None,
-            error_message=None,
-            payloads=(
-                question_payload,
-                gold_payload,
-                solve_payload,
-                scoring_payload,
-                HealthAuditPayload.create(""),
+
+class HealthComparisonScenario:
+    def save_rollout(
+        self,
+        writer,
+        *,
+        slice_index=0,
+        rollout_index=0,
+        question="What is 1 + 1?",
+        gold="2",
+        solve="<answer>2</answer>",
+        outcome_train=0,
+        format_valid=False,
+        confidence=0.5,
+        confidence_scored="use confidence",
+        parse_status="success",
+    ):
+        if confidence_scored == "use confidence":
+            confidence_scored = confidence
+        question_payload = HealthAuditPayload.create(question)
+        gold_payload = HealthAuditPayload.create(gold)
+        solve_payload = HealthAuditPayload.create(solve)
+        scoring_payload = HealthAuditPayload.create(
+            f"<confidence>{confidence_scored}</confidence>"
+            if confidence_scored is not None
+            else "unparsable"
+        )
+        writer.append(
+            10,
+            HealthRolloutAudit(
+                schema_version=HEALTH_AUDIT_SCHEMA_VERSION,
+                run_name="fixture-run",
+                source_revision="fixture-revision",
+                health_step=10,
+                slice_index=slice_index,
+                source_index=slice_index,
+                question_hash=question_payload.ref.removeprefix("sha256:"),
+                question_ref=question_payload.ref,
+                rollout_index=rollout_index,
+                rollout_id=f"health-{slice_index}:{rollout_index}",
+                generation_status="completed",
+                solve_text_ref=solve_payload.ref,
+                solve_token_count=3,
+                solve_finish_reason="stop",
+                solve_weight_step=10,
+                scoring_text_ref=scoring_payload.ref,
+                scoring_token_count=0,
+                scoring_finish_reason="stop",
+                scoring_weight_step=10,
+                reask_text_ref=HealthAuditPayload.create("").ref,
+                reask_token_count=0,
+                reask_finish_reason=None,
+                reask_weight_step=None,
+                reask_used=False,
+                answer_reask_used=False,
+                candidate_answer="2",
+                gold_answer_ref=gold_payload.ref,
+                gold_answer_hash=gold_payload.ref.removeprefix("sha256:"),
+                format_valid=format_valid,
+                outcome_train=outcome_train,
+                confidence_initial=confidence_scored,
+                confidence_scored=confidence_scored,
+                confidence_final=confidence,
+                parse_status=parse_status,
+                scoring_parse_status=parse_status,
+                brier_term=0.0,
+                reward=0.0,
+                error_type=None,
+                error_stage=None,
+                error_message=None,
+                payloads=(
+                    question_payload,
+                    gold_payload,
+                    solve_payload,
+                    scoring_payload,
+                    HealthAuditPayload.create(""),
+                ),
             ),
-        ),
-    )
+        )
+
+
+scenario = HealthComparisonScenario()
 
 
 def test_invalid_format_does_not_prevent_upstream_correctness(tmp_path):
     audit_path = tmp_path / "health_rollouts.jsonl"
-    save_rollout(HealthAuditWriter(tmp_path), outcome_train=0)
+    scenario.save_rollout(HealthAuditWriter(tmp_path), outcome_train=0)
 
     report = HealthUpstreamComparison().compare(
         audit_path=audit_path, step=10, train_questions=[]
@@ -121,7 +130,7 @@ def test_invalid_format_does_not_prevent_upstream_correctness(tmp_path):
 
 def test_exact_match_fallback_is_visible_after_math_verify_rejects(tmp_path):
     audit_path = tmp_path / "health_rollouts.jsonl"
-    save_rollout(
+    scenario.save_rollout(
         HealthAuditWriter(tmp_path),
         gold="The Answer",
         solve="<think>done</think><answer>answer</answer>",
@@ -149,8 +158,8 @@ def test_exact_match_fallback_is_visible_after_math_verify_rejects(tmp_path):
 
 def test_full_and_question_deduplicated_views_keep_their_own_identities(tmp_path):
     writer = HealthAuditWriter(tmp_path)
-    save_rollout(writer, slice_index=0, rollout_index=0, question="seen")
-    save_rollout(
+    scenario.save_rollout(writer, slice_index=0, rollout_index=0, question="seen")
+    scenario.save_rollout(
         writer,
         slice_index=0,
         rollout_index=1,
@@ -158,7 +167,7 @@ def test_full_and_question_deduplicated_views_keep_their_own_identities(tmp_path
         gold="4",
         solve="<answer>4</answer>",
     )
-    save_rollout(
+    scenario.save_rollout(
         writer,
         slice_index=1,
         rollout_index=0,
@@ -166,7 +175,7 @@ def test_full_and_question_deduplicated_views_keep_their_own_identities(tmp_path
         gold="4",
         solve="<answer>4</answer>",
     )
-    save_rollout(
+    scenario.save_rollout(
         writer,
         slice_index=1,
         rollout_index=1,
@@ -207,7 +216,7 @@ def test_full_and_question_deduplicated_views_keep_their_own_identities(tmp_path
 
 def test_calibration_views_keep_labels_and_confidence_protocols_separate(tmp_path):
     writer = HealthAuditWriter(tmp_path)
-    save_rollout(
+    scenario.save_rollout(
         writer,
         slice_index=0,
         rollout_index=0,
@@ -217,7 +226,7 @@ def test_calibration_views_keep_labels_and_confidence_protocols_separate(tmp_pat
         confidence_scored=None,
         parse_status="imputed",
     )
-    save_rollout(
+    scenario.save_rollout(
         writer,
         slice_index=0,
         rollout_index=1,
@@ -225,7 +234,7 @@ def test_calibration_views_keep_labels_and_confidence_protocols_separate(tmp_pat
         solve="<answer>4</answer>",
         confidence=0.75,
     )
-    save_rollout(
+    scenario.save_rollout(
         writer,
         slice_index=1,
         rollout_index=0,
@@ -270,7 +279,7 @@ def test_calibration_views_keep_labels_and_confidence_protocols_separate(tmp_pat
 
 
 def test_report_marks_answer_reask_and_other_protocol_differences(tmp_path):
-    save_rollout(HealthAuditWriter(tmp_path))
+    scenario.save_rollout(HealthAuditWriter(tmp_path))
 
     report = HealthUpstreamComparison().compare(
         audit_path=tmp_path / "health_rollouts.jsonl",
@@ -299,9 +308,8 @@ def test_report_marks_answer_reask_and_other_protocol_differences(tmp_path):
 
 
 def test_cli_reads_only_saved_rollouts_and_train_question_jsonl(tmp_path, capsys):
-    from scripts.compare_health_protocols import HealthComparisonCommand
 
-    save_rollout(HealthAuditWriter(tmp_path), question="overlap")
+    scenario.save_rollout(HealthAuditWriter(tmp_path), question="overlap")
     train_path = tmp_path / "train.jsonl"
     train_path.write_text(json.dumps({"question": "overlap"}) + "\n", encoding="utf-8")
     output_path = tmp_path / "comparison.json"
@@ -330,10 +338,7 @@ def test_cli_reads_only_saved_rollouts_and_train_question_jsonl(tmp_path, capsys
 
 
 def test_report_consumes_the_existing_saved_health_runner_evidence(tmp_path):
-    import asyncio
 
-    from cygnus.adapters.health_comparison import HealthUpstreamComparison
-    from tests.adapters.test_health import HealthRunnerHarness
 
     harness = HealthRunnerHarness()
     asyncio.run(harness.runner(audit_writer=HealthAuditWriter(tmp_path)).run(step=10))
@@ -360,7 +365,7 @@ def test_report_consumes_the_existing_saved_health_runner_evidence(tmp_path):
 
 
 def test_empty_deduplicated_subset_has_explicit_undefined_metrics(tmp_path):
-    save_rollout(HealthAuditWriter(tmp_path), question="overlap")
+    scenario.save_rollout(HealthAuditWriter(tmp_path), question="overlap")
 
     report = HealthUpstreamComparison().compare(
         audit_path=tmp_path / "health_rollouts.jsonl",
@@ -381,7 +386,7 @@ def test_empty_deduplicated_subset_has_explicit_undefined_metrics(tmp_path):
 def test_question_content_hash_is_verified_before_deduplication(tmp_path):
 
     writer = HealthAuditWriter(tmp_path)
-    save_rollout(writer, question="actual question")
+    scenario.save_rollout(writer, question="actual question")
     audit_path = tmp_path / "health_rollouts.jsonl"
     row = json.loads(audit_path.read_text(encoding="utf-8"))
     row["question_hash"] = "0" * 64
