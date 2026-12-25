@@ -60,6 +60,15 @@ Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；�
 4. CI 与 AI 审查通过后 **Squash and merge**（不加 `--delete-branch`）。
 5. 工作流自动关闭 `#42` 并删除远端 `feature/login` 分支；本地分支可自行 `git branch -D` 清理。
 
+### Cygnus 实验预发布
+
+提交训练服务器的实验必须来自 `release/<x.y.z>`，包括 smoke、pilot、正式训练和续训。执行顺序如下。
+
+1. 在 `feature/*` 完成开发、测试、计划生成和只读预检，通过 PR 合入 `develop`。禁止从 feature 分支直接提交实验。
+2. 从 `develop` 切出版本化 release 分支并推送。按下节建立面向 `main` 的发布 PR，在描述里关联实验 issue。实验验收前用 `Refs #N`，不要提前关闭实验票据。
+3. 提交服务器前在干净的 release 工作树执行 `bash scripts/check_experiment_release.sh`，将输出的分支与完整 SHA 记入发布 PR，只提交该版本。服务器使用同一 release 分支或按该 SHA 固定检出。后者需要本地已获取指向该 SHA 的 `origin/release/<x.y.z>` 引用。训练启动器会在创建运行目录前复查。
+4. 在发布 PR 中记录运行 ID、证据及验收结论。代码发生变化后更新 release 提交和记录，重新验证受影响的实验。验收后再按发布流程合入 `main` 并打标签。
+
 ### Release（`develop` → `main`）
 
 模板按 Git Flow 要求 `main` 只接收 `release/*` 与 `hotfix/*` 的 PR（不允许 `develop` 直接作为 PR head 合入 `main`）：

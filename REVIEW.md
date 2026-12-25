@@ -31,6 +31,7 @@ Copy the receipt at the end of the patch only after reading the entire patch.
 
 ## Cygnus
 
+- Flag training-server submissions from any branch outside `release/<x.y.z>`. Match the release SHA to the run evidence before approving an experimental release.
 - Follow changed training behavior through driver and worker processes. Distinguish CPU checks from accelerator evidence.
 - Use `docs/agents/gradient-policy-formalization.md` when a change adds or revises a gradient-policy claim.
 - Exercise behavior in tests. Do not add checks of documentation content or layout.

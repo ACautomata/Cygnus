@@ -204,6 +204,7 @@ if [[ "${PRECHECK_ONLY}" == "1" ]]; then
 fi
 
 
+bash "${REPO_ROOT}/scripts/check_experiment_release.sh"
 if ! "${PYTHON_EXECUTABLE}" \
     "${REPO_ROOT}/scripts/prepare_hotpotqa_run.py"; then
     echo "ERROR: cannot prepare or resume the frozen HotPotQA launch record" >&2

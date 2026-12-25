@@ -34,6 +34,7 @@ GPU_MEM_UTIL=${GPU_MEM_UTIL:-0.30}
 
 RUN_DIR="${PROJECT_ROOT}/runs/${RUN_NAME}"
 CKPT_DIR="${PROJECT_ROOT}/checkpoints/${RUN_NAME}"
+bash "${REPO_ROOT}/scripts/check_experiment_release.sh"
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}"
 trap 'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"' EXIT
 

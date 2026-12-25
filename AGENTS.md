@@ -3,6 +3,7 @@
 - **Issue tracker** — issues and specs live as GitHub issues via `gh`: `docs/agents/issue-tracker.md`.
 - **Triage labels** — Ordo triage roles: `docs/agents/triage-labels.md`.
 - **Contribution policy** — Git Flow branches, Conventional Commits, issue-linked pull requests: `docs/agents/git-flow.md`. Install local hooks once with `bash scripts/install_git_hooks.sh`.
+- **Training server** — experiments are prereleases. Submit only from `release/<x.y.z>`. Run `bash scripts/check_experiment_release.sh` before submission. See `docs/agents/git-flow.md`.
 - **Domain docs** — one `GLOSSARY.md` and root `docs/adr/`: `docs/agents/domain.md`.
 - **Workspace and validation** — worktree isolation, handoff, and `scripts/validate.py` scopes: `docs/agents/workspace-protocol.md`.
 - **Python standards** — Ordo pre-commit and CI rules in `python-rules.toml`.

@@ -76,6 +76,7 @@ fi
 RUN_DIR="${PROJECT_ROOT}/runs/${RUN_NAME}"
 CKPT_DIR="${CKPT_ROOT}/${RUN_NAME}"
 DIAG_DIR="${RUN_DIR}/reward_diagnostics"
+bash "${REPO_ROOT}/scripts/check_experiment_release.sh"
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}"
 trap 'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"' EXIT
 

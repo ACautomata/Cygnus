@@ -647,6 +647,7 @@ fi
 
 
 
+bash "${REPO_ROOT}/scripts/check_experiment_release.sh"
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}"
 if [[ -n "${ARM_RECORD_DIR}" ]]; then
     mkdir -p "${ARM_RECORD_DIR}"
