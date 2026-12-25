@@ -217,7 +217,7 @@ class SegmentEngine:
         global_step = int(
             tu.get_non_tensor_data(data=data, key="global_steps", default=0)
         )
-        if not SegmentGradientPilot.enabled(os.environ, global_step):
+        if not SegmentGradientPilot().enabled(os.environ, global_step):
             raise ValueError(
                 "ST segment gradients were retained outside the explicit pilot"
             )

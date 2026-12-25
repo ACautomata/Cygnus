@@ -14,14 +14,21 @@ ROOT = Path(__file__).resolve().parents[2]
 COMMAND = ROOT / "scripts" / "audit_information_state.py"
 
 
-def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(COMMAND), *args],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+class JointPolicyCliScenario:
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(COMMAND), *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+
+    def report_path_not_written(self, tmp_path: Path) -> bool:
+        return not (tmp_path / "report.json").exists()
+
+
+scenario = JointPolicyCliScenario()
 
 
 def test_deterministic_verifier_refutes_marginal_to_conditional_optimum(tmp_path: Path) -> None:
@@ -29,7 +36,7 @@ def test_deterministic_verifier_refutes_marginal_to_conditional_optimum(tmp_path
     claim_path = ROOT / "examples" / "audit" / "joint-policy-det-counterexample.json"
     output_path = tmp_path / "report.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 1, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
@@ -82,7 +89,7 @@ def test_deterministic_full_information_joint_optimum_preserves_accuracy(tmp_pat
     }
     claim_path = tmp_path / "accuracy.json"
     claim_path.write_text(json.dumps(claim), encoding="utf-8")
-    result = run_cli("--input", str(claim_path), "--output", str(tmp_path / "report.json"))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(tmp_path / "report.json"))
 
     assert result.returncode == 1, result.stderr
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
@@ -101,7 +108,7 @@ def test_stochastic_latent_joint_optimum_strictly_reverses_accuracy(tmp_path: Pa
     claim_path = tmp_path / "stochastic.json"
     claim_path.write_text(json.dumps(claim), encoding="utf-8")
     output = tmp_path / "report.json"
-    result = run_cli("--input", str(claim_path), "--output", str(output))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output))
 
     assert result.returncode == 1, result.stderr
     report = json.loads(output.read_text(encoding="utf-8"))
@@ -124,7 +131,7 @@ def test_incompatible_environment_declaration_fails_without_inventing_probabilit
     claim_path = tmp_path / "invalid.json"
     claim_path.write_text(json.dumps(claim), encoding="utf-8")
     output = tmp_path / "report.json"
-    result = run_cli("--input", str(claim_path), "--output", str(output))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output))
 
     assert result.returncode == 2
     assert not output.exists()
@@ -151,7 +158,7 @@ def test_stochastic_properness_positive_control_uses_one_reporting_state(tmp_pat
     source = tmp_path / "positive.json"
     source.write_text(json.dumps(claim), encoding="utf-8")
     output = tmp_path / "report.json"
-    result = run_cli("--input", str(source), "--output", str(output))
+    result = scenario.run_cli("--input", str(source), "--output", str(output))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output.read_text(encoding="utf-8"))
@@ -167,7 +174,7 @@ def test_stochastic_properness_positive_control_uses_one_reporting_state(tmp_pat
 def test_independent_rational_program_rediscovers_and_matches_inversion(tmp_path: Path) -> None:
     source = ROOT / "examples" / "audit" / "joint-policy-stochastic-inversion.json"
     output = tmp_path / "report.json"
-    assert run_cli("--input", str(source), "--output", str(output)).returncode == 1
+    assert scenario.run_cli("--input", str(source), "--output", str(output)).returncode == 1
 
     recompute = subprocess.run(
         [
@@ -201,7 +208,7 @@ def test_independent_rational_program_rediscovers_and_matches_inversion(tmp_path
 def test_checked_in_stochastic_witness_has_minimal_full_distribution(tmp_path: Path) -> None:
     source = ROOT / "examples" / "audit" / "joint-policy-stochastic-inversion.json"
     output = tmp_path / "report.json"
-    assert run_cli("--input", str(source), "--output", str(output)).returncode == 1
+    assert scenario.run_cli("--input", str(source), "--output", str(output)).returncode == 1
     report = json.loads(output.read_text(encoding="utf-8"))
     atoms = report["counterexample"]["full_distribution"]
     assert len(atoms) == 6
@@ -216,14 +223,10 @@ def test_unqualified_cross_layer_probability_declaration_fails(tmp_path: Path) -
     claim["environment"]["p"] = "1/2"
     source = tmp_path / "bad.json"
     source.write_text(json.dumps(claim), encoding="utf-8")
-    result = run_cli("--input", str(source), "--output", str(tmp_path / "report.json"))
+    result = scenario.run_cli("--input", str(source), "--output", str(tmp_path / "report.json"))
     assert result.returncode == 2
     assert "unqualified" in result.stderr
-    assert report_path_not_written(tmp_path)
-
-
-def report_path_not_written(tmp_path: Path) -> bool:
-    return not (tmp_path / "report.json").exists()
+    assert scenario.report_path_not_written(tmp_path)
 
 
 def test_joint_policy_rejects_json_float_weight_and_confidence(tmp_path: Path) -> None:
@@ -244,7 +247,7 @@ def test_joint_policy_rejects_json_float_weight_and_confidence(tmp_path: Path) -
         source = tmp_path / f"float-{field}.json"
         source.write_text(json.dumps(payload), encoding="utf-8")
         output = tmp_path / f"{field}-report.json"
-        result = run_cli("--input", str(source), "--output", str(output))
+        result = scenario.run_cli("--input", str(source), "--output", str(output))
         assert result.returncode == 2, field
         assert "float" in result.stderr, field
         assert not output.exists(), field

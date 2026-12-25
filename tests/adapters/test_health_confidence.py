@@ -9,6 +9,8 @@ from cygnus.adapters.health_audit import HealthRolloutAudit
 from cygnus.adapters.health_confidence import HealthConfidenceAnalysis
 from cygnus.reward.calibration import Calibrator
 
+from cygnus.health.confidence import HealthConfidenceAnalysis as InnerAnalysis
+
 
 class ConfidenceAuditFixture:
     """构造 #26 记录，不引入另一种持久化格式。"""
@@ -447,7 +449,6 @@ def test_question_binary_auroc_is_separate_from_mean_outcome_auroc(health_audits
 
 
 def test_moved_inner_confidence_api_preserves_known_result(health_audits):
-    from cygnus.health.confidence import HealthConfidenceAnalysis as InnerAnalysis
 
     result = InnerAnalysis().analyze(health_audits).as_row()
     compatibility_result = HealthConfidenceAnalysis().analyze(health_audits).as_row()

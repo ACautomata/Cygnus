@@ -15,7 +15,7 @@ from tests.reward.fakes import FakeScorer
 from tests.reward.test_entry_bimodal import (
     BimodalEntryHarness,
     BimodalRollouts,
-    bimodal_config,
+    scenario,
 )
 
 
@@ -30,7 +30,7 @@ def test_bimodal_entry_imputes_a_group_where_every_confidence_failed():
         reasks={"r1": "bad", "r2": "bad"},
     )
 
-    result = BimodalEntryHarness().score(records, scorer, bimodal_config())
+    result = BimodalEntryHarness().score(records, scorer, scenario.bimodal_config())
 
     assert [entry.diagnostic.parse_status for entry in result.entries] == [
         ParseStatus.IMPUTED,
@@ -48,7 +48,7 @@ def test_bimodal_entry_records_the_tau_its_config_carried():
     scorer = FakeScorer(scores={"r1": "<confidence>0.8</confidence>"})
 
     result = BimodalEntryHarness().score(
-        [record], scorer, bimodal_config(tau=0.35)
+        [record], scorer, scenario.bimodal_config(tau=0.35)
     )
 
     assert result.entries[0].diagnostic.reward_tau == pytest.approx(0.35)

@@ -31,6 +31,8 @@ from cygnus.reward.shape import (
 )
 from tests.reward.fakes import FakeScorer
 
+from cygnus.reward.model import RolloutRecord
+
 FORMULA = RewardFormula()
 
 
@@ -104,27 +106,30 @@ class FixedSelector:
         return FixedShape()
 
 
-def entry_with_selector(selector):
-    confidence_parser = ConfidenceParser()
-    return RewardEntry(
-        scorer=FakeScorer(scores={"r1": "<confidence>0.5</confidence>"}),
-        config=RewardConfig(
-            ConfidenceSource.SCORING_SEGMENT,
-            reward_shape=RewardShapeKind.PAPER,
-        ),
-        rubric=Rubric(),
-        confidence_parser=confidence_parser,
-        format_rule=FormatRule(confidence_parser),
-        answer_extractor=AnswerExtractor(),
-        outcome_judge=OutcomeJudge(),
-        reward_formula=FORMULA,
-        calibrator=Calibrator(),
-        shape_selector=selector,
-    )
+class ConfigInvariantsScenario:
+    def entry_with_selector(self, selector):
+        confidence_parser = ConfidenceParser()
+        return RewardEntry(
+            scorer=FakeScorer(scores={"r1": "<confidence>0.5</confidence>"}),
+            config=RewardConfig(
+                ConfidenceSource.SCORING_SEGMENT,
+                reward_shape=RewardShapeKind.PAPER,
+            ),
+            rubric=Rubric(),
+            confidence_parser=confidence_parser,
+            format_rule=FormatRule(confidence_parser),
+            answer_extractor=AnswerExtractor(),
+            outcome_judge=OutcomeJudge(),
+            reward_formula=FORMULA,
+            calibrator=Calibrator(),
+            shape_selector=selector,
+        )
+
+
+scenario = ConfigInvariantsScenario()
 
 
 def test_entry_uses_the_injected_shape_selector():
-    from cygnus.reward.model import RolloutRecord
 
     selector = FixedSelector()
     record = RolloutRecord(
@@ -135,7 +140,7 @@ def test_entry_uses_the_injected_shape_selector():
         gold_answer="4",
     )
 
-    entry = entry_with_selector(selector)
+    entry = scenario.entry_with_selector(selector)
     result = entry.score_batch([record])
 
     assert len(selector.calls) == 1

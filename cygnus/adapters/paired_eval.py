@@ -320,22 +320,29 @@ class PairedEvaluationRun:
         self.training_prompt_builder = (
             training_prompt_builder or ReflectiveTrainingPromptBuilder()
         )
-        self.output_dir = Path(output_dir)
+        output_dir = Path(output_dir)
         self.confidence_interpreter = ConfidenceResponseInterpreter(
             strict_parser=confidence_parser
         )
         self.solve_log = JsonlRecordLog(
-            self.output_dir / "solve_segments.jsonl"
+            output_dir / "solve_segments.jsonl"
         )
         self.confidence_log = JsonlRecordLog(
-            self.output_dir / "confidence_records.jsonl"
+            output_dir / "confidence_records.jsonl"
         )
         self.request_audit_log = JsonlRecordLog(
-            self.output_dir / "request_audit.jsonl"
+            output_dir / "request_audit.jsonl"
         )
-        self.summary_path = self.output_dir / "summary.json"
         self.bootstrap_config = bootstrap_config or BootstrapConfig()
         self.saved_training_solve = bool(saved_training_solve)
+
+    @property
+    def output_dir(self) -> Path:
+        return self.solve_log.path.parent
+
+    @property
+    def summary_path(self) -> Path:
+        return self.output_dir / "summary.json"
 
     def run(
         self,

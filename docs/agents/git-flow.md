@@ -138,4 +138,4 @@ python3 .github/scripts/bootstrap_repo.py --dry-run  # 预览
 
 ## Python 提交前检查
 
-`pre-commit` 除分支名外，还会运行 `python3 .githooks/lib/lint_python.py --staged` 检查暂存区 `.py` 文件的 Python OOP/组合规则（参数与覆盖范围说明见 `python-rules.toml` 头部注释，规则码见 `lint_python.py` docstring）。CI 的 `git-flow` 检查全量代码。存量违规按文件和诊断记录在 `.githooks/python-baseline.json`，新增违规会阻断提交。pytest 入口和 fixture 允许使用函数。单元测试由 Validate 运行。
+`pre-commit` 除分支名外，还会运行 `python3 .githooks/lib/lint_python.py --staged` 检查暂存区 `.py` 文件的 Python OOP/组合规则（参数与覆盖范围说明见 `python-rules.toml` 头部注释，规则码见 `lint_python.py` docstring）。CI 的 `git-flow` 检查全量代码。所有违规均阻断检查。pytest 入口和 fixture 允许使用函数。单元测试由 Validate 运行。

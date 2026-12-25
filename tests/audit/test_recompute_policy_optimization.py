@@ -15,27 +15,30 @@ RECOMPUTE = ROOT / "scripts/recompute_policy_optimization.py"
 EXAMPLE = ROOT / "examples/audit/policy-optimization-low-confidence.json"
 
 
-def _report(tmp_path: Path) -> Path:
-    output = tmp_path / "low.report.json"
-    result = subprocess.run(
-        [sys.executable, str(AUDIT), "--input", str(EXAMPLE), "--output", str(output)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    return output
+class RecomputePolicyOptimizationScenario:
+    def _report(self, tmp_path: Path) -> Path:
+        output = tmp_path / "low.report.json"
+        result = subprocess.run(
+            [sys.executable, str(AUDIT), "--input", str(EXAMPLE), "--output", str(output)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, result.stdout + result.stderr
+        return output
+
+    def _recompute(self, report: Path) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(RECOMPUTE), "--input", str(EXAMPLE), "--report", str(report)],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
 
-def _recompute(report: Path) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(RECOMPUTE), "--input", str(EXAMPLE), "--report", str(report)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+scenario = RecomputePolicyOptimizationScenario()
 
 
 def test_recompute_source_has_no_cygnus_imports() -> None:
@@ -43,8 +46,8 @@ def test_recompute_source_has_no_cygnus_imports() -> None:
 
 
 def test_recompute_matches_checked_in_low_confidence_example(tmp_path: Path) -> None:
-    report = _report(tmp_path)
-    result = _recompute(report)
+    report = scenario._report(tmp_path)
+    result = scenario._recompute(report)
     assert result.returncode == 0, result.stdout + result.stderr
     checked = json.loads(result.stdout)
     assert checked["status"] == "match"
@@ -58,7 +61,7 @@ def test_recompute_matches_checked_in_low_confidence_example(tmp_path: Path) -> 
 
 
 def test_recompute_detects_tampered_exact_gradient_and_mc_trajectory(tmp_path: Path) -> None:
-    report = _report(tmp_path)
+    report = scenario._report(tmp_path)
     payload = json.loads(report.read_text(encoding="utf-8"))
     arms = {arm["arm"]["arm_id"]: arm for arm in payload["policy_optimization"]["arms"]}
     arm = arms["paper_leave_one_out_sampled"]
@@ -67,7 +70,7 @@ def test_recompute_detects_tampered_exact_gradient_and_mc_trajectory(tmp_path: P
     arm["monte_carlo"]["trace"][0]["next_weights"]["correct_low"] = "1/999"
     report.write_text(json.dumps(payload), encoding="utf-8")
 
-    result = _recompute(report)
+    result = scenario._recompute(report)
     assert result.returncode == 1
     checked = json.loads(result.stdout)
     assert checked["status"] == "mismatch"

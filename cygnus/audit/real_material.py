@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
 
-from cygnus.audit.exact import ExactRational
+from cygnus.audit.exact import exact_rational
 from cygnus.audit.model import AuditDeclarationError
 
 
@@ -135,12 +135,12 @@ class TrajectoryRecord:
             if value is not None and (not isinstance(value, str) or not value):
                 raise AuditDeclarationError(f"trajectory {name} must be a non-empty string")
         if self.confidence is not None:
-            confidence = ExactRational.parse(self.confidence, "confidence")
+            confidence = exact_rational.parse(self.confidence, "confidence")
             if not 0 <= confidence <= 1:
                 raise AuditDeclarationError("trajectory confidence must lie in [0,1]")
             object.__setattr__(self, "confidence", confidence)
         if self.outcome is not None:
-            outcome = ExactRational.parse(self.outcome, "outcome")
+            outcome = exact_rational.parse(self.outcome, "outcome")
             if not 0 <= outcome <= 1:
                 raise AuditDeclarationError("trajectory outcome must lie in [0,1]")
             object.__setattr__(self, "outcome", outcome)
@@ -161,13 +161,13 @@ class TrajectoryRecord:
                         f"duplicate reward component {name!r}"
                     )
                 seen.add(name)
-                normalized.append((name, ExactRational.parse(value, f"reward_components.{name}")))
+                normalized.append((name, exact_rational.parse(value, f"reward_components.{name}")))
             object.__setattr__(self, "reward_components", tuple(normalized))
         if self.token is not None:
             if not self.token or any(not isinstance(item, str) or not item for item in self.token):
                 raise AuditDeclarationError("trajectory token must be a non-empty string list")
         if self.logprob is not None:
-            values = tuple(ExactRational.parse(item, "logprob") for item in self.logprob)
+            values = tuple(exact_rational.parse(item, "logprob") for item in self.logprob)
             if any(value > 0 for value in values):
                 raise AuditDeclarationError("trajectory logprob values must be <= 0")
             object.__setattr__(self, "logprob", values)

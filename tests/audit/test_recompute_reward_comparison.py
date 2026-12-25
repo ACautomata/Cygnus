@@ -11,18 +11,22 @@ RECOMPUTE = ROOT / "scripts/recompute_joint_policy.py"
 STUDY = ROOT / "examples/audit/reward-comparison-study.json"
 
 
-def _report(tmp_path: Path) -> Path:
-    output = tmp_path / "reward-report.json"
-    result = subprocess.run(
-        [sys.executable, str(AUDIT), "--input", str(STUDY), "--output", str(output), "--reward-comparison"],
-        cwd=ROOT, capture_output=True, text=True, check=False,
-    )
-    assert result.returncode == 1, result.stdout + result.stderr
-    return output
+class RecomputeRewardComparisonScenario:
+    def _report(self, tmp_path: Path) -> Path:
+        output = tmp_path / "reward-report.json"
+        result = subprocess.run(
+            [sys.executable, str(AUDIT), "--input", str(STUDY), "--output", str(output), "--reward-comparison"],
+            cwd=ROOT, capture_output=True, text=True, check=False,
+        )
+        assert result.returncode == 1, result.stdout + result.stderr
+        return output
+
+
+scenario = RecomputeRewardComparisonScenario()
 
 
 def test_independent_exact_recomputation_matches_derived_candidate_set(tmp_path):
-    report = _report(tmp_path)
+    report = scenario._report(tmp_path)
     result = subprocess.run(
         [sys.executable, str(RECOMPUTE), "--input", str(STUDY), "--report", str(report), "--reward-comparison"],
         cwd=ROOT, capture_output=True, text=True, check=False,
@@ -58,7 +62,7 @@ def test_independent_exact_recomputation_matches_derived_candidate_set(tmp_path)
 
 
 def test_independent_recomputation_rejects_a_tampered_brier_value(tmp_path):
-    report = _report(tmp_path)
+    report = scenario._report(tmp_path)
     payload = json.loads(report.read_text())
     for candidate in payload["reward_comparison"]["candidates"]:
         if candidate["candidate_id"] == "brier_extra_1":
@@ -117,7 +121,7 @@ def test_independent_recomputation_matches_declared_extension_and_exclusion(tmp_
 
 
 def test_independent_recomputation_rejects_tampered_candidate_derivation(tmp_path):
-    report = _report(tmp_path)
+    report = scenario._report(tmp_path)
     payload = json.loads(report.read_text(encoding="utf-8"))
     for candidate in payload["reward_comparison"]["candidates"]:
         if candidate["candidate_id"] == "spherical":

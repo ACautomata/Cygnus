@@ -77,8 +77,7 @@ class RecordingTransferQueue:
 class TensorDictBatchFactory:
     """The pinned verl list-of-dicts conversion, using the installed library."""
 
-    @staticmethod
-    def list_of_dict_to_tensordict(fields):
+    def list_of_dict_to_tensordict(self, fields):
         keys = fields[0].keys()
         columns = {key: [field[key] for field in fields] for key in keys}
         values = {}
@@ -98,12 +97,12 @@ class CompletedTqRollout:
     """Drive one completed dual-segment rollout through the public adapter."""
 
     def __init__(self, scoring_text=None):
-        generation = DualSegmentRolloutFixture.generation(0.8)
+        generation = DualSegmentRolloutFixture().generation(0.8)
         if scoring_text is not None:
-            generation = DualSegmentRolloutFixture.generation(
+            generation = DualSegmentRolloutFixture().generation(
                 0.8, text=scoring_text
             )
-        self.output = DualSegmentRolloutFixture.solve_output([2, 3, 4])
+        self.output = DualSegmentRolloutFixture().solve_output([2, 3, 4])
         fields, tokenizer = RolloutHarness().extra_fields(
             [self.output], [generation]
         )
@@ -112,9 +111,9 @@ class CompletedTqRollout:
         self.worker = DualSegmentAgentLoopWorker(
             expander=DualSegmentBatchExpander(
                 tokenizer,
-                converter=DualSegmentRolloutFixture.converter(tokenizer),
+                converter=DualSegmentRolloutFixture().converter(tokenizer),
             ),
-            reward_manager=DualSegmentRolloutFixture.segment_manager(tokenizer),
+            reward_manager=DualSegmentRolloutFixture().segment_manager(tokenizer),
             writer=DualSegmentTransferQueueWriter(
                 tensordict_module=TensorDictBatchFactory(), queue=self.queue
             ),
@@ -122,7 +121,7 @@ class CompletedTqRollout:
         )
 
     def run(self):
-        return self.run_with(DualSegmentRolloutFixture.make_kwargs(0))
+        return self.run_with(DualSegmentRolloutFixture().make_kwargs(0))
 
     def run_with(self, kwargs):
         return asyncio.run(self.worker.postprocess(self.output, kwargs, False))
@@ -131,8 +130,7 @@ class CompletedTqRollout:
 class NestedTensorRows:
     """Read ragged rows without converting through a lossy list API."""
 
-    @staticmethod
-    def read(value):
+    def read(self, value):
         return [row.tolist() for row in value.unbind()]
 
 
@@ -150,18 +148,18 @@ def test_completed_rollout_writes_replayable_real_tensordict_segments():
     assert saved["question"] == QUESTION
     assert saved["gold_answer"] == GOLD_ANSWER
     assert saved["raw_prompt"][0]["role"] == "system"
-    assert NestedTensorRows.read(fields["responses"]) == [[2, 3, 4], [20, 21]]
-    assert NestedTensorRows.read(fields["rollout_log_probs"]) == [
+    assert NestedTensorRows().read(fields["responses"]) == [[2, 3, 4], [20, 21]]
+    assert NestedTensorRows().read(fields["rollout_log_probs"]) == [
         pytest.approx([-0.1, -0.2, -0.3]),
         pytest.approx([-0.4, -0.5]),
     ]
-    assert NestedTensorRows.read(fields["response_mask"]) == [[1, 1, 1], [1, 1]]
-    assert NestedTensorRows.read(fields["loss_mask"]) == [[1, 1, 1], [1, 1]]
-    assert NestedTensorRows.read(fields["rm_scores"]) == [
+    assert NestedTensorRows().read(fields["response_mask"]) == [[1, 1, 1], [1, 1]]
+    assert NestedTensorRows().read(fields["loss_mask"]) == [[1, 1, 1], [1, 1]]
+    assert NestedTensorRows().read(fields["rm_scores"]) == [
         pytest.approx([0.0, 0.0, 1.48]),
         pytest.approx([0.0, 0.96]),
     ]
-    assert NestedTensorRows.read(fields["position_ids"]) == [
+    assert NestedTensorRows().read(fields["position_ids"]) == [
         [0, 1, 2, 3, 4],
         [0, 1, 2, 3],
     ]
@@ -203,11 +201,11 @@ def test_invalid_scoring_retains_tokens_but_masks_reward_and_loss():
     rollout.run()
     fields = rollout.queue.calls[0]["fields"]
 
-    assert NestedTensorRows.read(fields["responses"])[1] == [20, 21]
-    assert NestedTensorRows.read(fields["response_mask"])[1] == [0, 0]
-    assert NestedTensorRows.read(fields["loss_mask"])[1] == [0, 0]
-    assert NestedTensorRows.read(fields["attention_mask"])[1] == [1, 1, 1, 1]
-    assert NestedTensorRows.read(fields["rm_scores"])[1] == [0.0, 0.0]
+    assert NestedTensorRows().read(fields["responses"])[1] == [20, 21]
+    assert NestedTensorRows().read(fields["response_mask"])[1] == [0, 0]
+    assert NestedTensorRows().read(fields["loss_mask"])[1] == [0, 0]
+    assert NestedTensorRows().read(fields["attention_mask"])[1] == [1, 1, 1, 1]
+    assert NestedTensorRows().read(fields["rm_scores"])[1] == [0.0, 0.0]
     info = list(fields["extra_fields"])[1]["reward_extra_info"]
     assert info["failure_reason"] == "missing_analysis"
 
@@ -364,7 +362,7 @@ def test_rollout_input_uses_one_row_object_arrays_at_the_dataproto_seam():
     rollout.worker.protocol_module = type(
         "Protocol", (), {"DataProto": StrictDataProto}
     )
-    kwargs = DualSegmentRolloutFixture.make_kwargs(0)
+    kwargs = DualSegmentRolloutFixture().make_kwargs(0)
     kwargs["reward_model"] = {"style": "rule", "ground_truth": "7"}
 
     data = rollout.worker._rollout_data(rollout.output, kwargs)

@@ -299,9 +299,8 @@ class SegmentGradientPilot:
 
     ENV = "CYGNUS_ST_GRADIENT_PILOT"
 
-    @classmethod
-    def enabled(cls, environ: Mapping[str, str], global_step: int) -> bool:
-        if environ.get(cls.ENV) != "1":
+    def enabled(self, environ: Mapping[str, str], global_step: int) -> bool:
+        if environ.get(self.ENV) != "1":
             return False
         if environ.get(SEGMENT_LOSS_MODE_ENV) != SEGMENT_LOSS_MODE:
             raise ValueError("ST gradient pilot requires joint_token_mean")
@@ -317,7 +316,7 @@ class SegmentLossTrace:
         self.enabled = False
 
     def activate(self, environ: Mapping[str, str], global_step: int) -> bool:
-        self.enabled = SegmentGradientPilot.enabled(environ, global_step)
+        self.enabled = SegmentGradientPilot().enabled(environ, global_step)
         return self.enabled
 
 

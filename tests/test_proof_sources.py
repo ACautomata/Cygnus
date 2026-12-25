@@ -19,15 +19,14 @@ FORBIDDEN = re.compile(r"\b(sorry|admit|native_decide|axiom)\b")
 class FrontierSources:
     """Locate every Lean source compiled into the Frontier package."""
 
-    @staticmethod
-    def files() -> list[Path]:
+    def files(self) -> list[Path]:
         frontier = PROOFS / "Frontier"
         return sorted([*frontier.rglob("*.lean"), PROOFS / "Frontier.lean"])
 
 
 def test_frontier_sources_avoid_unsound_shortcuts() -> None:
     violations = []
-    for path in FrontierSources.files():
+    for path in FrontierSources().files():
         source = path.read_text(encoding="utf-8")
         found = FORBIDDEN.findall(source)
         if found:

@@ -5,6 +5,8 @@ import pytest
 
 from cygnus.adapters.eval import EvaluationConfigLoader
 
+from cygnus.adapters.eval import EvaluationConfigLoader as Loader
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -337,7 +339,6 @@ def test_loader_rejects_an_unset_environment_variable(tmp_path):
 
 
 def test_external_preset_matches_local_preset_protocol_when_expanded():
-    from cygnus.adapters.eval import EvaluationConfigLoader as Loader
 
     local = Loader().load(ROOT / "configs" / "eval" / "paper-all.json")
     external = Loader(

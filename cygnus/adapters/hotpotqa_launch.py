@@ -1493,6 +1493,9 @@ class HotpotQaPrecheckProbes:
     plugins: HotpotQaPluginProbe
     row_reader: ParquetRowReaderPort
 
+    def check_checkout(self, settings: HotpotQaLaunchSettings) -> None:
+        self.verl_checkout.validate(settings.verl_das_root)
+
     @classmethod
     def production(cls, settings: HotpotQaLaunchSettings) -> "HotpotQaPrecheckProbes":
         return cls(
@@ -1563,7 +1566,7 @@ class HotpotQaPrecheck:
             "verl_checkout",
             checks,
             failures,
-            lambda: self.probes.verl_checkout.validate(settings.verl_das_root),
+            lambda: self.probes.check_checkout(settings),
         )
         self._run_check(
             "python_environment",

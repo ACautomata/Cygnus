@@ -131,7 +131,7 @@ class ValidationFacade:
     @staticmethod
     def changed_files(root: Path, base: str) -> list[str]:
         """Files changed relative to ``base``, including untracked files."""
-        return GitFiles.changed(root, base)
+        return GitFiles().changed(root, base)
 
     @staticmethod
     def targeted_tests(root: Path, changed: list[str]) -> list[str]:
@@ -210,10 +210,10 @@ class ValidationFacade:
 
     @staticmethod
     def _tracked_files(root: Path) -> list[str]:
-        tracked = GitFiles.tracked(root)
+        tracked = GitFiles().tracked(root)
         if tracked is not None:
             return tracked
-        return FileWalk.files(
+        return FileWalk().files(
             root, {".git", ".venv", ".lake", "node_modules", "__pycache__"}
         )
 

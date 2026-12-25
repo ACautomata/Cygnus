@@ -118,12 +118,7 @@ class RowFactory:
 class PrecheckFixture:
     def __init__(self, tmp_path: Path):
         self.tmp_path = tmp_path
-        self.model = tmp_path / "model"
-        self.data = tmp_path / "data"
         self.persistent_root = PersistentTestRoot("precheck")
-        self.persistent = self.persistent_root.path
-        self.verl_das = tmp_path / "verl-das"
-        self.python_packages = tmp_path / "python-packages"
         for directory in (
             self.model,
             self.data,
@@ -134,7 +129,6 @@ class PrecheckFixture:
             directory.mkdir(parents=True, exist_ok=True)
         for name in ("train", "test"):
             (self.data / f"{name}.parquet").write_bytes(b"placeholder")
-        self.launcher = tmp_path / "launch.sh"
         self.launcher.write_text("#!/usr/bin/env bash\n", encoding="utf-8")
         self.rows = RowFactory()
         self.mounts = RecordingMountProbe()
@@ -147,6 +141,30 @@ class PrecheckFixture:
             self.rows.split("train", 20_000),
             self.rows.split("test", 500),
         )
+
+    @property
+    def model(self) -> Path:
+        return self.tmp_path / "model"
+
+    @property
+    def data(self) -> Path:
+        return self.tmp_path / "data"
+
+    @property
+    def persistent(self) -> Path:
+        return self.persistent_root.path
+
+    @property
+    def verl_das(self) -> Path:
+        return self.tmp_path / "verl-das"
+
+    @property
+    def python_packages(self) -> Path:
+        return self.tmp_path / "python-packages"
+
+    @property
+    def launcher(self) -> Path:
+        return self.tmp_path / "launch.sh"
 
     def env(self, **overrides: str) -> dict[str, str]:
         values = {

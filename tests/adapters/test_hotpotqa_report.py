@@ -73,15 +73,11 @@ class ReportRunFixture:
     def __init__(self, tmp_path: Path, mode: str = "full") -> None:
         self.tmp_path = tmp_path
         self.mode = mode
-        self.model = tmp_path / "model"
-        self.data = tmp_path / "data"
         self.persistent_root = PersistentTestRoot("report")
-        self.persistent = self.persistent_root.path
         for directory in (self.model, self.data, self.persistent):
             directory.mkdir(parents=True, exist_ok=True)
         self.data.joinpath("train.parquet").write_bytes(b"train")
         self.data.joinpath("test.parquet").write_bytes(b"test")
-        self.launcher_source = tmp_path / "source-launcher.sh"
         self.launcher_source.write_text(
             "\n".join(
                 [
@@ -95,9 +91,7 @@ class ReportRunFixture:
             ),
             encoding="utf-8",
         )
-        self.verl_das = tmp_path / "verl-das"
         self.verl_das.mkdir(parents=True, exist_ok=True)
-        self.python_packages = tmp_path / "python-packages"
         self.python_packages.mkdir(parents=True, exist_ok=True)
         self.run_name = f"hotpotqa-{mode}-20261216-abcdef1"
         self.expected_steps = 312 if mode == "full" else 4
@@ -107,8 +101,38 @@ class ReportRunFixture:
             GrpoRecipe.load(HOTPOTQA_RECIPE)
         )
         self.layout = prepared.layout
-        self.run_dir = self.layout.run_dir
-        self.ckpt_dir = self.layout.ckpt_dir
+
+    @property
+    def model(self) -> Path:
+        return self.tmp_path / "model"
+
+    @property
+    def data(self) -> Path:
+        return self.tmp_path / "data"
+
+    @property
+    def persistent(self) -> Path:
+        return self.persistent_root.path
+
+    @property
+    def launcher_source(self) -> Path:
+        return self.tmp_path / "source-launcher.sh"
+
+    @property
+    def verl_das(self) -> Path:
+        return self.tmp_path / "verl-das"
+
+    @property
+    def python_packages(self) -> Path:
+        return self.tmp_path / "python-packages"
+
+    @property
+    def run_dir(self) -> Path:
+        return self.layout.run_dir
+
+    @property
+    def ckpt_dir(self) -> Path:
+        return self.layout.ckpt_dir
 
     def _env(self) -> dict[str, str]:
         return {

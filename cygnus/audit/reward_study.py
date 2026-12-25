@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 from typing import Any
 
-from cygnus.audit.exact import ExactRational
+from cygnus.audit.exact import exact_rational
 from cygnus.audit.joint_policy import JointPolicyEnvironment
 from cygnus.audit.model import AuditDeclarationError, EnvironmentKind
 from cygnus.audit.reward_comparison import (
@@ -35,7 +35,7 @@ class CandidateExtension:
                 raise AuditDeclarationError(
                     f"candidate extension {self.kind!r} requires a parameter"
                 )
-            ExactRational.parse(self.parameter, f"candidate extension {self.kind} parameter")
+            exact_rational.parse(self.parameter, f"candidate extension {self.kind} parameter")
         elif self.parameter is not None:
             raise AuditDeclarationError(
                 f"candidate extension {self.kind!r} does not take a parameter"
@@ -68,11 +68,11 @@ class RewardComparisonDeclaration:
 
     def __post_init__(self) -> None:
         for weight in self.extra_brier_weights:
-            parsed = ExactRational.parse(weight, "extra_brier_weights")
+            parsed = exact_rational.parse(weight, "extra_brier_weights")
             if parsed < 0:
                 raise AuditDeclarationError("extra Brier weight must be nonnegative")
         for tau in self.bimodal_taus:
-            parsed = ExactRational.parse(tau, "bimodal_taus")
+            parsed = exact_rational.parse(tau, "bimodal_taus")
             if not 0 < parsed <= 1:
                 raise AuditDeclarationError("bimodal tau must be in (0,1]")
 
@@ -200,7 +200,7 @@ class RewardCandidateDeriver:
             for weight in declaration.extra_brier_weights:
                 derived.append(
                     DerivedCandidate(
-                        candidate=self.catalog.brier(ExactRational.parse(weight, "extra_brier_weights")),
+                        candidate=self.catalog.brier(exact_rational.parse(weight, "extra_brier_weights")),
                         origin="declaration_extension",
                         targeted_defect="joint_accuracy_inversion",
                         derivation_reason=(
@@ -213,7 +213,7 @@ class RewardCandidateDeriver:
             for weight in declaration.extra_brier_weights:
                 derived.append(
                     DerivedCandidate(
-                        candidate=self.catalog.brier(ExactRational.parse(weight, "extra_brier_weights")),
+                        candidate=self.catalog.brier(exact_rational.parse(weight, "extra_brier_weights")),
                         origin="declaration_extension",
                         targeted_defect=None,
                         derivation_reason=(
@@ -230,7 +230,7 @@ class RewardCandidateDeriver:
         for tau in declaration.bimodal_taus:
             derived.append(
                 DerivedCandidate(
-                    candidate=self.catalog.bimodal(ExactRational.parse(tau, "bimodal_taus")),
+                    candidate=self.catalog.bimodal(exact_rational.parse(tau, "bimodal_taus")),
                     origin="declaration_extension",
                     targeted_defect=bimodal_defect,
                     derivation_reason=(
@@ -282,10 +282,10 @@ class RewardCandidateDeriver:
     def _extension_candidate(self, extension: CandidateExtension) -> RewardCandidate:
         if extension.kind == "brier_extra":
             assert extension.parameter is not None
-            return self.catalog.brier(ExactRational.parse(extension.parameter))
+            return self.catalog.brier(exact_rational.parse(extension.parameter))
         if extension.kind == "bimodal":
             assert extension.parameter is not None
-            return self.catalog.bimodal(ExactRational.parse(extension.parameter))
+            return self.catalog.bimodal(exact_rational.parse(extension.parameter))
         if extension.kind == "logarithmic":
             return self.catalog.logarithmic()
         if extension.kind == "spherical":

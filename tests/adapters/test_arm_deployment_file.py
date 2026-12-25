@@ -25,18 +25,22 @@ SCRIPT = ROOT / "scripts" / "check_arm_symmetry.py"
 RECIPE = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
 
 
-def deployment(**overrides) -> ArmDeployment:
-    values = dict(
-        model_path="/mnt/models/qwen2.5-math-7b",
-        data_dir="/mnt/data/big-math-digits-tabc",
-        rollout_n=32,
-        temperature=0.7,
-        max_response_length=4096,
-        total_training_steps=234,
-        seed=43,
-    )
-    values.update(overrides)
-    return ArmDeployment(**values)
+class ArmDeploymentFileScenario:
+    def deployment(self, **overrides) -> ArmDeployment:
+        values = dict(
+            model_path="/mnt/models/qwen2.5-math-7b",
+            data_dir="/mnt/data/big-math-digits-tabc",
+            rollout_n=32,
+            temperature=0.7,
+            max_response_length=4096,
+            total_training_steps=234,
+            seed=43,
+        )
+        values.update(overrides)
+        return ArmDeployment(**values)
+
+
+scenario = ArmDeploymentFileScenario()
 
 
 class ScriptRun:
@@ -52,7 +56,7 @@ class ScriptRun:
 
 
 def test_the_deployment_record_round_trips_through_json(tmp_path):
-    record = ArmDeploymentRecord(arm="a", deployment=deployment())
+    record = ArmDeploymentRecord(arm="a", deployment=scenario.deployment())
 
     payload = record.as_json()
     restored = ArmDeploymentRecord.from_json(payload)
@@ -73,7 +77,7 @@ def test_the_deployment_record_rejects_a_malformed_payload():
 
 def test_the_deployment_file_round_trips(tmp_path):
     path = tmp_path / "arm_deployment-b.json"
-    record = ArmDeploymentRecord(arm="b", deployment=deployment(data_dir="/other"))
+    record = ArmDeploymentRecord(arm="b", deployment=scenario.deployment(data_dir="/other"))
 
     ArmDeploymentFile().write(path, record)
 
@@ -83,7 +87,7 @@ def test_the_deployment_file_round_trips(tmp_path):
 
 def test_the_check_script_accepts_two_matching_deployment_files(tmp_path):
     file = ArmDeploymentFile()
-    shared = deployment()
+    shared = scenario.deployment()
     path_a = tmp_path / "a.json"
     path_b = tmp_path / "b.json"
     file.write(path_a, ArmDeploymentRecord(arm="a", deployment=shared))
@@ -99,10 +103,10 @@ def test_the_check_script_names_the_diverging_item_and_fails(tmp_path):
     file = ArmDeploymentFile()
     path_a = tmp_path / "a.json"
     path_b = tmp_path / "b.json"
-    file.write(path_a, ArmDeploymentRecord(arm="a", deployment=deployment()))
+    file.write(path_a, ArmDeploymentRecord(arm="a", deployment=scenario.deployment()))
     file.write(
         path_b,
-        ArmDeploymentRecord(arm="b", deployment=deployment(rollout_n=16)),
+        ArmDeploymentRecord(arm="b", deployment=scenario.deployment(rollout_n=16)),
     )
 
     result = ScriptRun()("check", str(path_a), str(path_b))
@@ -114,7 +118,7 @@ def test_the_check_script_names_the_diverging_item_and_fails(tmp_path):
 
 def test_the_check_script_accepts_a_run_directory_prefix(tmp_path):
     file = ArmDeploymentFile()
-    shared = deployment()
+    shared = scenario.deployment()
     for arm in ("a", "b"):
         file.write(
             tmp_path / f"arm_deployment-{arm}.json",

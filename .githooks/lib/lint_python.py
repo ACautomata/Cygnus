@@ -24,8 +24,6 @@ Usage:
 from __future__ import annotations
 
 import argparse
-import json
-from collections import Counter
 import ast
 import builtins
 import fnmatch
@@ -392,6 +390,9 @@ class ModuleChecker:
         return self.config.matches_base(canonical, self.config.allowed_bases)
 
     def check_inheritance(self, cls: ast.ClassDef) -> None:
+        # Before StrEnum (Python 3.11), string enums use str as their value type.
+        if len(cls.bases) == 2 and tuple(map(self.module.resolve, cls.bases)) == ("str", "enum.Enum"):
+            return
         for base_node in cls.bases:
             canonical = self.module.resolve(base_node)
             raw = ast.unparse(base_node)
@@ -685,17 +686,6 @@ class PythonRulesEngine:
         others = [rel for rel in self.tracked_paths(staged) if rel not in sources]
         context = {**self.read_paths(others, staged), **sources}
         violations = self.check_sources(sources, context, list(sources))
-        baseline = ".githooks/python-baseline.json"
-        saved = self.read_paths([baseline], staged).get(baseline, "[]")
-        remaining = Counter(json.loads(saved))
-        new = []
-        for violation in violations:
-            key = f"{violation.path}: {violation.code} {violation.message}"
-            if remaining[key]:
-                remaining[key] -= 1
-            else:
-                new.append(violation)
-        violations = new
         if not violations:
             print(f"python-rules lint: OK ({len(sources)} {scope} files)")
             return 0

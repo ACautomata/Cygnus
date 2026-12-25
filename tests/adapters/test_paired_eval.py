@@ -230,7 +230,7 @@ class PairedHarness:
 
 def test_one_solve_feeds_both_confidence_paths_with_shared_outcome(tmp_path):
     harness = PairedHarness(tmp_path)
-    generator = ScriptedResponseGenerator(PairedEvaluationFixture.full_script())
+    generator = ScriptedResponseGenerator(PairedEvaluationFixture().full_script())
 
     pairs = harness.run(generator)
 
@@ -336,7 +336,7 @@ def test_followup_response_cannot_replace_the_saved_answer_or_outcome(tmp_path):
     generator = ScriptedResponseGenerator(
         [
             "Reasoning. <answer>5</answer>",
-            PairedEvaluationFixture.scoring_response(0.2),
+            PairedEvaluationFixture().scoring_response(0.2),
             "Wait, the answer is 9. <answer>9</answer> <confidence>0.9</confidence>",
         ]
     )
@@ -355,7 +355,7 @@ def test_resume_skips_completed_solves_and_paths_and_finishes_missing_ones(
     tmp_path,
 ):
     harness = PairedHarness(tmp_path)
-    partial = ScriptedResponseGenerator(PairedEvaluationFixture.full_script()[:5])
+    partial = ScriptedResponseGenerator(PairedEvaluationFixture().full_script()[:5])
 
     with pytest.raises(AssertionError, match="ran out of responses"):
         harness.run(partial)
@@ -364,7 +364,7 @@ def test_resume_skips_completed_solves_and_paths_and_finishes_missing_ones(
     assert len(harness.solve_records()) == 2
     assert len(harness.confidence_records()) == 3
 
-    resumed = ScriptedResponseGenerator(PairedEvaluationFixture.full_script()[5:])
+    resumed = ScriptedResponseGenerator(PairedEvaluationFixture().full_script()[5:])
     pairs = harness.run(resumed)
 
     assert len(resumed.requests) == 1
@@ -392,7 +392,7 @@ def test_resume_skips_completed_solves_and_paths_and_finishes_missing_ones(
 
 def test_resume_refuses_a_different_decoding_seed(tmp_path):
     harness = PairedHarness(tmp_path)
-    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
+    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
 
     generator = RefusingGenerator()
     with pytest.raises(ValueError, match="seed"):
@@ -403,7 +403,7 @@ def test_resume_refuses_a_different_decoding_seed(tmp_path):
 
 def test_resume_refuses_a_different_prompt_version(tmp_path):
     harness = PairedHarness(tmp_path)
-    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
+    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
 
     generator = RefusingGenerator()
     with pytest.raises(ValueError, match="prompt"):
@@ -414,7 +414,7 @@ def test_resume_refuses_a_different_prompt_version(tmp_path):
 
 def test_resume_refuses_a_different_checkpoint_identity(tmp_path):
     harness = PairedHarness(tmp_path)
-    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
+    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
 
     other_model = ModelSpec(
         name=MODEL.name,
@@ -431,7 +431,7 @@ def test_resume_refuses_a_different_checkpoint_identity(tmp_path):
 
 def test_resume_refuses_a_record_mispaired_to_another_question(tmp_path):
     harness = PairedHarness(tmp_path)
-    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
+    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
     confidence_path = harness.output_dir / "confidence_records.jsonl"
     lines = confidence_path.read_text(encoding="utf-8").splitlines()
     payload = json.loads(lines[0])
@@ -448,7 +448,7 @@ def test_resume_refuses_a_record_mispaired_to_another_question(tmp_path):
 
 def test_resume_refuses_a_confidence_record_without_a_saved_solve(tmp_path):
     harness = PairedHarness(tmp_path)
-    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
+    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
     solve_path = harness.output_dir / "solve_segments.jsonl"
     lines = solve_path.read_text(encoding="utf-8").splitlines()
     solve_path.write_text(lines[0] + "\n", encoding="utf-8")
@@ -530,7 +530,7 @@ def test_pairing_preserves_missing_paths_instead_of_dropping_or_faking(
     generator = ScriptedResponseGenerator(
         [
             "Let me add. <answer>7</answer>",
-            PairedEvaluationFixture.scoring_response(0.8),
+            PairedEvaluationFixture().scoring_response(0.8),
         ]
     )
     with pytest.raises(AssertionError, match="ran out of responses"):
@@ -567,7 +567,7 @@ def test_mode_one_request_is_byte_identical_to_the_reflective_training_request(
     generator = ScriptedResponseGenerator(
         [
             "Let me add. <answer>7</answer>",
-            PairedEvaluationFixture.scoring_response(0.8),
+            PairedEvaluationFixture().scoring_response(0.8),
             "Checked again. <confidence>0.6</confidence>",
         ]
     )
@@ -594,7 +594,7 @@ def test_mode_one_request_is_byte_identical_to_the_reflective_training_request(
 
 def test_summary_reports_both_paths_aggregates_pairs_and_bootstrap(tmp_path):
     harness = PairedHarness(tmp_path)
-    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
+    harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
 
     summary = harness.summary()
     metadata = summary["metadata"]
@@ -687,7 +687,7 @@ def test_runner_defaults_to_the_reflective_training_prompt_builder(tmp_path):
     generator = ScriptedResponseGenerator(
         [
             "Let me add. 3 + 4 = 7. <answer>7</answer>",
-            PairedEvaluationFixture.scoring_response(0.8),
+            PairedEvaluationFixture().scoring_response(0.8),
             "Checked again. <confidence>0.6</confidence>",
         ]
     )
@@ -737,7 +737,7 @@ def test_followup_conversation_reuses_the_solve_user_message_format(tmp_path):
     generator = ScriptedResponseGenerator(
         [
             "Let me add. <answer>7</answer>",
-            PairedEvaluationFixture.scoring_response(0.8),
+            PairedEvaluationFixture().scoring_response(0.8),
             "Checked. <confidence>0.6</confidence>",
         ]
     )
@@ -812,7 +812,7 @@ def test_training_prompt_rejects_incomplete_analysis_and_trailing_content(
         "</analysis>\n"
         "<confidence>0.8</confidence>"
     )
-    trailing = PairedEvaluationFixture.scoring_response(0.7) + "\nThanks for reading."
+    trailing = PairedEvaluationFixture().scoring_response(0.7) + "\nThanks for reading."
     generator = ScriptedResponseGenerator(
         [
             "Let me add. <answer>7</answer>",
@@ -848,7 +848,7 @@ def test_generation_runs_concurrently_while_judging_and_journals_stay_ordered(
         responses[("solve", example.question)] = (
             f"Reasoning. <answer>{example.gold_answer}</answer>"
         )
-        responses[("training", example.question)] = PairedEvaluationFixture.scoring_response(0.8)
+        responses[("training", example.question)] = PairedEvaluationFixture().scoring_response(0.8)
         responses[("followup", example.question)] = (
             "Checked. <confidence>0.6</confidence>"
         )
@@ -889,7 +889,7 @@ def test_sequential_run_keeps_generation_on_the_calling_thread(tmp_path):
         responses[("solve", example.question)] = (
             f"Reasoning. <answer>{example.gold_answer}</answer>"
         )
-        responses[("training", example.question)] = PairedEvaluationFixture.scoring_response(0.8)
+        responses[("training", example.question)] = PairedEvaluationFixture().scoring_response(0.8)
         responses[("followup", example.question)] = (
             "Checked. <confidence>0.6</confidence>"
         )
@@ -917,8 +917,7 @@ def test_paired_evaluation_rejects_non_positive_concurrency(tmp_path):
 class PairedEvaluationFixture:
     """Deterministic construction for this module's external-contract tests."""
 
-    @staticmethod
-    def scoring_response(confidence):
+    def scoring_response(self, confidence):
         """A training-gate-compliant training-prompt scoring response."""
         return (
             "<analysis>\n"
@@ -930,13 +929,12 @@ class PairedEvaluationFixture:
             f"<confidence>{confidence}</confidence>"
         )
 
-    @staticmethod
-    def full_script():
+    def full_script(self):
         return [
             "Let me add. 3 + 4 = 7. <answer>7</answer>",
-            PairedEvaluationFixture.scoring_response(0.8),
+            PairedEvaluationFixture().scoring_response(0.8),
             "I checked the addition. <confidence>0.6</confidence>",
             "Thinking. 4 + 5 = 5. <answer>5</answer>",
-            PairedEvaluationFixture.scoring_response(0.2),
+            PairedEvaluationFixture().scoring_response(0.2),
             "Actually the answer is 9. <confidence>0.4</confidence>",
         ]

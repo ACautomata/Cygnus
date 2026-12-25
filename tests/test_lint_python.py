@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import importlib.util
-import json
 import os
 import sys
 import tempfile
@@ -43,21 +42,6 @@ class LintPythonTest(unittest.TestCase):
         self.assertIn("PY101", self.codes("def helper(): pass", path))
         self.assertIn("PY101", self.codes("def test_ok(): pass", "pkg/mod.py"))
 
-    def test_baseline_only_accepts_the_recorded_occurrence(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            engine = lint_python.PythonRulesEngine(lint_python.PythonRulesConfig(), root=root)
-            source = "def old(): pass\n"
-            violation, = engine.lint_sources({"sample.py": source})
-            (root / ".githooks").mkdir()
-            (root / ".githooks/python-baseline.json").write_text(
-                json.dumps([f"sample.py: {violation.code} {violation.message}"])
-            )
-            (root / "sample.py").write_text(source)
-            self.assertEqual(engine.run_cli(["sample.py"], False), 0)
-            (root / "sample.py").write_text(source + source)
-            self.assertEqual(engine.run_cli(["sample.py"], False), 1)
-
     def test_rule1_free_function_rejected(self) -> None:
         codes = self.codes("def do_work(x):\n    return x + 1\n")
         self.assertIn("PY101", codes)
@@ -81,6 +65,11 @@ class LintPythonTest(unittest.TestCase):
 
     def test_rule2_concrete_inheritance_rejected(self) -> None:
         self.assertIn("PY201", self.codes("class Base:\n    pass\nclass Child(Base):\n    pass\n"))
+
+    def test_rule2_string_enum_value_type(self) -> None:
+        src = "from enum import Enum\nclass Status(str, Enum):\n    OK = 'ok'\n"
+        self.assertNotIn("PY201", self.codes(src))
+        self.assertIn("PY201", self.codes(src.replace("str,", "Base,")))
 
     def test_rule2_protocol_abc_and_exceptions_allowed(self) -> None:
         src = (

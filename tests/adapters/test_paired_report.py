@@ -33,7 +33,7 @@ class ReportFixtures:
 
     def run_full(self, tmp_path):
         harness = PairedHarness(tmp_path)
-        harness.run(ScriptedResponseGenerator(PairedEvaluationFixture.full_script()))
+        harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
         return harness
 
     def load_command_module(self):

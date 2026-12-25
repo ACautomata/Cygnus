@@ -27,8 +27,7 @@ PRODUCTION_PATH = "cygnus/adapters/segment_loss_update.py"
 class CompletedGrpoBatch:
     """The exact real-row DataProto view available before actor update."""
 
-    @staticmethod
-    def make(rewards=(2.0, 0.96, 0.0, 0.36)):
+    def make(self, rewards=(2.0, 0.96, 0.0, 0.36)):
         keys = [
             "group-1_solve_0_0",
             "group-1_scoring_0_0",
@@ -128,9 +127,8 @@ class PaddedDataProto:
 class CompletedActorBatch:
     """Adds real TQ padding after the original GRPO write-back."""
 
-    @staticmethod
-    def make():
-        real = CompletedGrpoBatch.make()
+    def make(self):
+        real = CompletedGrpoBatch().make()
         selected = real.select_idxs([0, 1])
         batch = torch.cat(
             [selected.batch, selected.batch], dim=0
@@ -142,8 +140,7 @@ class CompletedActorBatch:
 
 
 class RecorderFixture:
-    @staticmethod
-    def record(tmp_path, batch, gradient_pilot=0, monkeypatch=None):
+    def record(self, tmp_path, batch, gradient_pilot=0, monkeypatch=None):
         log = SegmentUpdateTelemetryLog(
             tmp_path / "segment_update_telemetry.jsonl"
         )
@@ -156,8 +153,7 @@ class RecorderFixture:
             global_step=7,
         )
 
-    @staticmethod
-    def material(tmp_path, batch, gradient_pilot=1):
+    def material(self, tmp_path, batch, gradient_pilot=1):
         log = SegmentUpdateTelemetryLog(
             tmp_path / "segment_update_telemetry.jsonl"
         )
@@ -184,7 +180,7 @@ class RecorderFixture:
 
 
 def test_observer_reports_independent_actual_grpo_group_statistics(tmp_path):
-    payload = RecorderFixture.record(tmp_path, CompletedGrpoBatch.make())
+    payload = RecorderFixture().record(tmp_path, CompletedGrpoBatch().make())
 
     assert payload["event"] == "grpo_advantage"
     assert payload["partition_id"] == "train"
@@ -202,8 +198,8 @@ def test_observer_reports_independent_actual_grpo_group_statistics(tmp_path):
 
 
 def test_pilot_observer_saves_the_actual_token_level_actor_material(tmp_path):
-    material = RecorderFixture.material(
-        tmp_path, CompletedGrpoBatch.make(), gradient_pilot=1
+    material = RecorderFixture().material(
+        tmp_path, CompletedGrpoBatch().make(), gradient_pilot=1
     )
 
     assert material["row_count"] == 4
@@ -247,7 +243,7 @@ def test_pilot_observer_saves_the_actual_token_level_actor_material(tmp_path):
 
 
 def test_pilot_material_excludes_real_tq_dp_padding_rows(tmp_path):
-    material = RecorderFixture.material(tmp_path, CompletedActorBatch.make())
+    material = RecorderFixture().material(tmp_path, CompletedActorBatch().make())
 
     rows = [
         json.loads(line)
@@ -258,8 +254,8 @@ def test_pilot_material_excludes_real_tq_dp_padding_rows(tmp_path):
 
 
 def test_full_run_observer_does_not_materialize_actor_token_payloads(tmp_path):
-    payload = RecorderFixture.material(
-        tmp_path, CompletedGrpoBatch.make(), gradient_pilot=0
+    payload = RecorderFixture().material(
+        tmp_path, CompletedGrpoBatch().make(), gradient_pilot=0
     )
 
     assert payload["path"] is None
@@ -269,9 +265,9 @@ def test_full_run_observer_does_not_materialize_actor_token_payloads(tmp_path):
 def test_observer_rejects_a_session_whose_advantage_broadcasts_across_segments(
     tmp_path,
 ):
-    batch = CompletedGrpoBatch.make()
+    batch = CompletedGrpoBatch().make()
     keys = ["group-1_0_0", "group-1_0_1", "group-1_1_0", "group-1_1_1"]
     batch.keys = keys
 
     with pytest.raises(ValueError, match="does not isolate"):
-        RecorderFixture.record(tmp_path, batch)
+        RecorderFixture().record(tmp_path, batch)

@@ -86,6 +86,10 @@ class ActorConfigFactory:
         )
 
 
+class ReduceOperation:
+    SUM = "sum"
+
+
 class DistributedProbe:
     """Gloo DP and metric doubles; they do not replace the loss arithmetic."""
 
@@ -100,21 +104,36 @@ class DistributedProbe:
     def is_initialized(self):
         return True
 
-    class ReduceOp:
-        SUM = "sum"
+    ReduceOp = ReduceOperation
+
+
+class AggregationType:
+    MEAN = "mean"
+    SUM = "sum"
+
+
+class Metric:
+    def __init__(self, value, aggregation):
+        self.value = value
+        self.aggregation = aggregation
 
 
 class MetricProbe:
     """Record the same values that verl's Metric wrapper would retain."""
+    AggregationType = AggregationType
+    Metric = Metric
 
-    class AggregationType:
-        MEAN = "mean"
-        SUM = "sum"
 
-    class Metric:
-        def __init__(self, value, aggregation):
-            self.value = value
-            self.aggregation = aggregation
+class UnsupportedAlgoConfig:
+    pass
+
+
+class MaskedArithmetic:
+    def masked_sum(self, values, mask):
+        return (values * mask).sum()
+
+    def masked_mean(self, values, mask):
+        return (values * mask).sum() / mask.sum().clamp_min(1)
 
 
 class PinnedVerlMetrics:
@@ -553,11 +572,11 @@ def test_pilot_input_metrics_distinguish_ppo_clipping_from_zero_advantage():
 def test_gradient_pilot_is_explicit_and_limited_to_the_first_step():
     environment = {"CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean"}
 
-    assert not SegmentGradientPilot.enabled(environment, 1)
+    assert not SegmentGradientPilot().enabled(environment, 1)
     with patch.dict(environment, {"CYGNUS_ST_GRADIENT_PILOT": "1"}):
-        assert SegmentGradientPilot.enabled(environment, 1)
+        assert SegmentGradientPilot().enabled(environment, 1)
         with pytest.raises(ValueError, match="step 1"):
-            SegmentGradientPilot.enabled(environment, 2)
+            SegmentGradientPilot().enabled(environment, 2)
 
 
 def test_gradient_pilot_records_the_actor_inputs_and_retained_loss_scalars(tmp_path):
@@ -695,26 +714,14 @@ class PinnedVerlPolicyLoss:
         "fixtures/verl/core_algos_policy_loss.py.txt"
     )
 
-    class UnsupportedAlgoConfig:
-        pass
-
-    class MaskedArithmetic:
-        @staticmethod
-        def masked_sum(values, mask):
-            return (values * mask).sum()
-
-        @staticmethod
-        def masked_mean(values, mask):
-            return (values * mask).sum() / mask.sum().clamp_min(1)
-
     def __init__(self):
         namespace = {
             "torch": torch,
             "Optional": Optional,
             "Any": Any,
             "ActorConfig": ActorConfig,
-            "AlgoConfig": self.UnsupportedAlgoConfig,
-            "verl_F": self.MaskedArithmetic,
+            "AlgoConfig": UnsupportedAlgoConfig,
+            "verl_F": MaskedArithmetic(),
             "register_policy_loss": lambda _: lambda function: function,
         }
         exec(

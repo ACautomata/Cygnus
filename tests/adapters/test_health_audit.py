@@ -21,6 +21,22 @@ from cygnus.adapters.health_reconciliation import (
 )
 from tests.adapters.test_health import HealthRunnerHarness
 
+from scripts.audit_health import HealthAuditCommand
+from cygnus.adapters import health_audit
+import subprocess
+import sys
+
+
+
+class StreamingJsonl:
+    def iter_rows(self, path, *, mark_unterminated=False):
+        assert mark_unterminated is False
+        with Path(path).open() as handle:
+            for line_number, line in enumerate(handle, start=1):
+                yield line_number, {"ref": json.loads(line)["ref"]}
+
+    def repair_for_append(self, path):
+        return []
 
 class AuditFixture:
     """Run the existing health fakes once and persist both public reports."""
@@ -203,7 +219,6 @@ def test_failed_later_aggregate_does_not_hide_a_complete_attempt(tmp_path, fixtu
 
 
 def test_audit_cli_accepts_an_explicit_attempt_id(tmp_path, fixture, capsys):
-    from scripts.audit_health import HealthAuditCommand
 
     fixture.save(tmp_path)
     rows = fixture.rows(tmp_path)
@@ -463,17 +478,7 @@ def test_aggregate_only_failed_attempt_is_not_accepted(tmp_path, fixture):
 def test_payload_startup_streaming_never_builds_full_payload_rows(tmp_path, fixture):
     fixture.save(tmp_path)
 
-    class StreamingJsonl:
-        def iter_rows(self, path, *, mark_unterminated=False):
-            assert mark_unterminated is False
-            with Path(path).open() as handle:
-                for line_number, line in enumerate(handle, start=1):
-                    yield line_number, {"ref": json.loads(line)["ref"]}
 
-        def repair_for_append(self, path):
-            return []
-
-    from cygnus.adapters import health_audit
     original = health_audit.JsonlSnapshot
     health_audit.JsonlSnapshot = StreamingJsonl
     try:
@@ -661,7 +666,6 @@ def test_reconciliation_rejects_incomplete_or_mismatched_rollout_sets(
 def test_cli_prints_machine_readable_reconciliation_and_needs_no_training(
     tmp_path, fixture, capsys
 ):
-    from scripts.audit_health import HealthAuditCommand
 
     fixture.save(tmp_path)
 
@@ -718,8 +722,6 @@ def test_payload_hash_mismatch_is_explicit(tmp_path, fixture):
 def test_cli_is_executable_from_a_source_checkout_without_pytest_imports(
     tmp_path, fixture
 ):
-    import subprocess
-    import sys
 
     fixture.save(tmp_path)
     script = Path(__file__).resolve().parents[2] / "scripts" / "audit_health.py"

@@ -23,8 +23,7 @@ class CheckOutcome:
 class GitFiles:
     """Read-only git file listings used by the validation checks."""
 
-    @staticmethod
-    def run(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    def run(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
             ["git", "-C", str(root), *args],
             capture_output=True,
@@ -32,32 +31,27 @@ class GitFiles:
             check=False,
         )
 
-    @classmethod
-    def lines(cls, root: Path, *args: str) -> list[str] | None:
-        completed = cls.run(root, *args)
+    def lines(self, root: Path, *args: str) -> list[str] | None:
+        completed = self.run(root, *args)
         if completed.returncode != 0:
             return None
         return [line for line in completed.stdout.splitlines() if line.strip()]
 
-    @classmethod
-    def tracked(cls, root: Path) -> list[str] | None:
-        return cls.lines(root, "ls-files")
+    def tracked(self, root: Path) -> list[str] | None:
+        return self.lines(root, "ls-files")
 
-    @classmethod
-    def untracked(cls, root: Path) -> list[str] | None:
-        return cls.lines(root, "ls-files", "--others", "--exclude-standard")
+    def untracked(self, root: Path) -> list[str] | None:
+        return self.lines(root, "ls-files", "--others", "--exclude-standard")
 
-    @classmethod
-    def all_files(cls, root: Path) -> list[str] | None:
-        tracked = cls.tracked(root)
-        untracked = cls.untracked(root)
+    def all_files(self, root: Path) -> list[str] | None:
+        tracked = self.tracked(root)
+        untracked = self.untracked(root)
         if tracked is None or untracked is None:
             return None
         return sorted(set(tracked) | set(untracked))
 
-    @classmethod
-    def changed(cls, root: Path, base: str) -> list[str]:
-        tracked = cls.run(
+    def changed(self, root: Path, base: str) -> list[str]:
+        tracked = self.run(
             root, "diff", "--name-only", "--diff-filter=ACMR", base
         )
         if tracked.returncode != 0:
@@ -65,7 +59,7 @@ class GitFiles:
                 tracked.stderr.strip()
                 or f"git diff --name-only --diff-filter=ACMR {base} failed"
             )
-        untracked = cls.run(root, "ls-files", "--others", "--exclude-standard")
+        untracked = self.run(root, "ls-files", "--others", "--exclude-standard")
         if untracked.returncode != 0:
             raise RuntimeError(
                 untracked.stderr.strip()
@@ -78,8 +72,7 @@ class GitFiles:
 class FileWalk:
     """Fallback filesystem listing when a directory is not a git repository."""
 
-    @staticmethod
-    def files(root: Path, skipped_dirs: set[str] | frozenset[str]) -> list[str]:
+    def files(self, root: Path, skipped_dirs: set[str] | frozenset[str]) -> list[str]:
         found: list[str] = []
         for path in root.rglob("*"):
             if not path.is_file():

@@ -33,6 +33,9 @@ class PolicyOptimizationProblem:
     steps: int
     step_size: Fraction
 
+    def index_of(self, action_id: str) -> int:
+        return self.action_index[action_id]
+
     @classmethod
     def build(cls, declaration: dict[str, Any]) -> "PolicyOptimizationProblem":
         study = declaration["policy_optimization"]
@@ -527,7 +530,7 @@ class PolicyOptimizationRecomputer:
         )
         if static_saved["accuracy_optimal_actions"] != accuracy_optimal:
             self.mismatches.append(f"{arm_id}:static.accuracy_optimal_actions")
-        chosen_index = self.problem.action_index[static_saved["chosen_action"]]
+        chosen_index = self.problem.index_of(static_saved["chosen_action"])
         vertex = tuple(
             Fraction(1) if index == chosen_index else Fraction(0)
             for index in range(len(self.problem.actions))

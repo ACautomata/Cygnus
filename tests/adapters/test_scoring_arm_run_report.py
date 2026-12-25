@@ -15,7 +15,7 @@ TELEMETRY_FILE = "segment_update_telemetry.jsonl"
 PRODUCTION_PATH = "scripts/report_rubric_rlcr_run.py"
 
 
-class ScoringArmRunFixture(RunFixture):
+class ScoringArmRunFixture:
     """A run whose frozen environment selects the rubric-rlcr-st arm."""
 
     def __init__(
@@ -26,13 +26,13 @@ class ScoringArmRunFixture(RunFixture):
         mode="full",
         steps=234,
     ):
-        super().__init__(run_dir, mode=mode, steps=steps)
+        self.run = RunFixture(run_dir, mode=mode, steps=steps)
         self.rubric_version = rubric_version
         self.prompt_hash = prompt_hash
 
     def write_launch_env(self) -> None:
-        super().write_launch_env()
-        path = self.run_dir / "launch_env.txt"
+        self.run.write_launch_env()
+        path = self.run.run_dir / "launch_env.txt"
         path.write_text(
             path.read_text(encoding="utf-8")
             + "SCORING_ARM=rubric-rlcr-st\n"
@@ -43,12 +43,12 @@ class ScoringArmRunFixture(RunFixture):
             + "SCORING_LOSS_WEIGHT=1.0\n"
             + "SEGMENT_LOSS_MODE=joint_token_mean\n"
             + "SEGMENT_LOSS_INTEGRATION=pilot_validation_required\n"
-            + f"DIAG_DIR={self.run_dir / 'reward_diagnostics'}\n",
+            + f"DIAG_DIR={self.run.run_dir / 'reward_diagnostics'}\n",
             encoding="utf-8",
         )
 
     def write_segment_telemetry(self, gradient_norm: bool = True) -> None:
-        directory = self.run_dir / "reward_diagnostics"
+        directory = self.run.run_dir / "reward_diagnostics"
         directory.mkdir(parents=True, exist_ok=True)
         metrics = {
             "segment/solve/rows": 2048,
@@ -103,7 +103,7 @@ class ScoringArmRunFixture(RunFixture):
         )
 
     def write_reward_diagnostics(self) -> None:
-        directory = self.run_dir / "reward_diagnostics"
+        directory = self.run.run_dir / "reward_diagnostics"
         directory.mkdir(parents=True, exist_ok=True)
         (directory / "segment-reward-diagnostics-123.jsonl").write_text(
             json.dumps({"reward": 0.5, "segment_type": "scoring"}) + "\n",
@@ -116,11 +116,11 @@ class ScoringArmRunFixture(RunFixture):
 def test_the_st_arm_report_names_provenance_and_telemetry(tmp_path):
     fixture = ScoringArmRunFixture(tmp_path)
     fixture.write_launch_env()
-    fixture.write_training()
-    fixture.write_health()
-    fixture.write_reward_summary()
+    fixture.run.write_training()
+    fixture.run.write_health()
+    fixture.run.write_reward_summary()
 
-    report = ScoringArmRunReportFixture.report_of(tmp_path)
+    report = ScoringArmRunReportFixture().report_of(tmp_path)
 
     assert report["scoring_arm"] == "rubric-rlcr-st"
     assert report["rubric_version"] == "reflective-v2"
@@ -156,13 +156,13 @@ def test_the_st_arm_report_reads_segment_telemetry_and_its_evidence_gaps(
 ):
     fixture = ScoringArmRunFixture(tmp_path)
     fixture.write_launch_env()
-    fixture.write_training()
-    fixture.write_health()
-    fixture.write_reward_summary()
+    fixture.run.write_training()
+    fixture.run.write_health()
+    fixture.run.write_reward_summary()
     fixture.write_segment_telemetry(gradient_norm=True)
     fixture.write_reward_diagnostics()
 
-    report = ScoringArmRunReportFixture.report_of(tmp_path)
+    report = ScoringArmRunReportFixture().report_of(tmp_path)
 
     telemetry = report["segment_telemetry"]
     assert telemetry["exists"] is True
@@ -189,12 +189,12 @@ def test_the_st_arm_report_reports_a_missing_gradient_norm_evidence_gap(
 ):
     fixture = ScoringArmRunFixture(tmp_path)
     fixture.write_launch_env()
-    fixture.write_training()
-    fixture.write_health()
-    fixture.write_reward_summary()
+    fixture.run.write_training()
+    fixture.run.write_health()
+    fixture.run.write_reward_summary()
     fixture.write_segment_telemetry(gradient_norm=False)
 
-    report = ScoringArmRunReportFixture.report_of(tmp_path)
+    report = ScoringArmRunReportFixture().report_of(tmp_path)
 
     assert report["segment_telemetry"]["gradient_norm_available"] is False
     assert "gradient norm" in " ".join(report["evidence_gaps"])
@@ -208,7 +208,7 @@ def test_the_old_arm_report_keeps_its_three_criteria(tmp_path):
     fixture.write_health()
     fixture.write_reward_summary()
 
-    report = ScoringArmRunReportFixture.report_of(tmp_path)
+    report = ScoringArmRunReportFixture().report_of(tmp_path)
 
     assert "scoring_arm" not in report
     assert {item["criterion_id"] for item in report["criteria"]} == {
@@ -237,7 +237,7 @@ def test_the_st_arm_is_detected_from_the_ambient_arm_when_frozen_env_lacks_it(
     )
     monkeypatch.setenv("SCORING_ARM", "rubric-rlcr-st")
 
-    report = ScoringArmRunReportFixture.report_of(tmp_path)
+    report = ScoringArmRunReportFixture().report_of(tmp_path)
 
     assert report["scoring_arm"] == "rubric-rlcr-st"
     assert "criteria" not in report
@@ -246,8 +246,7 @@ def test_the_st_arm_is_detected_from_the_ambient_arm_when_frozen_env_lacks_it(
 class ScoringArmRunReportFixture:
     """Deterministic construction for this module's external-contract tests."""
 
-    @staticmethod
-    def report_of(run_dir):
+    def report_of(self, run_dir):
         code = RunReportCommand().run([str(run_dir)])
         assert code == 0
         return json.loads((run_dir / "report.json").read_text(encoding="utf-8"))
@@ -266,8 +265,8 @@ def test_update_plan_norms_do_not_count_as_direct_patched_actor_evidence(
         + "ST_PILOT=1\nST_GRADIENT_PILOT=1\n",
         encoding="utf-8",
     )
-    fixture.write_training()
-    fixture.write_reward_summary()
+    fixture.run.write_training()
+    fixture.run.write_reward_summary()
     fixture.write_segment_telemetry(gradient_norm=True)
     telemetry_path = (
         tmp_path / "reward_diagnostics" / TELEMETRY_FILE
@@ -279,7 +278,7 @@ def test_update_plan_norms_do_not_count_as_direct_patched_actor_evidence(
         encoding="utf-8",
     )
 
-    report = ScoringArmRunReportFixture.report_of(tmp_path)
+    report = ScoringArmRunReportFixture().report_of(tmp_path)
 
     assert report["segment_telemetry"]["gradient_norm_available"] is True
     assert report["segment_telemetry"]["direct_gradient_available"] is False
