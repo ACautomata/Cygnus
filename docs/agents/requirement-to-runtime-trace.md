@@ -806,9 +806,14 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "marker": "gradients = torch.autograd.grad("
         },
         {
-          "step": "direct evidence averages full gradients before shard selection and sums local-shard scalar squares",
+          "step": "patched FSDP DP-averages each shard row region in bounded accelerator chunks and keeps the local shard on CPU",
+          "path": "patches/verl/0007-segment-token-mean-loss.patch",
+          "marker": "shard = self._averaged_shard(chunks, mesh)"
+        },
+        {
+          "step": "direct evidence sums local-shard scalar squares in bounded chunks without a whole-shard accelerator copy",
           "path": "cygnus/adapters/segment_actor.py",
-          "marker": "gradient = gradient.to_local().detach().to(\"cuda\")"
+          "marker": "square = DirectSegmentGradientEvidence._square_sum(torch, local)"
         },
         {
           "step": "patched FSDP observes and restores before the ordinary joint backward",

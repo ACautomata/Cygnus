@@ -439,6 +439,18 @@ def test_autograd_observation_keeps_unsharded_gradients_out_of_parameter_grad(tm
     assert unsharded.grad is None
 
 
+def test_chunked_square_sum_matches_a_full_tensor_sum():
+    tensor = torch.arange(1, 11, dtype=torch.float32).reshape(5, 2)
+    with patch.object(DirectSegmentGradientEvidence, "CHUNK_ELEMENTS", 2):
+        square = DirectSegmentGradientEvidence._square_sum(torch, tensor)
+        empty = DirectSegmentGradientEvidence._square_sum(
+            torch, tensor[:0]
+        )
+
+    assert square.item() == pytest.approx(385.0)
+    assert empty.item() == 0.0
+
+
 def test_pre_backward_observation_avoids_the_released_joint_graph():
     parameter = torch.nn.Parameter(torch.tensor([3.0]))
     solve_loss = parameter.sum() * 2

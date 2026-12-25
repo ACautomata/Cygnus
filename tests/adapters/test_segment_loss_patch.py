@@ -135,10 +135,12 @@ def test_fsdp_pilot_maps_unsharded_autograd_gradients_to_real_dtensor_shards(tmp
     assert "self.get_data_parallel_group()" in source
     assert "self.get_data_parallel_size()" in source
     assert "_chunk_with_empty" in source and "_from_local_no_grad" in source
-    average = source.index("dist.all_reduce(")
-    chunk = source.index("shard = self._chunk(")
-    assert average < chunk
+    assert "shard = self._averaged_shard(chunks, mesh)" in source
+    assert "if mesh.shard_mesh_size != self._dp_size:" in source
     assert "op=dist.ReduceOp.AVG" in source
+    assert "piece.copy_(shard.narrow(0, start, count))" in source
+    assert 'dtype=torch.float32, device="cpu"' in source
+    assert 'gradient.to(device="cuda", dtype=torch.float32).clone()' not in source
     assert "scale=int(dp_size) ** 2" not in PATCH.read_text(encoding="utf-8")
     assert "tuple(shard.shape) != tuple(fsdp_param.sharded_size)" in source
     assert "return self._from_local(shard, fsdp_param._sharding_spec)" in source

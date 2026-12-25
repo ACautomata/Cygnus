@@ -74,14 +74,19 @@ it moves them into its private unsharded accumulation buffers. The observer
 therefore calls ``torch.autograd.grad`` on each FSDP parameter group's
 ``unsharded_param`` instead of doing a throwaway ``backward`` and reading
 ``None``. The patch maps each returned full gradient back to the real local
-DTensor shard with the pinned PyTorch chunk/spec implementation. The full
-unsharded gradient is DP-averaged before selecting the local shard, and its
-norm is computed from local-shard scalar square sums; gathering a full tensor
-on every rank before the square sum would duplicate every shard. Unsupported FSDP+TP layouts fail fast. Direct observation does not write
-``.grad`` or perform a segment reduce-scatter; the ordinary joint backward
-still owns the actual shared update. CPU-offload DTensor norms are replicated
-on the accelerator before scalar reduction because the fixed DCU runtime has
-no CPU DTensor collective backend. It also explicitly
+DTensor shard with the pinned PyTorch chunk/spec implementation. Every rank
+reduces the same parameter row region for each FSDP shard, so the DP mean
+covers identical coordinates; the reduction runs on bounded accelerator
+chunks and the accumulated local shard stays on CPU because the largest
+Qwen2.5-7B gradient is 2 GiB in float32 while the actor update has under
+1 GiB free. Norms are computed from local-shard scalar square sums in bounded
+chunks; gathering a full tensor on every rank before the square sum would
+duplicate every shard. Unsupported FSDP+TP layouts and non-DP shard meshes
+fail fast. Direct observation does not write ``.grad`` or perform a segment
+reduce-scatter; the ordinary joint backward still owns the actual shared
+update. CPU-offload DTensor norms move only the scalar square sum to the
+accelerator before scalar reduction because the fixed DCU runtime has no CPU
+DTensor collective backend. It also explicitly
 restores FSDP2 gradient sync for the last micro batch (and leaves it disabled
 for earlier micro batches), because the fixed last-micro-batch sync context
 only yields and cannot undo the observer's temporary no-sync setting. The
@@ -91,7 +96,7 @@ synchronized backward has released its graph or reduce-scattered the local
 shards. Segment gradients are summed across micro-batches before their norm;
 the real joint norm is measured after the ordinary backward and before
 clipping. Observation uses sum-of-squares-before-sqrt over parameters and
-DTensor shards, after DP-averaging the full unsharded gradients. A
+DTensor shards, after DP-averaging each shard's row region. A
 DP>1 non-DTensor gradient fails fast rather than being reported as a global
 norm. The pilot alone retains the graph for these direct backward passes;
 full training exports

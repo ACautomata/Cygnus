@@ -163,7 +163,7 @@
  
 --- a/verl/workers/engine/fsdp/transformer_impl.py
 +++ b/verl/workers/engine/fsdp/transformer_impl.py
-@@ -78,12 +78,133 @@
+@@ -78,12 +78,174 @@
  from ..utils import enable_full_determinism, pad_packed_inputs, postprocess_batch_func, prepare_micro_batches
  from .utils import create_device_mesh, get_sharding_strategy, unfuse_moe_params
  
@@ -199,6 +199,8 @@
 +class FSDPDirectGradientShard:
 +    """DP-average an unsharded gradient before mapping its real FSDP shard."""
 +
++    CHUNK_ELEMENTS = 16 * 1024 * 1024
++
 +    def __init__(self, fsdp_param, dp_group, dp_size):
 +        from torch.distributed.fsdp._fully_shard._fsdp_common import (
 +            _chunk_with_empty,
@@ -216,30 +218,69 @@
 +        if fsdp_param.is_dtensor:
 +            raise ValueError("ST gradient pilot currently requires plain FSDP2, not FSDP+TP")
 +        gradient = fsdp_param._get_grad_inner_tensor(gradient)
-+        if self._dp_size > 1:
-+            # Each rank's autograd result is a full parameter gradient. Average
-+            # those full tensors before choosing this rank's parameter shard;
-+            # averaging already-sharded tensors mixes different parameter regions.
-+            import torch.distributed as dist
-+
-+            # autograd.grad may return a bf16 tensor sharing FSDP's
-+            # ephemeral unsharded storage. Clone and upcast before the
-+            # collective so observing one segment cannot overwrite another.
-+            gradient = gradient.to(device="cuda", dtype=torch.float32).clone()
-+            dist.all_reduce(
-+                gradient,
-+                op=dist.ReduceOp.AVG,
-+                group=self._dp_group,
-+            )
 +        mesh = fsdp_param.mesh_info
-+        shard = self._chunk(
++        chunks = self._chunk(
 +            gradient,
 +            mesh.shard_mesh_size,
 +            dim=fsdp_param.fsdp_placement.dim,
-+        )[mesh.shard_mesh_rank]
++        )
++        if self._dp_size > 1:
++            # Each rank's autograd result is a full parameter gradient. Only
++            # the rows owned by this FSDP shard are retained, but every rank
++            # reduces the same row region so the mean covers identical
++            # parameter coordinates.
++            shard = self._averaged_shard(chunks, mesh)
++        else:
++            shard = chunks[mesh.shard_mesh_rank]
 +        if tuple(shard.shape) != tuple(fsdp_param.sharded_size):
 +            raise ValueError("ST direct gradient shard does not match FSDP metadata")
 +        return self._from_local(shard, fsdp_param._sharding_spec)
++
++    def _averaged_shard(self, chunks, mesh):
++        import torch
++        import torch.distributed as dist
++
++        if mesh.shard_mesh_size != self._dp_size:
++            raise ValueError("ST gradient pilot requires a pure DP FSDP shard mesh")
++        owner = mesh.shard_mesh_rank
++        result = None
++        for rank, shard in enumerate(chunks):
++            # Under CPU offload or mixed precision the full gradient can be a
++            # 2 GiB float32 tensor while the actor update has under 1 GiB free.
++            # Average one bounded accelerator chunk at a time and keep the
++            # accumulated shard on CPU.
++            averaged = (
++                torch.empty(shard.shape, dtype=torch.float32, device="cpu")
++                if rank == owner
++                else None
++            )
++            if shard.dim() == 0:
++                piece = torch.empty((), dtype=torch.float32, device="cuda")
++                piece.copy_(shard)
++                dist.all_reduce(piece, op=dist.ReduceOp.AVG, group=self._dp_group)
++                if averaged is not None:
++                    averaged.copy_(piece)
++            else:
++                row_elements = max(1, shard[0].numel())
++                rows = max(1, self.CHUNK_ELEMENTS // row_elements)
++                for start in range(0, shard.shape[0], rows):
++                    count = min(rows, shard.shape[0] - start)
++                    piece = torch.empty(
++                        (count, *shard.shape[1:]),
++                        dtype=torch.float32,
++                        device="cuda",
++                    )
++                    piece.copy_(shard.narrow(0, start, count))
++                    dist.all_reduce(
++                        piece, op=dist.ReduceOp.AVG, group=self._dp_group
++                    )
++                    if averaged is not None:
++                        averaged.narrow(0, start, count).copy_(piece)
++            if averaged is not None:
++                result = averaged
++        if result is None:
++            raise ValueError("ST direct gradient shard rank is outside the FSDP mesh")
++        return result
 +
 +
 +def _observe_segment_gradients(self, observer, terms, inputs) -> None:

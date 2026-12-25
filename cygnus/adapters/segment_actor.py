@@ -207,6 +207,25 @@ class DirectSegmentGradientEvidence:
         for parameter, gradient in zip(parameters, original, strict=True):
             parameter.grad = gradient
 
+    CHUNK_ELEMENTS = 16 * 1024 * 1024
+
+    @staticmethod
+    def _square_sum(torch: Any, tensor: Any) -> Any:
+        tensor = tensor.detach()
+        if tensor.numel() == 0:
+            return tensor.new_zeros((), dtype=torch.float32)
+        if tensor.dim() == 0:
+            return tensor.float().pow(2).sum()
+        row_elements = max(1, tensor[0].numel())
+        rows = max(1, DirectSegmentGradientEvidence.CHUNK_ELEMENTS // row_elements)
+        total = None
+        for start in range(0, tensor.shape[0], rows):
+            square = tensor[start:start + rows].float().pow(2).sum()
+            total = square if total is None else total + square
+        if total is None:
+            return tensor.new_zeros((), dtype=torch.float32)
+        return total
+
     @staticmethod
     def _norm(
         torch: Any,
@@ -222,27 +241,26 @@ class DirectSegmentGradientEvidence:
                     "ST DP gradient evidence requires DTensor gradients; "
                     "a local tensor is not a global norm"
                 )
-            if not gradient.isfinite().all().item():
-                raise ValueError("ST segment gradients must be finite")
             is_dtensor = hasattr(gradient, "to_local")
-            dp_group = gradient.device_mesh.get_group() if is_dtensor else None
+            local = gradient.to_local() if is_dtensor else gradient
+            if not local.isfinite().all().item():
+                raise ValueError("ST segment gradients must be finite")
+            # Direct shards may stay on CPU after CPU-offloaded FSDP; sum
+            # bounded chunks so a whole shard never needs an accelerator copy.
+            square = DirectSegmentGradientEvidence._square_sum(torch, local)
             if is_dtensor:
                 # A DTensor full_tensor() gathers the full parameter on every
                 # rank; summing those replicas would count each shard twice.
-                # Reduce each local shard first, on the accelerator, then sum
-                # the scalar shard contributions. This also works with CPU
-                # offload, where no CPU collective backend is available.
-                gradient = gradient.to_local().detach().to("cuda")
-            square = gradient.detach().float().pow(2).sum()
-            if is_dtensor:
                 # DTensor scalar collectives in this pinned runtime are not
-                # a portable global-square reduction. Explicitly sum the
-                # local scalar over the same DP mesh before taking the root.
+                # a portable global-square reduction, so explicitly sum the
+                # local shard scalar over the same DP mesh before the root.
+                if square.device.type != "cuda":
+                    square = square.to("cuda")
                 dist = importlib.import_module("torch.distributed")
                 dist.all_reduce(
                     square,
                     op=dist.ReduceOp.SUM,
-                    group=dp_group,
+                    group=gradient.device_mesh.get_group(),
                 )
             squares.append(square)
         if not squares:
