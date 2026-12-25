@@ -3,7 +3,7 @@
 Single source of truth for how a pull request and its completion report state
 what is actually done. The pull-request template
 (`.github/pull_request_template.md`) asks for these fields; this page defines
-their meaning. Always-loaded agent instructions (`AGENTS.md`) only point here.
+their meaning.
 
 ## Four completion states
 
@@ -34,12 +34,6 @@ A completion report enumerates, explicitly:
 
 Blank or omitted fields are not equivalent to "none". Write `none` or state
 what is missing; a blank field is treated as unknown, not as complete.
-
-## Requirement-to-runtime trace
-
-Integration review records the requirement-to-runtime trace defined in
-`docs/agents/requirement-to-runtime-trace.md`, enforced by the
-`requirement-trace` check in `scripts/validate.py`.
 
 ## Closing conditions
 

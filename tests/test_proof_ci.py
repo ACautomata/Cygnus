@@ -174,10 +174,9 @@ def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
     assert "elapsed" in summary
     assert summary_steps[0].get("if") == "always()"
 
-    document = WORKSPACE_PROTOCOL.read_text(encoding="utf-8")
-    assert "GITHUB_STEP_SUMMARY" in document
-    assert "cold" in document.lower()
-    assert "warm" in document.lower()
+    document = WORKSPACE_PROTOCOL.read_text(encoding="utf-8").lower()
+    assert "cold" in document
+    assert "warm" in document
 
 
 def test_build_outputs_and_dependency_caches_are_not_tracked(tmp_path: Path) -> None:

@@ -1,29 +1,8 @@
 # Document Policy
 
-This policy says which documents belong in the tracked repository tree, by
-audience and lifetime, and which content must stay outside Git. The
-machine-readable block at the end of this file is the single source of truth
-read by the `doc-layout` check in `scripts/validate.py`, which runs locally
-and in CI. Adding a document category means editing that block here; placing a
-file in a new directory does not admit it.
-
-## Out-of-tree content
-
-The following content is transient or evidence-producing and must not be added
-to the tracked document tree:
-
-- Transient exploration and scratch notes: keep them outside the repository.
-- Coordination notes and ticket handoffs: live in GitHub issues, pull requests,
-  and their comments, not in `docs/`.
-- Per-spec implementation reports: live in pull request descriptions and issue
-  comments, not in `docs/`.
-- Experiment logs and final run records: publish them to **GitHub Releases**.
-- Large artifacts (checkpoints, samples, datasets): keep them on **persistent
-  mounted volumes**. They are never committed to Git.
-
-The `doc-layout` check rejects transient content by path pattern and by heading
-marker (see `transient` in the block), even when the file sits inside an
-otherwise admitted directory.
+The machine-readable block below is the single source of truth read by the
+`doc-layout` check in `scripts/validate.py`. Adding a document category means
+editing that block.
 
 ## Machine-readable policy
 

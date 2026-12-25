@@ -1,21 +1,12 @@
 # Requirement-to-Runtime Trace
 
 Single source of truth for the requirement-to-runtime trace required by the
-completion protocol (`docs/agents/completion-protocol.md`). The
-`requirement-trace` check in `scripts/validate.py` reads the machine-readable
-block below: a component whose only callers are tests is not runtime complete.
+completion protocol (`docs/agents/completion-protocol.md`).
 
 ## Adding a requirement
 
-Add one entry to the `requirements` list with:
-
-- `id`: stable identifier used in check output.
-- `requirement`: the definition-of-done requirement in one sentence.
-- `production_entry`: `path` plus `markers` that must appear in that file.
-- `call_chain`: ordered `step`, `path`, and `marker` entries starting at the
-  production entry point and ending at the runtime effect.
-- `tests`: `path`, `name`, and `exercises` (the traced production path the test
-  drives).
+Append an entry to `requirements` below; `scripts/requirement_trace.py`
+validates its schema and markers.
 
 ## ST evidence boundary
 
