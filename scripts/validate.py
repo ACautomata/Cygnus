@@ -23,6 +23,7 @@ import json
 import subprocess
 import sys
 from dataclasses import dataclass
+from importlib import import_module
 from pathlib import Path
 from typing import Callable, Literal
 
@@ -95,6 +96,13 @@ class ValidationFacade:
                 "doc-layout",
                 frozenset({"ticket", "merge", "full"}),
                 self.run_doc_layout,
+            )
+        )
+        self.register(
+            Check(
+                "readme-contract",
+                frozenset({"ticket", "merge", "full"}),
+                self.run_readme_contract,
             )
         )
         self.register(
@@ -329,6 +337,17 @@ class ValidationFacade:
 
     def run_doc_layout(self, ctx: Context) -> CheckOutcome:
         return DocumentLayoutCheck.check(ctx.root)
+
+    @staticmethod
+    def run_readme_contract(ctx: Context) -> CheckOutcome:
+        # Other checks can still run with only the Python standard library.
+        try:
+            module = import_module("readme_contract")
+        except ModuleNotFoundError as error:
+            return CheckOutcome(
+                "readme-contract", "failed", reason=f"{error}. Run uv sync."
+            )
+        return module.ReadmeContractCheck.check(ctx.root)
 
     def select_checks(
         self, scope: str, names: list[str] | None

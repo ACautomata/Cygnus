@@ -25,6 +25,7 @@ STABLE_CHECKS = {
     "shell-syntax",
     "proof",
     "doc-layout",
+    "readme-contract",
     "python-standards",
     "requirement-trace",
     "proof-docs",
@@ -52,6 +53,7 @@ class FacadeHarness:
             "check_support.py",
             "contribution_policy.py",
             "doc_layout.py",
+            "readme_contract.py",
             "python_standards.py",
             "requirement_trace.py",
             "proof_counts.py",
@@ -63,7 +65,7 @@ class FacadeHarness:
 
     @staticmethod
     def install_contribution_policy(root: Path) -> None:
-        """Give a temporary root the real policy documents.
+        """Give a temporary root the real policy documents and a minimal README.
 
         The document policy comes along because ``doc-layout`` classifies every
         tracked Markdown file; without it the contribution policy document
@@ -73,6 +75,8 @@ class FacadeHarness:
             policy = root / "docs" / "agents" / name
             policy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy(ROOT / "docs" / "agents" / name, policy)
+        (root / "README.md").write_text("# Cygnus\n", encoding="utf-8")
+        shutil.copy(ROOT / "GLOSSARY.md", root)
 
     @staticmethod
     def run_facade(
@@ -138,8 +142,9 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     by_name = FacadeHarness.checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     assert by_name["proof"]["status"] == "passed"
-    # The policy documents are installed, so both policy checks really run.
+    # The source documents are installed, so these checks really run.
     assert by_name["doc-layout"]["status"] == "passed"
+    assert by_name["readme-contract"]["status"] == "passed"
     assert by_name["contribution-policy"]["status"] == "passed"
     for name in (
         "shell-syntax",
@@ -174,6 +179,7 @@ def test_ticket_scope_runs_only_targeted_tests(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     by_name = FacadeHarness.checks_by_name(payload)
+    assert by_name["readme-contract"]["status"] == "passed"
     assert by_name["python-tests"]["status"] == "passed"
     command = by_name["python-tests"]["command"]
     assert any("tests/test_changed.py" in part for part in command)
@@ -209,6 +215,7 @@ def test_merge_scope_runs_affected_and_shared_contract_tests(tmp_path: Path) -> 
 
     assert result.returncode == 0, result.stdout + result.stderr
     by_name = FacadeHarness.checks_by_name(payload)
+    assert by_name["readme-contract"]["status"] == "passed"
     assert by_name["python-tests"]["status"] == "passed"
     command = by_name["python-tests"]["command"]
     assert any("tests/test_affected.py" in part for part in command)
