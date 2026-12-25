@@ -33,6 +33,10 @@ from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
 from scripts.build_health_slice import HealthSliceBuildCommand
 
+from cygnus.adapters.health_audit import HealthAuditFactory
+from cygnus.adapters import health_audit
+from cygnus.adapters import health
+
 
 class ObservationTable:
     """Builds health observations with explicit diagnostic fields."""
@@ -487,8 +491,71 @@ class HealthRunnerHarness:
         )
 
 
+class OneSolveFailure:
+    def __init__(self):
+        self.generator = FakeHealthGenerator()
+
+    async def generate(self, prompt_ids, sampling_params):
+        if prompt_ids[0] == 1 and sampling_params.get("seed") == 46:
+            raise TimeoutError("fixture one solve failure")
+        return await self.generator.generate(prompt_ids, sampling_params)
+
+
+class InterruptedGenerator:
+    def __init__(self):
+        self.generator = FakeHealthGenerator()
+
+    async def generate(self, prompt_ids, sampling_params):
+        if prompt_ids[0] == 1 and sampling_params.get("seed") == 44:
+            await asyncio.sleep(0.05)
+            raise KeyboardInterrupt("stop after first completed rollout")
+        return await self.generator.generate(prompt_ids, sampling_params)
+
+
+class FailingAuditSink:
+    def append(self, step, audit):
+        raise OSError("audit disk full")
+
+
+class OneShotFailure:
+    def __init__(self):
+        self.calls = 0
+
+    def append(self, step, audit):
+        self.calls += 1
+        raise OSError("one group flush failed")
+
+
+class TransientFailure:
+    def __init__(self, tmp_path):
+        self.writer = HealthAuditWriter(tmp_path)
+        self.calls = 0
+
+    def append(self, step, audit):
+        self.calls += 1
+        if self.calls == 1:
+            raise OSError("temporary full disk")
+        self.writer.append(step, audit)
+
+
+class BrokenFactory:
+    def build(self, step, entry, index, result, *args):
+        if entry.slice_index == 0 and index == 0:
+            raise RuntimeError("cannot build audit")
+        return HealthAuditFactory().build(step, entry, index, result, *args)
+
+
+class BrokenScorer:
+    def score_batch(self, records):
+        raise RuntimeError("reward scoring unavailable")
+
+
+class BrokenEntry:
+    def create(self, *args):
+        return BrokenScorer()
+
+
 def test_runner_reuses_the_reward_entry_and_imputes_within_a_group():
-    import asyncio
 
     check = HealthRunnerHarness().runner().run(step=0)
     record = asyncio.run(check)
@@ -519,7 +586,6 @@ def test_runner_reuses_the_reward_entry_and_imputes_within_a_group():
 
 
 def test_runner_appends_payloads_needed_to_recompute_each_rollout(tmp_path):
-    import asyncio
 
     writer = HealthAuditWriter(tmp_path)
     record = asyncio.run(HealthRunnerHarness().runner(audit_writer=writer).run(step=10))
@@ -570,9 +636,9 @@ def test_runner_appends_payloads_needed_to_recompute_each_rollout(tmp_path):
     assert restored.solve_segment.endswith("<answer>2</answer>")
 
 
-class FailingHealthGenerator(FakeHealthGenerator):
+class FailingHealthGenerator:
     def __init__(self, stage):
-        super().__init__()
+        self.generator = FakeHealthGenerator()
         self.stage = stage
 
     async def generate(self, prompt_ids, sampling_params):
@@ -580,7 +646,7 @@ class FailingHealthGenerator(FakeHealthGenerator):
             raise TimeoutError("fixture solve failed")
         if self.stage == "scoring" and prompt_ids[0] == 2:
             raise ConnectionError("fixture scoring failed")
-        return await super().generate(prompt_ids, sampling_params)
+        return await self.generator.generate(prompt_ids, sampling_params)
 
 
 @pytest.mark.parametrize(
@@ -593,7 +659,6 @@ class FailingHealthGenerator(FakeHealthGenerator):
 def test_failed_rollouts_keep_identity_payloads_and_explicit_errors(
     tmp_path, stage, error_type, error_stage
 ):
-    import asyncio
 
     writer = HealthAuditWriter(tmp_path)
     check = asyncio.run(HealthRunnerHarness().error_runner(stage, writer).run(step=0))
@@ -620,7 +685,6 @@ def test_failed_rollouts_keep_identity_payloads_and_explicit_errors(
 def test_format_invalid_rollout_keeps_judgeable_answer_separate_from_train_outcome(
     tmp_path,
 ):
-    import asyncio
 
     writer = HealthAuditWriter(tmp_path)
     harness = HealthRunnerHarness()
@@ -674,13 +738,6 @@ def test_format_invalid_rollout_keeps_judgeable_answer_separate_from_train_outco
 def test_one_failed_rollout_does_not_hide_other_records_or_change_sampling(
     tmp_path,
 ):
-    import asyncio
-
-    class OneSolveFailure(FakeHealthGenerator):
-        async def generate(self, prompt_ids, sampling_params):
-            if prompt_ids[0] == 1 and sampling_params.get("seed") == 46:
-                raise TimeoutError("fixture one solve failure")
-            return await super().generate(prompt_ids, sampling_params)
 
     harness = HealthRunnerHarness()
     template = FakeHealthTemplate()
@@ -724,14 +781,6 @@ def test_one_failed_rollout_does_not_hide_other_records_or_change_sampling(
 
 
 def test_completed_rollout_is_appended_before_a_later_rollout_fails(tmp_path):
-    import asyncio
-
-    class InterruptedGenerator(FakeHealthGenerator):
-        async def generate(self, prompt_ids, sampling_params):
-            if prompt_ids[0] == 1 and sampling_params.get("seed") == 44:
-                await asyncio.sleep(0.05)
-                raise KeyboardInterrupt("stop after first completed rollout")
-            return await super().generate(prompt_ids, sampling_params)
 
     harness = HealthRunnerHarness()
     template = FakeHealthTemplate()
@@ -761,11 +810,6 @@ def test_completed_rollout_is_appended_before_a_later_rollout_fails(tmp_path):
 
 
 def test_audit_write_failure_preserves_aggregates_and_is_explicit(tmp_path):
-    import asyncio
-
-    class FailingAuditSink:
-        def append(self, step, audit):
-            raise OSError("audit disk full")
 
     check = asyncio.run(
         HealthRunnerHarness().runner(audit_writer=FailingAuditSink()).run(step=0)
@@ -777,15 +821,6 @@ def test_audit_write_failure_preserves_aggregates_and_is_explicit(tmp_path):
 
 
 def test_group_flush_failure_reports_every_lost_rollout(tmp_path):
-    import asyncio
-
-    class OneShotFailure:
-        def __init__(self):
-            self.calls = 0
-
-        def append(self, step, audit):
-            self.calls += 1
-            raise OSError("one group flush failed")
 
     sink = OneShotFailure()
     check = asyncio.run(
@@ -802,20 +837,8 @@ def test_group_flush_failure_reports_every_lost_rollout(tmp_path):
 
 
 def test_transient_group_flush_failure_is_retried_and_reconcilable(tmp_path):
-    import asyncio
 
-    class TransientFailure:
-        def __init__(self):
-            self.writer = HealthAuditWriter(tmp_path)
-            self.calls = 0
-
-        def append(self, step, audit):
-            self.calls += 1
-            if self.calls == 1:
-                raise OSError("temporary full disk")
-            self.writer.append(step, audit)
-
-    sink = TransientFailure()
+    sink = TransientFailure(tmp_path)
     check = asyncio.run(HealthRunnerHarness().runner(audit_writer=sink).run(step=10))
     assert check.report.as_metrics()["health/n"] == 4
     assert len(HealthAuditReader(tmp_path / "health_rollouts.jsonl").read(step=10)) == 4
@@ -823,16 +846,6 @@ def test_transient_group_flush_failure_is_retried_and_reconcilable(tmp_path):
 
 
 def test_non_sink_build_error_survives_flush_error_merging(tmp_path):
-    import asyncio
-
-    class BrokenFactory:
-        def build(self, step, entry, index, result, *args):
-            if entry.slice_index == 0 and index == 0:
-                raise RuntimeError("cannot build audit")
-            from cygnus.adapters.health_audit import HealthAuditFactory
-            return HealthAuditFactory().build(
-                step, entry, index, result, *args
-            )
 
     check = asyncio.run(
         HealthRunnerHarness()
@@ -848,17 +861,7 @@ def test_non_sink_build_error_survives_flush_error_merging(tmp_path):
 
 
 def test_scoring_error_does_not_abort_audit_flush(tmp_path):
-    import asyncio
 
-    class BrokenScorer:
-        def score_batch(self, records):
-            raise RuntimeError("reward scoring unavailable")
-
-    class BrokenEntry:
-        def create(self, *args):
-            return BrokenScorer()
-
-    from cygnus.adapters import health_audit
     original = health_audit.RewardEntryFactory
     health_audit.RewardEntryFactory = BrokenEntry
     try:
@@ -877,7 +880,6 @@ def test_scoring_error_does_not_abort_audit_flush(tmp_path):
 def test_audit_recording_preserves_original_sampling_and_aggregate_metrics(
     tmp_path,
 ):
-    import asyncio
 
     baseline_generator = FakeHealthGenerator()
     recorded_generator = FakeHealthGenerator()
@@ -1021,7 +1023,6 @@ def test_manager_without_health_still_delegates():
 
 
 def test_production_health_hook_constructs_the_real_factory(monkeypatch):
-    from cygnus.adapters import health
 
     hook = object()
     calls = []

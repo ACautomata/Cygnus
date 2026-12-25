@@ -1,6 +1,6 @@
 """CI proof job: pinned Lean toolchain, dependency cache, and failure visibility.
 
-These tests read the checked-in workflow, ignore rules, and protocol document.
+These tests read the checked-in workflow and ignore rules.
 They never run Lean or contact GitHub; the coordinator collects real cold/warm
 CI timings from the job summary after merge.
 """
@@ -17,40 +17,35 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
-WORKSPACE_PROTOCOL = ROOT / "docs" / "agents" / "workspace-protocol.md"
 IDENTITY_INPUTS = ("proofs/lean-toolchain", "proofs/lake-manifest.json")
 
 
 class ProofWorkflow:
     """Read the checked-in proof job and its cache configuration."""
 
-    @staticmethod
-    def job() -> dict:
+    def job(self) -> dict:
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
         return workflow["jobs"]["proof"]
 
-    @staticmethod
-    def run_steps(job: dict) -> list[str]:
+    def run_steps(self, job: dict) -> list[str]:
         return [step.get("run", "") for step in job["steps"] if step.get("run")]
 
-    @staticmethod
-    def cache_steps(job: dict, action: str) -> list[dict]:
+    def cache_steps(self, job: dict, action: str) -> list[dict]:
         return [
             step
             for step in job["steps"]
             if str(step.get("uses", "")).startswith(action)
         ]
 
-    @staticmethod
-    def hash_files_inputs(key: str) -> list[str]:
+    def hash_files_inputs(self, key: str) -> list[str]:
         match = re.search(r"hashFiles\(([^)]*)\)", key)
         assert match, key
         return [item.strip().strip("'\"") for item in match.group(1).split(",")]
 
 
 def test_proof_job_installs_pinned_toolchain_from_repository() -> None:
-    job = ProofWorkflow.job()
-    runs = "\n".join(ProofWorkflow.run_steps(job))
+    job = ProofWorkflow().job()
+    runs = "\n".join(ProofWorkflow().run_steps(job))
 
     assert "elan" in runs
     assert "lake update" not in runs
@@ -91,7 +86,7 @@ def test_proof_job_installs_pinned_toolchain_from_repository() -> None:
 
 
 def test_proof_job_does_not_depend_on_personal_paths_or_runner_mathlib() -> None:
-    dumped = yaml.safe_dump(ProofWorkflow.job())
+    dumped = yaml.safe_dump(ProofWorkflow().job())
     for forbidden in (
         "/Users/",
         "spec-154",
@@ -103,24 +98,24 @@ def test_proof_job_does_not_depend_on_personal_paths_or_runner_mathlib() -> None
 
 
 def test_proof_job_cache_key_tracks_toolchain_and_manifest() -> None:
-    job = ProofWorkflow.job()
-    restore = ProofWorkflow.cache_steps(job, "actions/cache/restore@")
-    save = ProofWorkflow.cache_steps(job, "actions/cache/save@")
+    job = ProofWorkflow().job()
+    restore = ProofWorkflow().cache_steps(job, "actions/cache/restore@")
+    save = ProofWorkflow().cache_steps(job, "actions/cache/save@")
     assert len(restore) == 1
     assert len(save) == 1
 
     restore_key = restore[0]["with"]["key"]
     save_key = save[0]["with"]["key"]
     assert restore_key == save_key
-    assert set(ProofWorkflow.hash_files_inputs(restore_key)) == set(IDENTITY_INPUTS)
+    assert set(ProofWorkflow().hash_files_inputs(restore_key)) == set(IDENTITY_INPUTS)
     assert restore[0]["with"].get("restore-keys")
     assert "cygnus-lean" in restore[0]["with"]["path"]
     assert restore[0]["with"]["path"] == save[0]["with"]["path"]
 
 
 def test_proof_job_runs_the_shared_facade_command() -> None:
-    job = ProofWorkflow.job()
-    runs = ProofWorkflow.run_steps(job)
+    job = ProofWorkflow().job()
+    runs = ProofWorkflow().run_steps(job)
     assert any(
         "uv run python scripts/validate.py" in command
         and "--scope full" in command
@@ -130,7 +125,7 @@ def test_proof_job_runs_the_shared_facade_command() -> None:
 
 
 def test_proof_job_has_timeout_and_no_ai_model_or_secrets() -> None:
-    job = ProofWorkflow.job()
+    job = ProofWorkflow().job()
     timeout = job.get("timeout-minutes")
     assert isinstance(timeout, int) and timeout > 0
 
@@ -147,8 +142,8 @@ def test_proof_job_has_timeout_and_no_ai_model_or_secrets() -> None:
 
 
 def test_proof_cache_is_saved_only_after_successful_preparation() -> None:
-    job = ProofWorkflow.job()
-    save = ProofWorkflow.cache_steps(job, "actions/cache/save@")[0]
+    job = ProofWorkflow().job()
+    save = ProofWorkflow().cache_steps(job, "actions/cache/save@")[0]
     condition = str(save.get("if", ""))
     assert "success()" in condition
     assert "always()" not in condition
@@ -164,7 +159,7 @@ def test_proof_cache_is_saved_only_after_successful_preparation() -> None:
 
 
 def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
-    job = ProofWorkflow.job()
+    job = ProofWorkflow().job()
     summary_steps = [
         step for step in job["steps"] if "GITHUB_STEP_SUMMARY" in step.get("run", "")
     ]
@@ -174,10 +169,6 @@ def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
     assert "elapsed" in summary
     assert summary_steps[0].get("if") == "always()"
 
-    document = WORKSPACE_PROTOCOL.read_text(encoding="utf-8")
-    assert "GITHUB_STEP_SUMMARY" in document
-    assert "cold" in document.lower()
-    assert "warm" in document.lower()
 
 
 def test_build_outputs_and_dependency_caches_are_not_tracked(tmp_path: Path) -> None:

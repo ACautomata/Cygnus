@@ -687,28 +687,32 @@ class ProtocolEvidenceFixture:
         return path
 
 
-def write_three_without_protocol_field(tmp_path, fixtures, field):
-    paths = {
-        name: fixtures.write_summary(
-            tmp_path,
-            name,
-            run_name=(
-                "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
-            ),
-        )
-        for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
-    }
-    for name, path in paths.items():
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        if field == "max_model_len":
-            del payload["metadata"]["generation"]["max_model_len"]
-        elif field == "judge":
-            del payload["metadata"]["judge"]
-        path.write_text(json.dumps(payload), encoding="utf-8")
-    results = {
-        name: EvaluationSummary.load(path, name) for name, path in paths.items()
-    }
-    return paths, results
+class ComparisonReportScenario:
+    def write_three_without_protocol_field(self, tmp_path, fixtures, field):
+        paths = {
+            name: fixtures.write_summary(
+                tmp_path,
+                name,
+                run_name=(
+                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                ),
+            )
+            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+        }
+        for name, path in paths.items():
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            if field == "max_model_len":
+                del payload["metadata"]["generation"]["max_model_len"]
+            elif field == "judge":
+                del payload["metadata"]["judge"]
+            path.write_text(json.dumps(payload), encoding="utf-8")
+        results = {
+            name: EvaluationSummary.load(path, name) for name, path in paths.items()
+        }
+        return paths, results
+
+
+scenario = ComparisonReportScenario()
 
 
 @pytest.mark.parametrize("model_name", ["RLCR-math", "RLVR-math", "rubric-rlcr"])
@@ -842,7 +846,7 @@ def test_legacy_summary_missing_max_model_len_requires_explicit_verified_evidenc
     tmp_path,
 ):
     fixtures = CrossStackFixtures()
-    paths, _ = write_three_without_protocol_field(
+    paths, _ = scenario.write_three_without_protocol_field(
         tmp_path, fixtures, "max_model_len"
     )
     t10_report = fixtures.write_t10_report(tmp_path)
@@ -877,7 +881,7 @@ def test_legacy_summary_missing_max_model_len_requires_explicit_verified_evidenc
 
 def test_protocol_evidence_rejects_a_tampered_summary(tmp_path):
     fixtures = CrossStackFixtures()
-    paths, _ = write_three_without_protocol_field(
+    paths, _ = scenario.write_three_without_protocol_field(
         tmp_path, fixtures, "max_model_len"
     )
     evidence_path = ProtocolEvidenceFixture(tmp_path).write(paths["RLCR-math"])
@@ -899,7 +903,7 @@ def test_protocol_evidence_rejects_a_tampered_summary(tmp_path):
 
 def test_protocol_evidence_rejects_a_tampered_source_file(tmp_path):
     fixtures = CrossStackFixtures()
-    paths, _ = write_three_without_protocol_field(
+    paths, _ = scenario.write_three_without_protocol_field(
         tmp_path, fixtures, "max_model_len"
     )
     fixture = ProtocolEvidenceFixture(tmp_path)
@@ -915,7 +919,7 @@ def test_protocol_evidence_rejects_source_not_recording_the_declared_length(
     tmp_path,
 ):
     fixtures = CrossStackFixtures()
-    paths, _ = write_three_without_protocol_field(
+    paths, _ = scenario.write_three_without_protocol_field(
         tmp_path, fixtures, "max_model_len"
     )
     evidence_path = ProtocolEvidenceFixture(tmp_path).write(
@@ -928,7 +932,7 @@ def test_protocol_evidence_rejects_source_not_recording_the_declared_length(
 
 def test_cli_t11_requires_protocol_evidence_for_legacy_summary(tmp_path, capsys):
     fixtures = CrossStackFixtures()
-    paths, _ = write_three_without_protocol_field(
+    paths, _ = scenario.write_three_without_protocol_field(
         tmp_path, fixtures, "max_model_len"
     )
     t10 = fixtures.write_t10_report(tmp_path)
@@ -954,7 +958,7 @@ def test_cli_t11_accepts_verified_protocol_evidence_for_legacy_summaries(
     tmp_path,
 ):
     fixtures = CrossStackFixtures()
-    paths, _ = write_three_without_protocol_field(
+    paths, _ = scenario.write_three_without_protocol_field(
         tmp_path, fixtures, "max_model_len"
     )
     t10 = fixtures.write_t10_report(tmp_path)

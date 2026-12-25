@@ -57,16 +57,20 @@ class RenderedRecipe:
         self.lines = result.stdout.splitlines()
 
 
-def shared_deployment() -> ArmDeployment:
-    return ArmDeployment(
-        model_path="/mnt/models/qwen2.5-math-7b",
-        data_dir="/mnt/data/big-math-digits-tabc",
-        rollout_n=32,
-        temperature=0.7,
-        max_response_length=4096,
-        total_training_steps=234,
-        seed=43,
-    )
+class TwoArmsScenario:
+    def shared_deployment(self) -> ArmDeployment:
+        return ArmDeployment(
+            model_path="/mnt/models/qwen2.5-math-7b",
+            data_dir="/mnt/data/big-math-digits-tabc",
+            rollout_n=32,
+            temperature=0.7,
+            max_response_length=4096,
+            total_training_steps=234,
+            seed=43,
+        )
+
+
+scenario = TwoArmsScenario()
 
 
 def test_the_two_arms_select_the_paper_and_the_bimodal_shape():
@@ -152,7 +156,7 @@ def test_neither_arm_renders_a_logprobs_or_an_expected_value_switch():
 
 
 def test_the_symmetry_check_accepts_two_arms_sharing_one_deployment():
-    deployment = shared_deployment()
+    deployment = scenario.shared_deployment()
 
     ArmSymmetryCheck().validate(
         {arm.name: deployment for arm in TwoArmRecipes().arms()},
@@ -163,7 +167,7 @@ def test_the_symmetry_check_accepts_two_arms_sharing_one_deployment():
 def test_the_symmetry_check_requires_a_deployment_for_each_arm():
     with pytest.raises(ValueError, match="b"):
         ArmSymmetryCheck().validate(
-            {"a": shared_deployment()}, TwoArmRecipes()
+            {"a": scenario.shared_deployment()}, TwoArmRecipes()
         )
 
 
@@ -180,7 +184,7 @@ def test_the_symmetry_check_requires_a_deployment_for_each_arm():
     ],
 )
 def test_the_symmetry_check_names_the_item_that_diverged(field, diverging):
-    shared = shared_deployment()
+    shared = scenario.shared_deployment()
     deployments = {
         "a": shared,
         "b": dataclasses.replace(shared, **{field: diverging}),
@@ -241,7 +245,6 @@ def test_the_arm_b_render_accepts_a_tau_scan():
 
     assert arm_b.returncode == 0, arm_b.stderr
     assert arm_b.lines[-1] == f'{TAU_OVERRIDE}="0.3"'
-
 
 
 def test_the_render_rejects_an_unknown_arm():

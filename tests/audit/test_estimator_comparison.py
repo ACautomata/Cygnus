@@ -47,49 +47,51 @@ from cygnus.audit.model import (
 PAPER = RewardSpec(RewardShapeKind.PAPER_CODE)
 
 
-def det_witness(mapping: dict[str, int] | None = None) -> JointWitness:
-    return JointWitness(
-        witness_id="t4-det-verifier",
-        information_state=InformationState(
-            state_id="F_solve",
-            sigma_algebra="sigma(solve_segment)",
-            contains=("solve_segment",),
-            excludes=("latent_correctness",),
-        ),
-        kind=EnvironmentKind.DETERMINISTIC_VERIFIER,
-        distribution=JointDistribution(
-            (
-                JointAtom(
-                    SolveSegment("y1"), DeterministicScoring(F(1)), F(1)
-                ),
-            )
-        ),
-        verifier=DeterministicVerifier(mapping or {"y1": 1, "y0": 0}),
-    )
+class EstimatorComparisonScenario:
+    def det_witness(self, mapping: dict[str, int] | None = None) -> JointWitness:
+        return JointWitness(
+            witness_id="t4-det-verifier",
+            information_state=InformationState(
+                state_id="F_solve",
+                sigma_algebra="sigma(solve_segment)",
+                contains=("solve_segment",),
+                excludes=("latent_correctness",),
+            ),
+            kind=EnvironmentKind.DETERMINISTIC_VERIFIER,
+            distribution=JointDistribution(
+                (
+                    JointAtom(
+                        SolveSegment("y1"), DeterministicScoring(F(1)), F(1)
+                    ),
+                )
+            ),
+            verifier=DeterministicVerifier(mapping or {"y1": 1, "y0": 0}),
+        )
+
+    def frozen_policy(self) -> FrozenRolloutPolicy:
+        return FrozenRolloutPolicy(
+            group_size=2,
+            atoms=(
+                RolloutAtom(SolveSegment("y1"), F(1), F(3, 8), ConfidenceLaw.point(F(3, 4))),
+                RolloutAtom(SolveSegment("y1"), F(1), F(1, 8), ConfidenceLaw.point(F(1, 4))),
+                RolloutAtom(SolveSegment("y0"), F(-1), F(1, 8), ConfidenceLaw.point(F(1, 4))),
+                RolloutAtom(SolveSegment("y0"), F(-1), F(3, 8), ConfidenceLaw.point(F(3, 4))),
+            ),
+        )
+
+    def compare(self, policy=None, witness=None, **kwargs):
+        return PolicyGradientComparator(group_size=2).compare(
+            policy or self.frozen_policy(), witness or self.det_witness(), PAPER, **kwargs
+        )
 
 
-def frozen_policy() -> FrozenRolloutPolicy:
-    return FrozenRolloutPolicy(
-        group_size=2,
-        atoms=(
-            RolloutAtom(SolveSegment("y1"), F(1), F(3, 8), ConfidenceLaw.point(F(3, 4))),
-            RolloutAtom(SolveSegment("y1"), F(1), F(1, 8), ConfidenceLaw.point(F(1, 4))),
-            RolloutAtom(SolveSegment("y0"), F(-1), F(1, 8), ConfidenceLaw.point(F(1, 4))),
-            RolloutAtom(SolveSegment("y0"), F(-1), F(3, 8), ConfidenceLaw.point(F(3, 4))),
-        ),
-    )
-
-
-def compare(policy=None, witness=None, **kwargs):
-    return PolicyGradientComparator(group_size=2).compare(
-        policy or frozen_policy(), witness or det_witness(), PAPER, **kwargs
-    )
+scenario = EstimatorComparisonScenario()
 
 
 def test_policy_gradient_target_is_the_exact_expected_score_weighted_reward() -> None:
-    witness = det_witness()
+    witness = scenario.det_witness()
     target = PolicyGradientTarget(GroupRewardEvaluator(OutcomeSampler(witness), PAPER)).evaluate(
-        frozen_policy()
+        scenario.frozen_policy()
     )
 
     # Independent per-atom terms: (y1,q=3/4) 47/32, (y1,q=1/4) 39/32,
@@ -102,7 +104,7 @@ def test_policy_gradient_target_is_the_exact_expected_score_weighted_reward() ->
 
 
 def test_three_baselines_report_exact_bias_second_moment_and_signal_to_noise() -> None:
-    comparison = compare()
+    comparison = scenario.compare()
 
     arms = {arm.arm_id: arm for arm in comparison.arms}
     assert set(arms) == {"self_inclusive", "scale_compensated", "leave_one_out"}
@@ -131,7 +133,7 @@ def test_three_baselines_report_exact_bias_second_moment_and_signal_to_noise() -
 
 
 def test_scale_compensation_is_not_unbiased_and_never_wins_on_zero_signal() -> None:
-    comparison = compare()
+    comparison = scenario.compare()
     scaled = comparison.arm("scale_compensated")
     loo = comparison.arm("leave_one_out")
     # Naive K/(K-1) rescaling of the baseline is a different estimator, not the
@@ -142,7 +144,7 @@ def test_scale_compensation_is_not_unbiased_and_never_wins_on_zero_signal() -> N
 
 
 def test_weighted_baselines_measure_their_unbiasedness_condition_exactly() -> None:
-    comparison = compare(
+    comparison = scenario.compare(
         weightings=(
             ("uniform", UniformWeighting()),
             ("segment", SegmentWeighting({"y1": F(2), "y0": F(1)})),
@@ -191,7 +193,7 @@ def test_rao_blackwellisation_removes_a_measured_share_of_gradient_variance() ->
             ),
         ),
     )
-    comparison = compare(policy=policy)
+    comparison = scenario.compare(policy=policy)
 
     sampled = comparison.arm("self_inclusive")
     exact = comparison.arm("self_inclusive_exact_confidence")
@@ -221,7 +223,7 @@ def test_constant_confidence_and_ties_keep_a_nonzero_signal() -> None:
             RolloutAtom(SolveSegment("y0"), F(-1), F(1, 2), ConfidenceLaw.point(F(1, 2))),
         ),
     )
-    comparison = compare(policy=policy)
+    comparison = scenario.compare(policy=policy)
 
     assert comparison.arm("self_inclusive").expected_gradient == F(1, 8)
     assert comparison.arm("self_inclusive").gradient_variance == F(1, 64)
@@ -238,7 +240,7 @@ def test_zero_variance_groups_have_no_gradient_and_are_not_called_improvements()
             RolloutAtom(SolveSegment("y1"), F(1), F(1), ConfidenceLaw.point(F(1, 2))),
         ),
     )
-    comparison = compare(policy=policy)
+    comparison = scenario.compare(policy=policy)
 
     for arm_id in ("self_inclusive", "leave_one_out"):
         arm = comparison.arm(arm_id)
@@ -258,7 +260,7 @@ def test_deterministic_outcomes_are_not_resampled_and_verifier_runs_once_per_seg
             RolloutAtom(SolveSegment("y0"), F(-1), F(1, 2), ConfidenceLaw.point(F(1, 4))),
         ),
     )
-    comparison = compare(policy=policy, monte_carlo_replicates=64)
+    comparison = scenario.compare(policy=policy, monte_carlo_replicates=64)
 
     # Two solve segments only, even with 64 Monte Carlo replicates × K = 2.
     assert comparison.verifier_calls == 2
@@ -281,7 +283,7 @@ def test_monte_carlo_budget_is_reported_against_exact_enumeration() -> None:
             ),
         ),
     )
-    comparison = compare(policy=policy, monte_carlo_replicates=256)
+    comparison = scenario.compare(policy=policy, monte_carlo_replicates=256)
 
     rows = {row.arm_id: row for row in comparison.monte_carlo}
     assert set(rows) == {
@@ -334,7 +336,7 @@ def test_stochastic_latent_environment_uses_explicit_repeated_outcomes() -> None
             RolloutAtom(SolveSegment("y0"), F(-1), F(1, 2), ConfidenceLaw.point(F(1, 2))),
         ),
     )
-    comparison = compare(
+    comparison = scenario.compare(
         policy=policy, witness=witness, monte_carlo_replicates=16, monte_carlo_seed=29
     )
 
@@ -351,14 +353,14 @@ def test_stochastic_latent_environment_uses_explicit_repeated_outcomes() -> None
     # Repeated outcome aggregation is exact here: each segment contributes two
     # Bernoulli branches, hence 4^2 = 16 enumerated groups instead of 2^2 = 4.
     assert comparison.arm("leave_one_out").exact_enumerated_groups == 16
-    det = compare(policy=policy)
+    det = scenario.compare(policy=policy)
     assert det.arm("leave_one_out").exact_enumerated_groups == 4
 
 
 def test_common_random_numbers_share_one_frozen_group_between_arms() -> None:
     """Both arms evaluate the SAME frozen group realisation, not two samples."""
-    policy = frozen_policy()
-    witness = det_witness()
+    policy = scenario.frozen_policy()
+    witness = scenario.det_witness()
     outcomes = OutcomeSampler(witness)
     estimator = GradientEstimator(GroupRewardEvaluator(outcomes, PAPER))
     sampler = FrozenGroupSampler(RolloutExpander(outcomes))

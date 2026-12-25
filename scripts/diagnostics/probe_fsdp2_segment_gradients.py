@@ -1,7 +1,7 @@
 """Run the production ST observer on two real FSDP2 ranks.
 
 This small DCU integration probe does not replace the #150 pilot. Supply the
-fixed source checkout and its already patched verl tree explicitly::
+fixed source checkout and its pinned verl tree explicitly::
 
     PYTHONPATH=/openbayes/home/cygnus/python-packages:"$REPO":"$VERL" \
         /usr/bin/python3 -m torch.distributed.run --standalone --nproc_per_node=2 \
@@ -19,7 +19,7 @@ from torch.distributed.device_mesh import init_device_mesh
 from torch.distributed.fsdp import CPUOffloadPolicy, MixedPrecisionPolicy, fully_shard
 
 import cygnus.adapters.segment_actor as segment_actor
-import verl.workers.engine.fsdp.transformer_impl as transformer
+from cygnus.verl.engine import SegmentEngine as transformer
 
 
 class FSDPDiagnosticEngine:

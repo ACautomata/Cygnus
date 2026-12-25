@@ -37,6 +37,7 @@ import hashlib
 import json
 import logging
 import threading
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -172,6 +173,15 @@ class HealthAuditFactory:
         )
 
 
+@dataclass(frozen=True)
+class HealthAuditRun:
+    step: int
+    rollouts_per_question: int
+    run_name: str
+    source_revision: str
+    attempt_id: str
+
+
 class HealthAuditRecorder:
     """Per-run unit of work that appends complete groups as they finish."""
 
@@ -186,11 +196,9 @@ class HealthAuditRecorder:
         sink: HealthAuditSink,
         factory: HealthAuditFactory,
     ) -> None:
-        self.step = int(step)
-        self.rollouts_per_question = int(rollouts_per_question)
-        self.run_name = run_name
-        self.source_revision = source_revision
-        self.attempt_id = attempt_id
+        self.run = HealthAuditRun(
+            int(step), int(rollouts_per_question), run_name, source_revision, attempt_id
+        )
         self.sink = sink
         self.factory = factory
         self.entries = {entry.slice_index: entry for entry in entries}
@@ -208,11 +216,11 @@ class HealthAuditRecorder:
         group = self.pending[entry.slice_index]
         group[rollout_index] = result
         independent = self._independent_confidence(result)
-        if len(group) < self.rollouts_per_question and independent is None:
+        if len(group) < self.run.rollouts_per_question and independent is None:
             return
         scoring_records = (
             [result]
-            if independent is not None and len(group) < self.rollouts_per_question
+            if independent is not None and len(group) < self.run.rollouts_per_question
             else [group[index] for index in sorted(group)]
         )
         recordings = {
@@ -229,7 +237,7 @@ class HealthAuditRecorder:
         )
         for item, reward in zip(scoring_records, batch.entries):
             self.rewards[item.record.rollout_id] = reward
-        if len(group) < self.rollouts_per_question:
+        if len(group) < self.run.rollouts_per_question:
             completed = [(rollout_index, result)]
         else:
             completed = [
@@ -239,17 +247,17 @@ class HealthAuditRecorder:
             ]
         for index, item in completed:
             audit = self.factory.build(
-                self.step,
+                self.run.step,
                 entry,
                 index,
                 item,
                 self.reward_for(item),
-                self.run_name,
-                self.source_revision,
-                self.attempt_id,
+                self.run.run_name,
+                self.run.source_revision,
+                self.run.attempt_id,
             )
             try:
-                self.sink.append(self.step, audit)
+                self.sink.append(self.run.step, audit)
             except Exception as error:
                 # One failed row must not discard the rest of its group.
                 self.write_errors[item.record.rollout_id] = {
@@ -267,7 +275,7 @@ class HealthAuditRecorder:
         self.write_errors = {}
         self.audit_errors = []
         for entry in self.entries.values():
-            for index in range(self.rollouts_per_question):
+            for index in range(self.run.rollouts_per_question):
                 result = self.pending.get(entry.slice_index, {}).get(index)
                 if result is None:
                     continue
@@ -279,16 +287,16 @@ class HealthAuditRecorder:
                     continue
                 try:
                     audit = self.factory.build(
-                        self.step,
+                        self.run.step,
                         entry,
                         index,
                         result,
                         reward,
-                        self.run_name,
-                        self.source_revision,
-                        self.attempt_id,
+                        self.run.run_name,
+                        self.run.source_revision,
+                        self.run.attempt_id,
                     )
-                    self.sink.append(self.step, audit)
+                    self.sink.append(self.run.step, audit)
                 except Exception as error:
                     self.write_errors[rollout_id] = {
                         "rollout_id": rollout_id,

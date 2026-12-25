@@ -26,6 +26,32 @@ from tests.adapters.fakes import StaticDatasetLoader
 from tests.adapters.test_paired_eval import AnswerJudge, PairedEvaluationFixture
 
 
+
+class ConcurrentGenerator:
+    def __init__(self):
+        self.requests = []
+        self.lock = threading.Lock()
+        self.active = 0
+        self.max_active = 0
+
+    def generate(self, request):
+        with self.lock:
+            self.requests.append(request)
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+        threading.Event().wait(0.05)
+        with self.lock:
+            self.active -= 1
+        if any("Reflective checks:" in m.content or "Rubric:" in m.content for m in request.messages):
+            return GenerationResponse(
+                text=PairedEvaluationFixture().scoring_response(0.8),
+                finish_reason="stop",
+            )
+        return GenerationResponse(
+            text="<think>calculation</think><answer>7</answer>",
+            finish_reason="stop",
+        )
+
 class PromptComparisonGenerator:
     """Returns two scripted scoring responses after the one saved solve."""
 
@@ -41,7 +67,7 @@ class PromptComparisonGenerator:
             )
         confidence = 0.6 if len(self.requests) == 2 else 0.8
         return GenerationResponse(
-            text=PairedEvaluationFixture.scoring_response(confidence),
+            text=PairedEvaluationFixture().scoring_response(confidence),
             finish_reason="stop",
         )
 
@@ -413,30 +439,6 @@ def test_configured_concurrency_overlaps_generation(tmp_path):
     config["concurrency"] = 2
     harness.config_path.write_text(json.dumps(config), encoding="utf-8")
 
-    class ConcurrentGenerator:
-        def __init__(self):
-            self.requests = []
-            self.lock = threading.Lock()
-            self.active = 0
-            self.max_active = 0
-
-        def generate(self, request):
-            with self.lock:
-                self.requests.append(request)
-                self.active += 1
-                self.max_active = max(self.max_active, self.active)
-            threading.Event().wait(0.05)
-            with self.lock:
-                self.active -= 1
-            if any("Reflective checks:" in m.content or "Rubric:" in m.content for m in request.messages):
-                return GenerationResponse(
-                    text=PairedEvaluationFixture.scoring_response(0.8),
-                    finish_reason="stop",
-                )
-            return GenerationResponse(
-                text="<think>calculation</think><answer>7</answer>",
-                finish_reason="stop",
-            )
 
     harness.generator = ConcurrentGenerator()
 

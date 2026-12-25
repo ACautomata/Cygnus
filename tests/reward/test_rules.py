@@ -12,9 +12,42 @@ from cygnus.reward.rules import (
     RewardFormula,
 )
 
+from cygnus.reward import rules
+
 FORMAT_RULE = FormatRule()
 ANSWER_EXTRACTOR = AnswerExtractor()
 OUTCOME_JUDGE = OutcomeJudge()
+
+
+class BrokenVerifier:
+    def is_correct(self, gold_answer, answer):
+        raise RuntimeError("math-verify worker failed")
+
+
+class RaisingPool:
+    def submit(self, *args):
+        return self
+
+    def result(self):
+        raise TimeoutError("worker timed out")
+
+
+class RetryBrokenPool:
+    def submit(self, *args):
+        raise BrokenProcessPool("worker exited")
+
+
+class HealthyPool:
+    def submit(self, *args):
+        return self
+
+    def result(self):
+        return True
+
+
+class LoggedBrokenPool:
+    def submit(self, *args):
+        raise BrokenProcessPool("worker exited")
 REWARD_FORMULA = RewardFormula()
 
 
@@ -113,10 +146,6 @@ def test_reward_endpoints_from_the_research_note():
 
 
 def test_math_verifier_exception_is_an_explicit_judging_failure():
-    class BrokenVerifier:
-        def is_correct(self, gold_answer, answer):
-            raise RuntimeError("math-verify worker failed")
-
     judge = OutcomeJudge(BrokenVerifier())
 
     with pytest.raises(MathVerificationError, match="math-verify worker failed"):
@@ -146,7 +175,6 @@ def test_math_verifier_keeps_executor_and_lock_state_per_instance():
 
 
 def test_math_verify_exceptions_are_graded_incorrect(monkeypatch):
-    from cygnus.reward import rules
 
     def fail(*args):
         raise TimeoutError("math verification timed out")
@@ -156,13 +184,6 @@ def test_math_verify_exceptions_are_graded_incorrect(monkeypatch):
 
 
 def test_pool_verification_exceptions_are_graded_incorrect():
-    class RaisingPool:
-        def submit(self, *args):
-            return self
-
-        def result(self):
-            raise TimeoutError("worker timed out")
-
     verifier = MainThreadMathVerifier()
     verifier._pool = lambda: RaisingPool()
     with ThreadPoolExecutor(max_workers=1) as executor:
@@ -170,18 +191,7 @@ def test_pool_verification_exceptions_are_graded_incorrect():
 
 
 def test_broken_process_pool_is_recreated_before_retry(monkeypatch):
-    class BrokenPool:
-        def submit(self, *args):
-            raise BrokenProcessPool("worker exited")
-
-    class HealthyPool:
-        def submit(self, *args):
-            return self
-
-        def result(self):
-            return True
-
-    pools = iter((BrokenPool(), HealthyPool()))
+    pools = iter((RetryBrokenPool(), HealthyPool()))
     monkeypatch.setattr(
         verifier := MainThreadMathVerifier(), "_pool", lambda: next(pools)
     )
@@ -190,12 +200,8 @@ def test_broken_process_pool_is_recreated_before_retry(monkeypatch):
 
 
 def test_broken_process_pool_and_failed_retry_are_logged(monkeypatch, caplog):
-    class BrokenPool:
-        def submit(self, *args):
-            raise BrokenProcessPool("worker exited")
-
     verifier = MainThreadMathVerifier()
-    monkeypatch.setattr(verifier, "_pool", lambda: BrokenPool())
+    monkeypatch.setattr(verifier, "_pool", lambda: LoggedBrokenPool())
     with ThreadPoolExecutor(max_workers=1) as executor:
         assert executor.submit(verifier.is_correct, "42", "42").result() is False
     messages = [record.getMessage() for record in caplog.records]
@@ -205,7 +211,6 @@ def test_broken_process_pool_and_failed_retry_are_logged(monkeypatch, caplog):
 
 
 def test_repeated_verifier_failures_are_rate_limited(monkeypatch, caplog):
-    from cygnus.reward import rules
 
     def fail(*args):
         raise TimeoutError("math verification timed out")

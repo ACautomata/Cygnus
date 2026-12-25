@@ -16,7 +16,7 @@ from cygnus.evaluation.criteria import (
     CriterionStatus,
     CriterionStatusPolicy,
 )
-from cygnus.evaluation.formatting import MetricFormat
+from cygnus.evaluation.formatting import metric_format
 from cygnus.evaluation.protocol import (
     EvaluationProtocol,
     ProtocolEvidence,
@@ -647,12 +647,12 @@ class RunReportWriter:
             lines.append(
                 f"| {record['step']} | {data.get('health/n', 'n/a')} | "
                 f"{data.get('health/error_count', 0)} | "
-                f"{MetricFormat.precise_metric(data.get('health/auroc'))} | "
-                f"{MetricFormat.precise_metric(data.get('health/brier_score'))} | "
-                f"{MetricFormat.precise_metric(data.get('health/ece'))} | "
-                f"{MetricFormat.precise_metric(data.get('health/accuracy'))} | "
-                f"{MetricFormat.precise_metric(data.get('health/reward_mean'))} | "
-                f"{MetricFormat.precise_metric(data.get('health/parse_failure_rate_after'))} |"
+                f"{metric_format.precise_metric(data.get('health/auroc'))} | "
+                f"{metric_format.precise_metric(data.get('health/brier_score'))} | "
+                f"{metric_format.precise_metric(data.get('health/ece'))} | "
+                f"{metric_format.precise_metric(data.get('health/accuracy'))} | "
+                f"{metric_format.precise_metric(data.get('health/reward_mean'))} | "
+                f"{metric_format.precise_metric(data.get('health/parse_failure_rate_after'))} |"
             )
         pilot_rows = self._pilot_rows(report)
         if pilot_rows:
@@ -707,10 +707,10 @@ class RunReportWriter:
         for row in report.evaluation.results:
             lines.append(
                 f"| {row['dataset']} | {row['n']} | "
-                f"{MetricFormat.precise_metric(row.get('accuracy'))} | "
-                f"{MetricFormat.precise_metric(row.get('auroc'))} | "
-                f"{MetricFormat.precise_metric(row.get('brier_score'))} | "
-                f"{MetricFormat.precise_metric(row.get('ece'))} | "
+                f"{metric_format.precise_metric(row.get('accuracy'))} | "
+                f"{metric_format.precise_metric(row.get('auroc'))} | "
+                f"{metric_format.precise_metric(row.get('brier_score'))} | "
+                f"{metric_format.precise_metric(row.get('ece'))} | "
                 f"{row.get('parse_failures', 0)} | "
                 f"{row.get('reask_count', 0)} | "
                 f"{row.get('judge_parse_failures', 0)} |"

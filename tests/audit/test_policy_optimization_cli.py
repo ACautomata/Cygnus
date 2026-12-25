@@ -21,109 +21,110 @@ COMMAND = ROOT / "scripts" / "audit_information_state.py"
 RECOMPUTE = ROOT / "scripts" / "recompute_policy_optimization.py"
 
 
-def run_cli(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        [sys.executable, str(COMMAND), *args],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+class PolicyOptimizationCliScenario:
+    def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [sys.executable, str(COMMAND), *args],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
 
+    def write_json(self, path: Path, payload: dict[str, object]) -> Path:
+        path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        return path
 
-def write_json(path: Path, payload: dict[str, object]) -> Path:
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return path
+    def worked_declaration(self) -> dict[str, object]:
+        """Two-action worked example: correct_high (y1, q=1) and wrong_low (y0, q=0).
 
-
-def worked_declaration() -> dict[str, object]:
-    """Two-action worked example: correct_high (y1, q=1) and wrong_low (y0, q=0).
-
-    Deterministic verifier y1->1, y0->0, so paper reward of a rollout is
-    3/2 on correct_high and 1 on wrong_low.  Initial weights (1/2, 1/2),
-    K=2, one step with eta=1/2.  Exact target at the initial policy is
-    G=(1/8, -1/8); the original self-inclusive estimator scales it by
-    (K-1)/K=1/2 (expectation (1/16, -1/16), bias L2^2 = 1/128), whereas LOO
-    is unbiased.  Variance traces: self-inclusive 1/128, LOO 1/32.
-    """
-    return {
-        "schema_version": 1,
-        "witness_id": "t5-worked-policy",
-        "information_state": {
-            "id": "F_solve",
-            "sigma_algebra": "sigma(solve_segment)",
-            "contains": ["solve_segment"],
-            "excludes": ["latent_correctness"],
-        },
-        "environment": {
-            "kind": "deterministic_verifier",
-            "latent_correctness_symbol": "c_det(F_solve)",
-            "verifier": {
-                "kind": "deterministic_exact_match",
-                "mapping": {"y1": 1, "y0": 0},
+        Deterministic verifier y1->1, y0->0, so paper reward of a rollout is
+        3/2 on correct_high and 1 on wrong_low.  Initial weights (1/2, 1/2),
+        K=2, one step with eta=1/2.  Exact target at the initial policy is
+        G=(1/8, -1/8); the original self-inclusive estimator scales it by
+        (K-1)/K=1/2 (expectation (1/16, -1/16), bias L2^2 = 1/128), whereas LOO
+        is unbiased.  Variance traces: self-inclusive 1/128, LOO 1/32.
+        """
+        return {
+            "schema_version": 1,
+            "witness_id": "t5-worked-policy",
+            "information_state": {
+                "id": "F_solve",
+                "sigma_algebra": "sigma(solve_segment)",
+                "contains": ["solve_segment"],
+                "excludes": ["latent_correctness"],
             },
-        },
-        "joint_distribution": [
-            {
-                "solve_segment": "y1",
-                "confidence": {"kind": "deterministic_scoring", "value": "1"},
-                "weight": "1/2",
+            "environment": {
+                "kind": "deterministic_verifier",
+                "latent_correctness_symbol": "c_det(F_solve)",
+                "verifier": {
+                    "kind": "deterministic_exact_match",
+                    "mapping": {"y1": 1, "y0": 0},
+                },
             },
-            {
-                "solve_segment": "y0",
-                "confidence": {"kind": "deterministic_scoring", "value": "0"},
-                "weight": "1/2",
-            },
-        ],
-        "reward": {"kind": "paper_code", "format_valid": True},
-        "claims": [],
-        "policy_optimization": {
-            "study_id": "t5-worked-policy",
-            "group_size": 2,
-            "steps": 1,
-            "step_size": "1/2",
-            "thresholds": {"low_confidence_max": "1/10", "saturation_min": "9/10"},
-            "monte_carlo": {"seed": 5, "groups_per_step": 2},
-            "actions": [
+            "joint_distribution": [
                 {
-                    "action_id": "correct_high",
                     "solve_segment": "y1",
-                    "confidence_law": [{"value": "1", "weight": "1"}],
+                    "confidence": {"kind": "deterministic_scoring", "value": "1"},
+                    "weight": "1/2",
                 },
                 {
-                    "action_id": "wrong_low",
                     "solve_segment": "y0",
-                    "confidence_law": [{"value": "0", "weight": "1"}],
+                    "confidence": {"kind": "deterministic_scoring", "value": "0"},
+                    "weight": "1/2",
                 },
             ],
-            "initial_weights": {"correct_high": "1/2", "wrong_low": "1/2"},
-            "arms": [
-                {
-                    "arm_id": "original",
-                    "reward": {"kind": "paper_code"},
-                    "baseline": "self_inclusive",
-                    "confidence_mode": "sampled",
-                },
-                {
-                    "arm_id": "loo",
-                    "reward": {"kind": "paper_code"},
-                    "baseline": "leave_one_out",
-                    "confidence_mode": "sampled",
-                },
-            ],
-        },
-    }
+            "reward": {"kind": "paper_code", "format_valid": True},
+            "claims": [],
+            "policy_optimization": {
+                "study_id": "t5-worked-policy",
+                "group_size": 2,
+                "steps": 1,
+                "step_size": "1/2",
+                "thresholds": {"low_confidence_max": "1/10", "saturation_min": "9/10"},
+                "monte_carlo": {"seed": 5, "groups_per_step": 2},
+                "actions": [
+                    {
+                        "action_id": "correct_high",
+                        "solve_segment": "y1",
+                        "confidence_law": [{"value": "1", "weight": "1"}],
+                    },
+                    {
+                        "action_id": "wrong_low",
+                        "solve_segment": "y0",
+                        "confidence_law": [{"value": "0", "weight": "1"}],
+                    },
+                ],
+                "initial_weights": {"correct_high": "1/2", "wrong_low": "1/2"},
+                "arms": [
+                    {
+                        "arm_id": "original",
+                        "reward": {"kind": "paper_code"},
+                        "baseline": "self_inclusive",
+                        "confidence_mode": "sampled",
+                    },
+                    {
+                        "arm_id": "loo",
+                        "reward": {"kind": "paper_code"},
+                        "baseline": "leave_one_out",
+                        "confidence_mode": "sampled",
+                    },
+                ],
+            },
+        }
+
+    def arms_by_id(self, report: dict[str, object]) -> dict[str, dict[str, object]]:
+        return {arm["arm"]["arm_id"]: arm for arm in report["policy_optimization"]["arms"]}
 
 
-def arms_by_id(report: dict[str, object]) -> dict[str, dict[str, object]]:
-    return {arm["arm"]["arm_id"]: arm for arm in report["policy_optimization"]["arms"]}
+scenario = PolicyOptimizationCliScenario()
 
 
 def test_cli_exact_trace_static_vs_iterative_and_common_random_numbers(tmp_path: Path) -> None:
-    claim_path = write_json(tmp_path / "worked.json", worked_declaration())
+    claim_path = scenario.write_json(tmp_path / "worked.json", scenario.worked_declaration())
     output_path = tmp_path / "report.json"
 
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
@@ -137,7 +138,7 @@ def test_cli_exact_trace_static_vs_iterative_and_common_random_numbers(tmp_path:
         "seed": 5,
     }
     assert study["initial_policy"] == {"correct_high": "1/2", "wrong_low": "1/2"}
-    arms = arms_by_id(report)
+    arms = scenario.arms_by_id(report)
 
     original = arms["original"]
     assert original["arm"]["is_original_rlcr"] is True
@@ -271,12 +272,12 @@ def test_checked_in_main_example_observes_saturation_estimators_and_reward_failu
     input_path = ROOT / "examples/audit/policy-optimization-main.json"
     output_path = tmp_path / "main.report.json"
 
-    result = run_cli("--input", str(input_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(input_path), "--output", str(output_path))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
     study = report["policy_optimization"]
-    arms = arms_by_id(report)
+    arms = scenario.arms_by_id(report)
     assert len(arms) == 18
     assert study["study"]["group_size"] == 2
     assert study["study"]["steps"] == 3
@@ -394,12 +395,12 @@ def test_low_confidence_example_reports_degenerate_solutions_and_accuracy_loss(t
     input_path = ROOT / "examples/audit/policy-optimization-low-confidence.json"
     output_path = tmp_path / "low.report.json"
 
-    result = run_cli("--input", str(input_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(input_path), "--output", str(output_path))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
     study = report["policy_optimization"]
-    arms = arms_by_id(report)
+    arms = scenario.arms_by_id(report)
     assert len(arms) == 8
 
     # The original estimator remains a low-confidence degenerate policy throughout.
@@ -457,12 +458,12 @@ def test_zero_gradient_example_reports_ties_static_gap_and_insufficient_evidence
     input_path = ROOT / "examples/audit/policy-optimization-zero-gradient.json"
     output_path = tmp_path / "zero.report.json"
 
-    result = run_cli("--input", str(input_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(input_path), "--output", str(output_path))
 
     assert result.returncode == 0, result.stderr
     report = json.loads(output_path.read_text(encoding="utf-8"))
     study = report["policy_optimization"]
-    arms = arms_by_id(report)
+    arms = scenario.arms_by_id(report)
 
     for arm_id, arm in arms.items():
         trace = arm["exact_reference"]["trace"]
@@ -529,29 +530,29 @@ def test_zero_gradient_example_reports_ties_static_gap_and_insufficient_evidence
 
 
 def test_cli_rejects_inconsistent_policy_optimization_declarations(tmp_path: Path) -> None:
-    claim = worked_declaration()
+    claim = scenario.worked_declaration()
     claim["policy_optimization"]["initial_weights"] = {"correct_high": "1/2"}
-    claim_path = write_json(tmp_path / "bad-weights.json", claim)
+    claim_path = scenario.write_json(tmp_path / "bad-weights.json", claim)
     output_path = tmp_path / "bad-weights-report.json"
-    result = run_cli("--input", str(claim_path), "--output", str(output_path))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(output_path))
     assert result.returncode == 2
     assert "initial_weights" in result.stderr
     assert not output_path.exists()
 
-    claim = worked_declaration()
+    claim = scenario.worked_declaration()
     claim["policy_optimization"]["arms"][0]["reward"] = {"kind": "brier_extra"}
-    claim_path = write_json(tmp_path / "bad-reward.json", claim)
+    claim_path = scenario.write_json(tmp_path / "bad-reward.json", claim)
     bad_output = tmp_path / "bad-reward-report.json"
-    result = run_cli("--input", str(claim_path), "--output", str(bad_output))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(bad_output))
     assert result.returncode == 2
     assert "extra_weight" in result.stderr
     assert not bad_output.exists()
 
-    claim = worked_declaration()
+    claim = scenario.worked_declaration()
     claim["policy_optimization"]["step_size"] = "not-a-fraction"
-    claim_path = write_json(tmp_path / "bad-step.json", claim)
+    claim_path = scenario.write_json(tmp_path / "bad-step.json", claim)
     bad_output = tmp_path / "bad-step-report.json"
-    result = run_cli("--input", str(claim_path), "--output", str(bad_output))
+    result = scenario.run_cli("--input", str(claim_path), "--output", str(bad_output))
     assert result.returncode == 2
     assert "step_size" in result.stderr
     assert not bad_output.exists()

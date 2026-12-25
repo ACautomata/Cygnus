@@ -31,8 +31,8 @@ SYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
 
 
 def test_adapter_assembles_the_joint_update_from_expanded_rows():
-    expanded = SegmentLossUpdateFixture.expanded_batch()
-    new_logprobs = SegmentLossUpdateFixture.new_logprobs_for(expanded)
+    expanded = SegmentLossUpdateFixture().expanded_batch()
+    new_logprobs = SegmentLossUpdateFixture().new_logprobs_for(expanded)
 
     plan = SegmentLossUpdateAdapter().assemble(expanded, new_logprobs)
 
@@ -56,16 +56,16 @@ def test_adapter_assembles_the_joint_update_from_expanded_rows():
 
 
 def test_adapter_rejects_new_logprobs_that_do_not_match_the_rows():
-    expanded = SegmentLossUpdateFixture.expanded_batch()
+    expanded = SegmentLossUpdateFixture().expanded_batch()
 
     with pytest.raises(ValueError, match="new_logprobs"):
         SegmentLossUpdateAdapter().assemble(
-            expanded, SegmentLossUpdateFixture.new_logprobs_for(expanded)[:-1]
+            expanded, SegmentLossUpdateFixture().new_logprobs_for(expanded)[:-1]
         )
     with pytest.raises(ValueError, match="new_logprobs"):
         SegmentLossUpdateAdapter().assemble(
             expanded,
-            [(-0.1,)] + SegmentLossUpdateFixture.new_logprobs_for(expanded)[1:],
+            [(-0.1,)] + SegmentLossUpdateFixture().new_logprobs_for(expanded)[1:],
         )
 
 
@@ -116,9 +116,9 @@ def test_gradient_evidence_collector_keeps_a_partial_gap_explicit():
 
 
 def test_telemetry_formatter_emits_per_segment_metrics_with_gap_status():
-    expanded = SegmentLossUpdateFixture.expanded_batch()
+    expanded = SegmentLossUpdateFixture().expanded_batch()
     plan = SegmentLossUpdateAdapter().assemble(
-        expanded, SegmentLossUpdateFixture.new_logprobs_for(expanded)
+        expanded, SegmentLossUpdateFixture().new_logprobs_for(expanded)
     )
 
     metrics = SegmentUpdateTelemetryFormatter().format(plan)
@@ -176,7 +176,7 @@ def test_launcher_configures_the_joint_segment_loss_only_for_the_st_arm():
 def test_seam_records_the_expanded_batch_with_the_integration_evidence_gap(
     tmp_path,
 ):
-    expanded = SegmentLossUpdateFixture.expanded_batch()
+    expanded = SegmentLossUpdateFixture().expanded_batch()
     log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
     seam = SegmentLossUpdateSeam(telemetry_log=log)
 
@@ -190,11 +190,11 @@ def test_seam_records_the_expanded_batch_with_the_integration_evidence_gap(
 
 
 def test_seam_assembles_the_update_plan_and_logs_its_metrics(tmp_path):
-    expanded = SegmentLossUpdateFixture.expanded_batch()
+    expanded = SegmentLossUpdateFixture().expanded_batch()
     log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
     seam = SegmentLossUpdateSeam(telemetry_log=log)
 
-    plan = seam.assemble_update_plan(expanded, SegmentLossUpdateFixture.new_logprobs_for(expanded))
+    plan = seam.assemble_update_plan(expanded, SegmentLossUpdateFixture().new_logprobs_for(expanded))
 
     assert plan.provenance["actor_joint_loss_integration"] == (
         "pilot_validation_required"
@@ -234,21 +234,21 @@ def test_seam_records_per_group_segment_telemetry_with_failures_and_truncation(
 ):
     extra_fields_list, tokenizer = RolloutHarness().extra_fields(
         [
-            DualSegmentRolloutFixture.solve_output([2, 3, 4]),
-            DualSegmentRolloutFixture.solve_output([5, 3, 6]),
-            DualSegmentRolloutFixture.solve_output([2, 3, 4]),
+            DualSegmentRolloutFixture().solve_output([2, 3, 4]),
+            DualSegmentRolloutFixture().solve_output([5, 3, 6]),
+            DualSegmentRolloutFixture().solve_output([2, 3, 4]),
         ],
         [
-            DualSegmentRolloutFixture.generation(0.8),
-            DualSegmentRolloutFixture.generation(0.5, text="no protocol here"),
-            DualSegmentRolloutFixture.generation(0.5, stop_reason="length"),
+            DualSegmentRolloutFixture().generation(0.8),
+            DualSegmentRolloutFixture().generation(0.5, text="no protocol here"),
+            DualSegmentRolloutFixture().generation(0.5, stop_reason="length"),
         ],
     )
-    data = DualSegmentRolloutFixture.make_data_proto(
+    data = DualSegmentRolloutFixture().make_data_proto(
         extra_fields_list, [[2, 3, 4], [5, 3, 6], [2, 3, 4]]
     )
     expanded = DualSegmentBatchExpander(
-        tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
+        tokenizer, converter=DualSegmentRolloutFixture().converter(tokenizer)
     ).expand(data)
     log = SegmentUpdateTelemetryLog(tmp_path / "segment_update.jsonl")
     seam = SegmentLossUpdateSeam(telemetry_log=log)
@@ -270,19 +270,17 @@ def test_seam_records_per_group_segment_telemetry_with_failures_and_truncation(
 class SegmentLossUpdateFixture:
     """Deterministic construction for this module's external-contract tests."""
 
-    @staticmethod
-    def expanded_batch():
+    def expanded_batch(self):
         extra_fields_list, tokenizer = RolloutHarness().extra_fields(
-            [DualSegmentRolloutFixture.solve_output([2, 3, 4]), DualSegmentRolloutFixture.solve_output([5, 3, 6])],
-            [DualSegmentRolloutFixture.generation(0.8), DualSegmentRolloutFixture.generation(0.5)],
+            [DualSegmentRolloutFixture().solve_output([2, 3, 4]), DualSegmentRolloutFixture().solve_output([5, 3, 6])],
+            [DualSegmentRolloutFixture().generation(0.8), DualSegmentRolloutFixture().generation(0.5)],
         )
-        data = DualSegmentRolloutFixture.make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
+        data = DualSegmentRolloutFixture().make_data_proto(extra_fields_list, [[2, 3, 4], [5, 3, 6]])
         return DualSegmentBatchExpander(
-            tokenizer, converter=DualSegmentRolloutFixture.converter(tokenizer)
+            tokenizer, converter=DualSegmentRolloutFixture().converter(tokenizer)
         ).expand(data)
 
-    @staticmethod
-    def new_logprobs_for(expanded):
+    def new_logprobs_for(self, expanded):
         return [
             tuple(row.old_logprobs)
             if row.segment_type is SegmentType.SOLVE

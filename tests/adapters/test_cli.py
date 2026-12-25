@@ -158,48 +158,52 @@ def test_replica_server_uses_external_model_and_hf_paths(tmp_path):
     assert "HF_HUB_OFFLINE=1" in arguments
 
 
-def run_replica_script(tmp_path, model, extra_env=None, replicas="1"):
-    capture = tmp_path / "setsid-args.txt"
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir(exist_ok=True)
-    setsid = fake_bin / "setsid"
-    setsid.write_text(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CYGNUS_TEST_CAPTURE\"\n",
-        encoding="utf-8",
-    )
-    setsid.chmod(0o755)
-    log_dir = tmp_path / "serve-logs"
-    environment = {
-        **os.environ,
-        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-        "CYGNUS_TEST_CAPTURE": str(capture),
-        "REPLICAS": replicas,
-    }
-    environment.pop("HF_HOME", None)
-    environment.update(extra_env or {})
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'source "$1" start "$2" "$3" "$4" "$5"; wait',
-            "bash",
-            str(ROOT / "scripts" / "serve_eval_replicas.sh"),
-            model,
-            "served",
-            str(log_dir),
-            "18000",
-        ],
-        cwd=ROOT,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return result, log_dir, capture
+class CliScenario:
+    def run_replica_script(self, tmp_path, model, extra_env=None, replicas="1"):
+        capture = tmp_path / "setsid-args.txt"
+        fake_bin = tmp_path / "bin"
+        fake_bin.mkdir(exist_ok=True)
+        setsid = fake_bin / "setsid"
+        setsid.write_text(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CYGNUS_TEST_CAPTURE\"\n",
+            encoding="utf-8",
+        )
+        setsid.chmod(0o755)
+        log_dir = tmp_path / "serve-logs"
+        environment = {
+            **os.environ,
+            "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
+            "CYGNUS_TEST_CAPTURE": str(capture),
+            "REPLICAS": replicas,
+        }
+        environment.pop("HF_HOME", None)
+        environment.update(extra_env or {})
+        result = subprocess.run(
+            [
+                "bash",
+                "-c",
+                'source "$1" start "$2" "$3" "$4" "$5"; wait',
+                "bash",
+                str(ROOT / "scripts" / "serve_eval_replicas.sh"),
+                model,
+                "served",
+                str(log_dir),
+                "18000",
+            ],
+            cwd=ROOT,
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result, log_dir, capture
+
+
+scenario = CliScenario()
 
 
 def test_replica_server_fails_fast_when_hub_model_has_no_hf_home(tmp_path):
-    result, log_dir, capture = run_replica_script(
+    result, log_dir, capture = scenario.run_replica_script(
         tmp_path, "mehuldamani/big-math-digits-v2-brier-base-tabc"
     )
 
@@ -213,7 +217,7 @@ def test_replica_server_allows_a_local_model_directory_without_hf_home(tmp_path)
     local_model = tmp_path / "checkpoint"
     local_model.mkdir()
 
-    result, _, capture = run_replica_script(tmp_path, str(local_model))
+    result, _, capture = scenario.run_replica_script(tmp_path, str(local_model))
 
     assert result.returncode == 0, result.stderr
     assert str(local_model) in capture.read_text(encoding="utf-8")
@@ -224,7 +228,7 @@ def test_replica_server_rejects_a_non_numeric_card_offset(tmp_path):
     local_model = tmp_path / "checkpoint"
     local_model.mkdir()
 
-    result, log_dir, capture = run_replica_script(
+    result, log_dir, capture = scenario.run_replica_script(
         tmp_path, str(local_model), extra_env={"CARD_OFFSET": "two"}
     )
 
@@ -238,7 +242,7 @@ def test_replica_server_rejects_a_negative_card_offset(tmp_path):
     local_model = tmp_path / "checkpoint"
     local_model.mkdir()
 
-    result, log_dir, _ = run_replica_script(
+    result, log_dir, _ = scenario.run_replica_script(
         tmp_path, str(local_model), extra_env={"CARD_OFFSET": "-1"}
     )
 
@@ -252,7 +256,7 @@ def test_replica_server_rejects_an_invalid_replica_count(tmp_path):
     local_model.mkdir()
 
     for replicas in ("0", "eight", "-2"):
-        result, log_dir, _ = run_replica_script(
+        result, log_dir, _ = scenario.run_replica_script(
             tmp_path, str(local_model), replicas=replicas
         )
         assert result.returncode != 0
@@ -264,7 +268,7 @@ def test_replica_server_maps_card_offset_across_replicas(tmp_path):
     local_model = tmp_path / "checkpoint"
     local_model.mkdir()
 
-    result, _, capture = run_replica_script(
+    result, _, capture = scenario.run_replica_script(
         tmp_path,
         str(local_model),
         extra_env={"CARD_OFFSET": "2"},
@@ -279,7 +283,7 @@ def test_replica_server_maps_card_offset_across_replicas(tmp_path):
 
 
 def test_replica_server_rejects_an_empty_hf_home_for_a_hub_model(tmp_path):
-    result, log_dir, _ = run_replica_script(
+    result, log_dir, _ = scenario.run_replica_script(
         tmp_path, "org/model", extra_env={"HF_HOME": ""}
     )
 
@@ -292,7 +296,7 @@ def test_replica_server_rejects_a_max_model_len_below_the_eval_minimum(tmp_path)
     local_model = tmp_path / "checkpoint"
     local_model.mkdir()
 
-    result, log_dir, capture = run_replica_script(
+    result, log_dir, capture = scenario.run_replica_script(
         tmp_path, str(local_model), extra_env={"MAX_MODEL_LEN": "6144"}
     )
 
@@ -308,7 +312,7 @@ def test_replica_server_rejects_a_non_numeric_max_model_len(tmp_path, value):
     local_model = tmp_path / "checkpoint"
     local_model.mkdir()
 
-    result, log_dir, capture = run_replica_script(
+    result, log_dir, capture = scenario.run_replica_script(
         tmp_path, str(local_model), extra_env={"MAX_MODEL_LEN": value}
     )
 
@@ -322,7 +326,7 @@ def test_replica_server_passes_the_default_max_model_len_to_vllm(tmp_path):
     local_model = tmp_path / "checkpoint"
     local_model.mkdir()
 
-    result, _, capture = run_replica_script(tmp_path, str(local_model))
+    result, _, capture = scenario.run_replica_script(tmp_path, str(local_model))
 
     assert result.returncode == 0, result.stderr
     arguments = capture.read_text(encoding="utf-8").splitlines()

@@ -303,7 +303,7 @@ class SegmentLossUpdateSeam:
     """Framework-free audit and telemetry seam for the joint segment loss.
 
     The shared actor applies the joint loss through
-    ``patches/verl/0007-segment-token-mean-loss.patch``, which reads the
+    ``cygnus.verl.loss.SegmentPolicy``, which reads the
     ``segment_type`` field of the expanded batch and computes the same
     ``L_solve + lambda * L_scoring`` token-mean loss in ``ppo_loss``. This seam
     stays as the framework-independent audit path: the st arm's runtime path
@@ -315,10 +315,10 @@ class SegmentLossUpdateSeam:
     """
 
     INTEGRATION_STATUS = "pilot_validation_required"
-    ACTOR_LOSS_PATCH = "patches/verl/0007-segment-token-mean-loss.patch"
+    ACTOR_LOSS_PLUGIN = "cygnus.verl.loss.SegmentPolicy"
     EVIDENCE_GAP = (
         "the actor applies the joint segment loss through "
-        "patches/verl/0007-segment-token-mean-loss.patch; its optional "
+        "cygnus.verl.loss.SegmentPolicy; its optional "
         "first-step direct segment_gradient observer is wired, but real "
         "FSDP2 shared-weight gradient evidence remains pending until the "
         "training pilot; framework-free update_plan metrics are not that "
@@ -357,7 +357,7 @@ class SegmentLossUpdateSeam:
         payload = {
             "event": "expanded_batch",
             "actor_joint_loss_integration": self.INTEGRATION_STATUS,
-            "actor_loss_patch": self.ACTOR_LOSS_PATCH,
+            "actor_loss_plugin": self.ACTOR_LOSS_PLUGIN,
             "evidence_gap": self.EVIDENCE_GAP,
             "loss_mode": JOINT_TOKEN_MEAN_LOSS_MODE,
             "rows": len(expanded.rows),
@@ -385,7 +385,7 @@ class SegmentLossUpdateSeam:
             {
                 "event": "update_plan",
                 "actor_joint_loss_integration": self.INTEGRATION_STATUS,
-                "actor_loss_patch": self.ACTOR_LOSS_PATCH,
+                "actor_loss_plugin": self.ACTOR_LOSS_PLUGIN,
                 "evidence_gap": self.EVIDENCE_GAP,
                 "loss_mode": JOINT_TOKEN_MEAN_LOSS_MODE,
                 "metrics": self.formatter.format(plan),

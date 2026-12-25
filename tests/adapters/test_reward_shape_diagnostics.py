@@ -289,70 +289,74 @@ def test_factory_keeps_the_bimodal_without_confidence_error(monkeypatch):
     assert "none" in message
 
 
-def summary_rows():
-    return [
-        {
-            "group_id": "g1",
-            "global_steps": 5,
-            "parse_status": "not_applicable",
-            "format": 1,
-            "outcome": 0,
-            "confidence": 0.2,
-            "brier_term": 0.04,
-            "reward": 0.52,
-            "gate": 0.1,
-            "shape_term": -0.1,
-            "reward_shape": "bimodal",
-            "reward_tau": 0.2,
-        },
-        {
-            "group_id": "g1",
-            "global_steps": 5,
-            "parse_status": "not_applicable",
-            "format": 1,
-            "outcome": 1,
-            "confidence": 0.35,
-            "brier_term": 0.4225,
-            "reward": 1.1,
-            "gate": None,
-            "shape_term": None,
-            "reward_shape": "bimodal",
-            "reward_tau": 0.2,
-        },
-        {
-            "group_id": "g2",
-            "global_steps": 6,
-            "parse_status": "not_applicable",
-            "format": 1,
-            "outcome": 1,
-            "confidence": 0.8,
-            "brier_term": 0.96,
-            "reward": 1.48,
-            "gate": 0.9,
-            "shape_term": 0.1,
-            "reward_shape": "bimodal",
-            "reward_tau": 0.2,
-        },
-        {
-            "group_id": "g2",
-            "global_steps": 6,
-            "parse_status": "not_applicable",
-            "format": 0,
-            "outcome": 0,
-            "confidence": None,
-            "brier_term": 0.0,
-            "reward": 0.0,
-            "gate": None,
-            "shape_term": None,
-            "reward_shape": "bimodal",
-            "reward_tau": 0.2,
-        },
-    ]
+class RewardShapeDiagnosticsScenario:
+    def summary_rows(self):
+        return [
+            {
+                "group_id": "g1",
+                "global_steps": 5,
+                "parse_status": "not_applicable",
+                "format": 1,
+                "outcome": 0,
+                "confidence": 0.2,
+                "brier_term": 0.04,
+                "reward": 0.52,
+                "gate": 0.1,
+                "shape_term": -0.1,
+                "reward_shape": "bimodal",
+                "reward_tau": 0.2,
+            },
+            {
+                "group_id": "g1",
+                "global_steps": 5,
+                "parse_status": "not_applicable",
+                "format": 1,
+                "outcome": 1,
+                "confidence": 0.35,
+                "brier_term": 0.4225,
+                "reward": 1.1,
+                "gate": None,
+                "shape_term": None,
+                "reward_shape": "bimodal",
+                "reward_tau": 0.2,
+            },
+            {
+                "group_id": "g2",
+                "global_steps": 6,
+                "parse_status": "not_applicable",
+                "format": 1,
+                "outcome": 1,
+                "confidence": 0.8,
+                "brier_term": 0.96,
+                "reward": 1.48,
+                "gate": 0.9,
+                "shape_term": 0.1,
+                "reward_shape": "bimodal",
+                "reward_tau": 0.2,
+            },
+            {
+                "group_id": "g2",
+                "global_steps": 6,
+                "parse_status": "not_applicable",
+                "format": 0,
+                "outcome": 0,
+                "confidence": None,
+                "brier_term": 0.0,
+                "reward": 0.0,
+                "gate": None,
+                "shape_term": None,
+                "reward_shape": "bimodal",
+                "reward_tau": 0.2,
+            },
+        ]
+
+
+scenario = RewardShapeDiagnosticsScenario()
 
 
 def test_summary_reports_the_pilot_shape_and_low_confidence_criteria(tmp_path):
     (tmp_path / "reward-diagnostics-1.jsonl").write_text(
-        "\n".join(json.dumps(row) for row in summary_rows()) + "\n",
+        "\n".join(json.dumps(row) for row in scenario.summary_rows()) + "\n",
         encoding="utf-8",
     )
 
@@ -365,7 +369,7 @@ def test_summary_reports_the_pilot_shape_and_low_confidence_criteria(tmp_path):
 
 def test_summary_reports_the_criteria_per_step(tmp_path):
     (tmp_path / "reward-diagnostics-1.jsonl").write_text(
-        "\n".join(json.dumps(row) for row in summary_rows()) + "\n",
+        "\n".join(json.dumps(row) for row in scenario.summary_rows()) + "\n",
         encoding="utf-8",
     )
 
@@ -389,7 +393,7 @@ def test_summary_of_an_empty_run_keeps_the_pilot_keys(tmp_path):
 
 def test_summary_records_the_shape_and_tau_of_the_run(tmp_path):
     (tmp_path / "reward-diagnostics-1.jsonl").write_text(
-        "\n".join(json.dumps(row) for row in summary_rows()) + "\n",
+        "\n".join(json.dumps(row) for row in scenario.summary_rows()) + "\n",
         encoding="utf-8",
     )
 
@@ -401,7 +405,7 @@ def test_summary_records_the_shape_and_tau_of_the_run(tmp_path):
 
 
 def test_summary_refuses_to_pool_rows_from_two_reward_shapes(tmp_path):
-    rows = summary_rows()
+    rows = scenario.summary_rows()
     rows[1]["reward_shape"] = "paper"
     (tmp_path / "reward-diagnostics-1.jsonl").write_text(
         "\n".join(json.dumps(row) for row in rows) + "\n",
@@ -417,7 +421,7 @@ def test_summary_refuses_to_pool_rows_from_two_reward_shapes(tmp_path):
 
 
 def test_summary_refuses_to_pool_rows_from_two_taus(tmp_path):
-    rows = summary_rows()
+    rows = scenario.summary_rows()
     rows[0]["reward_tau"] = 0.3
     (tmp_path / "reward-diagnostics-1.jsonl").write_text(
         "\n".join(json.dumps(row) for row in rows) + "\n",
@@ -431,7 +435,7 @@ def test_summary_refuses_to_pool_rows_from_two_taus(tmp_path):
 
 
 def test_summary_reads_rows_written_before_the_shape_columns_as_paper(tmp_path):
-    rows = summary_rows()
+    rows = scenario.summary_rows()
     for row in rows:
         for field in ("reward_shape", "gate", "shape_term", "reward_tau"):
             del row[field]

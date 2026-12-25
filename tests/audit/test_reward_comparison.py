@@ -154,8 +154,6 @@ def test_paired_frozen_rows_and_low_rate_degeneracy_are_explicit():
 
 
 def test_exact_fraction_path_never_leaks_float_and_infinity_signs_are_explicit():
-    import pytest
-    from cygnus.audit.model import AuditDeclarationError
 
     catalog = RewardCandidateCatalog()
     logarithmic = catalog.logarithmic()

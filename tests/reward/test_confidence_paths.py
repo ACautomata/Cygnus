@@ -65,7 +65,7 @@ def test_user_followup_request_omits_the_four_check_rubric_and_gold_answer():
 def test_user_followup_request_hashes_the_complete_message_list():
     request = UserFollowupRequestBuilder().build(RECORD, "SYSTEM PROMPT")
 
-    assert request.prompt_hash == ConfidencePathFixture.expected_hash(request.messages)
+    assert request.prompt_hash == ConfidencePathFixture().expected_hash(request.messages)
     assert request.prompt_hash == RequestPromptHash().messages(request.messages)
 
 
@@ -89,7 +89,7 @@ def test_reflective_training_prompt_reuses_the_training_request_verbatim():
     assert request.confidence_target == ReflectiveRubric.CONFIDENCE_TARGET
     assert request.messages == training.turns
     assert request.prompt_hash == training.prompt_hash
-    assert request.prompt_hash == ConfidencePathFixture.expected_hash(request.messages)
+    assert request.prompt_hash == ConfidencePathFixture().expected_hash(request.messages)
     assert [turn.role for turn in request.messages] == ["system", "user"]
     assert request.messages[0].content == ReflectiveRubric.SYSTEM_PROMPT
     user = request.messages[1].content
@@ -163,8 +163,7 @@ def test_strict_parser_rejects_invalid_confidence_with_a_distinct_reason(
 class ConfidencePathFixture:
     """Deterministic construction for this module's external-contract tests."""
 
-    @staticmethod
-    def expected_hash(messages):
+    def expected_hash(self, messages):
         payload = [{"role": turn.role, "content": turn.content} for turn in messages]
         return hashlib.sha256(
             json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(

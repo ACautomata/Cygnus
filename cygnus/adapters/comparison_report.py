@@ -20,7 +20,7 @@ from cygnus.evaluation.criteria import (
     CriterionStatusPolicy,
 )
 from cygnus.evaluation.diagnosis import DifferenceDiagnosisPolicy, Math500Diagnostics
-from cygnus.evaluation.formatting import MetricFormat
+from cygnus.evaluation.formatting import metric_format
 from cygnus.evaluation.hypothesis import HypothesisVerdictPolicy
 from cygnus.evaluation.protocol import (
     EvaluationProtocol,
@@ -95,12 +95,6 @@ class T10AcceptanceEvidence:
             raise ValueError(
                 f"{source}: invalid T10 overall_status {overall_status!r}"
             ) from error
-        expected_overall = cls.expected_overall_status(ordered, evaluation_complete)
-        if overall_status != expected_overall:
-            raise ValueError(
-                f"{source}: T10 overall_status {overall_status!r} disagrees with "
-                f"criteria/evaluation (expected {expected_overall!r})"
-            )
         return cls(
             run_name=run_name,
             experiment_mode=str(payload.get("experiment_mode") or "unknown"),
@@ -110,15 +104,15 @@ class T10AcceptanceEvidence:
             source_path=source,
         )
 
-    @classmethod
-    def expected_overall_status(
-        cls,
-        criteria: tuple[CriterionResult, ...],
-        evaluation_complete: bool,
-    ) -> str:
-        return CriterionStatusPolicy().overall_status(
-            [item.status for item in criteria], evaluation_complete
+    def __post_init__(self) -> None:
+        expected = CriterionStatusPolicy().overall_status(
+            [item.status for item in self.criteria], self.evaluation_complete
         ).value
+        if self.overall_status != expected:
+            raise ValueError(
+                f"{self.source_path}: T10 overall_status {self.overall_status!r} disagrees with "
+                f"criteria/evaluation (expected {expected!r})"
+            )
 
 
 class CrossStackComparisonReport:
@@ -514,12 +508,12 @@ class CrossStackComparisonReport:
                 actual = measured[partition].metrics
                 lines.append(
                     f"| {model_name} | {label} | "
-                    f"{MetricFormat.percent(paper.accuracy)} | "
-                    f"{MetricFormat.percent(actual.accuracy)} | "
-                    f"{MetricFormat.signed_percentage_points(actual.accuracy, paper.accuracy)} | "
-                    f"{MetricFormat.metric(paper.auroc)} | "
-                    f"{MetricFormat.precise_metric(actual.auroc)} | "
-                    f"{MetricFormat.signed_metric(actual.auroc, paper.auroc)} |"
+                    f"{metric_format.percent(paper.accuracy)} | "
+                    f"{metric_format.percent(actual.accuracy)} | "
+                    f"{metric_format.signed_percentage_points(actual.accuracy, paper.accuracy)} | "
+                    f"{metric_format.metric(paper.auroc)} | "
+                    f"{metric_format.precise_metric(actual.auroc)} | "
+                    f"{metric_format.signed_metric(actual.auroc, paper.auroc)} |"
                 )
         lines.append("")
         return lines
@@ -549,19 +543,19 @@ class CrossStackComparisonReport:
                     lines.append(
                         f"| {item['model']} | {item['partition'].upper()} | "
                         f"accuracy | "
-                        f"{MetricFormat.precise_metric(item['paper_value'])} | "
-                        f"{MetricFormat.precise_metric(item['measured_value'])} | "
-                        f"{MetricFormat.signed_percentage_points(item['measured_value'], item['paper_value'])} pp | "
-                        f"{MetricFormat.metric(item['threshold_pp'])} pp |"
+                        f"{metric_format.precise_metric(item['paper_value'])} | "
+                        f"{metric_format.precise_metric(item['measured_value'])} | "
+                        f"{metric_format.signed_percentage_points(item['measured_value'], item['paper_value'])} pp | "
+                        f"{metric_format.metric(item['threshold_pp'])} pp |"
                     )
                 else:
                     lines.append(
                         f"| {item['model']} | {item['partition'].upper()} | "
                         f"auroc | "
-                        f"{MetricFormat.precise_metric(item['paper_value'])} | "
-                        f"{MetricFormat.precise_metric(item['measured_value'])} | "
-                        f"{MetricFormat.signed_metric(item['measured_value'], item['paper_value'])} | "
-                        f"{MetricFormat.metric(item['threshold'])} |"
+                        f"{metric_format.precise_metric(item['paper_value'])} | "
+                        f"{metric_format.precise_metric(item['measured_value'])} | "
+                        f"{metric_format.signed_metric(item['measured_value'], item['paper_value'])} | "
+                        f"{metric_format.metric(item['threshold'])} |"
                     )
             lines.append("")
         if diagnosis["rejudge"]:
@@ -576,8 +570,8 @@ class CrossStackComparisonReport:
             for item in diagnosis["rejudge"]:
                 lines.append(
                     f"| {item['model']} | {item['n']} | "
-                    f"{MetricFormat.precise_metric(item['stored_accuracy'])} | "
-                    f"{MetricFormat.precise_metric(item['recomputed_accuracy'])} | "
+                    f"{metric_format.precise_metric(item['stored_accuracy'])} | "
+                    f"{metric_format.precise_metric(item['recomputed_accuracy'])} | "
                     f"{item['label_differences']} | "
                     f"{item['verification_errors']} |"
                 )

@@ -2,7 +2,7 @@
 
 Agent operating rules for isolating, handing off, merging, and validating
 work. Branch naming, commit subjects, and issue-linked pull requests are owned
-by `docs/agents/contribution-policy.md`; durable document placement by the
+by `docs/agents/git-flow.md`; durable document placement by the
 document policy in `docs/agents/document-policy.md`; gradient-policy proof
 obligations by `docs/agents/gradient-policy-formalization.md`.
 
@@ -55,8 +55,9 @@ teammate status, logs, or worktrees to decide whether work is complete.
 
 ## Layered validation
 
-`scripts/validate.py` is the single validation facade shared by local runs and
-pull-request CI; its docstring defines the scopes (`ticket`, `merge`, `full`,
+Do not test documentation content, headings, links, counts or layout. Exercise runtime behavior and keep machine inputs in configuration files.
+
+`scripts/validate.py` runs tests, shell checks and proof checks. Ordo handles Git and Python lint separately. The facade docstring defines the scopes (`ticket`, `merge`, `full`,
 `proof`). A skipped check is evidence of a limited run and is never reported as
 passed.
 

@@ -99,6 +99,7 @@ CKPT_DIR="${CKPT_ROOT}/${RUN_NAME}"
 DIAG_DIR="${RUN_DIR}/reward_diagnostics"
 PLACEHOLDER_DIAG_DIR="${RUN_DIR}/reward_diagnostics_rollout"
 EVIDENCE_DIR="${RUN_DIR}/deferred_scoring"
+bash "${REPO_ROOT}/scripts/check_experiment_release.sh"
 mkdir -p "${RUN_DIR}" "${CKPT_DIR}" "${DIAG_DIR}" "${PLACEHOLDER_DIAG_DIR}" "${EVIDENCE_DIR}"
 trap 'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"' EXIT
 
@@ -150,6 +151,7 @@ if [[ "${RUBRIC_LOG_TEE:-1}" == "1" ]]; then
 fi
 
 source /opt/dtk/env.sh
+export VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin
 export PYTHONPATH="${REPO_ROOT}:${VERL_DAS_ROOT}:${VERL_DAS_ROOT}/third_party/verl${PYTHONPATH:+:${PYTHONPATH}}"
 export PYTHONDONTWRITEBYTECODE=1
 export HF_ENDPOINT=${HF_ENDPOINT:-https://hf-mirror.com}
@@ -278,6 +280,7 @@ echo "EVIDENCE_DIR ${EVIDENCE_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.TRITON_HIP_LLD_PATH=/opt/dtk/aillvm/bin/ld.lld \
     +ray_kwargs.ray_init.runtime_env.env_vars.VLLM_CUDART_SO_PATH=/opt/dtk/hip/lib/libgalaxyhip.so \
     +ray_kwargs.ray_init.runtime_env.env_vars.PYTORCH_ALLOC_CONF="${PYTORCH_ALLOC_CONF}" \
+    +ray_kwargs.ray_init.runtime_env.env_vars.VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin \
     +ray_kwargs.ray_init.runtime_env.env_vars.PYTHONPATH="${PYTHONPATH}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}" \
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_ROLLOUT_N=\"${ROLLOUT_N}\" \

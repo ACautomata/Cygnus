@@ -9,6 +9,8 @@ from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
 
+import asyncio
+
 SOLVE = "<think>3 + 4 = 7</think><answer>7</answer>"
 MESSAGES = (
     {"role": "system", "content": "system prompt"},
@@ -104,7 +106,6 @@ def test_scoring_request_contains_the_four_checks_in_order_and_the_verbatim_solu
         ["<analysis>ok</analysis><confidence>0.8</confidence>"]
     )
 
-    import asyncio
 
     asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -127,7 +128,6 @@ def test_first_scoring_generation_is_greedy_single_sample_with_the_configured_li
         ["<analysis>ok</analysis><confidence>0.8</confidence>"]
     )
 
-    import asyncio
 
     asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -144,7 +144,6 @@ def test_parsed_confidence_is_reported_without_a_reask(harness):
         ["<analysis>ok</analysis><confidence>0.8</confidence>"]
     )
 
-    import asyncio
 
     result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -160,7 +159,6 @@ def test_initial_numeric_confidence_is_kept_when_reask_replaces_it(harness):
         ["<confidence>200</confidence>", "60"]
     )
 
-    import asyncio
 
     result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -177,7 +175,6 @@ def test_parse_failure_reasks_exactly_once_with_the_paper_sentence(harness):
         ]
     )
 
-    import asyncio
 
     result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -207,7 +204,6 @@ def test_a_failed_reask_is_recorded_and_not_retried(harness):
         ["<analysis>no number</analysis>", "still no number"]
     )
 
-    import asyncio
 
     result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -223,7 +219,6 @@ def test_generation_time_is_measured_on_the_injected_clock(harness):
         clock=Clock(step=0.5),
     )
 
-    import asyncio
 
     result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -237,7 +232,6 @@ def test_reask_generation_time_is_measured(harness):
         ["bad", "bad"], clock=Clock(step=1.0)
     )
 
-    import asyncio
 
     result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
@@ -257,7 +251,6 @@ def test_scoring_configuration_is_a_value_object():
 
 
 def test_scoring_result_reports_the_rollout_server_weight_step(harness):
-    import asyncio
 
     tokenizer = TokenizerDouble()
     generator = GeneratorDouble(
@@ -280,7 +273,6 @@ def test_scoring_result_reports_the_rollout_server_weight_step(harness):
 
 
 def test_reask_reports_both_scoring_weight_steps(harness):
-    import asyncio
 
     tokenizer = TokenizerDouble()
     generator = GeneratorDouble(

@@ -37,7 +37,7 @@ EXAMPLES = [
 ]
 SCRIPT = [
     "Let me add. 3 + 4 = 7. <answer>7</answer>",
-    PairedEvaluationFixture.scoring_response(0.8),
+    PairedEvaluationFixture().scoring_response(0.8),
     "I checked the addition. <confidence>0.6</confidence>",
 ]
 
@@ -223,8 +223,7 @@ class ServedCheckpoint:
 class SavedTrainingSmokeFixture:
     """Builds real-shaped saved rollout smoke inputs."""
 
-    @staticmethod
-    def material(tmp_path):
+    def material(self, tmp_path):
         """Write two real-shaped solves; the CLI must select exactly one."""
         rows = []
         for key in ("rollout-6", "rollout-7"):
@@ -262,8 +261,7 @@ class SavedTrainingSmokeFixture:
         return material
 
 
-    @staticmethod
-    def launch(tmp_path, model_id="org/checkpoint-234"):
+    def launch(self, tmp_path, model_id="org/checkpoint-234"):
         """Write the frozen launch and rendered recipe used by an ST pilot."""
         provenance = tmp_path / "launch_env.txt"
         provenance.write_text(
@@ -291,8 +289,7 @@ class SavedTrainingSmokeFixture:
         return provenance
 
 
-    @staticmethod
-    def arguments(harness, material, provenance, key="rollout-6"):
+    def arguments(self, harness, material, provenance, key="rollout-6"):
         served = ServedCheckpoint()
         command = PairedConfidenceEvalCommand(
             environment={},
@@ -323,12 +320,12 @@ class SavedTrainingSmokeFixture:
 def test_cli_reuses_one_selected_training_solve_for_both_paths(tmp_path):
     harness = CliHarness(tmp_path)
     harness.generator.responses = [
-        PairedEvaluationFixture.scoring_response(0.8),
+        PairedEvaluationFixture().scoring_response(0.8),
         "I checked the addition. <confidence>0.6</confidence>",
     ]
-    material = SavedTrainingSmokeFixture.material(tmp_path)
-    provenance = SavedTrainingSmokeFixture.launch(tmp_path)
-    command, arguments, served = SavedTrainingSmokeFixture.arguments(
+    material = SavedTrainingSmokeFixture().material(tmp_path)
+    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
+    command, arguments, served = SavedTrainingSmokeFixture().arguments(
         harness, material, provenance
     )
     command.model_catalog.models = lambda base_url, timeout: [
@@ -389,9 +386,9 @@ def test_cli_reuses_one_selected_training_solve_for_both_paths(tmp_path):
 
 def test_saved_training_smoke_rejects_an_ambiguous_solve_set(tmp_path):
     harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture.material(tmp_path)
-    provenance = SavedTrainingSmokeFixture.launch(tmp_path)
-    command, arguments, _ = SavedTrainingSmokeFixture.arguments(harness, material, provenance)
+    material = SavedTrainingSmokeFixture().material(tmp_path)
+    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
+    command, arguments, _ = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
     arguments = arguments[:-2]
 
     assert command.run(arguments) == 2
@@ -400,9 +397,9 @@ def test_saved_training_smoke_rejects_an_ambiguous_solve_set(tmp_path):
 
 def test_saved_training_smoke_rejects_a_different_checkpoint(tmp_path):
     harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture.material(tmp_path)
-    provenance = SavedTrainingSmokeFixture.launch(tmp_path, model_id="org/checkpoint-999")
-    command, arguments, served = SavedTrainingSmokeFixture.arguments(harness, material, provenance)
+    material = SavedTrainingSmokeFixture().material(tmp_path)
+    provenance = SavedTrainingSmokeFixture().launch(tmp_path, model_id="org/checkpoint-999")
+    command, arguments, served = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
 
     assert command.run(arguments) == 2
     assert not served.calls
@@ -412,10 +409,10 @@ def test_saved_training_smoke_rejects_a_different_checkpoint(tmp_path):
 
 def test_saved_training_smoke_rejects_a_missing_frozen_recipe(tmp_path):
     harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture.material(tmp_path)
-    provenance = SavedTrainingSmokeFixture.launch(tmp_path)
+    material = SavedTrainingSmokeFixture().material(tmp_path)
+    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
     (tmp_path / "recipe_overrides.txt").unlink()
-    command, arguments, served = SavedTrainingSmokeFixture.arguments(harness, material, provenance)
+    command, arguments, served = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
 
     assert command.run(arguments) == 2
     assert served.calls
@@ -424,9 +421,9 @@ def test_saved_training_smoke_rejects_a_missing_frozen_recipe(tmp_path):
 
 def test_saved_training_smoke_rejects_an_unknown_rollout_key(tmp_path):
     harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture.material(tmp_path)
-    provenance = SavedTrainingSmokeFixture.launch(tmp_path)
-    command, arguments, _ = SavedTrainingSmokeFixture.arguments(
+    material = SavedTrainingSmokeFixture().material(tmp_path)
+    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
+    command, arguments, _ = SavedTrainingSmokeFixture().arguments(
         harness, material, provenance, key="missing-rollout"
     )
 

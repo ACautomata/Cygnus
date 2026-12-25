@@ -433,6 +433,7 @@ class HotpotQaLaunchEnvironment:
             "LAUNCH_RECORD_PATH": str(layout.launch_record),
             "RECIPE_OVERRIDES_PATH": str(layout.recipe_overrides),
             "VLLM_PLUGINS": "",
+            "VERL_USE_EXTERNAL_MODULES": "cygnus.verlplugin",
             "PYTHON_EXECUTABLE": settings.python_executable,
             "PYTHONPATH": pythonpath,
             "CYGNUS_RUN_NAME": settings.run_name,
@@ -577,6 +578,7 @@ class HotpotQaLaunchContract:
             '+ray_kwargs.ray_init.runtime_env.env_vars.VLLM_PLUGINS=""',
             "+ray_kwargs.ray_init.runtime_env.env_vars.PYTORCH_ALLOC_CONF="
             "expandable_segments:True",
+            "+ray_kwargs.ray_init.runtime_env.env_vars.VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin",
             f"+ray_kwargs.ray_init.runtime_env.env_vars.PYTHONPATH="
             f"{environment['PYTHONPATH']}",
             "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_CONFIDENCE_SOURCE="
@@ -1353,37 +1355,33 @@ class GitSourceRevisionProbe:
         return head.stdout.strip(), description.stdout.strip()
 
 
-class HotpotQaPatchProbe(Protocol):
-    """Checks the audited DCU patch state without mutating the tree."""
+class HotpotQaVerlProbe(Protocol):
+    """Checks the pinned verl checkout without mutating the tree."""
 
     def validate(self, verl_das_root: Path) -> None:
-        """Raise unless the deployment matches the audited patch state."""
+        """Raise unless the deployment matches the pinned revision."""
 
 
-class AuditedPatchProbe:
-    """Production patch probe invoking ``apply_dcu_patches.sh`` read-only."""
+class PinnedVerlProbe:
+    """Production checkout probe invoking ``check_verl.sh`` read-only."""
 
     def __init__(self, repo_root: Path) -> None:
         self.repo_root = repo_root
 
     def validate(self, verl_das_root: Path) -> None:
-        script = self.repo_root / "scripts" / "apply_dcu_patches.sh"
+        script = self.repo_root / "scripts" / "check_verl.sh"
         result = subprocess.run(
             ["bash", str(script)],
             env={
                 **os.environ,
                 "VERL_DAS_ROOT": str(verl_das_root),
-                "CHECK_ONLY": "1",
             },
             capture_output=True,
             text=True,
             check=False,
         )
         if result.returncode != 0:
-            raise ValueError(
-                "verl-das must be pristine or contain exactly the audited "
-                f"patches: {result.stderr.strip()}"
-            )
+            raise ValueError(f"verl-das must be clean and pinned: {result.stderr.strip()}")
 
 
 class HotpotQaEnvironmentProbe(Protocol):
@@ -1415,12 +1413,13 @@ class FrozenPythonEnvironmentProbe:
             [
                 settings.python_executable,
                 "-c",
-                "import torch, vllm, ray, cygnus.adapters.verl_reward",
+                "import torch, vllm, ray, verl, cygnus.adapters.verl_reward",
             ],
             env={
                 **os.environ,
                 "PYTHONPATH": pythonpath,
                 "VLLM_PLUGINS": "",
+                "VERL_USE_EXTERNAL_MODULES": "cygnus.verlplugin",
             },
             capture_output=True,
             text=True,
@@ -1469,6 +1468,7 @@ class VllmPluginProbe:
                 **os.environ,
                 "PYTHONPATH": pythonpath,
                 "VLLM_PLUGINS": "",
+                "VERL_USE_EXTERNAL_MODULES": "cygnus.verlplugin",
             },
             capture_output=True,
             text=True,
@@ -1488,10 +1488,13 @@ class HotpotQaPrecheckProbes:
     mounts: HotpotQaMountProbe
     gpus: HotpotQaGpuProbe
     revision: HotpotQaSourceRevisionProbe
-    patches: HotpotQaPatchProbe
+    verl_checkout: HotpotQaVerlProbe
     environment: HotpotQaEnvironmentProbe
     plugins: HotpotQaPluginProbe
     row_reader: ParquetRowReaderPort
+
+    def check_checkout(self, settings: HotpotQaLaunchSettings) -> None:
+        self.verl_checkout.validate(settings.verl_das_root)
 
     @classmethod
     def production(cls, settings: HotpotQaLaunchSettings) -> "HotpotQaPrecheckProbes":
@@ -1499,7 +1502,7 @@ class HotpotQaPrecheckProbes:
             mounts=FindmntVolumeProbe(),
             gpus=TorchGpuVisibilityProbe(settings.python_executable),
             revision=GitSourceRevisionProbe(),
-            patches=AuditedPatchProbe(settings.repo_root),
+            verl_checkout=PinnedVerlProbe(settings.repo_root),
             environment=FrozenPythonEnvironmentProbe(),
             plugins=VllmPluginProbe(),
             row_reader=ParquetRowReader(),
@@ -1560,10 +1563,10 @@ class HotpotQaPrecheck:
             lambda: self._check_revision(),
         )
         self._run_check(
-            "patches",
+            "verl_checkout",
             checks,
             failures,
-            lambda: self.probes.patches.validate(settings.verl_das_root),
+            lambda: self.probes.check_checkout(settings),
         )
         self._run_check(
             "python_environment",

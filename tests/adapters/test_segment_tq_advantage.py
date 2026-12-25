@@ -1,7 +1,7 @@
 """Post-GRPO observation contracts for the pinned rubric-rlcr-st trainer.
 
 These tests execute Cygnus's observer with real torch and TensorDict. They do
-not execute patched verl, Ray, TransferQueue or FSDP; that integration remains
+not execute the verl plugin, Ray, TransferQueue or FSDP; that integration remains
 server-pilot scope.
 """
 
@@ -22,18 +22,12 @@ from cygnus.adapters.segment_loss_update import (
     ActorBatchMaterialRecorder,
 )
 
-PATCH = (
-    Path(__file__).resolve().parents[2]
-    / "patches/verl/0008-dual-segment-tq-rollout.patch"
-)
-
 PRODUCTION_PATH = "cygnus/adapters/segment_loss_update.py"
 
 class CompletedGrpoBatch:
     """The exact real-row DataProto view available before actor update."""
 
-    @staticmethod
-    def make(rewards=(2.0, 0.96, 0.0, 0.36)):
+    def make(self, rewards=(2.0, 0.96, 0.0, 0.36)):
         keys = [
             "group-1_solve_0_0",
             "group-1_scoring_0_0",
@@ -133,9 +127,8 @@ class PaddedDataProto:
 class CompletedActorBatch:
     """Adds real TQ padding after the original GRPO write-back."""
 
-    @staticmethod
-    def make():
-        real = CompletedGrpoBatch.make()
+    def make(self):
+        real = CompletedGrpoBatch().make()
         selected = real.select_idxs([0, 1])
         batch = torch.cat(
             [selected.batch, selected.batch], dim=0
@@ -147,8 +140,7 @@ class CompletedActorBatch:
 
 
 class RecorderFixture:
-    @staticmethod
-    def record(tmp_path, batch, gradient_pilot=0, monkeypatch=None):
+    def record(self, tmp_path, batch, gradient_pilot=0, monkeypatch=None):
         log = SegmentUpdateTelemetryLog(
             tmp_path / "segment_update_telemetry.jsonl"
         )
@@ -161,8 +153,7 @@ class RecorderFixture:
             global_step=7,
         )
 
-    @staticmethod
-    def material(tmp_path, batch, gradient_pilot=1):
+    def material(self, tmp_path, batch, gradient_pilot=1):
         log = SegmentUpdateTelemetryLog(
             tmp_path / "segment_update_telemetry.jsonl"
         )
@@ -189,7 +180,7 @@ class RecorderFixture:
 
 
 def test_observer_reports_independent_actual_grpo_group_statistics(tmp_path):
-    payload = RecorderFixture.record(tmp_path, CompletedGrpoBatch.make())
+    payload = RecorderFixture().record(tmp_path, CompletedGrpoBatch().make())
 
     assert payload["event"] == "grpo_advantage"
     assert payload["partition_id"] == "train"
@@ -207,8 +198,8 @@ def test_observer_reports_independent_actual_grpo_group_statistics(tmp_path):
 
 
 def test_pilot_observer_saves_the_actual_token_level_actor_material(tmp_path):
-    material = RecorderFixture.material(
-        tmp_path, CompletedGrpoBatch.make(), gradient_pilot=1
+    material = RecorderFixture().material(
+        tmp_path, CompletedGrpoBatch().make(), gradient_pilot=1
     )
 
     assert material["row_count"] == 4
@@ -252,7 +243,7 @@ def test_pilot_observer_saves_the_actual_token_level_actor_material(tmp_path):
 
 
 def test_pilot_material_excludes_real_tq_dp_padding_rows(tmp_path):
-    material = RecorderFixture.material(tmp_path, CompletedActorBatch.make())
+    material = RecorderFixture().material(tmp_path, CompletedActorBatch().make())
 
     rows = [
         json.loads(line)
@@ -263,8 +254,8 @@ def test_pilot_material_excludes_real_tq_dp_padding_rows(tmp_path):
 
 
 def test_full_run_observer_does_not_materialize_actor_token_payloads(tmp_path):
-    payload = RecorderFixture.material(
-        tmp_path, CompletedGrpoBatch.make(), gradient_pilot=0
+    payload = RecorderFixture().material(
+        tmp_path, CompletedGrpoBatch().make(), gradient_pilot=0
     )
 
     assert payload["path"] is None
@@ -274,73 +265,9 @@ def test_full_run_observer_does_not_materialize_actor_token_payloads(tmp_path):
 def test_observer_rejects_a_session_whose_advantage_broadcasts_across_segments(
     tmp_path,
 ):
-    batch = CompletedGrpoBatch.make()
+    batch = CompletedGrpoBatch().make()
     keys = ["group-1_0_0", "group-1_0_1", "group-1_1_0", "group-1_1_1"]
     batch.keys = keys
 
     with pytest.raises(ValueError, match="does not isolate"):
-        RecorderFixture.record(tmp_path, batch)
-
-
-def test_pinned_trainer_observes_after_original_grpo_without_replacing_it():
-    patch = PATCH.read_text(encoding="utf-8")
-
-    assert "verl/trainer/ppo/v1/trainer_base.py" in patch
-    assert "SegmentTqAdvantageRecorder.from_environment" in patch
-    assert 'fields.extend(' in patch
-    assert '"extra_fields", "prompts", "responses"' in patch
-    st_condition = patch.index(
-        '+        if os.environ.get("CYGNUS_SCORING_ARM") == "rubric-rlcr-st":'
-    )
-    fields = patch.index('+                ["extra_fields", "prompts", "responses"]')
-    factory = patch.index(
-        "+        segment_recorder = self._segment_advantage_recorder(batch)"
-    )
-    original = patch.index(" data = compute_advantage_for_multi_trajectories(")
-    record = patch.index("+            segment_recorder.record(")
-    write_back = patch.index(
-        " # 4. write nested advantages and returns back to TransferQueue"
-    )
-    assert st_condition < fields < factory < original < record < write_back
-    assert "batch_tags=batch.tags" in patch
-    assert "tokenizer=self.tokenizer" in patch
-    assert "bypass_recomputing_logprobs=bool(" in patch
-    assert "compute_advantage_for_multi_trajectories = " not in patch
-
-
-def test_pinned_trainer_material_snapshot_is_after_grpo_and_before_actor_update():
-    patch = PATCH.read_text(encoding='utf-8')
-
-    snapshot = patch.index(
-        "+            self._record_st_actor_batch_material(batch)"
-    )
-    actor_call = patch.index(
-        " output: TensorDict = self.actor_rollout_wg.update_actor(batch)",
-        snapshot,
-    )
-    fields = patch.index(
-        '+            "prompts", "responses", "advantages",'
-    )
-    assert fields < snapshot < actor_call
-    assert '+        data = DataProto(batch=data.to_padded_tensor())' in patch
-    assert "ActorBatchMaterialRecorder" in patch
-    assert "actor_recomputed_same_initial_checkpoint" not in patch
-
-
-def test_st_actor_update_passes_its_real_global_step_to_the_gradient_pilot():
-    patch = PATCH.read_text(encoding="utf-8")
-
-    assignment = patch.index(
-        '+            extra_info["global_steps"] = self.global_steps'
-    )
-    condition = patch.rindex(
-        '+        if os.environ.get("CYGNUS_SCORING_ARM") == "rubric-rlcr-st":',
-        0,
-        assignment,
-    )
-    update = patch.index(" batch.extra_info.update(extra_info)", assignment)
-    actor_call = patch.index(
-        " output: TensorDict = self.actor_rollout_wg.update_actor(batch)",
-        update,
-    )
-    assert condition < assignment < update < actor_call
+        RecorderFixture().record(tmp_path, batch)

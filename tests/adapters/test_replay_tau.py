@@ -18,6 +18,8 @@ from cygnus.reward.model import ConfidenceSource, RolloutRecord
 from scripts.audit_health import HealthAuditCommand
 from tests.adapters.test_health_audit import AuditFixture
 
+import json
+
 
 class TauReplay:
     def save(self, tmp_path):
@@ -177,6 +179,5 @@ def test_the_audit_cli_passes_the_recorded_shape_and_tau_without_the_environment
     )
 
     assert code == 0
-    import json
 
     assert json.loads(capsys.readouterr().out)["status"] == "matched"

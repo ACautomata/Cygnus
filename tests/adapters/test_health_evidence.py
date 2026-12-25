@@ -7,8 +7,47 @@ from cygnus.adapters.health_audit import HealthAuditReader, HealthAuditWriter
 from cygnus.adapters.health_evidence import HealthEvidenceReportService
 from cygnus.health.bootstrap import BootstrapConfig
 from scripts.report_health_evidence import HealthEvidenceReportCommand
-from tests.adapters.test_health_comparison import save_rollout
+from tests.adapters.test_health_comparison import scenario
 
+import pytest
+from cygnus.adapters.health_comparison import (
+    AnswerReaskStatus,
+    ComparisonSubset,
+    HealthComparisonReport,
+    LabelFlipCounts,
+)
+from cygnus.adapters.health_evidence import HealthEvidenceComposer
+from cygnus.health.comparison import RolloutLabelComparison
+
+
+
+class ExtraLabelComparison:
+    def compare(self, audit_path, step, train_questions, attempt_id=None):
+        label = RolloutLabelComparison(
+            rollout_id="health-extra:0",
+            question_hash="extra-question",
+            outcome_train=0,
+            math_verify_outcome=0,
+            outcome_upstream=0,
+            exact_match_fallback_accepted=False,
+        )
+        subset = ComparisonSubset(
+            record_count=1,
+            records=(label,),
+            label_flips=LabelFlipCounts(0, 0, 0, 0, 0, 0),
+            excluded_question_count=0,
+            excluded_questions=(),
+            selection="all_saved_rollouts",
+            metrics={},
+            parse_failure_zero_count=0,
+        )
+        return HealthComparisonReport(
+            upstream_reference_revision="fixture",
+            full=subset,
+            answer_reask=AnswerReaskStatus(False, "not_executed_in_health"),
+            deduplicated=subset,
+            protocol_differences={},
+        )
 
 class EvidenceCliFixture:
     """Saved audit-only fixture with no generator, model, or remote service."""
@@ -18,7 +57,7 @@ class EvidenceCliFixture:
         after_dir = tmp_path / "after"
         before = HealthAuditWriter(before_dir)
         after = HealthAuditWriter(after_dir)
-        save_rollout(
+        scenario.save_rollout(
             before,
             slice_index=0,
             rollout_index=0,
@@ -26,7 +65,7 @@ class EvidenceCliFixture:
             outcome_train=0,
             confidence=0.2,
         )
-        save_rollout(
+        scenario.save_rollout(
             before,
             slice_index=0,
             rollout_index=1,
@@ -34,7 +73,7 @@ class EvidenceCliFixture:
             outcome_train=1,
             confidence=0.8,
         )
-        save_rollout(
+        scenario.save_rollout(
             before,
             slice_index=1,
             rollout_index=0,
@@ -44,7 +83,7 @@ class EvidenceCliFixture:
             outcome_train=0,
             confidence=0.4,
         )
-        save_rollout(
+        scenario.save_rollout(
             after,
             slice_index=0,
             rollout_index=0,
@@ -52,7 +91,7 @@ class EvidenceCliFixture:
             outcome_train=1,
             confidence=0.4,
         )
-        save_rollout(
+        scenario.save_rollout(
             after,
             slice_index=1,
             rollout_index=0,
@@ -333,7 +372,7 @@ def test_after_only_train_overlap_is_excluded_from_every_deduplicated_view(
         after_dir = case / "after"
         before = HealthAuditWriter(before_dir)
         after = HealthAuditWriter(after_dir)
-        save_rollout(
+        scenario.save_rollout(
             before,
             slice_index=0,
             question="kept question",
@@ -341,14 +380,14 @@ def test_after_only_train_overlap_is_excluded_from_every_deduplicated_view(
             confidence=0.2,
         )
         if overlap_first:
-            save_rollout(
+            scenario.save_rollout(
                 after,
                 slice_index=1,
                 question="train question",
                 outcome_train=0,
                 confidence=0.9,
             )
-        save_rollout(
+        scenario.save_rollout(
             after,
             slice_index=0,
             question="kept question",
@@ -358,7 +397,7 @@ def test_after_only_train_overlap_is_excluded_from_every_deduplicated_view(
             confidence=0.8,
         )
         if not overlap_first:
-            save_rollout(
+            scenario.save_rollout(
                 after,
                 slice_index=1,
                 question="train question",
@@ -432,7 +471,7 @@ def test_record_order_and_unmatched_rollouts_do_not_swap_bootstrap_labels(tmp_pa
         (after, (("q-c", 0), ("q-b", 0))),
     ):
         for slice_index, (question, outcome) in enumerate(outcomes):
-            save_rollout(
+            scenario.save_rollout(
                 writer,
                 slice_index=slice_index,
                 question=question,
@@ -490,54 +529,17 @@ def test_record_order_and_unmatched_rollouts_do_not_swap_bootstrap_labels(tmp_pa
 
 def test_composer_rejects_comparison_records_missing_saved_audits(tmp_path):
     """Saved/label mismatch must fail rather than silently dropping evidence."""
-    import pytest
 
-    from cygnus.adapters.health_comparison import (
-        AnswerReaskStatus,
-        ComparisonSubset,
-        HealthComparisonReport,
-        LabelFlipCounts,
-    )
-    from cygnus.adapters.health_evidence import HealthEvidenceComposer
-    from cygnus.health.bootstrap import BootstrapConfig
-    from cygnus.health.comparison import RolloutLabelComparison
 
     before_dir = tmp_path / "before"
     after_dir = tmp_path / "after"
-    save_rollout(HealthAuditWriter(before_dir), question="kept")
-    save_rollout(HealthAuditWriter(after_dir), question="kept")
+    scenario.save_rollout(HealthAuditWriter(before_dir), question="kept")
+    scenario.save_rollout(HealthAuditWriter(after_dir), question="kept")
     before_audits = HealthAuditReader(before_dir / "health_rollouts.jsonl").read(
         step=10
     )
     after_audits = HealthAuditReader(after_dir / "health_rollouts.jsonl").read(step=10)
 
-    class ExtraLabelComparison:
-        def compare(self, audit_path, step, train_questions, attempt_id=None):
-            label = RolloutLabelComparison(
-                rollout_id="health-extra:0",
-                question_hash="extra-question",
-                outcome_train=0,
-                math_verify_outcome=0,
-                outcome_upstream=0,
-                exact_match_fallback_accepted=False,
-            )
-            subset = ComparisonSubset(
-                record_count=1,
-                records=(label,),
-                label_flips=LabelFlipCounts(0, 0, 0, 0, 0, 0),
-                excluded_question_count=0,
-                excluded_questions=(),
-                selection="all_saved_rollouts",
-                metrics={},
-                parse_failure_zero_count=0,
-            )
-            return HealthComparisonReport(
-                upstream_reference_revision="fixture",
-                full=subset,
-                answer_reask=AnswerReaskStatus(False, "not_executed_in_health"),
-                deduplicated=subset,
-                protocol_differences={},
-            )
 
     with pytest.raises(ValueError, match="comparison labels without saved audits"):
         HealthEvidenceComposer(comparison=ExtraLabelComparison()).compose(
@@ -556,9 +558,9 @@ def test_composer_rejects_comparison_records_missing_saved_audits(tmp_path):
 def test_cli_serializes_mixed_missing_and_completed_finish_reason_buckets(tmp_path):
     for step, directory in ((0, tmp_path / "before"), (10, tmp_path / "after")):
         writer = HealthAuditWriter(directory)
-        save_rollout(writer, question="shared", outcome_train=int(step == 0))
-        save_rollout(writer, slice_index=1, question="other", solve="")
-        save_rollout(
+        scenario.save_rollout(writer, question="shared", outcome_train=int(step == 0))
+        scenario.save_rollout(writer, slice_index=1, question="other", solve="")
+        scenario.save_rollout(
             writer,
             slice_index=2,
             question="ordinary-gain",
@@ -620,7 +622,7 @@ def test_single_audit_file_selects_each_checkpoint_attempt_and_strict_mode(tmp_p
         (0, "before-retry", 0),
         (10, "after", 1),
     ):
-        save_rollout(writer, question="same", outcome_train=outcome)
+        scenario.save_rollout(writer, question="same", outcome_train=outcome)
         rows = [json.loads(line) for line in audit_path.read_text().splitlines()]
         rows[-1] = dict(rows[-1], health_step=step, attempt_id=attempt)
         audit_path.write_text("".join(json.dumps(row) + "\n" for row in rows))
@@ -652,7 +654,7 @@ def test_single_audit_file_selects_each_checkpoint_attempt_and_strict_mode(tmp_p
 
 def test_explicit_partial_attempt_is_not_reported_as_complete(tmp_path):
     audit_path = tmp_path / "health_rollouts.jsonl"
-    save_rollout(
+    scenario.save_rollout(
         HealthAuditWriter(tmp_path),
         question="same",
         outcome_train=1,
@@ -714,11 +716,11 @@ def test_bootstrap_reports_both_confidence_protocol_views(tmp_path):
         (after_dir, 0.25, 0),
     ):
         writer = HealthAuditWriter(directory)
-        save_rollout(
+        scenario.save_rollout(
             writer, question="one", confidence=confidence, confidence_scored=None,
             gold="3", solve="<answer>3</answer>", outcome_train=0,
         )
-        save_rollout(
+        scenario.save_rollout(
             writer,
             slice_index=1,
             question="two",

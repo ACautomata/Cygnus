@@ -37,7 +37,7 @@ class FakeOutcomeJudge:
 
 
 def test_segment_token_mean_divides_by_its_own_effective_tokens():
-    sample = SegmentLossFixture.make_sample()
+    sample = SegmentLossFixture().make_sample()
 
     result = SegmentTokenMeanPolicyLoss().compute([sample])
 
@@ -50,13 +50,13 @@ def test_segment_token_mean_divides_by_its_own_effective_tokens():
 
 
 def test_segment_token_mean_uses_standard_ppo_clip_both_directions():
-    negative = SegmentLossFixture.make_sample(
+    negative = SegmentLossFixture().make_sample(
         old_logprobs=(-1.0,),
         new_logprobs=(-2.0,),
         advantages=(-2.0,),
         loss_mask=(1,),
     )
-    positive = SegmentLossFixture.make_sample(
+    positive = SegmentLossFixture().make_sample(
         old_logprobs=(-1.0,),
         new_logprobs=(-0.2,),
         advantages=(2.0,),
@@ -76,7 +76,7 @@ def test_segment_token_mean_uses_standard_ppo_clip_both_directions():
 
 
 def test_empty_effective_tokens_give_zero_loss_without_nan():
-    masked_out = SegmentLossFixture.make_sample(
+    masked_out = SegmentLossFixture().make_sample(
         loss_mask=(0, 0, 0),
         reward=0.0,
         advantage=0.0,
@@ -93,8 +93,8 @@ def test_empty_effective_tokens_give_zero_loss_without_nan():
 
 
 def test_mixed_segment_types_in_one_loss_call_are_rejected():
-    solve = SegmentLossFixture.make_sample()
-    scoring = SegmentLossFixture.make_sample(
+    solve = SegmentLossFixture().make_sample()
+    scoring = SegmentLossFixture().make_sample(
         segment_type=SegmentType.SCORING,
         old_logprobs=(-0.4, -0.5),
         new_logprobs=(-0.4, -0.5),
@@ -107,7 +107,7 @@ def test_mixed_segment_types_in_one_loss_call_are_rejected():
 
 
 def test_ratio_summary_reports_logprob_ratio_and_clipped_fraction():
-    sample = SegmentLossFixture.make_sample(
+    sample = SegmentLossFixture().make_sample(
         old_logprobs=(-1.0, -1.0, -1.0),
         new_logprobs=(-1.0, -0.5, -1.0),
         advantages=(2.0, 2.0, 2.0),
@@ -129,11 +129,11 @@ def test_ratio_summary_reports_logprob_ratio_and_clipped_fraction():
 def test_joint_loss_is_solve_plus_lambda_scoring_from_config_provenance():
     config = ScoringTrainingConfig()
     solve = SegmentTokenMeanPolicyLoss().compute(
-        [SegmentLossFixture.make_sample(loss_mask=(1, 1, 1), new_logprobs=(-1.0, -1.0, -1.0))]
+        [SegmentLossFixture().make_sample(loss_mask=(1, 1, 1), new_logprobs=(-1.0, -1.0, -1.0))]
     )
     scoring = SegmentTokenMeanPolicyLoss().compute(
         [
-            SegmentLossFixture.make_sample(
+            SegmentLossFixture().make_sample(
                 segment_type=SegmentType.SCORING,
                 old_logprobs=(-1.0, -1.0),
                 new_logprobs=(-1.0, -1.0),
@@ -155,13 +155,13 @@ def test_joint_loss_is_solve_plus_lambda_scoring_from_config_provenance():
 
 
 def test_long_solve_segment_does_not_dilute_the_scoring_weight():
-    long_solve = SegmentLossFixture.make_sample(
+    long_solve = SegmentLossFixture().make_sample(
         old_logprobs=(-1.0,) * 100,
         new_logprobs=(-1.0,) * 100,
         advantages=(1.0,) * 100,
         loss_mask=(1,) * 100,
     )
-    short_scoring = SegmentLossFixture.make_sample(
+    short_scoring = SegmentLossFixture().make_sample(
         segment_type=SegmentType.SCORING,
         old_logprobs=(-1.0, -1.0),
         new_logprobs=(-1.0, -1.0),
@@ -179,10 +179,10 @@ def test_long_solve_segment_does_not_dilute_the_scoring_weight():
 
 
 def test_swapped_or_mixed_segment_losses_are_rejected():
-    solve = SegmentTokenMeanPolicyLoss().compute([SegmentLossFixture.make_sample()])
+    solve = SegmentTokenMeanPolicyLoss().compute([SegmentLossFixture().make_sample()])
     scoring = SegmentTokenMeanPolicyLoss().compute(
         [
-            SegmentLossFixture.make_sample(
+            SegmentLossFixture().make_sample(
                 segment_type=SegmentType.SCORING,
                 old_logprobs=(-1.0,),
                 new_logprobs=(-1.0,),
@@ -200,8 +200,8 @@ def test_swapped_or_mixed_segment_losses_are_rejected():
 
 def test_token_weights_reproduce_the_joint_loss_over_a_shared_update():
     solve_samples = [
-        SegmentLossFixture.make_sample(loss_mask=(1, 1, 0)),
-        SegmentLossFixture.make_sample(
+        SegmentLossFixture().make_sample(loss_mask=(1, 1, 0)),
+        SegmentLossFixture().make_sample(
             old_logprobs=(-1.0, -1.0),
             new_logprobs=(-1.0, -0.5),
             advantages=(1.0, 1.0),
@@ -209,7 +209,7 @@ def test_token_weights_reproduce_the_joint_loss_over_a_shared_update():
         ),
     ]
     scoring_samples = [
-        SegmentLossFixture.make_sample(
+        SegmentLossFixture().make_sample(
             segment_type=SegmentType.SCORING,
             old_logprobs=(-1.0, -1.0),
             new_logprobs=(-1.0, -0.5),
@@ -241,18 +241,18 @@ def test_token_weights_reproduce_the_joint_loss_over_a_shared_update():
 
 def test_telemetry_reports_per_segment_tokens_reward_advantage_diversity_and_failures():
     solve_samples = [
-        SegmentLossFixture.make_sample(reward=1.5, advantage=0.5, confidence=0.8),
-        SegmentLossFixture.make_sample(reward=0.5, advantage=-0.5, confidence=0.8),
+        SegmentLossFixture().make_sample(reward=1.5, advantage=0.5, confidence=0.8),
+        SegmentLossFixture().make_sample(reward=0.5, advantage=-0.5, confidence=0.8),
     ]
     scoring_samples = [
-        SegmentLossFixture.make_sample(
+        SegmentLossFixture().make_sample(
             segment_type=SegmentType.SCORING,
             reward=0.96,
             advantage=0.4,
             confidence=0.8,
             loss_mask=(1, 1, 0),
         ),
-        SegmentLossFixture.make_sample(
+        SegmentLossFixture().make_sample(
             segment_type=SegmentType.SCORING,
             reward=0.0,
             advantage=-0.4,
@@ -261,7 +261,7 @@ def test_telemetry_reports_per_segment_tokens_reward_advantage_diversity_and_fai
             accepted=False,
             parse_failed=True,
         ),
-        SegmentLossFixture.make_sample(
+        SegmentLossFixture().make_sample(
             segment_type=SegmentType.SCORING,
             reward=0.0,
             advantage=0.0,
@@ -299,7 +299,7 @@ def test_telemetry_reports_per_segment_tokens_reward_advantage_diversity_and_fai
 
 
 def test_gradient_norm_is_unavailable_without_training_stack_evidence():
-    plan = SegmentUpdateAssembler().assemble([SegmentLossFixture.make_sample()], [])
+    plan = SegmentUpdateAssembler().assemble([SegmentLossFixture().make_sample()], [])
 
     solve_telemetry = plan.telemetry[0]
     assert solve_telemetry.gradient_evidence.status is (
@@ -326,7 +326,7 @@ def test_gradient_norm_is_reported_when_the_training_stack_provides_it():
     )
 
     plan = SegmentUpdateAssembler().assemble(
-        [SegmentLossFixture.make_sample()], [], gradient_evidence=evidence
+        [SegmentLossFixture().make_sample()], [], gradient_evidence=evidence
     )
 
     assert plan.telemetry[0].gradient_evidence.gradient_norm == pytest.approx(
@@ -354,7 +354,7 @@ def test_gradient_evidence_cannot_be_available_without_a_norm():
 
 
 def test_empty_scoring_segment_contributes_zero_loss_and_is_visible():
-    plan = SegmentUpdateAssembler().assemble([SegmentLossFixture.make_sample()], [])
+    plan = SegmentUpdateAssembler().assemble([SegmentLossFixture().make_sample()], [])
 
     assert plan.scoring.segment_type is SegmentType.SCORING
     assert plan.scoring.loss == 0.0
@@ -368,7 +368,7 @@ def test_empty_scoring_segment_contributes_zero_loss_and_is_visible():
 
 
 def test_samples_from_training_rows_keep_independent_advantages_and_old_logprobs():
-    solve_row, solve_row_2, scoring_row, scoring_row_2 = SegmentLossFixture.make_rows()
+    solve_row, solve_row_2, scoring_row, scoring_row_2 = SegmentLossFixture().make_rows()
 
     solve_sample = SegmentPolicySampleBuilder().from_row(
         solve_row, (-0.1, -0.2, -0.3)
@@ -390,7 +390,7 @@ def test_samples_from_training_rows_keep_independent_advantages_and_old_logprobs
 
 
 def test_joint_plan_updates_both_segments_from_their_own_advantages():
-    solve_row, solve_row_2, scoring_row, scoring_row_2 = SegmentLossFixture.make_rows()
+    solve_row, solve_row_2, scoring_row, scoring_row_2 = SegmentLossFixture().make_rows()
     builder = SegmentPolicySampleBuilder()
     solve_samples = [
         builder.from_row(solve_row, (-0.1, -0.2, -0.3)),
@@ -484,7 +484,7 @@ def test_invalid_scoring_row_has_no_token_loss_but_stays_in_telemetry():
 
 
 def test_sample_builder_rejects_missing_old_logprobs_or_advantage():
-    solve_row, _, _, _ = SegmentLossFixture.make_rows()
+    solve_row, _, _, _ = SegmentLossFixture().make_rows()
 
     with pytest.raises(ValueError, match="old logprobs"):
         SegmentPolicySampleBuilder().from_row(
@@ -509,8 +509,7 @@ def test_sample_builder_rejects_missing_old_logprobs_or_advantage():
 class SegmentLossFixture:
     """Deterministic construction for this module's external-contract tests."""
 
-    @staticmethod
-    def make_sample(segment_type=SegmentType.SOLVE, **overrides):
+    def make_sample(self, segment_type=SegmentType.SOLVE, **overrides):
         values = {
             "segment_type": segment_type,
             "old_logprobs": (-1.0, -1.0, -1.0),
@@ -527,8 +526,7 @@ class SegmentLossFixture:
         values.update(overrides)
         return SegmentPolicySample(**values)
 
-    @staticmethod
-    def make_rows():
+    def make_rows(self):
         def trajectory(segment_type, rollout_id, response_ids, old_logprobs):
             return SegmentTrajectory(
                 segment_type=segment_type,

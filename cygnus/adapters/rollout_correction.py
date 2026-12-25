@@ -3,7 +3,7 @@
 verl's rollout-correction helper computes the applied IS weights while it
 builds the policy loss. This module turns the masked weights into quantiles
 and a fixed histogram. It is pure Python so it can be tested without torch and
-called from the auditable verl patch with ``tensor.tolist()``.
+called from the verl plugin with ``tensor.tolist()``.
 
 The returned keys have no prefix; verl adds ``rollout_corr/`` to every metric
 of the rollout-correction helper.

@@ -3,7 +3,8 @@
 import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http import HTTPStatus
+from wsgiref.simple_server import make_server
 
 import pytest
 
@@ -86,12 +87,12 @@ def test_round_robin_spreads_concurrent_requests_evenly():
     assert [len(endpoint.requests) for endpoint in endpoints] == [2, 2, 2]
 
 
-class ChatCompletionHandler(BaseHTTPRequestHandler):
+class ChatCompletionHandler:
     """Serves one OpenAI-compatible completion and records the request."""
 
-    def do_POST(self):
-        length = int(self.headers["Content-Length"])
-        payload = json.loads(self.rfile.read(length))
+    def __call__(self, environ, start_response):
+        length = int(environ["CONTENT_LENGTH"])
+        payload = json.loads(environ["wsgi.input"].read(length))
         self.server.payloads.append(payload)
         body = json.dumps(
             {
@@ -103,23 +104,17 @@ class ChatCompletionHandler(BaseHTTPRequestHandler):
                 ]
             }
         ).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        return
+        start_response("200 OK", [("Content-Type", "application/json")])
+        return [body]
 
 
 class FakeChatServer:
     """A local OpenAI-compatible endpoint for adapter tests."""
 
     def __init__(self):
-        self.server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), ChatCompletionHandler
-        )
+        handler = ChatCompletionHandler()
+        self.server = make_server("127.0.0.1", 0, handler)
+        handler.server = self.server
         self.server.payloads = []
         self.server.finish_reason = None
         self.thread = threading.Thread(
@@ -144,12 +139,12 @@ class FakeChatServer:
         self.server.server_close()
 
 
-class FlakyChatHandler(BaseHTTPRequestHandler):
+class FlakyChatHandler:
     """Serves the scripted status codes first, then a normal completion."""
 
-    def do_POST(self):
-        length = int(self.headers["Content-Length"])
-        self.rfile.read(length)
+    def __call__(self, environ, start_response):
+        length = int(environ["CONTENT_LENGTH"])
+        environ["wsgi.input"].read(length)
         self.server.attempts += 1
         status = self.server.statuses.pop(0) if self.server.statuses else 200
         if status == 200:
@@ -158,23 +153,17 @@ class FlakyChatHandler(BaseHTTPRequestHandler):
             ).encode("utf-8")
         else:
             body = json.dumps({"error": "boom"}).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        return
+        start_response(f"{status} {HTTPStatus(status).phrase}", [("Content-Type", "application/json")])
+        return [body]
 
 
 class FlakyChatServer:
     """A local endpoint that fails with scripted status codes first."""
 
     def __init__(self, statuses):
-        self.server = ThreadingHTTPServer(
-            ("127.0.0.1", 0), FlakyChatHandler
-        )
+        handler = FlakyChatHandler()
+        self.server = make_server("127.0.0.1", 0, handler)
+        handler.server = self.server
         self.server.statuses = list(statuses)
         self.server.attempts = 0
         self.thread = threading.Thread(

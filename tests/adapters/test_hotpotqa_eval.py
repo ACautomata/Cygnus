@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 import threading
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from wsgiref.simple_server import make_server
 from pathlib import Path
 
 import pytest
@@ -93,6 +93,16 @@ class RecordingRowsReader:
 
 class FullRunFixture:
     """Builds a minimal full HotPotQA launch layout with a merged checkpoint."""
+
+    @classmethod
+    def unmerged(cls, tmp_path: Path):
+        fixture = cls(tmp_path)
+        fixture.write_fsdp_source()
+        fixture.write_tokenizer()
+        (fixture.checkpoint / "config.json").write_text(
+            '{"model_type": "qwen2", "frozen": true}', encoding="utf-8"
+        )
+        return fixture
 
     def __init__(self, tmp_path: Path) -> None:
         self.root = tmp_path / "cygnus" / RUN_NAME
@@ -639,23 +649,11 @@ class FakeModelMerger:
         )
 
 
-class UnmergedRunFixture(FullRunFixture):
-    """Full run whose step-312 checkpoint still has only FSDP shards."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        super().__init__(tmp_path)
-        self.write_fsdp_source()
-        self.write_tokenizer()
-        (self.checkpoint / "config.json").write_text(
-            '{"model_type": "qwen2", "frozen": true}', encoding="utf-8"
-        )
-
-
 def test_exporter_merges_staged_weights_and_preserves_config_and_tokenizer(
     tmp_path,
 ):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     original_config = (fixture.checkpoint / "config.json").read_text(encoding="utf-8")
     original_tokenizer = (fixture.checkpoint / "tokenizer_config.json").read_text(
         encoding="utf-8"
@@ -690,7 +688,7 @@ def test_exporter_merges_staged_weights_and_preserves_config_and_tokenizer(
 
 def test_exporter_is_idempotent_unless_forced(tmp_path):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     merger = FakeModelMerger(mode="single")
     exporter = HotpotQaCheckpointExporter(runner=merger)
 
@@ -706,7 +704,7 @@ def test_exporter_rejects_incomplete_merged_output_without_installing_it(
     tmp_path, mode
 ):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     merger = FakeModelMerger(mode=mode)
     exporter = HotpotQaCheckpointExporter(runner=merger)
 
@@ -722,7 +720,7 @@ def test_exporter_rejects_incomplete_merged_output_without_installing_it(
 
 def test_exporter_propagates_merger_failure_without_installing_weights(tmp_path):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     merger = FakeModelMerger(fail=True)
 
     with pytest.raises(RuntimeError, match="model merger failed"):
@@ -733,7 +731,7 @@ def test_exporter_propagates_merger_failure_without_installing_weights(tmp_path)
 
 def test_exporter_validates_fsdp_source_before_running_the_merger(tmp_path):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     (fixture.actor / "model_world_size_8_rank_7.pt").unlink()
     merger = FakeModelMerger()
 
@@ -745,7 +743,7 @@ def test_exporter_validates_fsdp_source_before_running_the_merger(tmp_path):
 
 def test_exporter_verify_only_uses_the_bound_checkpoint_validator(tmp_path):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     merger = FakeModelMerger(mode="single")
     exporter = HotpotQaCheckpointExporter(runner=merger)
     with pytest.raises(ValueError):
@@ -758,7 +756,7 @@ def test_exporter_verify_only_uses_the_bound_checkpoint_validator(tmp_path):
 
 def test_export_cli_merges_or_verifies_and_reports_errors(tmp_path):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     merger = FakeModelMerger(mode="single")
     command = HotpotQaCheckpointExportCommand(runner=merger)
 
@@ -805,11 +803,13 @@ def test_subprocess_merger_builds_the_fsdp_merge_command_and_pythonpath():
     assert "/opt/verl-das/third_party/verl" in pythonpath
 
 
-class HeldOutCompletionHandler(BaseHTTPRequestHandler):
+class HeldOutCompletionHandler:
     """OpenAI-compatible stub producing deterministic QA solves and rubric scores."""
 
-    def do_GET(self):
-        if self.path.endswith("/models"):
+    def __call__(self, environ, start_response):
+        if environ["REQUEST_METHOD"] == "POST":
+            return self.complete(environ, start_response)
+        if environ["PATH_INFO"].endswith("/models"):
             body = json.dumps(
                 {
                     "data": [
@@ -820,19 +820,15 @@ class HeldOutCompletionHandler(BaseHTTPRequestHandler):
                     ]
                 }
             ).encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        self.send_response(404)
-        self.end_headers()
+            start_response("200 OK", [("Content-Type", "application/json")])
+            return [body]
+        start_response("404 Not Found", [])
+        return [b""]
 
-    def do_POST(self):
+    def complete(self, environ, start_response):
 
-        length = int(self.headers["Content-Length"])
-        payload = json.loads(self.rfile.read(length))
+        length = int(environ["CONTENT_LENGTH"])
+        payload = json.loads(environ["wsgi.input"].read(length))
         with self.server.lock:
             self.server.payloads.append(payload)
         messages = payload["messages"]
@@ -868,14 +864,8 @@ class HeldOutCompletionHandler(BaseHTTPRequestHandler):
                 ]
             }
         ).encode("utf-8")
-        self.send_response(200)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def log_message(self, *args):
-        return
+        start_response("200 OK", [("Content-Type", "application/json")])
+        return [body]
 
 
 class HeldOutEvalServer:
@@ -883,7 +873,9 @@ class HeldOutEvalServer:
 
     def __init__(self, checkpoint: Path):
 
-        self.server = ThreadingHTTPServer(("127.0.0.1", 0), HeldOutCompletionHandler)
+        handler = HeldOutCompletionHandler()
+        self.server = make_server("127.0.0.1", 0, handler)
+        handler.server = self.server
         self.server.checkpoint = checkpoint
         self.server.served_model = "rubric-rlcr"
         self.server.payloads = []
@@ -1080,7 +1072,7 @@ def test_exporter_rejects_invalid_fsdp_config_before_running_the_merger(
     tmp_path,
 ):
 
-    fixture = UnmergedRunFixture(tmp_path)
+    fixture = FullRunFixture.unmerged(tmp_path)
     (fixture.actor / "fsdp_config.json").write_text(
         '{"world_size": "eight"}', encoding="utf-8"
     )
