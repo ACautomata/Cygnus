@@ -64,13 +64,8 @@ class FacadeHarness:
         return root
 
     @staticmethod
-    def install_contribution_policy(root: Path) -> None:
-        """Give a temporary root the real policy documents and a minimal README.
-
-        The document policy comes along because ``doc-layout`` classifies every
-        tracked Markdown file; without it the contribution policy document
-        itself would be reported as unclassified.
-        """
+    def install_validation_documents(root: Path) -> None:
+        """Use the repository's policies and glossary with a minimal README."""
         for name in ("contribution-policy.md", "document-policy.md"):
             policy = root / "docs" / "agents" / name
             policy.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +104,7 @@ class FacadeHarness:
 
     @classmethod
     def init_git_repo(cls, root: Path) -> None:
-        cls.install_contribution_policy(root)
+        cls.install_validation_documents(root)
         cls.git(root, "init", "-q")
         cls.git(root, "config", "user.email", "test@example.com")
         cls.git(root, "config", "user.name", "Test")
@@ -123,7 +118,7 @@ class FacadeHarness:
 
 def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
     root = FacadeHarness.make_root(tmp_path)
-    FacadeHarness.install_contribution_policy(root)
+    FacadeHarness.install_validation_documents(root)
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_ok.py").write_text("def test_ok():\n    assert True\n")
     (root / "tests" / "test_proof_ok.py").write_text(

@@ -41,6 +41,9 @@ reward_shape=paper tau=0.200
 - [`rubric-rlcr-st`][segments] 也训练有效的打分段，打分段的奖励只用 Brier 项。
   解题段与打分段分别按题目成组，各自计算 GRPO advantage，共享模型权重。
 
+推理时，这两种方法都[按需提供置信度][on-demand]，常规解题响应不含置信度。
+请求置信度时，模型要额外生成打分段，成本高于 RLCR 在同一响应中报告置信度的做法。
+
 ## 离线健康审计
 
 **没有训练日志**也可以运行[审计测试](tests/adapters/test_health_audit.py)。测试会临时生成记录，检查复算结果。
@@ -73,8 +76,9 @@ uv run python \
 ## 数学评测
 
 **需要外部模型服务和数据。** 准备[默认配置](configs/eval/math-paper.json)中的 MATH-500 和 Big-Math-Digits
-数据集，用 `RLCR-math` 对应的 checkpoint 启动 OpenAI 兼容服务。将服务中的模型名设为 `rlcr-math`，
-将 `POLICY_URL` 设为以 `/v1` 结尾的服务地址。以下命令用 `--with` 临时添加评测所需的 `datasets` 包。
+数据集，用 `RLCR-math` 对应的 checkpoint 启动 vLLM 的 OpenAI 兼容服务。
+将服务中的模型名设为 `rlcr-math`，将 `POLICY_URL` 设为以 `/v1` 结尾的服务地址。
+以下命令用 `--with` 临时添加评测所需的 `datasets` 包。
 
 ```bash
 uv run --with datasets \
@@ -90,7 +94,7 @@ uv run --with datasets \
 ## 训练
 
 **[训练脚本](scripts/launch_rubric_rlcr_cygnus.sh)需要八卡 DCU 实例。** 远程运行时先通过 SSH 登录。
-准备 verl-das、[verl 补丁](patches/verl/README.md)、Ray 和 vLLM。
+确认 DTK 环境可用且 PyTorch 能识别全部八张卡，再准备 verl-das、[verl 补丁](patches/verl/README.md)、Ray 和 vLLM。
 挂载模型、数据集与健康切片，为 checkpoint 准备可写的持久卷目录。
 
 - 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/two-arm-recipes.md)分别启动。
@@ -133,5 +137,6 @@ uv run python scripts/validate.py \
 [paper]: https://arxiv.org/html/2507.16806v2
 [scoring]: docs/adr/0001-scoring-segment-is-inference-only.md
 [reward]: docs/adr/0002-reward-follows-paper-code.md
+[on-demand]: docs/adr/0005-confidence-on-demand.md
 [segments]: docs/adr/0008-train-scoring-segments-as-separate-grpo-groups.md
 [research]: docs/research/rubric-rlcr-st-segment-algebra.md

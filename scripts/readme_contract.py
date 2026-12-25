@@ -55,50 +55,55 @@ class RepositoryTree:
         except (OSError, RuntimeError):
             return None
 
-    # Ignore absolute paths, URLs and paths relative to shell variables.
+    # Bare data filenames may describe generated artifacts. Require them only
+    # as inputs or as part of a relative path. Use ASCII word boundaries so
+    # surrounding Chinese prose does not become part of a filename.
+    source_suffix = r"(?:py|sh|md|toml|lock)"
+    data_suffix = r"(?:ya?ml|jsonl?)"
     references = re.compile(
-        r"(?<![\w./$~-])(?:"
-        r"(?P<module>cygnus(?:\.[a-zA-Z_]\w*)+)"
-        r"|(?P<path>(?:[.\w-]+/)+[.\w-]*|[\w.-]+\.(?:py|sh|md|toml|lock)\b)"
-        r")",
-        re.ASCII,
+        rf"""
+        (?<![\w./$~-])  # skip absolute paths and shell variable prefixes
+        (?:
+            (?P<module>cygnus(?:\.[a-zA-Z_]\w*)+)
+          | -m[ \t]+(?P<entry>\w+(?:\.[a-zA-Z_]\w*)+)
+          | --(?:config|rollouts|scorer)(?:=|[ \t]+)["']?
+            (?P<input>(?u:[\w.-]+)\.{data_suffix}\b)
+          | --output(?:-dir)?(?:=|[ \t]+)(?:"[^"\n]*"|'[^'\n]*'|\S+)
+          | (?P<file>
+                [.\w-]+/(?u:[.\w/-]*?)\.(?:{source_suffix}|{data_suffix})\b
+              | [\w.-]+\.{source_suffix}\b
+            )
+          | (?P<path>[.\w-]+/(?u:[.\w/-]*))
+        )
+        """,
+        re.ASCII | re.VERBOSE,
     )
 
-    def is_path(self, path: str) -> bool:
-        return (
-            path.startswith("./")
-            or path.partition("/")[0] in self.roots
-            or Path(path).suffix
-            in {
-                ".py",
-                ".sh",
-                ".md",
-                ".toml",
-                ".lock",
-                ".yaml",
-                ".yml",
-                ".json",
-                ".jsonl",
-            }
-        )
+    def reference(self, match: re.Match[str]) -> tuple[str, tuple[str, ...]] | None:
+        """Return the spelling and possible targets of a local reference."""
+        if module := match["module"] or match["entry"]:
+            package = module.partition(".")[0]
+            if package != "cygnus" and package not in self.roots:
+                return None
+            stem = module.replace(".", "/")
+            return module, (stem + ".py", stem + "/__init__.py")
+        if filename := match["input"] or match["file"]:
+            return filename, (filename,)
+        if path := match["path"]:
+            path = path.rstrip(".")
+            if path.startswith("./") or path.partition("/")[0] in self.roots:
+                return path, (path,)
+        return None
 
     def mask_reference(self, match: re.Match[str]) -> str:
-        return (
-            " "
-            if match["module"] or self.is_path(match["path"].rstrip("."))
-            else match[0]
-        )
+        return " " if self.reference(match) else match[0]
 
     def missing_references(self, text: str) -> Iterator[str]:
         for match in self.references.finditer(text):
-            if module := match["module"]:
-                stem = module.replace(".", "/")
-                if not (self.find(stem + ".py") or self.find(stem + "/__init__.py")):
-                    yield module
-                continue
-            path = match["path"].rstrip(".")
-            if self.is_path(path) and self.find(path) is None:
-                yield path
+            if reference := self.reference(match):
+                name, targets = reference
+                if not any(self.find(target) for target in targets):
+                    yield name
 
 
 class Glossary:
@@ -151,6 +156,7 @@ class HtmlFragment(HTMLParser):
         super().__init__()
         self.document = document
         self.start = start
+        self.in_link = False
         self.heading_line = 0
         self.heading: list[str] = []
 
@@ -161,6 +167,7 @@ class HtmlFragment(HTMLParser):
             self.document.custom_anchors.add(anchor)
         if tag == "a" and "href" in values:
             self.document.links.append(Link(line, values["href"]))
+            self.in_link = True
         if tag == "img" and "src" in values:
             self.document.links.append(Link(line, values["src"], values.get("alt", "")))
         if re.fullmatch("h[1-6]", tag):
@@ -172,8 +179,12 @@ class HtmlFragment(HTMLParser):
             self.heading.append(data)
         line = self.start + self.getpos()[0] - 1
         self.document.prose.append((line, data))
+        if not self.in_link:
+            self.document.literals.append((line, data))
 
     def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            self.in_link = False
         if self.heading_line and re.fullmatch("h[1-6]", tag):
             self.document.headings.append((self.heading_line, "".join(self.heading)))
             self.heading_line = 0
@@ -186,9 +197,12 @@ class MarkdownDocument:
         self.headings: list[tuple[int, str]] = []
         self.custom_anchors: set[str] = set()
         self.links: list[Link] = []
-        self.code: list[tuple[int, str]] = []
+        self.undefined_references: list[tuple[int, str]] = []
+        self.literals: list[tuple[int, str]] = []
         self.prose: list[tuple[int, str]] = []
-        tokens = MarkdownIt().enable(["table", "strikethrough"]).parse(source)
+        # Keep escaped brackets distinct from unresolved reference syntax.
+        parser = MarkdownIt().enable(["table", "strikethrough"]).disable("text_join")
+        tokens = parser.parse(source)
         for index, block in enumerate(tokens):
             if not block.map:
                 continue
@@ -196,25 +210,40 @@ class MarkdownDocument:
             if block.type == "html_block":
                 HtmlFragment(self, line).feed(block.content)
             if block.type in ("fence", "code_block"):
-                self.code.append((line + (block.type == "fence"), block.content))
+                self.literals.append((line + (block.type == "fence"), block.content))
             if block.type != "inline":
                 continue
             text = []
+            literals = []
+            in_link = False
+            html = HtmlFragment(self, line)
             for child in block.children or []:
-                if child.type in ("text", "code_inline"):
+                if child.type == "text":
+                    # MarkdownIt leaves the ][id] suffix of an unresolved
+                    # [label][id] in plain text, even after an inline image.
+                    for label in re.findall(r"\]\[([^\[\]]+)\]", child.content):
+                        self.undefined_references.append((line, label))
+                if child.type in ("text", "text_special", "code_inline"):
                     text.append(child.content)
+                    literals.append(" " if in_link or html.in_link else child.content)
                 elif child.type == "html_inline":
-                    HtmlFragment(self, line).feed(child.content)
+                    html.start = line
+                    html.feed(child.content)
                 elif child.type == "link_open":
+                    in_link = True
                     self.links.append(Link(line, child.attrs["href"]))
+                elif child.type == "link_close":
+                    in_link = False
                 elif child.type == "image":
                     self.links.append(Link(line, child.attrs["src"], child.content))
                 elif child.type in ("softbreak", "hardbreak"):
                     text.append("\n")
+                    literals.append("\n")
                     line += 1
             rendered = "".join(text)
             start = block.map[0] + 1
             self.prose.append((start, rendered))
+            self.literals.append((start, "".join(literals)))
             if tokens[index - 1].type == "heading_open":
                 self.headings.append((start, rendered))
 
@@ -266,11 +295,12 @@ class LinkTargets:
             path = self.tree.find(relative.as_posix())
             if path is None:
                 return False
-        if lines := re.fullmatch(r"L(\d+)(?:-L(\d+))?", fragment):
+        if path.suffix.lower() not in {".md", ".markdown", ".html", ".svg"}:
+            lines = re.fullmatch(r"L(\d+)(?:-L(\d+))?", fragment)
+            if not lines:
+                return False
             start, end = int(lines[1]), int(lines[2] or lines[1])
             return 1 <= start <= end <= len(path.read_bytes().splitlines())
-        if path.suffix.lower() not in {".md", ".markdown", ".html", ".svg"}:
-            return False
         if path not in self.anchors:
             source = path.read_text(encoding="utf-8")
             self.anchors[path] = MarkdownDocument(source).anchors()
@@ -310,12 +340,16 @@ class ReadmeContractCheck:
             )
 
         document = MarkdownDocument(readme)
-        issues: list[tuple[int, str]] = []
-        for start, block in document.code + document.prose:
+        issues = [
+            (line, f"undefined reference [{label}]")
+            for line, label in document.undefined_references
+        ]
+        for start, block in document.literals:
             for line, text in enumerate(block.splitlines(), start):
                 for reference in tree.missing_references(text):
                     issues.append((line, f"missing repository path {reference}"))
-        for start, text in document.prose:
+        descriptions = [(link.line, link.alt) for link in document.links if link.alt]
+        for start, text in document.prose + descriptions:
             # Literal filenames can contain an alias without using it as prose.
             prose = tree.references.sub(tree.mask_reference, text)
             for line, term in glossary.violations(start, prose):

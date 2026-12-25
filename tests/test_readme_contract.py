@@ -13,7 +13,7 @@ from tests.test_validate import FacadeHarness
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     root = FacadeHarness.make_root(tmp_path)
-    FacadeHarness.install_contribution_policy(root)
+    FacadeHarness.install_validation_documents(root)
     return root
 
 
@@ -76,6 +76,33 @@ def test_reports_broken_links_and_images_at_each_use(repo: Path) -> None:
     assert "./docs/guide.md" in output and "/logo.png" in output
 
 
+@pytest.mark.parametrize(
+    ("definitions", "missing"),
+    [
+        ("", {"badge", "workflow", "research"}),
+        ("[badge]: https://example.org/b.svg\n", {"workflow", "research"}),
+        ("[workflow]: https://example.org/\n", {"badge", "research"}),
+    ],
+)
+def test_missing_reference_definitions_are_reported_at_their_uses(
+    repo: Path, definitions: str, missing: set[str]
+) -> None:
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "[![Validate][badge]][workflow]\n\n"
+        "[`研究`][research] [说明] [现有][guide]\n"
+        "\\[escaped\\]\\[text\\] and [regular brackets].\n"
+        "`[literal][code]`\n\n~~~md\n[example][literal]\n~~~\n\n"
+        "[guide]: GLOSSARY.md\n" + definitions,
+    )
+    output = ReadmeHarness.check(repo)
+    assert output.count("README.md:") == len(missing)
+    for label in missing:
+        line = 3 if label == "research" else 1
+        assert f"README.md:{line}: undefined reference [{label}]" in output
+
+
 def test_fragments_resolve_in_the_target_with_github_heading_suffixes(
     repo: Path,
 ) -> None:
@@ -136,6 +163,39 @@ def test_source_links_allow_existing_line_ranges_but_not_code_comments(
     assert "#L3" in output and "#comment" in output
 
 
+def test_rendered_markdown_requires_an_anchor_even_for_line_like_fragments(
+    repo: Path,
+) -> None:
+    DocLayoutHarness.write_doc(repo, "docs/README.md", '<a id="L2"></a>\nText\n')
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "[Top](#L1) [Page](docs/README.md#L1) [Directory](docs/#L1-L2)\n"
+        "[Custom](docs/README.md#L2)\n",
+    )
+    output = ReadmeHarness.check(repo)
+    assert output.count("README.md:1: broken anchor") == 3
+    assert "README.md:2:" not in output
+
+
+def test_link_labels_are_prose_not_additional_repository_paths(repo: Path) -> None:
+    script = "launch_rubric_rlcr_cygnus.sh"
+    DocLayoutHarness.write_doc(repo, "scripts/" + script)
+    DocLayoutHarness.write_doc(repo, "docs/path with spaces.md")
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        f"[{script}](scripts/{script})\n"
+        "[docs/path with spaces.md](docs/path%20with%20spaces.md)\n"
+        "[RLVR](GLOSSARY.md)\n"
+        f"See `missing.py` and [a script](scripts/{script}).\n",
+    )
+    output = ReadmeHarness.check(repo)
+    assert output.count("README.md:") == 2
+    assert "README.md:3:" in output and "RLVR" in output
+    assert "README.md:4:" in output and "missing.py" in output
+
+
 def test_missing_repository_paths_in_prose_code_and_commands(repo: Path) -> None:
     DocLayoutHarness.write_doc(repo, "cygnus/__init__.py", "")
     DocLayoutHarness.write_doc(repo, "cygnus/cli.py", "")
@@ -159,6 +219,65 @@ def test_missing_repository_paths_in_prose_code_and_commands(repo: Path) -> None
             f"README.md:{number}:" in line and path in line
             for line in output.splitlines()
         ), output
+
+
+def test_module_commands_check_local_packages_and_ignore_external_ones(repo: Path) -> None:
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "Run `python -m scripts.gone`.\n"
+        "~~~bash\npython -m scripts.validate\n"
+        "python -m pytest tests\npython -m http.server\n~~~\n",
+    )
+    output = ReadmeHarness.check(repo)
+    assert output.splitlines() == ["README.md:1: missing repository path scripts.gone"]
+
+
+def test_config_and_example_arguments_can_refer_to_root_files(repo: Path) -> None:
+    DocLayoutHarness.write_doc(repo, "cygnus/cli.py")
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "~~~bash\n"
+        "uv run python -m cygnus.cli --rollouts=missing.jsonl --scorer=gone.json\n"
+        "python -m cygnus.cli --config missing.yaml\n"
+        'python -m cygnus.cli --rollouts "$DIR/input.jsonl" --scorer=/mnt/s.json\n'
+        "~~~\n生成文件 `summary.json` 与 `generations.jsonl`。\n",
+    )
+    output = ReadmeHarness.check(repo)
+    assert output.count("README.md:") == 3
+    assert "README.md:2: missing repository path missing.jsonl" in output
+    assert "README.md:2: missing repository path gone.json" in output
+    assert "README.md:3: missing repository path missing.yaml" in output
+
+
+def test_output_paths_need_not_exist_before_running_a_command(repo: Path) -> None:
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "~~~bash\n"
+        "python scripts/validate.py --output runs/test/summary.json\n"
+        'python scripts/validate.py --output="./runs/test/summary.json"\n'
+        "~~~\n",
+    )
+    ReadmeHarness.check(repo, valid=True)
+
+
+def test_literal_unicode_paths_are_distinct_from_surrounding_chinese(repo: Path) -> None:
+    DocLayoutHarness.write_doc(repo, "docs/说明.md")
+    DocLayoutHarness.write_doc(repo, "examples/目录/样例.json")
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "参见docs/说明.md和examples/目录/样例.json中的内容。\n"
+        "参见docs/不存在.md与examples/未知.json。\n"
+        "也可查看 `docs/说明.md` 或用本地/远程服务。\n",
+    )
+    output = ReadmeHarness.check(repo)
+    assert output.splitlines() == [
+        "README.md:2: missing repository path docs/不存在.md",
+        "README.md:2: missing repository path examples/未知.json",
+    ]
 
 
 def test_literal_root_files_are_distinct_from_external_inputs(repo: Path) -> None:
@@ -197,6 +316,19 @@ def test_glossary_drives_avoid_terms_without_matching_identifiers(repo: Path) ->
     assert "README.md:2" in output and "health signal" in output.lower()
     assert "README.md:3" in output and "老说法" in output
     assert "README.md:4" in output and "gauge" in output.lower()
+
+
+def test_image_descriptions_are_reader_facing_glossary_text(repo: Path) -> None:
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "![RLVR](https://example.org/diagram.svg)\n"
+        '<img src="https://example.org/diagram.svg" alt="RLVR">\n'
+        "![标准 GRPO](https://example.org/RLVR.svg)\n",
+    )
+    output = ReadmeHarness.check(repo)
+    assert output.count("RLVR") == 2
+    assert "README.md:1:" in output and "README.md:2:" in output
 
 
 def test_actions_badges_match_the_workflow_file_and_declared_name(repo: Path) -> None:
