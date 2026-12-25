@@ -1,11 +1,8 @@
 # Contribution Policy: Git Flow, Commits, and Issue-Linked Pull Requests
 
-Single source of truth for branch naming, commit messages, and the requirement
-that every pull request references a real GitHub issue. `AGENTS.md` only
-navigates here. The fenced JSON block at the end is the machine-readable
-policy read by the local Git hooks, the `contribution-policy` check in
-`scripts/validate.py`, and the pull-request workflow; editing a rule means
-editing that block.
+The fenced JSON block below is the machine-readable policy for branch naming,
+commit messages, and issue-linked pull requests; editing a rule means editing
+that block.
 
 ## Branch model
 
@@ -24,10 +21,6 @@ feature/<issue>-<slug>  ──┐
 hotfix/<issue>-<slug>: main → fix → main + develop
 ```
 
-Only `release/*` and `hotfix/*` ever target `main`; a `feature/*` pull request
-targets `develop`. Branches created before this policy keep working through
-`grandfathered_patterns`.
-
 ### Why experiments are releases
 
 An experiment is not done when its code merges; it is done when its training,
@@ -44,20 +37,10 @@ evaluation, and evidence exist. That lifecycle matches a release branch:
 
 ## Local hooks
 
-```bash
-bash scripts/install_git_hooks.sh
-```
-
-Sets `core.hooksPath` to `.githooks` for this repository only and installs no
-external dependency. Run once per clone; linked worktrees share the setting.
-The hooks need `python3` on `PATH` and call the same
-`scripts/contribution_policy.py` module that CI uses. Hooks give fast feedback
-only; the `contribution-policy` workflow is the enforcement boundary.
+Run once per clone: `bash scripts/install_git_hooks.sh`. Local hooks give fast
+feedback only; the `contribution-policy` workflow is the enforcement boundary.
 
 ## Machine-readable policy
-
-The hooks, the facade check, and the CI workflow all read this block. Editing a
-rule means editing it here.
 
 ```json contribution-policy
 {
