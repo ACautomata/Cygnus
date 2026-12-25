@@ -94,7 +94,8 @@ uv run --with datasets \
 ## 训练
 
 **[训练脚本](scripts/launch_rubric_rlcr_cygnus.sh)需要八卡 DCU 实例。** 远程运行时先通过 SSH 登录。
-确认 DTK 环境可用且 PyTorch 能识别全部八张卡，再准备 verl-das、[verl 补丁](patches/verl/README.md)、Ray 和 vLLM。
+确认 DTK 环境可用且 PyTorch 能识别全部八张卡，
+再准备 verl-das、[verl 补丁](patches/verl/README.md)、Ray 和 vLLM。
 挂载模型、数据集与健康切片，为 checkpoint 准备可写的持久卷目录。
 
 - 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/two-arm-recipes.md)分别启动。
