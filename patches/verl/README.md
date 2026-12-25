@@ -67,14 +67,19 @@ activate a worker-local `SegmentLossTrace`, which is shared by the patched
 `ppo_loss` and FSDP engine. The joint loss then retains its solve/scoring
 terms privately. Before each ordinary joint backward,
 `DirectSegmentGradientEvidence` suspends FSDP2 gradient sync, observes both
-live segment terms, retains their gradients separately, and restores the
-exact accumulated gradients from earlier micro-batches. FSDP2 does not expose
-these gradients on the sharded parameter's ``.grad`` in this no-sync window:
-it moves them into its private unsharded accumulation buffers. The observer
-therefore calls ``torch.autograd.grad`` on each FSDP parameter group's
-``unsharded_param`` instead of doing a throwaway ``backward`` and reading
-``None``. The patch maps each returned full gradient back to the real local
-DTensor shard with the pinned PyTorch chunk/spec implementation. Every rank
+live segment terms, runs one real no-sync segment backward for each term,
+retains their gradients separately, and restores the exact accumulated
+gradients from earlier micro-batches. FSDP2 does not expose these gradients
+on the sharded parameter's ``.grad`` in this no-sync window: its
+post-backward hook moves them into the private ``unsharded_accumulated_grad``
+buffer. A real ``backward`` is required for that hook to reshard parameters;
+``torch.autograd.grad`` skips ``AccumulateGrad`` and leaves every parameter
+unsharded, which ran the fixed DCU pilot out of memory on the second segment
+pass. The patched shard reader snapshots, clears, reads and restores the
+private accumulation state (plus sharded/unsharded ``.grad``) around each
+observed pass so the ordinary joint backward sees exactly the original
+accumulation. It maps each full gradient back to the real local DTensor shard
+with the pinned PyTorch chunk/spec implementation. Every rank
 reduces the same parameter row region for each FSDP shard, so the DP mean
 covers identical coordinates; the reduction runs on bounded accelerator
 chunks and the accumulated local shard stays on CPU because the largest

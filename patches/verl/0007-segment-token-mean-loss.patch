@@ -163,7 +163,7 @@
  
 --- a/verl/workers/engine/fsdp/transformer_impl.py
 +++ b/verl/workers/engine/fsdp/transformer_impl.py
-@@ -78,12 +78,174 @@
+@@ -78,12 +78,203 @@
  from ..utils import enable_full_determinism, pad_packed_inputs, postprocess_batch_func, prepare_micro_batches
  from .utils import create_device_mesh, get_sharding_strategy, unfuse_moe_params
  
@@ -197,7 +197,7 @@
 +
 +
 +class FSDPDirectGradientShard:
-+    """DP-average an unsharded gradient before mapping its real FSDP shard."""
++    """Read FSDP2 no-sync accumulated gradients and map the local shard."""
 +
 +    CHUNK_ELEMENTS = 16 * 1024 * 1024
 +
@@ -213,11 +213,43 @@
 +        self._chunk = _chunk_with_empty
 +        self._from_local = _from_local_no_grad
 +
++    def snapshot(self):
++        """Return the private accumulation state before observation."""
++        fsdp_param = self._fsdp_param
++        return (
++            fsdp_param.unsharded_accumulated_grad,
++            fsdp_param.unsharded_param.grad,
++            fsdp_param.sharded_param.grad,
++        )
++
++    def clear(self):
++        fsdp_param = self._fsdp_param
++        fsdp_param.unsharded_accumulated_grad = None
++        fsdp_param.unsharded_param.grad = None
++        fsdp_param.sharded_param.grad = None
++
++    def restore(self, state):
++        fsdp_param = self._fsdp_param
++        (
++            fsdp_param.unsharded_accumulated_grad,
++            fsdp_param.unsharded_param.grad,
++            fsdp_param.sharded_param.grad,
++        ) = state
++
++    def read(self):
++        """Read the full gradient stored by FSDP2's no-sync post-backward."""
++        fsdp_param = self._fsdp_param
++        gradient = fsdp_param.unsharded_accumulated_grad
++        if gradient is None:
++            gradient = fsdp_param.unsharded_param.grad
++        if gradient is None:
++            return None
++        return fsdp_param._get_grad_inner_tensor(gradient)
++
 +    def map(self, gradient):
 +        fsdp_param = self._fsdp_param
 +        if fsdp_param.is_dtensor:
 +            raise ValueError("ST gradient pilot currently requires plain FSDP2, not FSDP+TP")
-+        gradient = fsdp_param._get_grad_inner_tensor(gradient)
 +        mesh = fsdp_param.mesh_info
 +        chunks = self._chunk(
 +            gradient,
@@ -225,7 +257,7 @@
 +            dim=fsdp_param.fsdp_placement.dim,
 +        )
 +        if self._dp_size > 1:
-+            # Each rank's autograd result is a full parameter gradient. Only
++            # Each rank's no-sync gradient is a full parameter gradient. Only
 +            # the rows owned by this FSDP shard are retained, but every rank
 +            # reduces the same row region so the mean covers identical
 +            # parameter coordinates.
@@ -285,7 +317,6 @@
 +
 +def _observe_segment_gradients(self, observer, terms, inputs) -> None:
 +    """Observe both live segment terms before the shared joint backward."""
-+    gradient_parameters = []
 +    gradient_shards = []
 +    seen = set()
 +    for module in self.module.modules():
@@ -298,7 +329,6 @@
 +            if id(parameter) in seen:
 +                continue
 +            seen.add(id(parameter))
-+            gradient_parameters.append(fsdp_param.unsharded_param)
 +            gradient_shards.append(
 +                FSDPDirectGradientShard(
 +                    fsdp_param,
@@ -311,7 +341,6 @@
 +        solve_loss=terms["solve"],
 +        scoring_loss=terms["scoring"],
 +        input_metrics=inputs,
-+        gradient_parameters=gradient_parameters,
 +        gradient_shards=gradient_shards,
 +    )
 +

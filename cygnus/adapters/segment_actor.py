@@ -97,7 +97,6 @@ class DirectSegmentGradientEvidence:
         gradient_shards: Sequence[Any] | None = None,
     ) -> None:
         """Retain both local gradients while leaving the live graph intact."""
-        torch = importlib.import_module("torch")
         self._parameters = list(parameters)
         self._original = [parameter.grad for parameter in self._parameters]
         gradient_parameters = list(gradient_parameters or self._parameters)
@@ -110,25 +109,53 @@ class DirectSegmentGradientEvidence:
             raise ValueError("ST direct gradient evidence requires live loss graphs")
         self._input_metrics.append(dict(input_metrics or {}))
         for segment_type, loss in zip(SEGMENT_TYPES, losses, strict=True):
-            # FSDP2 moves autograd's unsharded gradients into private buffers;
-            # reading sharded parameter.grad here reports a false zero. Direct
-            # autograd.grad reads the real graph leaves without populating any
-            # .grad or changing the following ordinary joint backward.
-            gradients = torch.autograd.grad(
-                loss,
-                gradient_parameters,
-                retain_graph=True,
-                allow_unused=True,
-            )
+            # FSDP2 no-sync backward stores the full gradient in its private
+            # accumulation buffer. A real backward is required: autograd.grad
+            # skips the post-backward hook that reshards the parameters, so two
+            # segment passes plus the joint backward exhaust device memory.
+            # Observation snapshots and restores that private state around
+            # each pass, leaving the shared joint backward unchanged.
             if gradient_shards is not None:
-                gradients = [
-                    None if gradient is None else shard.map(gradient)
-                    for gradient, shard in zip(
-                        gradients, gradient_shards, strict=True
-                    )
-                ]
+                gradients = self._observe_fsdp(loss, gradient_shards)
+            else:
+                gradients = self._observe_plain(loss, gradient_parameters)
             self._accumulate(segment_type, gradients)
             self._loss_values[segment_type].append(float(loss.detach().item()))
+
+    @staticmethod
+    def _observe_plain(
+        loss: Any,
+        gradient_parameters: Sequence[Any],
+    ) -> list[Any]:
+        original = [parameter.grad for parameter in gradient_parameters]
+        try:
+            for parameter in gradient_parameters:
+                parameter.grad = None
+            loss.backward(retain_graph=True)
+            return [parameter.grad for parameter in gradient_parameters]
+        finally:
+            for parameter, gradient in zip(
+                gradient_parameters, original, strict=True
+            ):
+                parameter.grad = gradient
+
+    @staticmethod
+    def _observe_fsdp(loss: Any, gradient_shards: Sequence[Any]) -> list[Any]:
+        states = [shard.snapshot() for shard in gradient_shards]
+        try:
+            for shard in gradient_shards:
+                shard.clear()
+            loss.backward(retain_graph=True)
+            gradients = []
+            for shard in gradient_shards:
+                gradient = shard.read()
+                gradients.append(
+                    None if gradient is None else shard.map(gradient)
+                )
+            return gradients
+        finally:
+            for shard, state in zip(gradient_shards, states, strict=True):
+                shard.restore(state)
 
     def restore(self) -> None:
         """Return every parameter to its pre-observation gradient state."""

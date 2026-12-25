@@ -412,8 +412,8 @@ def test_segment_gradients_accumulate_in_gradient_space_across_micro_batches(tmp
     assert evidence["loss_values"] == {"solve": [3.0, 9.0], "scoring": [6.0, 12.0]}
 
 
-def test_autograd_observation_keeps_unsharded_gradients_out_of_parameter_grad(tmp_path):
-    """FSDP2 unsharded leaves must not require parameter.grad population."""
+def test_direct_backward_restores_gradients_without_touching_parameter_grad(tmp_path):
+    """Observed backward gradients are restored and leave no parameter.grad."""
     sharded = torch.nn.Parameter(torch.tensor([0.0]))
     unsharded = torch.nn.Parameter(torch.tensor([3.0, 4.0]))
     observer = DirectSegmentGradientEvidence()
