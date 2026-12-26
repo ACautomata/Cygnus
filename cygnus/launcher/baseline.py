@@ -1,4 +1,4 @@
-"""GRPO and RLCR single-segment training."""
+"""Single-segment training with the paper reward."""
 
 import subprocess
 import sys
@@ -11,6 +11,7 @@ from yaml import YAMLError
 
 from cygnus.adapters.verl_config import GrpoRecipe
 from cygnus.launcher.checkout import Checkout
+from cygnus.launcher.rubric_async import DeferredScoring
 from cygnus.launcher.runtime import (
     ProcessRunner,
     Runner,
@@ -37,6 +38,35 @@ raise SystemExit(torch.cuda.device_count() != 8)"""
 class BaselineLauncher:
     family: str
     runner: Runner = field(default_factory=ProcessRunner)
+
+    deferred: DeferredScoring | None = field(init=False, default=None)
+
+    def __post_init__(self) -> None:
+        if self.family == "rubric-rlcr-async":
+            self.deferred = DeferredScoring()
+
+    @property
+    def log_flag(self) -> str:
+        return "RUBRIC_LOG_TEE" if self.deferred else f"{self.family.upper()}_LOG_TEE"
+
+    @property
+    def project(self) -> str:
+        if self.deferred:
+            return "cygnus-t12-rubric-rlcr-async"
+        return "cygnus-t4-grpo" if self.family == "grpo" else "cygnus-t6-rlcr"
+
+    def summaries(self, run: Path) -> list[list[str]]:
+        summaries = [
+            [
+                "reward-diagnostics",
+                str(run / "reward_diagnostics"),
+                str(run / "reward_summary.json"),
+            ]
+        ]
+
+        if self.deferred:
+            summaries.extend(self.deferred.summaries(run))
+        return summaries
 
     def settings(self, environ: Mapping[str, str]) -> dict[str, str]:
         root = Path(__file__).resolve().parents[2]
@@ -75,6 +105,8 @@ class BaselineLauncher:
         values["MAX_MODEL_LEN"] = environ.get("MAX_MODEL_LEN") or str(
             int(values["MAX_PROMPT_LEN"]) + int(values["MAX_RESPONSE_LEN"])
         )
+        if self.deferred:
+            self.deferred.configure(values, environ)
         return values
 
     def run(self, environ: Mapping[str, str]) -> int:
@@ -131,6 +163,8 @@ class BaselineLauncher:
         diag = run / "reward_diagnostics"
         diag.mkdir(parents=True, exist_ok=True)
         ckpt.mkdir(parents=True, exist_ok=True)
+        if self.deferred:
+            values["CKPT_DIR"] = str(ckpt)
         status = 2
         try:
             runtime.freeze(run, self.family, values)
@@ -144,10 +178,13 @@ class BaselineLauncher:
                 "PLAN reward_shape=paper\nPLAN reward_tau=\n", encoding="utf-8"
             )
             env = self.environment(values, environ, run)
+            if self.deferred:
+                self.deferred.prepare(values, env, run)
             args = {
                 **values,
                 "RUN_DIR": str(run),
                 "CKPT_DIR": str(ckpt),
+                "ROLLOUT_DIAG_DIR": env["CYGNUS_REWARD_DIAGNOSTICS_DIR"],
                 "DIAG_DIR": str(diag),
                 "SEQUENCES_PER_STEP": str(count),
                 "PYTHONPATH": env["PYTHONPATH"],
@@ -157,7 +194,12 @@ class BaselineLauncher:
                 "\n".join(recipe) + "\n", encoding="utf-8"
             )
             info = run / "env.txt"
-            info.write_text(self.metadata(args), encoding="utf-8")
+            metadata = self.metadata(args)
+            overrides = self.overrides(args)
+            if self.deferred:
+                metadata += self.deferred.metadata(args)
+                overrides.extend(self.deferred.overrides(args))
+            info.write_text(metadata, encoding="utf-8")
             if self.runner.run(
                 runtime.dtk(["/usr/bin/python3", "-c", DEVICE_PROBE]), env, info
             ):
@@ -173,34 +215,30 @@ class BaselineLauncher:
             runtime.stop_ray(env)
             log = (
                 run / "train.log"
-                if (environ.get(f"{self.family.upper()}_LOG_TEE") or "1") == "1"
+                if (environ.get(self.log_flag) or "1") == "1"
                 else None
             )
-            for key in ("RUN_NAME", "RUN_DIR", "CKPT_DIR", "DIAG_DIR"):
+            keys = ["RUN_NAME", "RUN_DIR", "CKPT_DIR", "DIAG_DIR"]
+            if "EVIDENCE_DIR" in args:
+                keys.append("EVIDENCE_DIR")
+            for key in keys:
                 line = f"{'RUN' if key == 'RUN_NAME' else key} {args[key]}"
                 print(line, flush=True)
                 if log:
                     with log.open("a", encoding="utf-8") as stream:
                         print(line, file=stream)
-            status = runtime.train(recipe + self.overrides(args), env, log)
-            if status:
-                return status
-            status = 2
-            status = self.runner.run(
-                runtime.dtk(
-                    [
-                        "/usr/bin/python3",
-                        "-m",
-                        "cygnus.cli",
-                        "summarize",
-                        "reward-diagnostics",
-                        str(diag),
-                        str(run / "reward_summary.json"),
-                    ]
-                ),
-                env,
-                log,
-            )
+            status = runtime.train(recipe + overrides, env, log)
+            for summary in self.summaries(run):
+                if status:
+                    return status
+                status = 2
+                status = self.runner.run(
+                    runtime.dtk(
+                        ["/usr/bin/python3", "-m", "cygnus.cli", "summarize", *summary]
+                    ),
+                    env,
+                    log,
+                )
             return status
         finally:
             (run / "exit_code").write_text(f"{status}\n", encoding="utf-8")
@@ -241,7 +279,7 @@ class BaselineLauncher:
             VERL_FILE_LOGGER_PATH=str(run / "metrics.jsonl"),
             TENSORBOARD_DIR=str(run / "tensorboard"),
         )
-        env[f"{self.family.upper()}_LOG_TEE"] = "0"
+        env[self.log_flag] = "0"
         return env
 
     def metadata(self, v: dict[str, str]) -> str:
@@ -260,7 +298,6 @@ pytorch_alloc_conf={v["PYTORCH_ALLOC_CONF"]}
 """
 
     def overrides(self, v: dict[str, str]) -> list[str]:
-        project = "cygnus-t4-grpo" if self.family == "grpo" else "cygnus-t6-rlcr"
         return [
             f"data.train_files={v['DATA_DIR']}/train.parquet",
             f"data.val_files={v['DATA_DIR']}/test.parquet",
@@ -291,7 +328,7 @@ pytorch_alloc_conf={v["PYTORCH_ALLOC_CONF"]}
             f"reward.reward_manager.module.path={v['REPO_ROOT']}/cygnus/adapters/verl_reward.py",
             "trainer.critic_warmup=0",
             "trainer.logger=[console,file]",
-            f"trainer.project_name={project}",
+            f"trainer.project_name={self.project}",
             f"trainer.experiment_name={v['RUN_NAME']}",
             "trainer.nnodes=1",
             "trainer.n_gpus_per_node=8",
@@ -311,6 +348,6 @@ pytorch_alloc_conf={v["PYTORCH_ALLOC_CONF"]}
             "+ray_kwargs.ray_init.runtime_env.env_vars.VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin",
             f"+ray_kwargs.ray_init.runtime_env.env_vars.PYTHONPATH={v['PYTHONPATH']}",
             f"+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_CONFIDENCE_SOURCE={v['CONFIDENCE_SOURCE']}",
-            f"+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DIAGNOSTICS_DIR={v['DIAG_DIR']}",
+            f"+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DIAGNOSTICS_DIR={v['ROLLOUT_DIAG_DIR']}",
             f"hydra.run.dir={v['RUN_DIR']}/hydra",
         ]
