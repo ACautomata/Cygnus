@@ -140,10 +140,10 @@ uv run python scripts/summarize_reward_diagnostics.py \
 health 复算用审计行记录的形状与 τ 重建奖励，并要求当前环境与之相同。审计 B 臂时二选一：
 
 ```bash
-CYGNUS_REWARD_SHAPE=bimodal CYGNUS_REWARD_TAU=0.3 uv run python scripts/audit_health.py \
+CYGNUS_REWARD_SHAPE=bimodal CYGNUS_REWARD_TAU=0.3 uv run cygnus audit health \
     --run-dir "$RUN_DIR" --step 10
 
-uv run python scripts/audit_health.py --run-dir "$RUN_DIR" --step 10 \
+uv run cygnus audit health --run-dir "$RUN_DIR" --step 10 \
     --reward-shape bimodal --reward-tau 0.3
 ```
 

@@ -2,7 +2,7 @@
 
 Example::
 
-    python scripts/report_health_evidence.py --before-audit saved/before.jsonl \
+    cygnus report health-evidence --before-audit saved/before.jsonl \
         --after-audit saved/after.jsonl --before-step 0 --after-step 10 \
         --train-questions saved/train.jsonl --output-json health-evidence.json \
         --output-report health-evidence.txt
@@ -19,16 +19,12 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-SOURCE_ROOT = Path(__file__).resolve().parents[1]
-if str(SOURCE_ROOT) not in sys.path:
-    sys.path.insert(0, str(SOURCE_ROOT))
-
 from cygnus.adapters.health_evidence import (
     HealthEvidenceReportService,
     HealthEvidenceTextRenderer,
 )
 from cygnus.health.bootstrap import BootstrapConfig
-from scripts.compare_health_protocols import TrainQuestionReader
+from cygnus.adapters.train_questions import TrainQuestionReader
 
 
 class HealthEvidenceReportCommand:
@@ -79,6 +75,7 @@ class HealthEvidenceReportCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
+            prog="cygnus report health-evidence",
             description="Offline #27/#28 composition and paired cluster bootstrap."
         )
         parser.add_argument("--before-audit")
@@ -100,7 +97,3 @@ class HealthEvidenceReportCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return HealthEvidenceReportCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

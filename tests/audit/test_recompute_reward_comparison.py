@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-AUDIT = ROOT / "scripts/audit_information_state.py"
 RECOMPUTE = ROOT / "proofs/verifiers/recompute_joint_policy.py"
 STUDY = ROOT / "examples/audit/reward-comparison-study.json"
 
@@ -15,7 +14,7 @@ class RecomputeRewardComparisonScenario:
     def _report(self, tmp_path: Path) -> Path:
         output = tmp_path / "reward-report.json"
         result = subprocess.run(
-            [sys.executable, str(AUDIT), "--input", str(STUDY), "--output", str(output), "--reward-comparison"],
+            [sys.executable, "-m", "cygnus.cli", "audit", "information", "--input", str(STUDY), "--output", str(output), "--reward-comparison"],
             cwd=ROOT, capture_output=True, text=True, check=False,
         )
         assert result.returncode == 1, result.stdout + result.stderr
@@ -94,7 +93,7 @@ def test_independent_recomputation_matches_declared_extension_and_exclusion(tmp_
     modified.write_text(json.dumps(declaration), encoding="utf-8")
     report = tmp_path / "modified-report.json"
     audit = subprocess.run(
-        [sys.executable, str(AUDIT), "--input", str(modified), "--output", str(report), "--reward-comparison"],
+        [sys.executable, "-m", "cygnus.cli", "audit", "information", "--input", str(modified), "--output", str(report), "--reward-comparison"],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     assert audit.returncode == 1, audit.stdout + audit.stderr

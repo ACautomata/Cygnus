@@ -11,13 +11,12 @@ from pathlib import Path
 from tests.recompute_dependencies import RecomputeDependencyAudit
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMAND = ROOT / "scripts" / "audit_information_state.py"
 
 
 class JointPolicyCliScenario:
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(COMMAND), *args],
+            [sys.executable, "-m", "cygnus.cli", "audit", "information", *args],
             cwd=ROOT,
             capture_output=True,
             text=True,

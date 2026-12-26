@@ -2,7 +2,7 @@
 
 Usage::
 
-    python scripts/audit_health.py --run-dir /persistent/run --step 10
+    cygnus audit health --run-dir /persistent/run --step 10
 
 The command reads JSONL artifacts only. It never starts generation, loads a
 checkpoint, or connects to training. Historical aggregate-only checkpoints
@@ -15,7 +15,7 @@ any other value, so auditing a bimodal arm needs that shape and tau in the
 process environment::
 
     CYGNUS_REWARD_SHAPE=bimodal CYGNUS_REWARD_TAU=0.3 \
-        python scripts/audit_health.py --run-dir /persistent/run --step 10
+        cygnus audit health --run-dir /persistent/run --step 10
 
 ``--reward-shape`` and ``--reward-tau`` set the same two values for this
 command without exporting them for anything else.
@@ -26,14 +26,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-import sys
 from typing import Sequence
-
-# Keep direct ``python scripts/audit_health.py`` usable from a source checkout
-# as well as from an installed package. This is entry-point path setup only.
-SOURCE_ROOT = Path(__file__).resolve().parents[1]
-if str(SOURCE_ROOT) not in sys.path:
-    sys.path.insert(0, str(SOURCE_ROOT))
 
 from cygnus.adapters.health_reconciliation import (
     HealthAuditReconciler,
@@ -79,6 +72,7 @@ class HealthAuditCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
+            prog="cygnus audit health",
             description=(
                 "Recompute original health metrics from saved rollouts; "
                 "never infer missing per-sample evidence."
@@ -125,7 +119,3 @@ class HealthAuditCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return HealthAuditCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
