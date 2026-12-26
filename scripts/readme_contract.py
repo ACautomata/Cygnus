@@ -133,8 +133,7 @@ class Glossary:
             patterns.append(start + r"\s+".join(map(re.escape, term.split())) + end)
         self.words = re.compile("|".join(patterns), re.IGNORECASE)
 
-    def violations(self, start: int, text: str) -> Iterator[tuple[int, str]]:
-        prose = re.sub(r"\b[\w+.-]+://\S+", " ", text)
+    def violations(self, start: int, prose: str) -> Iterator[tuple[int, str]]:
         for match in self.words.finditer(prose):
             spelling = " ".join(match[0].split())
             term = self.avoid.get(spelling.casefold())
@@ -321,6 +320,16 @@ class LinkTargets:
 
 class ReadmeContractCheck:
     name = "readme-contract"
+    # Use Markdown's bounded ASCII scheme, leaving adjacent Chinese prose
+    # and its punctuation outside the URL.
+    bare_url = re.compile(
+        r"(?a:\b[A-Za-z][A-Za-z0-9+.-]{1,31})://[^\s<>，。；：！？、（）“”‘’《》【】]+"
+    )
+
+    @classmethod
+    def mask_urls(cls, text: str) -> str:
+        # Whitespace would join words on opposite sides into a glossary phrase.
+        return cls.bare_url.sub("…", text)
 
     @classmethod
     def check(cls, root: Path) -> CheckOutcome:
@@ -345,13 +354,13 @@ class ReadmeContractCheck:
             for line, label in document.undefined_references
         ]
         for start, block in document.literals:
-            for line, text in enumerate(block.splitlines(), start):
+            for line, text in enumerate(cls.mask_urls(block).splitlines(), start):
                 for reference in tree.missing_references(text):
                     issues.append((line, f"missing repository path {reference}"))
         descriptions = [(link.line, link.alt) for link in document.links if link.alt]
         for start, text in document.prose + descriptions:
             # Literal filenames can contain an alias without using it as prose.
-            prose = tree.references.sub(tree.mask_reference, text)
+            prose = tree.references.sub(tree.mask_reference, cls.mask_urls(text))
             for line, term in glossary.violations(start, prose):
                 issues.append((line, f"GLOSSARY.md _Avoid_ term {term!r}"))
         targets = LinkTargets(tree, document)

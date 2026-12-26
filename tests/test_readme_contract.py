@@ -367,6 +367,40 @@ def test_reports_the_glossary_spelling_and_skips_urls(repo: Path) -> None:
         assert term in output
 
 
+def test_bare_urls_leave_adjacent_chinese_prose_visible(repo: Path) -> None:
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "详见https://example.org/RLVR\n"
+        "校准详见https://example.org/RLVR。我们的方法\n"
+        "RLVR见https://example.org/page\n",
+    )
+    assert ReadmeHarness.check(repo).splitlines() == [
+        "README.md:2: GLOSSARY.md _Avoid_ term '我们的方法'",
+        "README.md:2: GLOSSARY.md _Avoid_ term '校准'",
+        "README.md:3: GLOSSARY.md _Avoid_ term 'RLVR'",
+    ]
+
+
+def test_url_queries_are_external_in_prose_and_commands(repo: Path) -> None:
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "详见https://example.org/?file=docs/remote.md&term=RLVR，或参见docs/local.md。\n"
+        "~~~sh\ncurl https://example.org/?module=cygnus.remote\n~~~\n",
+    )
+    assert ReadmeHarness.check(repo).splitlines() == [
+        "README.md:1: missing repository path docs/local.md",
+    ]
+
+
+def test_a_url_separates_words_in_a_glossary_phrase(repo: Path) -> None:
+    DocLayoutHarness.write_doc(
+        repo, "README.md", "confidence https://example.org/RLVR reward\n"
+    )
+    ReadmeHarness.check(repo, valid=True)
+
+
 def test_exact_canonical_spelling_retains_precedence_over_conflicting_aliases(
     repo: Path,
 ) -> None:
