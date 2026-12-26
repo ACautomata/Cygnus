@@ -5,8 +5,8 @@ B 臂把奖励换成双峰形状。两臂共用同一个基座 checkpoint、同�
 
 | 臂 | 奖励形状 | 置信度读出 | 渲染命令 |
 | --- | --- | --- | --- |
-| A | `paper` | 文本解析（打分段） | `render_verl_recipe.py configs/verl/rubric-rlcr.yaml --arm a` |
-| B | `bimodal` | 文本解析（打分段） | `render_verl_recipe.py configs/verl/rubric-rlcr.yaml --arm b` |
+| A | `paper` | 文本解析（打分段） | `cygnus train recipe configs/verl/rubric-rlcr.yaml --arm a` |
+| B | `bimodal` | 文本解析（打分段） | `cygnus train recipe configs/verl/rubric-rlcr.yaml --arm b` |
 
 - 不带 `--arm` 时脚本输出与现有主运行逐字相同（只有配方自身的 override）。
 - 带 `--arm a` 时在配方输出之后追加一行
@@ -33,7 +33,7 @@ uv run python -m cygnus.cli \
 
 ## 用 launcher 启动某一臂
 
-真实启动走 `scripts/launch_rubric_rlcr_cygnus.sh`，新增三个变量：
+真实启动走 `uv run poe train-rubric-rlcr`，新增三个变量：
 
 - `REWARD_ARM`：留空 = 现有单运行（逐字不变）；`a` = 论文形状；`b` = 双峰形状。
   其它取值直接 `exit 2`。
@@ -49,7 +49,7 @@ checkpoint 续训，冻结记录也停在 A 臂；共享的只有 `ARM_RECORD_DI
 ```bash
 REWARD_ARM=b REWARD_TAU=0.2 \
 ARM_RECORD_DIR=/mount/checkpoints/cygnus/arm-records/spec89-tau0.2 \
-bash scripts/launch_rubric_rlcr_cygnus.sh
+uv run poe train-rubric-rlcr
 ```
 
 非空 `REWARD_ARM` 时，launcher 会：
@@ -64,8 +64,8 @@ bash scripts/launch_rubric_rlcr_cygnus.sh
   `launch_env.txt`；`env.txt` 记录的是有效形状（留空臂记成 `paper`）。
 
 留空 `REWARD_ARM` 的默认单运行会显式 `export CYGNUS_REWARD_SHAPE=paper` 并
-`unset CYGNUS_REWARD_TAU`。另外三个 launcher（`launch_grpo_cygnus.sh`、
-`launch_rlcr_cygnus.sh`、`launch_rubric_rlcr_async_cygnus.sh`）做同样的钉死，因此环境里
+`unset CYGNUS_REWARD_TAU`。另外三个 launcher（`uv run poe train-grpo`、
+`uv run poe train-rlcr`、`uv run poe train-rubric-rlcr-async`）做同样的钉死，因此环境里
 残留的 `CYGNUS_REWARD_SHAPE=bimodal` 不会静默改变任何对照臂的奖励。
 
 ## 续跑规则
@@ -79,7 +79,7 @@ bash scripts/launch_rubric_rlcr_cygnus.sh
 - 臂运行会重新渲染配方并与缓存的 `recipe_overrides.txt` 比较。缓存里带着
   `CYGNUS_REWARD_SHAPE` / `CYGNUS_REWARD_TAU` 的 Ray runtime-env 覆盖，只信「文件已存在」
   会让 driver 与 reward worker 用两种形状；
-- `check_arm_symmetry.py record` 只在记录与新值完全相同时接受覆盖；同一目录里另一 τ 的
+- `cygnus train arm-symmetry record` 只在记录与新值完全相同时接受覆盖；同一目录里另一 τ 的
   记录会报错并提示换 `ARM_RECORD_DIR`。
 
 ## 预检：两臂对称性
@@ -98,7 +98,7 @@ bash scripts/launch_rubric_rlcr_cygnus.sh
   任一共享量不一致时抛 `ValueError`，并逐项给出键名与两值（例如
   `rollout_n differs between arms: a=32, b=16`）。任一臂缺部署记录同样失败。
 
-launcher 在启动前调用 `scripts/check_arm_symmetry.py record`：
+launcher 在启动前调用 `cygnus train arm-symmetry record`：
 
 - 把本臂 deployment 写到 `${ARM_RECORD_DIR}/arm_deployment-<arm>.json`，并先校验它的
   `rollout_n` 与 launcher 实际使用的 `ROLLOUT_N` 一致（`temperature` 从配方读，不另设变量）；
@@ -109,12 +109,12 @@ launcher 在启动前调用 `scripts/check_arm_symmetry.py record`：
   证明不了任何事；跨臂比较推迟到另一臂写出自己的记录之后。因此两臂的启动顺序无所谓：
   第一次比较发生在第二条臂启动前，而不是训练结束之后。
 
-`check_arm_symmetry.py` 也可独立使用：
+`cygnus train arm-symmetry` 也可独立使用：
 
 ```bash
-uv run python scripts/check_arm_symmetry.py check \
+uv run cygnus train arm-symmetry check \
     "$ARM_RECORD_DIR/arm_deployment-a.json" "$ARM_RECORD_DIR/arm_deployment-b.json"
-uv run python scripts/check_arm_symmetry.py check "$ARM_RECORD_DIR"
+uv run cygnus train arm-symmetry check "$ARM_RECORD_DIR"
 ```
 
 不一致时打印 `ValueError` 的完整消息并以非零退出。
@@ -125,7 +125,7 @@ launcher 只在训练结束后才写 `reward_summary.json`，pilot 的 30 步判
 在训练过程中就按进程落盘，可以直接对诊断目录重算：
 
 ```bash
-uv run python scripts/summarize_reward_diagnostics.py \
+uv run cygnus summarize reward-diagnostics \
     "$RUN_DIR/reward_diagnostics" /tmp/pilot-summary.json
 ```
 
@@ -169,13 +169,13 @@ ADR-0008 新增并列臂 `rubric-rlcr-st`：打分段作为独立训练行进入
 
 ```bash
 SCORING_ARM=rubric-rlcr-st \
-bash scripts/launch_rubric_rlcr_cygnus.sh
+uv run poe train-rubric-rlcr
 ```
 
 - `SCORING_ARM`：留空 = 旧 `rubric-rlcr` 臂；`rubric-rlcr-st` = 同步双段打分段训练臂。
   其它取值直接 `exit 2`。该臂不能与 `REWARD_ARM`（`a` 或 `b`）、延迟打分
   （`CYGNUS_DEFERRED_SCORING` 非 0）组合，异步 launcher
-  （`launch_rubric_rlcr_async_cygnus.sh`）也直接拒绝它；这些组合在启动时明确失败，
+  （`uv run poe train-rubric-rlcr-async`）也直接拒绝它；这些组合在启动时明确失败，
   不会回退到旧打分段推理。
 - 该臂钉死配方 `configs/verl/rubric-rlcr-st.yaml`、agent loop
   `scoring_training_agent`（`configs/verl/scoring_training_agent_loop.yaml`）与
@@ -192,7 +192,7 @@ bash scripts/launch_rubric_rlcr_cygnus.sh
 
 ### run provenance
 
-launcher 通过 `scripts/scoring_arm_provenance.py` 从 `cygnus.reward.reflective`
+launcher 通过 `cygnus train provenance` 从 `cygnus.reward.reflective`
 的版本化 rubric 代码读取 provenance（忽略环境里残留的 `CYGNUS_RUBRIC_VERSION` /
 `CYGNUS_SCORING_PROMPT_HASH` 等值），写入 `launch_env.txt` 与 `env.txt`，导出为
 `CYGNUS_*` 环境变量并经 `ray_kwargs.ray_init.runtime_env.env_vars` 送到 Ray actor：
@@ -220,20 +220,20 @@ st 臂的遥测都写在 `$RUN_DIR` 下：
   （可用时附 `gradient_norm`）。目录由 `CYGNUS_SEGMENT_UPDATE_TELEMETRY_DIR` 指定
   （launcher 设为 `DIAG_DIR`）。
 - `reward_diagnostics/reward-diagnostics-*.jsonl`：逐 rollout 奖励诊断；
-  `reward_summary.json`：`summarize_reward_diagnostics.py` 汇总；
-  `scoring_costs.json`：`summarize_scoring_costs.py` 汇总的打分段耗时占比。
+  `reward_summary.json`：`cygnus summarize reward-diagnostics` 汇总；
+  `scoring_costs.json`：`cygnus summarize scoring-costs` 汇总的打分段耗时占比。
 
 汇总命令：
 
 ```bash
-uv run python scripts/summarize_reward_diagnostics.py \
+uv run cygnus summarize reward-diagnostics \
     "$RUN_DIR/reward_diagnostics" "$RUN_DIR/reward_summary.json"
-uv run python scripts/summarize_scoring_costs.py \
+uv run cygnus summarize scoring-costs \
     "$RUN_DIR/reward_summary.json" "$RUN_DIR/metrics.jsonl" \
     "$RUN_DIR/scoring_costs.json"
 ```
 
-`finish_run` 调用的 `scripts/report_rubric_rlcr_run.py` 会读 `launch_env.txt` 的
+训练结束时调用的 `cygnus report rubric-rlcr` 会读 `launch_env.txt` 的
 `SCORING_ARM`（缺失时回退到环境变量）：st 臂输出单独的 `report.json` / `report.md`，
 列出臂名、rubric 版本、prompt 哈希、segment 遥测路径与证据缺口（遥测缺失、无
 `update_plan` 记录、梯度范数缺失、奖励诊断为空、`pilot_validation_required` 等），

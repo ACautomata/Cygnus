@@ -1,6 +1,6 @@
 ---
 name: verify-cygnus
-description: Drive the Cygnus framework's offline entry points the way a researcher does — the scripted-scorer CLI and the saved-artifact health diagnostics — and capture user-visible evidence. Use when a change touches cygnus/cli.py, cygnus/reward/, cygnus/health/, cygnus audit health, cygnus report health-evidence, or the JSONL/JSON output shapes they write.
+description: Drive the Cygnus framework's offline entry points the way a researcher does — the scripted-scorer CLI and the saved-artifact health diagnostics — and capture user-visible evidence. Use when a change touches cygnus/cli/, cygnus/reward/, cygnus/health/, cygnus audit health, cygnus report health-evidence, or the JSONL/JSON output shapes they write.
 ---
 
 # Verify Cygnus

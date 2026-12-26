@@ -60,7 +60,7 @@ Expected: `none` prints `confidence=n/a parse_status=not_applicable brier_term=0
 Custom artifacts, proving format gating on real code:
 
 ```sh
-uv run python .claude/skills/verify-cygnus/make-fixtures.sh <scratch>
+sh .claude/skills/verify-cygnus/make-fixtures.sh <scratch>
 uv run python -m cygnus.cli --rollouts <scratch>/cli-rollouts.jsonl --scorer <scratch>/cli-scorer.json
 ```
 

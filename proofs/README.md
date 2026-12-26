@@ -423,7 +423,7 @@ toolchain 只带 `leanchecker`/`leanchecker-paranoid`），且无法在本票内
 9. **网格层**：整数标度 + kernel `decide`，是反例判定与 attainment 证据，不替代全称
    定理。
 10. **入口**：spec #57 不新增 Python 测试或运行时入口；spec #125 新增统一研究审计入口
-    `cygnus audit information`（按声明覆盖 T1–T6；旧 `scripts/audit_joint_policy.py` 已删除），
+    `cygnus audit information`（按声明覆盖 T1–T6），
     并提供独立精确复算 `proofs/verifiers/recompute_information_witness.py`、`proofs/verifiers/recompute_joint_policy.py`、
     `proofs/verifiers/recompute_estimator_study.py` 与 `proofs/verifiers/recompute_policy_optimization.py`，
     不修改生产 `RewardEntry`、默认奖励配置或训练路径。T4 的 `estimator_study` 对照与 T5 的
