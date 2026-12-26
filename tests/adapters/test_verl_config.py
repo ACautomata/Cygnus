@@ -454,33 +454,13 @@ def test_rubric_launcher_wires_the_agent_loop_and_buffered_reward():
     assert 'CYGNUS_GROUP_TIMEOUT_S=\\"${GROUP_TIMEOUT_S}\\"' in text
 
 
-def test_rlcr_launcher_uses_the_tabc_data_and_the_rollout_tag_source():
-    text = (ROOT / "scripts" / "launch_rlcr_cygnus.sh").read_text(encoding="utf-8")
-
-    assert "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-rollout_tag}" in text
-    assert "DATA_DIR=${DATA_DIR:-${PROJECT_ROOT}/data/big-math-digits-tabc}" in text
-    assert "RECIPE_PATH=${RECIPE_PATH:-${REPO_ROOT}/configs/verl/rlcr.yaml}" in text
-    assert 'CYGNUS_CONFIDENCE_SOURCE="${CONFIDENCE_SOURCE}"' in text
-    assert "default_agent_loop" not in text
-    assert "agent_loop_config_path" not in text
-    assert "REWARD_NUM_WORKERS" not in text
-
-
-def test_three_launchers_share_one_reward_manager_and_differ_only_in_source():
+def test_rubric_launcher_uses_shared_reward_manager():
     launchers = {
-        "grpo": (ROOT / "scripts" / "launch_grpo_cygnus.sh").read_text(
-            encoding="utf-8"
-        ),
-        "rlcr": (ROOT / "scripts" / "launch_rlcr_cygnus.sh").read_text(
-            encoding="utf-8"
-        ),
         "rubric-rlcr": (ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh").read_text(
             encoding="utf-8"
         ),
     }
     expected_defaults = {
-        "grpo": "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-none}",
-        "rlcr": "CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-rollout_tag}",
         "rubric-rlcr": ("CONFIDENCE_SOURCE=${CONFIDENCE_SOURCE:-scoring_segment}"),
     }
 
@@ -497,9 +477,6 @@ def test_three_launchers_share_one_reward_manager_and_differ_only_in_source():
 
 def test_launchers_pin_the_repo_root_into_the_frozen_copy():
     for name in (
-        "launch_grpo_dcu.sh",
-        "launch_grpo_cygnus.sh",
-        "launch_rlcr_cygnus.sh",
         "launch_rubric_rlcr_cygnus.sh",
         "launch_rubric_rlcr_async_cygnus.sh",
     ):
@@ -564,12 +541,6 @@ def test_source_revision_helper_marks_dirty_and_untracked_worktrees(tmp_path):
     assert value() == f"{revision}-dirty"
     git("add", "untracked.txt")
     assert value() == f"{revision}-dirty"
-
-
-def test_dcu_launcher_writes_the_exit_code_artifact():
-    text = (ROOT / "scripts" / "launch_grpo_dcu.sh").read_text(encoding="utf-8")
-
-    assert 'trap \'status=$?; echo "${status}" > "${RUN_DIR}/exit_code"\' EXIT' in text
 
 
 def test_eval_replica_launcher_parameterizes_the_context_length():

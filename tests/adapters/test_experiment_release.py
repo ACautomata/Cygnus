@@ -60,18 +60,3 @@ def test_frozen_server_checkout_needs_exact_remote_release_tip(tmp_path):
     assert repo.check().returncode == 0
     repo.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "next")
     assert repo.check().returncode == 2
-
-
-def test_feature_launch_stops_before_creating_run_directories(tmp_path):
-    repo = ExperimentCheckout(tmp_path)
-    repo.git("switch", "-qc", "feature/demo")
-    launcher = repo.gate.with_name("launch_grpo_dcu.sh")
-    shutil.copy(Path(__file__).resolve().parents[2] / "scripts" / launcher.name, launcher)
-    result = subprocess.run(
-        ["bash", str(launcher)], capture_output=True, text=True,
-        env={"PATH": "/usr/bin:/bin", "PROJECT_ROOT": str(tmp_path)},
-    )
-    assert result.returncode == 2
-    assert "feature/demo" in result.stderr
-    assert not (tmp_path / "runs").exists()
-    assert not (tmp_path / "checkpoints").exists()

@@ -78,3 +78,5 @@ class TestDeploymentTasks:
         tasks = tomllib.loads(project.read_text())["tool"]["poe"]["tasks"]
         assert tasks["check-experiment-release"] == "python -m cygnus.cli check release"
         assert tasks["check-verl"] == "python -m cygnus.cli check verl"
+        assert tasks["train-grpo"] == "python -m cygnus.cli train grpo"
+        assert tasks["train-rlcr"] == "python -m cygnus.cli train rlcr"

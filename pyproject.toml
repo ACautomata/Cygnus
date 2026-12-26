@@ -43,3 +43,5 @@ markers = [
 install-git-hooks = "bash .githooks/install.sh"
 check-experiment-release = "python -m cygnus.cli check release"
 check-verl = "python -m cygnus.cli check verl"
+train-grpo = "python -m cygnus.cli train grpo"
+train-rlcr = "python -m cygnus.cli train rlcr"

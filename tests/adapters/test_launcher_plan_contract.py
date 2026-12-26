@@ -35,8 +35,6 @@ from cygnus.adapters.verl_config import GrpoRecipe
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
 BASELINES = (
-    ROOT / "scripts" / "launch_grpo_cygnus.sh",
-    ROOT / "scripts" / "launch_rlcr_cygnus.sh",
     ROOT / "scripts" / "launch_rubric_rlcr_async_cygnus.sh",
 )
 RECIPE_PATH = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
