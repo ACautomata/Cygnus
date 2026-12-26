@@ -16,7 +16,6 @@ from cygnus.adapters.hotpotqa_device_evidence import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-SAMPLER_SCRIPT = ROOT / "scripts" / "sample_hotpotqa_devices.py"
 
 
 class RecordingDeviceRunner:
@@ -156,7 +155,7 @@ class DeviceSamplerCliFixture:
         return subprocess.run(
             [
                 sys.executable,
-                str(SAMPLER_SCRIPT),
+                "-m", "cygnus.cli", "train", "sample-devices",
                 *args,
             ],
             cwd=ROOT,

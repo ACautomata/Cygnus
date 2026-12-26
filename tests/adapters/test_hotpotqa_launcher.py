@@ -12,10 +12,10 @@ from pathlib import Path
 import pytest
 
 from cygnus.adapters.hotpotqa_resume import HotpotQaFrozenArtifactManifest
-from scripts.launch_hotpotqa_async_cygnus import HotpotQaShellContract
+from cygnus.cli.launch_hotpotqa_async_cygnus import HotpotQaShellContract
 from tests.adapters.test_hotpotqa_report import PersistentTestRoot, ReportRunFixture
 
-TRACED_SHELL_CONTRACT = "scripts/launch_hotpotqa_async_cygnus.py"
+TRACED_SHELL_CONTRACT = "cygnus/cli/launch_hotpotqa_async_cygnus.py"
 
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = ROOT / "scripts" / "launch_hotpotqa_async_cygnus.sh"

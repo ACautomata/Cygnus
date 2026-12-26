@@ -1,5 +1,7 @@
 """Cygnus command line and legacy scoring demo."""
 
+from __future__ import annotations
+
 import argparse
 import importlib
 import sys
@@ -7,6 +9,18 @@ from typing import Sequence
 
 
 COMMANDS = {
+    "check release": "check_release",
+    "check verl": "check_verl",
+    "train recipe": "render_verl_recipe",
+    "train arm-symmetry": "check_arm_symmetry",
+    "train provenance": "scoring_arm_provenance",
+    "train precheck-hotpotqa": "precheck_hotpotqa",
+    "train smoke-gate": "precheck_hotpotqa_smoke",
+    "train prepare-hotpotqa": "prepare_hotpotqa_run",
+    "train sample-devices": "sample_hotpotqa_devices",
+    "train finalize-hotpotqa": "finalize_hotpotqa_run",
+    "train export-checkpoint": "export_hotpotqa_checkpoint",
+    "train hotpotqa-contract": "launch_hotpotqa_async_cygnus",
     "eval compare-paper": "compare_paper_eval",
     "eval prompt-comparison": "eval_rubric_prompt_comparison",
     "eval paired-confidence": "eval_paired_confidence",

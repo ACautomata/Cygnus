@@ -16,7 +16,6 @@ from cygnus.adapters.hotpotqa_finalization import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-FINALIZE_SCRIPT = ROOT / "scripts" / "finalize_hotpotqa_run.py"
 COMMAND_NAMES = {
     ("summarize", "reward-diagnostics"): "summarize_reward_diagnostics",
     ("summarize", "scoring-costs"): "summarize_scoring_costs",
@@ -76,7 +75,7 @@ class PostprocessFixture:
         return subprocess.run(
             [
                 sys.executable,
-                str(FINALIZE_SCRIPT),
+                "-m", "cygnus.cli", "train", "finalize-hotpotqa",
                 str(run_dir),
                 "--training-exit-code",
                 str(training_exit_code),

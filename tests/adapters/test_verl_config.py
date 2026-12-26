@@ -1,11 +1,11 @@
 import os
-import shlex
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
 
+from cygnus.adapters.hotpotqa_launch import GitSourceRevisionProbe
 from cygnus.adapters.verl_config import (
     GrpoRecipe,
     PaperMathRecipe,
@@ -547,19 +547,8 @@ def test_source_revision_helper_marks_dirty_and_untracked_worktrees(tmp_path):
     git("add", "tracked.txt")
     git("commit", "-qm", "initial")
     revision = git("rev-parse", "--short", "HEAD").stdout.strip()
-    helper = ROOT / "scripts" / "source_revision.sh"
-    command = (
-        f"source {shlex.quote(str(helper))}; "
-        f"source_revision {shlex.quote(str(repository))}"
-    )
-
     def value():
-        return subprocess.run(
-            ["bash", "-c", command],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout
+        return GitSourceRevisionProbe().current(repository)[1]
 
     assert value() == revision
 

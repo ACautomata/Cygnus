@@ -22,10 +22,10 @@ from cygnus.adapters.hotpotqa_report import (
 from cygnus.adapters.metrics import ScoringCostReport
 from cygnus.adapters.verl_config import GrpoRecipe
 from cygnus.reward.calibration import Calibrator
-from scripts.precheck_hotpotqa_smoke import HotpotQaSmokeAdmission
+from cygnus.cli.precheck_hotpotqa_smoke import HotpotQaSmokeAdmission
 from cygnus.cli.report_hotpotqa_run import HotpotQaReportCommand
 
-TRACED_SMOKE_GATE = "scripts/precheck_hotpotqa_smoke.py"
+TRACED_SMOKE_GATE = "cygnus/cli/precheck_hotpotqa_smoke.py"
 TRACED_REPORT = "cygnus/adapters/hotpotqa_report.py"
 TRACED_REPORT_CLI = "cygnus/cli/report_hotpotqa_run.py"
 
