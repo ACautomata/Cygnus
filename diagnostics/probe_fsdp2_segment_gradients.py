@@ -5,7 +5,7 @@ fixed source checkout and its pinned verl tree explicitly::
 
     PYTHONPATH=/openbayes/home/cygnus/python-packages:"$REPO":"$VERL" \
         /usr/bin/python3 -m torch.distributed.run --standalone --nproc_per_node=2 \
-        "$REPO/scripts/diagnostics/probe_fsdp2_segment_gradients.py"
+        "$REPO/diagnostics/probe_fsdp2_segment_gradients.py"
 """
 
 import argparse

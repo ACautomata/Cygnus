@@ -29,7 +29,7 @@ from typing import Callable, Literal
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from check_support import CheckOutcome, FileWalk, GitFiles  # noqa: E402
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 SCOPES = ("ticket", "merge", "full", "proof")
 
@@ -156,19 +156,26 @@ class ValidationFacade:
                     )
                 continue
             if len(parts) > 2 and parts[0] == "cygnus":
-                directory = root / "tests" / parts[1]
-                if directory.is_dir():
-                    selected.update(
-                        str(found.relative_to(root))
-                        for found in directory.rglob("test_*.py")
-                    )
-            elif parts and parts[0] == "scripts":
-                directory = root / "tests" / "adapters"
-                if directory.is_dir():
-                    selected.update(
-                        str(found.relative_to(root))
-                        for found in directory.rglob("test_*.py")
-                    )
+                pattern = f"{parts[1]}/**/test_*.py"
+            elif relative.startswith("proofs/verifiers/"):
+                pattern = "audit/**/test_*.py"
+            elif relative.startswith("proofs/tools/"):
+                pattern = "test_proof*.py"
+            elif relative.startswith(".github/scripts/"):
+                if parts[2] in {"review", "ai_review.py"}:
+                    pattern = "test_ai_review.py"
+                elif parts[2] == "branch_lifecycle.py":
+                    pattern = "test_branch_lifecycle.py"
+                else:
+                    pattern = "test_validate.py"
+            elif relative == ".githooks/install.sh":
+                pattern = "test_install_hooks.py"
+            else:
+                continue
+            selected.update(
+                str(found.relative_to(root))
+                for found in (root / "tests").glob(pattern)
+            )
         return sorted(selected)
 
     def run_python_tests(self, ctx: Context) -> CheckOutcome:
@@ -220,10 +227,10 @@ class ValidationFacade:
     @classmethod
     def discover_shell_scripts(cls, root: Path) -> list[Path]:
         scripts: set[Path] = set()
-        scripts_dir = root / "scripts"
-        if scripts_dir.is_dir():
+        hooks_dir = root / ".githooks"
+        if hooks_dir.is_dir():
             scripts.update(
-                path for path in scripts_dir.rglob("*.sh") if path.is_file()
+                path for path in hooks_dir.rglob("*.sh") if path.is_file()
             )
         for relative in cls._tracked_files(root):
             path = root / relative

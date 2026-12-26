@@ -25,7 +25,7 @@ This module formalises the basic guarantee of the declared finite update rule:
   the Python zero-gradient / within-group-tie failure mode.
 
 The concrete rational trajectories of the Python report are *not* formalised here;
-they are checked independently by `scripts/recompute_policy_optimization.py`.
+they are checked independently by `proofs/verifiers/recompute_policy_optimization.py`.
 -/
 
 namespace Frontier

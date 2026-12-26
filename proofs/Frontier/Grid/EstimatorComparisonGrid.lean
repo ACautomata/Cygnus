@@ -7,7 +7,7 @@ import Frontier.Grid.Params
 `Layer: agnostic` (kernel-checked finite witnesses).
 
 Every constant below is the exact rational value independently recomputed by
-`scripts/recompute_estimator_study.py` from the checked-in JSON declarations in
+`proofs/verifiers/recompute_estimator_study.py` from the checked-in JSON declarations in
 `examples/audit/t4-*.json`. The kernel checks the same arithmetic on an integer
 scale, so the Lean witnesses and the Python audit are two independent
 implementations of one frozen-policy enumeration, not two copies of one formula.

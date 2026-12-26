@@ -52,7 +52,7 @@ def test_deterministic_verifier_refutes_marginal_to_conditional_optimum(tmp_path
     assert marginal["optimal_confidence_by_answer"]["shared"] == "1/2"
     assert "Brier properness 未被否定" in report["preserved_criticisms"]["properness"]
     independently = subprocess.run(
-        [sys.executable, str(ROOT / "scripts" / "recompute_joint_policy.py"),
+        [sys.executable, str(ROOT / "proofs" / "verifiers" / "recompute_joint_policy.py"),
          "--input", str(claim_path), "--report", str(output_path), "--rediscover"],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
@@ -179,7 +179,7 @@ def test_independent_rational_program_rediscovers_and_matches_inversion(tmp_path
     recompute = subprocess.run(
         [
             sys.executable,
-            str(ROOT / "scripts" / "recompute_joint_policy.py"),
+            str(ROOT / "proofs" / "verifiers" / "recompute_joint_policy.py"),
             "--input", str(source),
             "--report", str(output),
             "--rediscover",
@@ -201,7 +201,7 @@ def test_independent_rational_program_rediscovers_and_matches_inversion(tmp_path
     assert evidence["independently_computed"]["reward_optimal_accuracy"] == "2/5"
     assert evidence["independently_computed"]["accuracy_optimal_accuracy"] == "1/2"
     assert RecomputeDependencyAudit(ROOT).project_dependencies(
-        ROOT / "scripts" / "recompute_joint_policy.py"
+        ROOT / "proofs" / "verifiers" / "recompute_joint_policy.py"
     ) == ()
 
 
