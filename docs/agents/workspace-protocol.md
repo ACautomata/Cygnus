@@ -55,6 +55,8 @@ teammate status, logs, or worktrees to decide whether work is complete.
 
 ## Layered validation
 
+Use `uv run cygnus --help` and `uv run poe --help` to inspect the installed CLI and tasks in the assigned worktree.
+
 Do not test documentation content, headings, links, counts or layout. Exercise runtime behavior and keep machine inputs in configuration files.
 
 `.github/scripts/validate.py` runs tests, shell checks and proof checks. Ordo handles Git and Python lint separately. The facade docstring defines the scopes (`ticket`, `merge`, `full`,

@@ -4,6 +4,11 @@ Cygnus 研究一种训练推理模型的方法：模型先答题，再用 rubric
 
 ## Language
 
+### 实验入口
+
+**训练启动器**：
+`cygnus train` 下负责校验环境、记录运行配置和启动训练的命令。例如，`uv run poe train-rubric-rlcr` 调用 `python -m cygnus.cli train rubric-rlcr`。
+
 ### 方法
 
 **rubric-rlcr**:

@@ -1,12 +1,34 @@
 # Cygnus
 
+Run `uv run cygnus --help` to discover commands and `uv run poe --help` to
+list launcher and maintenance tasks. For example, preview the overrides for
+[arm B](docs/two-arm-recipes.md) without starting a training job.
+
+```sh
+uv run cygnus train recipe configs/verl/rubric-rlcr.yaml --arm b
+```
+
 ## Training with verl
 
 Use a clean verl-das checkout at `580141f9` with its pinned verl submodule
 `88512193`. For an older deployment with local patches, prepare a fresh checkout
 and point `VERL_DAS_ROOT` there. The launchers never reset or edit either tree.
 Install Cygnus dependencies (including `wrapt`) in the driver and Ray worker
-environments. Check the checkout with `bash scripts/check_verl.sh`.
+environments. Check the checkout with `uv run poe check-verl`.
+
+From a clean release checkout, run `uv run poe check-experiment-release`
+before submitting a job. With `MODEL_PATH`, `DATA_DIR`, `HEALTH_SLICE_PATH` and `CKPT_ROOT`
+configured, run `uv run poe train-rubric-rlcr`. On a training host
+without uv or Poe, run the same launcher from the repository root with the
+training dependencies installed for the system interpreter.
+
+```sh
+export PYTHONPATH="$PWD${PYTHONPATH:+:$PYTHONPATH}"
+/usr/bin/python3 -m cygnus.cli train rubric-rlcr
+```
+
+The same environment variables apply to both forms. The `train-hotpotqa`
+task uses `train hotpotqa-async` in the CLI.
 
 Installed packages expose the `cygnus` entry point in `verl.plugins`. Select it
 with `VERL_USE_EXTERNAL_PLUGINS=cygnus`. For source deployments, the launchers set `VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin` for the driver

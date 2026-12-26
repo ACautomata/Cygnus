@@ -1,7 +1,6 @@
 """Exercise the server submission gate against real Git refs."""
 
 import os
-import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -12,12 +11,8 @@ import pytest
 class ExperimentCheckout:
     def __init__(self, root):
         self.root = root
-        self.gate = root / "scripts/check_experiment_release.sh"
-        self.gate.parent.mkdir()
-        shutil.copy(Path(__file__).resolve().parents[2] / "scripts" / self.gate.name, self.gate)
         self.git("init", "-q", "-b", "release/1.2.3")
-        self.git("add", "scripts")
-        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "base")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "base")
         self.sha = self.git("rev-parse", "HEAD")
 
     def git(self, *args):
