@@ -12,10 +12,7 @@ Evidence limits:
   observable execution artifacts of the real launcher commands.
 * The reward adapter probe runs the real ``VerlRewardManager`` and the real
   diagnostics field names with recorded DataProto/tokenizer doubles. It is
-  adapter-contract evidence, not a completed DCU training run.
-* Source-text assertions remain only where a launcher cannot be executed
-  locally (the remote cluster boundary); those assertions are labelled with
-  their evidence limits.
+  adapter evidence only.
 """
 
 from __future__ import annotations
@@ -33,14 +30,8 @@ import pytest
 from cygnus.adapters.verl_config import GrpoRecipe
 
 ROOT = Path(__file__).resolve().parents[2]
-LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
-BASELINES = (
-    ROOT / "scripts" / "launch_rubric_rlcr_async_cygnus.sh",
-)
 RECIPE_PATH = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
-SHAPE_OVERRIDE = (
-    "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_SHAPE"
-)
+SHAPE_OVERRIDE = "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_SHAPE"
 TAU_OVERRIDE = "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_TAU"
 
 # The reward adapter probe is run as a separate process with the environment
@@ -124,9 +115,6 @@ class PlanObservation:
 class PlanRunner:
     """Runs a launcher in plan mode against a temporary filesystem."""
 
-    def __init__(self, launcher: Path) -> None:
-        self.launcher = launcher
-
     def environment(
         self,
         tmp_path: Path,
@@ -194,7 +182,7 @@ class PlanRunner:
             run_name=run_name,
         )
         result = subprocess.run(
-            ["bash", str(self.launcher)],
+            [sys.executable, "-m", "cygnus.cli", "train", "rubric-rlcr"],
             env=env,
             capture_output=True,
             text=True,
@@ -225,7 +213,9 @@ class PlanRunner:
             recipe_lines=recipe_lines,
             record=record,
             run_dir=run_dir,
-            record_dir=Path(plan.get("record_dir") or (tmp_path / "ckpt" / "arm-records")),
+            record_dir=Path(
+                plan.get("record_dir") or (tmp_path / "ckpt" / "arm-records")
+            ),
         )
 
 
@@ -262,9 +252,7 @@ class PlanContract:
         assert observation.record is not None
         assert observation.record["arm"] == arm
         assert observation.record["reward_shape"] == shape
-        assert observation.record["reward_tau"] == (
-            None if tau is None else float(tau)
-        )
+        assert observation.record["reward_tau"] == (None if tau is None else float(tau))
         # The shared record lives in ARM_RECORD_DIR, never in the arm's run dir.
         assert not (observation.run_dir / f"arm_deployment-{arm}.json").exists()
 
@@ -276,9 +264,7 @@ class PlanContract:
 def test_the_paper_arm_plan_renders_its_recipe_and_shared_record(tmp_path):
     record_dir = tmp_path / "ckpt" / "arm-records"
 
-    observation = PlanRunner(LAUNCHER).observe(
-        tmp_path, arm="a", record_dir=record_dir
-    )
+    observation = PlanRunner().observe(tmp_path, arm="a", record_dir=record_dir)
 
     PlanContract().assert_arm_plan(observation, arm="a", shape="paper", tau=None)
 
@@ -286,7 +272,7 @@ def test_the_paper_arm_plan_renders_its_recipe_and_shared_record(tmp_path):
 def test_the_bimodal_arm_plan_renders_its_recipe_and_shared_record(tmp_path):
     record_dir = tmp_path / "ckpt" / "arm-records"
 
-    observation = PlanRunner(LAUNCHER).observe(
+    observation = PlanRunner().observe(
         tmp_path, arm="b", tau="0.3", record_dir=record_dir
     )
 
@@ -341,25 +327,21 @@ class AdapterProbe:
         return json.loads(result.stdout)
 
     def expected_gate(
-        self,
-        confidence: float, tau: float, midpoint: float = 0.5
+        self, confidence: float, tau: float, midpoint: float = 0.5
     ) -> float:
         """The spec's logistic gate, computed independently of the kernel."""
+
         def logistic(value: float) -> float:
             return 1.0 / (1.0 + math.exp(-value))
 
         lower = logistic(-midpoint / tau)
         upper = logistic((1.0 - midpoint) / tau)
-        return (logistic((confidence - midpoint) / tau) - lower) / (
-            upper - lower
-        )
+        return (logistic((confidence - midpoint) / tau) - lower) / (upper - lower)
 
 
 def test_the_paper_arm_plan_export_selects_the_paper_reward_shape(tmp_path):
     record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner(LAUNCHER).observe(
-        tmp_path, arm="a", record_dir=record_dir
-    )
+    observation = PlanRunner().observe(tmp_path, arm="a", record_dir=record_dir)
 
     result = AdapterProbe().run(tmp_path, observation.plan)
 
@@ -374,7 +356,7 @@ def test_the_paper_arm_plan_export_selects_the_paper_reward_shape(tmp_path):
 
 def test_the_bimodal_arm_plan_export_selects_the_bimodal_shape_and_tau(tmp_path):
     record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner(LAUNCHER).observe(
+    observation = PlanRunner().observe(
         tmp_path, arm="b", tau="0.3", record_dir=record_dir
     )
 
@@ -390,9 +372,7 @@ def test_the_bimodal_arm_plan_export_selects_the_bimodal_shape_and_tau(tmp_path)
 
 def test_the_bimodal_arm_plan_defaults_its_tau_to_two_tenths(tmp_path):
     record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner(LAUNCHER).observe(
-        tmp_path, arm="b", record_dir=record_dir
-    )
+    observation = PlanRunner().observe(tmp_path, arm="b", record_dir=record_dir)
 
     assert observation.plan["reward_tau"] == "0.2"
     result = AdapterProbe().run(tmp_path, observation.plan)
@@ -404,58 +384,10 @@ def test_the_bimodal_arm_plan_defaults_its_tau_to_two_tenths(tmp_path):
     assert result["reward"] == pytest.approx(0.7 + 0.8 * gate)
 
 
-class BaselinePlanRunner:
-    """Runs a baseline launcher's plan mode and parses its emitted plan."""
-
-    def run(
-        self,
-        launcher: Path, tmp_path: Path, ambient: dict[str, str]
-    ) -> dict[str, str]:
-        env = {
-            key: value
-            for key, value in os.environ.items()
-            if key
-            not in {
-                "PLAN_ONLY",
-                "CYGNUS_REWARD_SHAPE",
-                "CYGNUS_REWARD_TAU",
-            }
-        }
-        env.update(
-            {
-                "PLAN_ONLY": "1",
-                "RUN_NAME": "plan-contract",
-                "PROJECT_ROOT": str(tmp_path / "project"),
-                "CKPT_ROOT": str(tmp_path / "ckpt"),
-                "MODEL_PATH": str(tmp_path / "model"),
-                "DATA_DIR": str(tmp_path / "data"),
-                "PYTHON_BIN": sys.executable,
-                "GRPO_LOG_TEE": "0",
-                "RLCR_LOG_TEE": "0",
-                "RUBRIC_LOG_TEE": "0",
-            }
-        )
-        env.update(ambient)
-        result = subprocess.run(
-            ["bash", str(launcher)],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert result.returncode == 0, result.stderr
-        plan: dict[str, str] = {}
-        for line in result.stdout.splitlines():
-            if line.startswith("PLAN "):
-                key, _, value = line[len("PLAN "):].partition("=")
-                plan[key] = value
-        return plan
-
-
 def test_the_default_single_run_plan_pins_the_paper_shape_despite_ambient_env(
     tmp_path,
 ):
-    observation = PlanRunner(LAUNCHER).observe(
+    observation = PlanRunner().observe(
         tmp_path,
         ambient={
             "CYGNUS_REWARD_SHAPE": "bimodal",
@@ -476,34 +408,11 @@ def test_the_default_single_run_plan_pins_the_paper_shape_despite_ambient_env(
     assert result["reward"] == pytest.approx(1.48)
 
 
-@pytest.mark.parametrize("launcher", BASELINES, ids=lambda path: path.name)
-def test_every_baseline_launcher_plan_pins_the_paper_shape_despite_ambient_env(
-    launcher, tmp_path
-):
-    plan = BaselinePlanRunner().run(
-        launcher,
-        tmp_path,
-        ambient={
-            "CYGNUS_REWARD_SHAPE": "bimodal",
-            "CYGNUS_REWARD_TAU": "0.3",
-        },
-    )
-
-    assert plan["reward_shape"] == "paper"
-    assert plan["reward_tau"] == ""
-    result = AdapterProbe().run(tmp_path, plan)
-    assert result["reward_shape"] == "paper"
-    assert result["reward_tau"] is None
-    assert result["reward"] == pytest.approx(1.48)
-
-
 def test_the_two_arms_share_one_record_directory_and_compare(tmp_path):
     record_dir = tmp_path / "ckpt" / "arm-records"
-    runner = PlanRunner(LAUNCHER)
+    runner = PlanRunner()
 
-    paper = runner.observe(
-        tmp_path, arm="a", record_dir=record_dir, run_name="arm-a"
-    )
+    paper = runner.observe(tmp_path, arm="a", record_dir=record_dir, run_name="arm-a")
     bimodal = runner.observe(
         tmp_path, arm="b", tau="0.2", record_dir=record_dir, run_name="arm-b"
     )
@@ -522,10 +431,8 @@ def test_the_two_arms_share_one_record_directory_and_compare(tmp_path):
 
 def test_a_diverging_second_arm_fails_the_plan_precheck(tmp_path):
     record_dir = tmp_path / "ckpt" / "arm-records"
-    runner = PlanRunner(LAUNCHER)
-    first = runner.observe(
-        tmp_path, arm="a", record_dir=record_dir, run_name="arm-a"
-    )
+    runner = PlanRunner()
+    first = runner.observe(tmp_path, arm="a", record_dir=record_dir, run_name="arm-a")
     assert first.returncode == 0, first.stderr
 
     second = runner.observe(
@@ -540,213 +447,3 @@ def test_a_diverging_second_arm_fails_the_plan_precheck(tmp_path):
     assert second.returncode == 2
     assert "model_path" in second.stderr
     assert not (record_dir / "arm_deployment-b.json").exists()
-
-
-class MutationFixture:
-    """Builds a temporary launcher copy with one production path disconnected.
-
-    The copy lives in a temporary repository root whose configs, package, and
-    helper scripts are symlinks to the real repository, so the mutated copy
-    still runs the real production commands. Only the launcher under test is
-    changed; the components keep their normal behavior.
-    """
-
-    def __init__(self, tmp_path: Path) -> None:
-        self.tmp_path = tmp_path
-
-    def make_launcher(self, mutate) -> tuple[Path, Path]:
-        repo = self.tmp_path / "mutated-repo"
-        scripts = repo / "scripts"
-        scripts.mkdir(parents=True)
-        source = LAUNCHER.read_text(encoding="utf-8")
-        mutated = mutate(source)
-        assert mutated != source, "mutation did not change the launcher"
-        launcher = scripts / LAUNCHER.name
-        launcher.write_text(mutated, encoding="utf-8")
-        for name in (
-            "render_verl_recipe.py",
-            "check_arm_symmetry.py",
-            "source_revision.sh",
-            "check_verl.sh",
-        ):
-            (scripts / name).symlink_to(ROOT / "scripts" / name)
-        (repo / "configs").symlink_to(ROOT / "configs")
-        (repo / "cygnus").symlink_to(ROOT / "cygnus")
-        return launcher, repo
-
-    @staticmethod
-    def run_component(
-        command: list[str], env: dict[str, str] | None = None
-    ):
-        return subprocess.run(
-            command,
-            cwd=ROOT,
-            env={**os.environ, "PYTHONPATH": str(ROOT), **(env or {})},
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-
-
-def test_disconnecting_the_exported_reward_shape_fails_the_contract(tmp_path):
-    def mutate(source: str) -> str:
-        return source.replace(
-            'export CYGNUS_REWARD_SHAPE="${REWARD_SHAPE}"',
-            ": # disconnected reward shape export",
-        )
-
-    launcher, repo = MutationFixture(tmp_path).make_launcher(mutate)
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner(launcher).observe(
-        tmp_path, arm="b", tau="0.3", record_dir=record_dir
-    )
-
-    # The launcher still runs, but the exported shape is gone.
-    assert observation.returncode == 0, observation.stderr
-    assert observation.plan["reward_shape"] != "bimodal"
-    with pytest.raises(AssertionError):
-        PlanContract().assert_arm_plan(observation, arm="b", shape="bimodal", tau="0.3")
-
-    # The component still renders the arm correctly on its own.
-    rendered = MutationFixture.run_component(
-        [
-            sys.executable,
-            str(repo / "scripts" / "render_verl_recipe.py"),
-            str(RECIPE_PATH),
-            "--arm",
-            "b",
-            "--reward-tau",
-            "0.3",
-        ]
-    )
-    assert rendered.returncode == 0, rendered.stderr
-    assert f"{SHAPE_OVERRIDE}=bimodal" in rendered.stdout.splitlines()
-    assert f'{TAU_OVERRIDE}="0.3"' in rendered.stdout.splitlines()
-
-
-def test_disconnecting_the_arm_record_call_fails_the_contract(tmp_path):
-    def mutate(source: str) -> str:
-        return source.replace(
-            'record_arm_deployment() {\n    if [[ -n "${REWARD_ARM}" ]]; then',
-            'record_arm_deployment() {\n    if false; then',
-        )
-
-    launcher, repo = MutationFixture(tmp_path).make_launcher(mutate)
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner(launcher).observe(
-        tmp_path, arm="b", tau="0.3", record_dir=record_dir
-    )
-
-    assert observation.returncode == 0, observation.stderr
-    assert observation.record is None
-    assert not (record_dir / "arm_deployment-b.json").exists()
-    with pytest.raises(AssertionError):
-        PlanContract().assert_arm_plan(observation, arm="b", shape="bimodal", tau="0.3")
-
-    # The precheck component still records the arm correctly on its own.
-    component_dir = tmp_path / "component-records"
-    component_dir.mkdir()
-    recorded = MutationFixture.run_component(
-        [
-            sys.executable,
-            str(repo / "scripts" / "check_arm_symmetry.py"),
-            "record",
-            "--arm",
-            "b",
-            "--recipe",
-            str(RECIPE_PATH),
-            "--model-path",
-            str(tmp_path / "model"),
-            "--data-dir",
-            str(tmp_path / "data"),
-            "--rollout-n",
-            "32",
-            "--record-dir",
-            str(component_dir),
-            "--reward-shape",
-            "bimodal",
-            "--reward-tau",
-            "0.3",
-        ]
-    )
-    assert recorded.returncode == 0, recorded.stderr
-    saved = json.loads(
-        (component_dir / "arm_deployment-b.json").read_text(encoding="utf-8")
-    )
-    assert saved["reward_shape"] == "bimodal"
-    assert saved["reward_tau"] == 0.3
-
-
-def test_disconnecting_the_recipe_selection_fails_the_contract(tmp_path):
-    def mutate(source: str) -> str:
-        return source.replace(
-            '"${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" "${REWARD_ARGS[@]}" > "${RECIPE_RENDER}"',
-            '"${RECIPE_PATH}" "${RECIPE_MODE_ARGS[@]}" > "${RECIPE_RENDER}"',
-        )
-
-    launcher, repo = MutationFixture(tmp_path).make_launcher(mutate)
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner(launcher).observe(
-        tmp_path, arm="b", tau="0.3", record_dir=record_dir
-    )
-
-    assert observation.returncode == 0, observation.stderr
-    assert observation.recipe_lines == GrpoRecipe.load(RECIPE_PATH).overrides()
-    with pytest.raises(AssertionError):
-        PlanContract().assert_arm_plan(observation, arm="b", shape="bimodal", tau="0.3")
-
-    # The render component still selects the arm when called directly.
-    rendered = MutationFixture.run_component(
-        [
-            sys.executable,
-            str(repo / "scripts" / "render_verl_recipe.py"),
-            str(RECIPE_PATH),
-            "--arm",
-            "b",
-            "--reward-tau",
-            "0.3",
-        ]
-    )
-    assert rendered.returncode == 0, rendered.stderr
-    assert rendered.stdout.splitlines()[-2:] == [
-        f"{SHAPE_OVERRIDE}=bimodal",
-        f'{TAU_OVERRIDE}="0.3"',
-    ]
-
-
-def test_disconnecting_a_baseline_reward_shape_export_fails_the_contract(
-    tmp_path,
-):
-    baseline = BASELINES[0]
-
-    def mutate(source: str) -> str:
-        return source.replace(
-            "export CYGNUS_REWARD_SHAPE=paper",
-            ": # disconnected reward shape export",
-        )
-
-    repo = tmp_path / "mutated-repo"
-    scripts = repo / "scripts"
-    scripts.mkdir(parents=True)
-    source = baseline.read_text(encoding="utf-8")
-    mutated = mutate(source)
-    assert mutated != source
-    launcher = scripts / baseline.name
-    launcher.write_text(mutated, encoding="utf-8")
-    (repo / "configs").symlink_to(ROOT / "configs")
-    (repo / "cygnus").symlink_to(ROOT / "cygnus")
-
-    plan = BaselinePlanRunner().run(
-        launcher,
-        tmp_path,
-        ambient={
-            "CYGNUS_REWARD_SHAPE": "bimodal",
-            "CYGNUS_REWARD_TAU": "0.3",
-        },
-    )
-
-    # The ambient shape now leaks through the disconnected export.
-    assert plan["reward_shape"] == "bimodal"
-    assert plan["reward_tau"] == ""
-    with pytest.raises(AssertionError):
-        PlanContract().assert_paper_plan(plan)

@@ -11,6 +11,7 @@ from typing import Sequence
 COMMANDS = {
     "train grpo": "train_grpo",
     "train rlcr": "train_rlcr",
+    "train rubric-rlcr": "train_rubric_rlcr",
     "check release": "check_release",
     "check verl": "check_verl",
     "train recipe": "render_verl_recipe",
