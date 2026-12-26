@@ -7,7 +7,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = ROOT / "scripts/audit_information_state.py"
-RECOMPUTE = ROOT / "scripts/recompute_joint_policy.py"
+RECOMPUTE = ROOT / "proofs/verifiers/recompute_joint_policy.py"
 STUDY = ROOT / "examples/audit/reward-comparison-study.json"
 
 

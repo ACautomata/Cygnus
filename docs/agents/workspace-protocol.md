@@ -64,7 +64,7 @@ passed.
 ## Proof-build protocol and CI cache
 
 Lean dependency preparation and Frontier compilation are implemented by
-`scripts/prepare_proofs.py`; the `proof` CI job in
+`proofs/tools/prepare_proofs.py`; the `proof` CI job in
 `.github/workflows/validate.yml` records the cache-hit flag and elapsed seconds
 in `GITHUB_STEP_SUMMARY`. Report cold and warm timings separately and do not
 claim a speedup without them.
