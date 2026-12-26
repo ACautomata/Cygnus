@@ -15,7 +15,6 @@ from cygnus.reward.reflective import ReflectiveRubric
 ROOT = Path(__file__).resolve().parents[2]
 SYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
 ASYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_async_cygnus.sh"
-PROVENANCE = ROOT / "scripts" / "scoring_arm_provenance.py"
 
 
 def test_rubric_rlcr_st_recipe_keeps_the_grpo_training_recipe():
@@ -47,7 +46,7 @@ def test_scoring_training_agent_loop_config_targets_the_new_loop():
 
 def test_provenance_command_prints_arm_rubric_hash_sampling_and_weight():
     result = subprocess.run(
-        [sys.executable, str(PROVENANCE)],
+        [sys.executable, "-m", "cygnus.cli", "train", "provenance"],
         cwd=ROOT,
         env={
             **os.environ,
@@ -79,7 +78,7 @@ def test_provenance_command_rejects_bimodal_and_deferred_scoring():
         {"CYGNUS_DEFERRED_SCORING": "1"},
     ):
         result = subprocess.run(
-            [sys.executable, str(PROVENANCE)],
+            [sys.executable, "-m", "cygnus.cli", "train", "provenance"],
             cwd=ROOT,
             env={**os.environ, "PYTHONPATH": str(ROOT), **env},
             capture_output=True,

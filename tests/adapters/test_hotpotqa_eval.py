@@ -19,7 +19,7 @@ from cygnus.adapters.hotpotqa_report import (
 )
 from cygnus.evaluation.criteria import CriterionStatus
 from scripts.eval_hotpotqa import HotpotQaEvalCommand
-from scripts.export_hotpotqa_checkpoint import HotpotQaCheckpointExportCommand
+from cygnus.cli.export_hotpotqa_checkpoint import HotpotQaCheckpointExportCommand
 from cygnus.adapters.hotpotqa_checkpoint import (
     HotpotQaCheckpointExporter,
     SubprocessModelMerger,
@@ -33,7 +33,7 @@ from cygnus.adapters.hotpotqa_evaluation import (
 )
 
 TRACED_EVAL = "scripts/eval_hotpotqa.py"
-TRACED_EXPORT = "scripts/export_hotpotqa_checkpoint.py"
+TRACED_EXPORT = "cygnus/cli/export_hotpotqa_checkpoint.py"
 TRACED_CHECKPOINT = "cygnus/adapters/hotpotqa_checkpoint.py"
 
 RUN_NAME = "hotpotqa-full-20261216-abcdef1"

@@ -1,7 +1,9 @@
 """Exercise the server submission gate against real Git refs."""
 
+import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -22,7 +24,11 @@ class ExperimentCheckout:
         return subprocess.check_output(["git", *args], cwd=self.root, text=True).strip()
 
     def check(self):
-        return subprocess.run(["bash", str(self.gate)], capture_output=True, text=True)
+        return subprocess.run(
+            [sys.executable, "-m", "cygnus.cli", "check", "release"],
+            cwd=self.root, capture_output=True, text=True,
+            env={**os.environ, "PYTHONPATH": str(Path(__file__).resolve().parents[2])},
+        )
 
 
 @pytest.mark.parametrize("branch", ["feature/demo", "develop", "main", "hotfix/1.2.3", "release/demo"])

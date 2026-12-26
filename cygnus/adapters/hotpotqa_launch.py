@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from cygnus.launcher.checkout import Checkout
 from cygnus.adapters.hotpot_qa_data import (
     HotpotQaInputContract,
     ParquetRowReader,
@@ -1320,39 +1321,13 @@ class HotpotQaSourceRevisionProbe(Protocol):
 
 
 class GitSourceRevisionProbe:
-    """Production revision probe using the repository helper script."""
-
     def current(self, repo_root: Path) -> tuple[str, str]:
-        head = subprocess.run(
-            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if head.returncode != 0:
+        try:
+            return Checkout(repo_root).source_revision()
+        except subprocess.CalledProcessError as error:
             raise ValueError(
-                "source deployment has no Git revision: "
-                f"{repo_root}: {head.stderr.strip()}"
-            )
-        helper = repo_root / "scripts" / "source_revision.sh"
-        description = subprocess.run(
-            [
-                "bash",
-                "-c",
-                'source "$1" && source_revision "$2"',
-                "_",
-                str(helper),
-                str(repo_root),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if description.returncode != 0:
-            raise ValueError(
-                "cannot describe source revision: " + description.stderr.strip()
-            )
-        return head.stdout.strip(), description.stdout.strip()
+                f"source deployment has no Git revision: {repo_root}: {error.stderr.strip()}"
+            ) from error
 
 
 class HotpotQaVerlProbe(Protocol):
@@ -1363,25 +1338,13 @@ class HotpotQaVerlProbe(Protocol):
 
 
 class PinnedVerlProbe:
-    """Production checkout probe invoking ``check_verl.sh`` read-only."""
-
-    def __init__(self, repo_root: Path) -> None:
-        self.repo_root = repo_root
-
     def validate(self, verl_das_root: Path) -> None:
-        script = self.repo_root / "scripts" / "check_verl.sh"
-        result = subprocess.run(
-            ["bash", str(script)],
-            env={
-                **os.environ,
-                "VERL_DAS_ROOT": str(verl_das_root),
-            },
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode != 0:
-            raise ValueError(f"verl-das must be clean and pinned: {result.stderr.strip()}")
+        try:
+            Checkout(verl_das_root).check_verl()
+        except subprocess.CalledProcessError as error:
+            raise ValueError(f"verl-das must be clean and pinned: {error.stderr.strip()}") from error
+        except ValueError as error:
+            raise ValueError(f"verl-das must be clean and pinned: {error}") from error
 
 
 class HotpotQaEnvironmentProbe(Protocol):
@@ -1502,7 +1465,7 @@ class HotpotQaPrecheckProbes:
             mounts=FindmntVolumeProbe(),
             gpus=TorchGpuVisibilityProbe(settings.python_executable),
             revision=GitSourceRevisionProbe(),
-            verl_checkout=PinnedVerlProbe(settings.repo_root),
+            verl_checkout=PinnedVerlProbe(),
             environment=FrozenPythonEnvironmentProbe(),
             plugins=VllmPluginProbe(),
             row_reader=ParquetRowReader(),

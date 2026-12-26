@@ -2,9 +2,9 @@
 """Merge the final HotPotQA FSDP checkpoint into servable HuggingFace weights.
 
 Usage:
-    uv run python scripts/export_hotpotqa_checkpoint.py <run-root-or-runs>
-    uv run python scripts/export_hotpotqa_checkpoint.py <run-root-or-runs> --verify-only
-    uv run python scripts/export_hotpotqa_checkpoint.py <run-root-or-runs> --force
+    uv run cygnus train export-checkpoint <run-root-or-runs>
+    uv run cygnus train export-checkpoint <run-root-or-runs> --verify-only
+    uv run cygnus train export-checkpoint <run-root-or-runs> --force
 
 The final checkpoint is ``checkpoints/global_step_312/actor/huggingface``.
 ``--verify-only`` validates the launch binding and exported weights without
@@ -107,7 +107,3 @@ class HotpotQaCheckpointExportCommand:
 
 def main(argv: list[str] | None = None) -> int:
     return HotpotQaCheckpointExportCommand().run(argv)
-
-
-if __name__ == "__main__":
-    sys.exit(main())
