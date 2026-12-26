@@ -12,18 +12,18 @@ Reconciles one saved health step: it recomputes the reward and calibration metri
 ## How to get to it (user POV)
 
 ```sh
-uv run python scripts/audit_health.py --run-dir <run-dir> --step <step>
+uv run cygnus audit health --run-dir <run-dir> --step <step>
 ```
 
 `<run-dir>` is a directory of saved artifacts; the command defaults the two input paths to `<run-dir>/health_rollouts.jsonl` and `<run-dir>/health_metrics.jsonl`, or takes explicit `--audit` / `--metrics`. It prints exactly one JSON object on stdout and never starts generation or loads a checkpoint.
 
-## Driving it with `uv run python`
+## Driving it with `uv run cygnus`
 
 Aggregate-only history (the historical T10 shape):
 
 ```sh
 sh .claude/skills/verify-cygnus/make-fixtures.sh <scratch>
-uv run python scripts/audit_health.py --run-dir <scratch> --step 10
+uv run cygnus audit health --run-dir <scratch> --step 10
 ```
 
 Expected end state, exit code 0:
@@ -35,7 +35,7 @@ Expected end state, exit code 0:
 The strict gate on the same input:
 
 ```sh
-uv run python scripts/audit_health.py --run-dir <scratch> --step 10 --strict-evidence
+uv run cygnus audit health --run-dir <scratch> --step 10 --strict-evidence
 ```
 
 Expected end state: exit code 2 and, on stdout, `{"message": "...aggregate-only...", "status": "error", "step": 10}` — the command's error envelope, not the reconciliation row. `recomputed` must be absent/null in both runs: no per-sample metric may be fabricated.
@@ -43,7 +43,7 @@ Expected end state: exit code 2 and, on stdout, `{"message": "...aggregate-only.
 Negative check for the step selector:
 
 ```sh
-uv run python scripts/audit_health.py --run-dir <scratch> --step 99
+uv run cygnus audit health --run-dir <scratch> --step 99
 ```
 
 Expected: exit 2, `{"status": "error", "step": 99, "message": "missing aggregate health row for step 99"}`.

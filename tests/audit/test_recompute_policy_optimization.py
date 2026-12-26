@@ -10,7 +10,6 @@ from pathlib import Path
 from tests.recompute_dependencies import RecomputeDependencyAudit
 
 ROOT = Path(__file__).resolve().parents[2]
-AUDIT = ROOT / "scripts/audit_information_state.py"
 RECOMPUTE = ROOT / "proofs/verifiers/recompute_policy_optimization.py"
 EXAMPLE = ROOT / "examples/audit/policy-optimization-low-confidence.json"
 
@@ -19,7 +18,7 @@ class RecomputePolicyOptimizationScenario:
     def _report(self, tmp_path: Path) -> Path:
         output = tmp_path / "low.report.json"
         result = subprocess.run(
-            [sys.executable, str(AUDIT), "--input", str(EXAMPLE), "--output", str(output)],
+            [sys.executable, "-m", "cygnus.cli", "audit", "information", "--input", str(EXAMPLE), "--output", str(output)],
             cwd=ROOT,
             capture_output=True,
             text=True,

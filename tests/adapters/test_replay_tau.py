@@ -15,7 +15,7 @@ from cygnus.adapters.verl_reward import (
     RewardEntryFactory,
 )
 from cygnus.reward.model import ConfidenceSource, RolloutRecord
-from scripts.audit_health import HealthAuditCommand
+from cygnus.cli import main
 from tests.adapters.test_health_audit import AuditFixture
 
 import json
@@ -165,8 +165,8 @@ def test_the_audit_cli_passes_the_recorded_shape_and_tau_without_the_environment
     monkeypatch.delenv("CYGNUS_REWARD_SHAPE")
     monkeypatch.delenv("CYGNUS_REWARD_TAU")
 
-    code = HealthAuditCommand().run(
-        [
+    code = main(
+        ["audit", "health",
             "--run-dir",
             str(tmp_path),
             "--step",

@@ -2,7 +2,7 @@
 
 Example::
 
-    python scripts/compare_health_protocols.py --run-dir /persistent/run \
+    cygnus audit health-protocols --run-dir /persistent/run \
         --step 10 --train-questions /persistent/train-questions.jsonl \
         --output /persistent/run/health-protocol-comparison.json
 
@@ -19,35 +19,8 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-SOURCE_ROOT = Path(__file__).resolve().parents[1]
-if str(SOURCE_ROOT) not in sys.path:
-    sys.path.insert(0, str(SOURCE_ROOT))
-
 from cygnus.adapters.health_comparison import HealthUpstreamComparison
-
-
-class TrainQuestionReader:
-    """Read exact training question strings from a local JSONL artifact."""
-
-    def read(self, path: str | Path | None) -> tuple[str, ...]:
-        if path is None:
-            return ()
-        path = Path(path)
-        questions = []
-        with path.open(encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, start=1):
-                if not line.strip():
-                    continue
-                try:
-                    row = json.loads(line)
-                    if not isinstance(row, dict) or not isinstance(
-                        row.get("question"), str
-                    ):
-                        raise TypeError("each row needs a string question")
-                except (json.JSONDecodeError, TypeError) as error:
-                    raise ValueError(f"{path}:{line_number}: {error}") from error
-                questions.append(row["question"])
-        return tuple(questions)
+from cygnus.adapters.train_questions import TrainQuestionReader
 
 
 class HealthComparisonCommand:
@@ -95,6 +68,7 @@ class HealthComparisonCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
+            prog="cygnus audit health-protocols",
             description=(
                 "Recompute training and upstream evaluation labels from saved "
                 "health responses, with full and train-overlap-deduplicated views."
@@ -116,7 +90,3 @@ class HealthComparisonCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return HealthComparisonCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

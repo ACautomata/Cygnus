@@ -1,6 +1,6 @@
 ---
 name: verify-cygnus
-description: Drive the Cygnus framework's offline entry points the way a researcher does — the scripted-scorer CLI and the saved-artifact health diagnostics — and capture user-visible evidence. Use when a change touches cygnus/cli.py, cygnus/reward/, cygnus/health/, scripts/audit_health.py, scripts/report_health_evidence.py, or the JSONL/JSON output shapes they write.
+description: Drive the Cygnus framework's offline entry points the way a researcher does — the scripted-scorer CLI and the saved-artifact health diagnostics — and capture user-visible evidence. Use when a change touches cygnus/cli.py, cygnus/reward/, cygnus/health/, cygnus audit health, cygnus report health-evidence, or the JSONL/JSON output shapes they write.
 ---
 
 # Verify Cygnus
@@ -55,16 +55,16 @@ uv run python -m cygnus.cli --rollouts <rollouts.jsonl> --scorer <scorer.json>
 Offline health audit of one saved step:
 
 ```sh
-uv run python scripts/audit_health.py --run-dir <run-dir> --step <step>
-uv run python scripts/audit_health.py --run-dir <run-dir> --step <step> --strict-evidence
+uv run cygnus audit health --run-dir <run-dir> --step <step>
+uv run cygnus audit health --run-dir <run-dir> --step <step> --strict-evidence
 ```
 
 Offline health evidence report:
 
 ```sh
-uv run python scripts/report_health_evidence.py --history-aggregate <health_metrics.jsonl> \
+uv run cygnus report health-evidence --history-aggregate <health_metrics.jsonl> \
     --output-json <evidence.json> --output-report <evidence.txt>
-uv run python scripts/report_health_evidence.py --history-aggregate <health_metrics.jsonl> --strict-evidence
+uv run cygnus report health-evidence --history-aggregate <health_metrics.jsonl> --strict-evidence
 ```
 
 The per-feature drive recipes, selectors-free user paths, and expected end states live in `features/`. Read the one matching your change before driving.
@@ -89,7 +89,7 @@ Write `$EVIDENCE/revision.txt` from the Doctor commands (`git rev-parse HEAD`, `
 - Exercise the command a researcher runs, with its real flags. Do not call the Python classes directly to "prove" a CLI change.
 - Capture the action and the resulting state: stdout lines, exit code, and every file the command was asked to write (`--output-json`, `--output-report`), not just the terminal text.
 - Check side effects against the content: an exit code of 0 with an invented interval in the report is a failure, not a pass.
-- `--strict-evidence` is a gate, not a mode: prove it by the non-zero exit code, not by the flag name. `scripts/audit_health.py` exits 2 with a `{"status": "error"}` envelope; `scripts/report_health_evidence.py` exits 3 while still printing the `insufficient_evidence` report. Both are correct behaviors — do not "fix" one to match the other.
+- `--strict-evidence` is a gate, not a mode: prove it by the non-zero exit code, not by the flag name. `cygnus audit health` exits 2 with a `{"status": "error"}` envelope; `cygnus report health-evidence` exits 3 while still printing the `insufficient_evidence` report. Both are correct behaviors — do not "fix" one to match the other.
 - The only substitute for production is the scripted scorer (`examples/scripted-scorer.json` or a fixture) and the aggregate-only metrics fixture. Both sit on real production boundaries (`ScriptedScorer`, saved JSONL). `math-verify` still runs for real; never bypass it to make a journey pass.
 
 A journey that lacks a precondition (for example, no per-sample health audit exists for a real training run) reports a failure with the reason. Record the reason in the matching feature file's Gotchas; do not weaken the journey.
