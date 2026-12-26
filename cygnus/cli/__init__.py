@@ -50,6 +50,16 @@ COMMANDS = {
 }
 
 
+class LegacyExports:
+    def __call__(self, name: str) -> object:
+        if name == "DemoCommand":
+            return importlib.import_module("cygnus.cli.demo").DemoCommand
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+__getattr__ = LegacyExports()
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or (args[0].startswith("-") and args[0] not in ("-h", "--help")):

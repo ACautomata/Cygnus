@@ -13,25 +13,14 @@ from cygnus.adapters.verl_config import GrpoRecipe
 from cygnus.launcher.checkout import Checkout
 from cygnus.launcher.rubric_async import DeferredScoring
 from cygnus.launcher.runtime import (
+    DEVICE_INFO,
     ProcessRunner,
     Runner,
     SequenceError,
     TrainingRuntime,
 )
 
-DEVICE_PROBE = """import importlib.metadata as md
-import torch
-print("torch", torch.__version__, "hip", torch.version.hip,
-      "cuda_available", torch.cuda.is_available(),
-      "device_count", torch.cuda.device_count())
-for name in ("triton", "vllm", "vllm-hcu", "transformers", "ray", "numpy",
-             "tensordict", "transferqueue", "math-verify", "flash-attn",
-             "lightop", "deepgemm", "lmslim", "torchvision"):
-    try:
-        print(name, md.version(name))
-    except md.PackageNotFoundError:
-        print(name, "ABSENT")
-raise SystemExit(torch.cuda.device_count() != 8)"""
+DEVICE_PROBE = DEVICE_INFO + "raise SystemExit(torch.cuda.device_count() != 8)"
 
 
 @dataclass
@@ -161,19 +150,35 @@ class BaselineLauncher:
         run = Path(values["PROJECT_ROOT"]) / "runs" / name
         ckpt = Path(values["CKPT_ROOT"]) / name
         diag = run / "reward_diagnostics"
-        diag.mkdir(parents=True, exist_ok=True)
-        ckpt.mkdir(parents=True, exist_ok=True)
         if self.deferred:
             values["CKPT_DIR"] = str(ckpt)
+        record = run / "launch_env.txt"
+        run.mkdir(parents=True, exist_ok=True)
+        if record.exists():
+            frozen = dict(
+                line.split("=", 1) for line in record.read_text().splitlines()
+            )
+            if frozen.get("TRAINING_FAMILY") != self.family:
+                raise ValueError(
+                    "different or unknown training family; use a new RUN_NAME"
+                )
+            for key, value in values.items():
+                if frozen.get(key) != value:
+                    raise ValueError(f"frozen {key} differs; use a new RUN_NAME")
+        else:
+            if (run / "launch.sh").exists():
+                raise ValueError(
+                    "legacy launch.sh requires its original release; use a new RUN_NAME"
+                )
+            with record.open("x", encoding="utf-8") as stream:
+                print(f"TRAINING_FAMILY={self.family}", file=stream)
+                for key, value in values.items():
+                    print(f"{key}={value}", file=stream)
+        diag.mkdir(exist_ok=True)
+        ckpt.mkdir(parents=True, exist_ok=True)
         status = 2
         try:
             runtime.freeze(run, self.family, values)
-            record = run / "launch_env.txt"
-            if not record.exists():
-                record.write_text(
-                    "".join(f"{key}={value}\n" for key, value in values.items()),
-                    encoding="utf-8",
-                )
             (run / "plan.txt").write_text(
                 "PLAN reward_shape=paper\nPLAN reward_tau=\n", encoding="utf-8"
             )

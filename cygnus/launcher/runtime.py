@@ -8,6 +8,21 @@ from pathlib import Path
 from typing import Protocol
 
 
+DEVICE_INFO = """import importlib.metadata as md
+import torch
+print("torch", torch.__version__, "hip", torch.version.hip,
+      "cuda_available", torch.cuda.is_available(),
+      "device_count", torch.cuda.device_count())
+for name in ("triton", "vllm", "vllm-hcu", "transformers", "ray", "numpy",
+             "tensordict", "transferqueue", "math-verify", "flash-attn",
+             "lightop", "deepgemm", "lmslim", "torchvision"):
+    try:
+        print(name, md.version(name))
+    except md.PackageNotFoundError:
+        print(name, "ABSENT")
+"""
+
+
 class Runner(Protocol):
     def run(
         self, argv: list[str], env: dict[str, str], log: Path | None = None
