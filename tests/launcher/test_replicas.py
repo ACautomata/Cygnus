@@ -1,105 +1,85 @@
 import os
-import subprocess
-import sys
-from pathlib import Path
+import signal
+from contextlib import redirect_stderr
+from io import StringIO
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-
-
-def test_replica_server_uses_external_model_and_hf_paths(tmp_path):
-    capture = tmp_path / "setsid-args.txt"
-    fake_bin = tmp_path / "bin"
-    fake_bin.mkdir()
-    setsid = fake_bin / "setsid"
-    setsid.write_text(
-        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$CYGNUS_TEST_CAPTURE\"\n",
-        encoding="utf-8",
-    )
-    setsid.chmod(0o755)
-    log_dir = tmp_path / "serve-logs"
-    hf_home = tmp_path / "hf-cache"
-    hf_home.mkdir()
-    environment = {
-        **os.environ,
-        "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-        "CYGNUS_TEST_CAPTURE": str(capture),
-        "REPLICAS": "1",
-        "CARD_OFFSET": "7",
-        "HF_HOME": str(hf_home),
-    }
-
-    result = subprocess.run(
-        [
-            "bash",
-            "-c",
-            'source "$1" start "$2" "$3" "$4" "$5"; wait',
-            "bash",
-            str(ROOT / "scripts" / "serve_eval_replicas.sh"),
-            "/openbayes/checkpoint-volume/rlcr",
-            "rlcr-math",
-            str(log_dir),
-            "18000",
-        ],
-        cwd=ROOT,
-        env=environment,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    arguments = capture.read_text(encoding="utf-8").splitlines()
-    assert "/openbayes/checkpoint-volume/rlcr" in arguments
-    assert "HIP_VISIBLE_DEVICES=7" in arguments
-    assert f"HF_HOME={hf_home}" in arguments
-    assert not any(argument.startswith("HF_HOME=/root") for argument in arguments)
-    assert "HF_HUB_OFFLINE=1" in arguments
+from cygnus.cli import main
 
 
 class CliScenario:
     def run_replica_script(self, tmp_path, model, extra_env=None, replicas="1"):
-        capture = tmp_path / "setsid-args.txt"
-        fake_bin = tmp_path / "bin"
-        fake_bin.mkdir(exist_ok=True)
-        setsid = fake_bin / "setsid"
-        setsid.write_text(
-            "#!/bin/sh\nprintf '%s\\n' \"$@\" >> \"$CYGNUS_TEST_CAPTURE\"\n",
-            encoding="utf-8",
-        )
-        setsid.chmod(0o755)
         log_dir = tmp_path / "serve-logs"
-        environment = {
-            **os.environ,
-            "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}",
-            "CYGNUS_TEST_CAPTURE": str(capture),
-            "REPLICAS": replicas,
-        }
-        environment.pop("HF_HOME", None)
-        environment.update(extra_env or {})
-        result = subprocess.run(
-            [
-                "bash",
-                "-c",
-                'source "$1" start "$2" "$3" "$4" "$5"; wait',
-                "bash",
-                str(ROOT / "scripts" / "serve_eval_replicas.sh"),
-                model,
-                "served",
-                str(log_dir),
-                "18000",
-            ],
-            cwd=ROOT,
-            env=environment,
-            capture_output=True,
-            text=True,
-            check=False,
+        environment = {"REPLICAS": replicas, **(extra_env or {})}
+        stderr = StringIO()
+        with (
+            patch.dict(os.environ, environment, clear=True),
+            redirect_stderr(stderr),
+            patch("subprocess.Popen") as spawn,
+        ):
+            spawn.return_value.pid = 43210
+            code = main(
+                [
+                    "eval",
+                    "serve-replicas",
+                    "start",
+                    model,
+                    "served",
+                    str(log_dir),
+                    "18000",
+                ]
+            )
+        return (
+            SimpleNamespace(returncode=code, stderr=stderr.getvalue()),
+            log_dir,
+            spawn.call_args_list,
         )
-        return result, log_dir, capture
 
 
 scenario = CliScenario()
+
+
+def test_replica_server_uses_external_model_and_hf_paths(tmp_path):
+    model = "/openbayes/checkpoint-volume/rlcr"
+    result, logs, calls = scenario.run_replica_script(
+        tmp_path,
+        model,
+        {"HF_HOME": str(tmp_path), "CARD_OFFSET": "7", "MAX_MODEL_LEN": "16384"},
+    )
+    assert result.returncode == 0
+    (call,) = calls
+    assert call.kwargs["start_new_session"]
+    assert call.kwargs["env"]["HF_HOME"] == str(tmp_path)
+    assert call.kwargs["env"]["HIP_VISIBLE_DEVICES"] == "7"
+    assert call.kwargs["env"]["HF_HUB_OFFLINE"] == "1"
+    argv = call.args[0]
+    assert (
+        model in argv
+        and "--no-enable-prefix-caching" in argv
+        and "--no-async-scheduling" in argv
+    )
+    assert argv[argv.index("--max-model-len") + 1] == "16384"
+    assert (logs / "replica-0.log").exists()
+    pid = logs / "replica-0.pid"
+    assert pid.read_text().strip() == "43210"
+    with patch("os.killpg") as terminate:
+        assert main(["eval", "serve-replicas", "stop", str(logs)]) == 0
+        terminate.assert_called_once_with(43210, signal.SIGTERM)
+    assert not pid.exists()
+
+
+def test_wait_checks_all_ports_and_reports_timeout():
+    with patch("urllib.request.urlopen") as probe:
+        assert main(["eval", "serve-replicas", "wait", "8001", "2", "0"]) == 0
+        assert [call.args[0] for call in probe.call_args_list] == [
+            "http://127.0.0.1:8001/v1/models",
+            "http://127.0.0.1:8002/v1/models",
+        ]
+        probe.side_effect = TimeoutError
+        assert main(["eval", "serve-replicas", "wait", "8001", "1", "0"]) == 1
 
 
 def test_replica_server_fails_fast_when_hub_model_has_no_hf_home(tmp_path):
@@ -110,7 +90,7 @@ def test_replica_server_fails_fast_when_hub_model_has_no_hf_home(tmp_path):
     assert result.returncode != 0
     assert "HF_HOME" in result.stderr
     assert not log_dir.exists()
-    assert not capture.exists()
+    assert not capture
 
 
 def test_replica_server_allows_a_local_model_directory_without_hf_home(tmp_path):
@@ -120,8 +100,8 @@ def test_replica_server_allows_a_local_model_directory_without_hf_home(tmp_path)
     result, _, capture = scenario.run_replica_script(tmp_path, str(local_model))
 
     assert result.returncode == 0, result.stderr
-    assert str(local_model) in capture.read_text(encoding="utf-8")
-    assert "HF_HUB_OFFLINE=1" in capture.read_text(encoding="utf-8")
+    assert str(local_model) in capture[0].args[0]
+    assert capture[0].kwargs["env"]["HF_HUB_OFFLINE"] == "1"
 
 
 def test_replica_server_rejects_a_non_numeric_card_offset(tmp_path):
@@ -135,7 +115,7 @@ def test_replica_server_rejects_a_non_numeric_card_offset(tmp_path):
     assert result.returncode != 0
     assert "CARD_OFFSET" in result.stderr
     assert not log_dir.exists()
-    assert not capture.exists()
+    assert not capture
 
 
 def test_replica_server_rejects_a_negative_card_offset(tmp_path):
@@ -176,10 +156,11 @@ def test_replica_server_maps_card_offset_across_replicas(tmp_path):
     )
 
     assert result.returncode == 0, result.stderr
-    lines = capture.read_text(encoding="utf-8").splitlines()
-    assert "HIP_VISIBLE_DEVICES=2" in lines
-    assert "HIP_VISIBLE_DEVICES=3" in lines
-    assert "HIP_VISIBLE_DEVICES=4" in lines
+    assert [call.kwargs["env"]["HIP_VISIBLE_DEVICES"] for call in capture] == [
+        "2",
+        "3",
+        "4",
+    ]
 
 
 def test_replica_server_rejects_an_empty_hf_home_for_a_hub_model(tmp_path):
@@ -204,7 +185,7 @@ def test_replica_server_rejects_a_max_model_len_below_the_eval_minimum(tmp_path)
     assert "MAX_MODEL_LEN" in result.stderr
     assert "12288" in result.stderr
     assert not log_dir.exists()
-    assert not capture.exists()
+    assert not capture
 
 
 @pytest.mark.parametrize("value", ["zero", "-1", "12k"])
@@ -219,7 +200,7 @@ def test_replica_server_rejects_a_non_numeric_max_model_len(tmp_path, value):
     assert result.returncode != 0
     assert "MAX_MODEL_LEN" in result.stderr
     assert not log_dir.exists()
-    assert not capture.exists()
+    assert not capture
 
 
 def test_replica_server_passes_the_default_max_model_len_to_vllm(tmp_path):
@@ -229,6 +210,6 @@ def test_replica_server_passes_the_default_max_model_len_to_vllm(tmp_path):
     result, _, capture = scenario.run_replica_script(tmp_path, str(local_model))
 
     assert result.returncode == 0, result.stderr
-    arguments = capture.read_text(encoding="utf-8").splitlines()
+    arguments = capture[0].args[0]
     index = arguments.index("--max-model-len")
     assert arguments[index + 1] == "12288"

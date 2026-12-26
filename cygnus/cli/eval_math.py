@@ -26,7 +26,7 @@ The external preset expands ``CYGNUS_EVAL_OUTPUT_ROOT``,
 ``CYGNUS_RLCR_CHECKPOINT``, ``CYGNUS_RLVR_CHECKPOINT``,
 ``CYGNUS_RUBRIC_RLCR_CHECKPOINT``, ``CYGNUS_LLAMA_JUDGE_MODEL`` and the eight
 ``CYGNUS_EVAL_*`` dataset variables; unset or empty variables fail fast.
-``serve_eval_replicas.sh`` requires ``HF_HOME`` for Hub model IDs (or an
+``cygnus eval serve-replicas`` requires ``HF_HOME`` for Hub model IDs (or an
 existing local checkpoint directory) and a numeric ``CARD_OFFSET``.
 
 Pass ``--training-run-dir <complete T10 run>`` to bind the final step-234
