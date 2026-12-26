@@ -10,6 +10,8 @@ boundary is recorded in `docs/research/rubric-rlcr-st-segment-algebra.md`.
 
 ## Production paths
 
+The standalone commands `cygnus train hotpotqa-contract` and `cygnus train provenance` are auxiliary checks. The launchers call the Python methods traced below directly.
+
 ### two-arm-launcher-selection
 
 The production launcher selects the paper or bimodal arm, renders the arm recipe, records the shared arm deployment, exports the reward shape and tau, and the reward manager resolves that shape and tau at runtime.
@@ -30,7 +32,7 @@ The HotPotQA launcher derives its full/smoke recipe from the inner contract, val
 
 - `uv run poe train-hotpotqa`
 - `cygnus/launcher/hotpotqa.py` launcher resolves the shared full/smoke contract
-- `cygnus train hotpotqa-contract` launch defaults derive from the inner experiment policy
+- `HotpotQaShellContract().defaults(mode, env)` supplies the full/smoke settings that `HotpotQaLaunchContract.effective_recipe()` applies to the recipe
 - `cygnus/hotpotqa/model.py` inner launch policy supplies mode scales and recipe values
 - `cygnus train smoke-gate` read-only admission requires a passing independent smoke
 - `cygnus train prepare-hotpotqa` prepare writes the frozen launch record and recipe overrides
@@ -91,7 +93,7 @@ The ST launcher derives versioned rubric provenance and fixed temperature 0.7, t
 - `uv run poe train-rubric-rlcr`
 - `cygnus/launcher/rubric.py` ST arm selects the synchronous dual-segment recipe
 - `cygnus/launcher/rubric.py` launcher derives provenance instead of inheriting ambient values
-- `cygnus train provenance` provenance command validates the ST configuration
+- `ScoringTrainingConfig(...).provenance()` validates the ST configuration and supplies the prompt hash, sampling parameters and loss weight to the launcher
 - `cygnus/reward/scoring_arm.py` domain config fixes sampling and the main-arm loss weight
 - `cygnus/reward/scoring_arm.py` scoring config exposes sampled generation parameters
 - `cygnus/launcher/rubric.py` Ray actor environment receives the fixed scoring sampling parameters

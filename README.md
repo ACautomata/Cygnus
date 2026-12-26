@@ -16,6 +16,13 @@ and point `VERL_DAS_ROOT` there. The launchers never reset or edit either tree.
 Install Cygnus dependencies (including `wrapt`) in the driver and Ray worker
 environments. Check the checkout with `uv run poe check-verl`.
 
+For existing runs, keep the original clean release at the absolute path
+frozen in each `launch.sh`. Older scripts still call release checks, recipe
+renderers and summaries under that checkout's `scripts/` directory. Deploy
+the new release in a separate directory and choose a new `RUN_NAME`. To
+replay an old run, restore its original environment and execute its unchanged
+`./launch.sh` from the run directory. An in-place upgrade breaks that path.
+
 From a clean release checkout, run `uv run poe check-experiment-release`
 before submitting a job. With `MODEL_PATH`, `DATA_DIR`, `HEALTH_SLICE_PATH` and `CKPT_ROOT`
 configured, run `uv run poe train-rubric-rlcr`. On a training host

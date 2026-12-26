@@ -317,3 +317,11 @@ def test_training_and_finalization(tmp_path, status, checkpoint, final, expected
         f"PLAN run_name={name}" in resume.stdout
         and "trainer.total_training_steps=4" in resume.stdout
     )
+
+
+def test_invalid_recipe_reports_validation_error(tmp_path, capsys):
+    recipe = tmp_path / "broken.yaml"
+    recipe.write_text("algorithm: [")
+    assert HotpotQaLauncher().run({"PLAN_ONLY": "1", "RECIPE_PATH": str(recipe)}) == 2
+    error = capsys.readouterr().err
+    assert "ERROR: HotPotQA" in error and "Traceback" not in error

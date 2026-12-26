@@ -284,3 +284,34 @@ def test_async_scores_after_rollout_and_summarizes_evidence(deployment, tmp_path
             str(run / "deferred_scoring_summary.json"),
         ],
     ]
+
+
+@pytest.mark.parametrize("family", ["grpo", "rlcr", "rubric-rlcr-async"])
+def test_baseline_rejects_changed_batch_or_family_before_writing(
+    family, deployment, tmp_path, capsys
+):
+    runner = RecordingRunner()
+    launcher = BaselineLauncher(family, runner)
+    assert launcher.run(deployment) == 0
+    run = tmp_path / "runs/smoke"
+    before = {p: p.read_bytes() for p in run.rglob("*") if p.is_file()}
+    runner.calls.clear()
+    assert launcher.run(dict(deployment, MINI_BATCH="1")) == 2
+    assert "MINI_BATCH" in capsys.readouterr().err
+    other = "rlcr" if family == "grpo" else "grpo"
+    assert BaselineLauncher(other, runner).run(deployment) == 2
+    assert "family" in capsys.readouterr().err
+    assert not runner.calls
+    assert before == {p: p.read_bytes() for p in run.rglob("*") if p.is_file()}
+
+
+def test_baseline_leaves_pre_migration_run_to_original_release(deployment, tmp_path):
+    run = tmp_path / "runs/smoke"
+    run.mkdir(parents=True)
+    frozen = run / "launch.sh"
+    frozen.write_text('#!/bin/bash\nREPO_ROOT="/old/release"\n')
+    runner = RecordingRunner()
+    assert BaselineLauncher("grpo", runner).run(deployment) == 2
+    assert not runner.calls
+    assert list(run.iterdir()) == [frozen]
+    assert frozen.read_text() == '#!/bin/bash\nREPO_ROOT="/old/release"\n'

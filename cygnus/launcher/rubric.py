@@ -19,6 +19,7 @@ from cygnus.adapters.verl_config import (
 from cygnus.cli.check_arm_symmetry import ArmSymmetryCommand
 from cygnus.launcher.checkout import Checkout
 from cygnus.launcher.runtime import (
+    DEVICE_INFO,
     ProcessRunner,
     Runner,
     SequenceError,
@@ -41,19 +42,6 @@ for group in ("vllm.platform_plugins", "vllm.general_plugins"):
         raise SystemExit(f"VLLM_PLUGINS must select no plugins; {group} selected {sorted(selected)}")
 import os
 print("PRECHECK PLATFORM: {}.{}; VLLM_PLUGINS={!r}".format(type(current_platform).__module__,type(current_platform).__name__,os.environ["VLLM_PLUGINS"]))
-"""
-DEVICE_INFO = """import importlib.metadata as md
-import torch
-print("torch", torch.__version__, "hip", torch.version.hip,
-      "cuda_available", torch.cuda.is_available(),
-      "device_count", torch.cuda.device_count())
-for name in ("triton", "vllm", "vllm-hcu", "transformers", "ray", "numpy",
-             "tensordict", "transferqueue", "math-verify", "flash-attn",
-             "lightop", "deepgemm", "lmslim", "torchvision"):
-    try:
-        print(name, md.version(name))
-    except md.PackageNotFoundError:
-        print(name, "ABSENT")
 """
 
 SCORING_KEYS = "SCORING_ARM RUBRIC_VERSION SCORING_PROMPT_HASH SCORING_TEMPERATURE SCORING_TOP_P SCORING_LOSS_WEIGHT SEGMENT_LOSS_MODE".split()
@@ -176,7 +164,9 @@ class RubricLauncher:
             return 2
 
     def settings(self, e: Mapping[str, str]) -> dict[str, str]:
-        root = Path(e.get("REPO_ROOT") or Path(__file__).resolve().parents[2]).resolve()
+        root = Path(__file__).resolve().parents[2]
+        if Path(e.get("REPO_ROOT") or root).resolve() != root:
+            raise ValueError(f"REPO_ROOT must match the loaded launcher checkout: {root}")
         v = {
             key: e.get(key, "")
             for key in "MODEL_PATH DATA_DIR HEALTH_SLICE_PATH CKPT_ROOT REWARD_ARM REWARD_TAU ARM_RECORD_DIR SCORING_ARM OVERLONG_BUFFER_LEN".split()

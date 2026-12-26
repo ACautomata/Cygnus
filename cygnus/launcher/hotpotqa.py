@@ -8,6 +8,8 @@ from collections.abc import Callable, Mapping
 from datetime import datetime
 from pathlib import Path
 
+from yaml import YAMLError
+
 from cygnus.adapters.hotpotqa_launch import (
     HotpotQaLaunchContract,
     HotpotQaLaunchSettingsReader,
@@ -32,7 +34,7 @@ class HotpotQaLauncher:
     def run(self, environ: Mapping[str, str]) -> int:
         try:
             return self.launch(dict(environ))
-        except (ValueError, OSError, subprocess.CalledProcessError) as error:
+        except (ValueError, OSError, subprocess.CalledProcessError, YAMLError) as error:
             print(f"ERROR: HotPotQA {error}", file=sys.stderr)
             return 2
 

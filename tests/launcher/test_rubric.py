@@ -1,6 +1,8 @@
 """Sync Math launcher behavior at deployment and training process boundaries."""
 
 import os
+import shutil
+from pathlib import Path
 import subprocess
 
 import pytest
@@ -270,5 +272,20 @@ def test_real_launch_refuses_dirty_source(deployment, tmp_path, monkeypatch, cap
     host = TrainingHost()
     assert RubricLauncher(host).run(deployment) == 2
     assert "clean Git deployment" in capsys.readouterr().err
+    assert not host.calls
+    assert not list((tmp_path / "ckpt").iterdir())
+
+
+def test_other_release_cannot_certify_loaded_launcher(deployment, tmp_path, capsys):
+    release = tmp_path / "other-release"
+    shutil.copytree(
+        Path(__file__).resolve().parents[2] / "configs", release / "configs"
+    )
+    subprocess.run(
+        ["git", "init", "-q", "-b", "release/1.2.3"], cwd=release, check=True
+    )
+    host = TrainingHost()
+    assert RubricLauncher(host).run(dict(deployment, REPO_ROOT=str(release))) == 2
+    assert "loaded launcher" in capsys.readouterr().err
     assert not host.calls
     assert not list((tmp_path / "ckpt").iterdir())
