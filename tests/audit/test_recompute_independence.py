@@ -6,10 +6,10 @@ from tests.recompute_dependencies import RecomputeDependencyAudit
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = (
-    ROOT / "scripts" / "recompute_information_witness.py",
-    ROOT / "scripts" / "recompute_joint_policy.py",
-    ROOT / "scripts" / "recompute_estimator_study.py",
-    ROOT / "scripts" / "recompute_policy_optimization.py",
+    ROOT / "proofs" / "verifiers" / "recompute_information_witness.py",
+    ROOT / "proofs" / "verifiers" / "recompute_joint_policy.py",
+    ROOT / "proofs" / "verifiers" / "recompute_estimator_study.py",
+    ROOT / "proofs" / "verifiers" / "recompute_policy_optimization.py",
 )
 
 
