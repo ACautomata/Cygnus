@@ -18,5 +18,6 @@ loss, gradient observer and TransferQueue extensions. See
 ## Development
 
 Use Python 3.11+ for [Ordo](https://github.com/ACautomata/Ordo/tree/04e48cb6ff3ee6721da611d8873900d01037b29b)
-hooks and run `bash scripts/install_git_hooks.sh` once per clone. See
+hooks and run `uv run poe install-git-hooks` once per clone. Run
+`uv run python .github/scripts/validate.py --scope ticket` for targeted checks. See
 [Git Flow](docs/agents/git-flow.md) and [validation](docs/agents/workspace-protocol.md).

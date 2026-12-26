@@ -11,7 +11,7 @@ Mark each state explicitly with its evidence; the definitions live in
 ## Actual check scope
 
 Which checks ran, with which command and scope (for example
-`uv run python scripts/validate.py --scope full`):
+`uv run python .github/scripts/validate.py --scope full`):
 
 <!-- write the commands and results; do not leave blank -->
 
