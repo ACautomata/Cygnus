@@ -20,7 +20,6 @@ from cygnus.adapters.verl_config import (
 ROOT = Path(__file__).resolve().parents[2]
 HOTPOTQA_RECIPE = ROOT / "configs" / "verl" / "hotpotqa-async.yaml"
 MATH_RECIPE = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
-RENDERER = ROOT / "scripts" / "render_verl_recipe.py"
 
 
 class HotpotQaRecipeFixture:
@@ -41,7 +40,7 @@ class HotpotQaRecipeFixture:
 
     def render(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run(
-            [sys.executable, str(RENDERER), *args],
+            [sys.executable, "-m", "cygnus.cli", "train", "recipe", *args],
             cwd=ROOT,
             env={**os.environ, "PYTHONPATH": str(ROOT)},
             capture_output=True,

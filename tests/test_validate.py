@@ -1,6 +1,6 @@
 """The repository validation facade and its pull-request CI wiring.
 
-These tests drive ``scripts/validate.py`` as a maintainer and as CI do: through
+These tests drive ``.github/scripts/validate.py`` as a maintainer and as CI do: through
 its command line, in temporary repository roots, with no network, remote
 instance, personal worktree, or GitHub write access.
 """
@@ -16,7 +16,7 @@ from pathlib import Path
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-VALIDATE = ROOT / "scripts" / "validate.py"
+VALIDATE = ROOT / ".github" / "scripts" / "validate.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
 STABLE_CHECKS = {
     "python-tests",
@@ -38,14 +38,15 @@ class FacadeHarness:
     def make_root(self, tmp_path: Path) -> Path:
         """A minimal repository root carrying the real facade script."""
         root = tmp_path / "repo"
-        (root / "scripts").mkdir(parents=True)
+        (root / ".github" / "scripts").mkdir(parents=True)
+        (root / ".githooks").mkdir(parents=True)
         (root / "tests").mkdir(parents=True)
         for name in (
             "validate.py",
             "check_support.py",
         ):
             shutil.copy(
-                ROOT / "scripts" / name, root / "scripts" / name
+                ROOT / ".github" / "scripts" / name, root / ".github" / "scripts" / name
             )
         return root
 
@@ -54,7 +55,7 @@ class FacadeHarness:
         root: Path, *args: str
     ) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(root / "scripts" / "validate.py"), *args],
+            [sys.executable, str(root / ".github" / "scripts" / "validate.py"), *args],
             cwd=root,
             capture_output=True,
             text=True,
@@ -222,7 +223,7 @@ def test_broken_python_test_is_rejected_by_python_tests_check(tmp_path: Path) ->
 
 def test_malformed_shell_script_is_rejected_by_shell_syntax_check(tmp_path: Path) -> None:
     root = FacadeHarness().make_root(tmp_path)
-    (root / "scripts" / "broken.sh").write_text("#!/usr/bin/env bash\nif true; then\n  echo hi\n")
+    (root / ".githooks" / "broken.sh").write_text("#!/usr/bin/env bash\nif true; then\n  echo hi\n")
 
     result, payload = FacadeHarness().run_json(root, "--scope", "full", "--check", "shell-syntax")
 
@@ -234,7 +235,7 @@ def test_malformed_shell_script_is_rejected_by_shell_syntax_check(tmp_path: Path
 
 def test_valid_shell_script_passes_shell_syntax_check(tmp_path: Path) -> None:
     root = FacadeHarness().make_root(tmp_path)
-    (root / "scripts" / "good.sh").write_text("#!/usr/bin/env bash\nif true; then\n  echo hi\nfi\n")
+    (root / ".githooks" / "good.sh").write_text("#!/usr/bin/env bash\nif true; then\n  echo hi\nfi\n")
 
     result, payload = FacadeHarness().run_json(root, "--scope", "full", "--check", "shell-syntax")
 
@@ -247,8 +248,8 @@ def test_failures_are_aggregated_across_selected_checks(tmp_path: Path) -> None:
     (root / "tests" / "test_broken.py").write_text(
         "def test_broken():\n    assert False\n"
     )
-    (root / "scripts" / "broken.sh").write_text("#!/usr/bin/env bash\nif true; then\n")
-    (root / "scripts" / "good.sh").write_text("#!/usr/bin/env bash\necho ok\n")
+    (root / ".githooks" / "broken.sh").write_text("#!/usr/bin/env bash\nif true; then\n")
+    (root / ".githooks" / "good.sh").write_text("#!/usr/bin/env bash\necho ok\n")
 
     result, payload = FacadeHarness().run_json(
         root, "--scope", "full", "--check", "python-tests", "--check", "shell-syntax"
@@ -266,7 +267,7 @@ def test_one_failing_check_fails_the_run_while_others_pass(tmp_path: Path) -> No
     (root / "tests" / "test_broken.py").write_text(
         "def test_broken():\n    assert False\n"
     )
-    (root / "scripts" / "good.sh").write_text("#!/usr/bin/env bash\necho ok\n")
+    (root / ".githooks" / "good.sh").write_text("#!/usr/bin/env bash\necho ok\n")
 
     result, payload = FacadeHarness().run_json(
         root, "--scope", "full", "--check", "python-tests", "--check", "shell-syntax"
@@ -285,7 +286,7 @@ def test_repository_shell_scripts_pass_shell_syntax_check() -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["checks"][0]["status"] == "passed"
-    assert "launch_rubric_rlcr_cygnus.sh" in payload["checks"][0]["output"]
+    assert "install.sh" in payload["checks"][0]["output"]
 
 
 def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> None:
@@ -308,7 +309,7 @@ def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> Non
         runs = [step.get("run", "") for step in steps]
         assert any("uv sync" in command for command in runs), name
         assert any(
-            "uv run python scripts/validate.py" in command
+            "uv run python .github/scripts/validate.py" in command
             and "--scope full" in command
             and f"--check {name}" in command
             for command in runs
@@ -427,3 +428,38 @@ def test_proof_check_fails_when_no_proof_tests_are_collected(tmp_path: Path) -> 
     assert payload["checks"][0]["name"] == "proof"
     assert payload["checks"][0]["status"] == "failed"
     assert "no proof" in payload["checks"][0]["reason"]
+
+
+class TestMovedEntrypoints:
+    def test_ticket_selects_governance_and_proof_suites(self, tmp_path: Path) -> None:
+        harness = FacadeHarness()
+        root = harness.make_root(tmp_path)
+        suites = (
+            "test_validate.py",
+            "test_proof_preparation.py",
+            "audit/test_audit.py",
+            "cli/test_cli.py",
+            "launcher/test_launcher.py",
+            "test_install_hooks.py",
+        )
+        for suite in suites:
+            target = root / "tests" / suite
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("def test_ok(): pass\n")
+        harness.init_git_repo(root)
+        for source in (
+            ".github/scripts/check_support.py",
+            "proofs/tools/prepare_proofs.py",
+            "proofs/verifiers/recompute.py",
+            "cygnus/cli/main.py",
+            "cygnus/launcher/run.py",
+            ".githooks/install.sh",
+        ):
+            target = root / source
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with target.open("a") as output:
+                output.write("# changed\n")
+        result, payload = harness.run_json(root, "--scope", "ticket")
+        assert result.returncode == 0, result.stdout + result.stderr
+        command = harness.checks_by_name(payload)["python-tests"]["command"]
+        assert all(f"tests/{suite}" in command for suite in suites)

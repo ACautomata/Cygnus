@@ -11,7 +11,7 @@ Mark each state explicitly with its evidence; the definitions live in
 ## Actual check scope
 
 Which checks ran, with which command and scope (for example
-`uv run python scripts/validate.py --scope full`):
+`uv run python .github/scripts/validate.py --scope full`):
 
 <!-- write the commands and results; do not leave blank -->
 
@@ -27,7 +27,7 @@ Which checks ran, with which command and scope (for example
 
 <!-- If no server run is involved, write "none". Feature PRs may plan experiments
 but cannot submit them. For a release PR, record the experiment issue, the
-release/<x.y.z> branch and full SHA from scripts/check_experiment_release.sh,
+release/<x.y.z> branch and full SHA from uv run poe check-experiment-release,
 then add the server run ID and evidence before merging into main. -->
 
 ## Pending experiments

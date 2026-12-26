@@ -8,7 +8,7 @@
 # group identity.
 #
 # This file contains the paper recipe only. Runtime paths and run directories
-# are appended by scripts/launch_rubric_rlcr_cygnus.sh. The launcher defaults to
+# are appended by uv run poe train-rubric-rlcr. The launcher defaults to
 # this complete recipe and rejects reduced settings. PRECHECK_ONLY=1 validates
 # the complete experiment without starting training. In full mode it also
 # validates every paper value, not just keys.

@@ -11,13 +11,12 @@ from pathlib import Path
 from tests.recompute_dependencies import RecomputeDependencyAudit
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMAND = ROOT / "scripts" / "audit_information_state.py"
 
 
 class InformationAuditCliScenario:
     def run_cli(self, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
-            [sys.executable, str(COMMAND), *args],
+            [sys.executable, "-m", "cygnus.cli", "audit", "information", *args],
             cwd=ROOT,
             capture_output=True,
             text=True,
@@ -290,7 +289,7 @@ def test_cli_fails_unqualified_cross_layer_p_replacement(tmp_path: Path) -> None
     assert "unqualified" in result.stderr or "跨层" in result.stderr
 
 
-RECOMPUTE_COMMAND = ROOT / "scripts" / "recompute_information_witness.py"
+RECOMPUTE_COMMAND = ROOT / "proofs" / "verifiers" / "recompute_information_witness.py"
 
 
 def test_independent_exact_rational_recomputation_matches_audit(tmp_path: Path) -> None:
@@ -327,7 +326,7 @@ def test_independent_exact_rational_recomputation_matches_audit(tmp_path: Path) 
     assert Fraction(recomputed["expected_reward"]) == Fraction(157, 144)
     assert Fraction(recomputed["optimal_expected_reward"]) == Fraction(157, 144)
     assert RecomputeDependencyAudit(ROOT).project_dependencies(
-        ROOT / "scripts" / "recompute_information_witness.py"
+        ROOT / "proofs" / "verifiers" / "recompute_information_witness.py"
     ) == ()
 
 

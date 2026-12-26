@@ -35,13 +35,13 @@ TAU_OVERRIDE = "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_TAU"
 
 
 class RenderedRecipe:
-    """Runs scripts/render_verl_recipe.py and keeps its output."""
+    """Runs cygnus train recipe and keeps its output."""
 
     def __init__(self, *options: str) -> None:
         result = subprocess.run(
             [
                 sys.executable,
-                str(ROOT / "scripts" / "render_verl_recipe.py"),
+                "-m", "cygnus.cli", "train", "recipe",
                 str(RECIPE_PATH),
                 *options,
             ],
