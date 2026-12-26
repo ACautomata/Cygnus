@@ -11,7 +11,7 @@ from cygnus.adapters.run_report import (
     RunReportBuilder,
 )
 from cygnus.health.attempts import HealthAttemptSelection
-from scripts.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -862,8 +862,8 @@ def test_report_entry_point_does_not_import_math_verify(tmp_path):
         "import sys; "
         f"sys.path.insert(0, {str(ROOT)!r}); "
         "sys.modules['math_verify'] = None; "
-        "from scripts.report_rubric_rlcr_run import main; "
-        f"raise SystemExit(main([{str(tmp_path)!r}]))"
+        "from cygnus.cli import main; "
+        f"raise SystemExit(main(['report', 'rubric-rlcr', {str(tmp_path)!r}]))"
     )
     result = subprocess.run(
         [sys.executable, "-S", "-I", "-c", script],

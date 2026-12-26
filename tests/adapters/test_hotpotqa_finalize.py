@@ -17,16 +17,17 @@ from cygnus.adapters.hotpotqa_finalization import (
 
 ROOT = Path(__file__).resolve().parents[2]
 FINALIZE_SCRIPT = ROOT / "scripts" / "finalize_hotpotqa_run.py"
-STEP_NAMES = [
-    "summarize_reward_diagnostics",
-    "summarize_scoring_costs",
-    "summarize_deferred_scoring",
-    "report_hotpotqa_run",
-]
+COMMAND_NAMES = {
+    ("summarize", "reward-diagnostics"): "summarize_reward_diagnostics",
+    ("summarize", "scoring-costs"): "summarize_scoring_costs",
+    ("summarize", "deferred-scoring"): "summarize_deferred_scoring",
+    ("report", "hotpotqa"): "report_hotpotqa_run",
+}
+STEP_NAMES = list(COMMAND_NAMES.values())
 
 
 class FakePostprocessRunner:
-    """Returns configured exit codes per script and records calls."""
+    """Returns configured exit codes per command and records calls."""
 
     def __init__(self, results: dict[str, HotpotQaCommandResult] | None = None):
         self.results = results or {}
@@ -36,7 +37,7 @@ class FakePostprocessRunner:
 
     def run(self, argv):
         self.calls.append(list(argv))
-        name = Path(argv[1]).stem
+        name = COMMAND_NAMES[tuple(argv[3:5])]
         if self.run_dir is not None:
             exit_path = self.run_dir / "exit_code"
             self.exit_codes_seen[name] = (
@@ -55,15 +56,12 @@ class PostprocessFixture:
     def postprocessor(
         self, tmp_path: Path, runner: FakePostprocessRunner
     ) -> HotpotQaPostprocessor:
-        scripts = tmp_path / "scripts"
-        scripts.mkdir(exist_ok=True)
         run_dir = tmp_path / "runs"
         run_dir.mkdir(exist_ok=True)
         runner.run_dir = run_dir
         return HotpotQaPostprocessor(
             run_dir=run_dir,
             python_executable="/usr/bin/python3",
-            scripts_dir=scripts,
             runner=runner,
         )
 
@@ -107,9 +105,11 @@ def test_postprocessing_success_records_all_steps_and_zero_exit(tmp_path):
     assert status["failed_steps"] == []
     assert [step["name"] for step in status["steps"]] == STEP_NAMES
     assert all(step["exit_code"] == 0 for step in status["steps"])
-    assert [Path(argv[1]).stem for argv in runner.calls] == STEP_NAMES
-    assert runner.calls[-1][1].endswith("report_hotpotqa_run.py")
-    assert runner.calls[-1][2:] == [str(processor.run_dir)]
+    assert [argv[:5] for argv in runner.calls] == [
+        ["/usr/bin/python3", "-m", "cygnus.cli", *command]
+        for command in COMMAND_NAMES
+    ]
+    assert runner.calls[-1][5:] == [str(processor.run_dir)]
     log = (processor.run_dir / "postprocess.log").read_text(encoding="utf-8")
     assert all(name in log for name in STEP_NAMES)
 

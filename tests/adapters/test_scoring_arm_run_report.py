@@ -8,11 +8,12 @@ segment loss integration. The old arm's report stays unchanged.
 
 import json
 
-from scripts.report_rubric_rlcr_run import RunReportCommand
+from cygnus.adapters.scoring_arm_run_report import ScoringArmRunReport
+from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 from tests.adapters.test_run_report import RunFixture
 
 TELEMETRY_FILE = "segment_update_telemetry.jsonl"
-PRODUCTION_PATH = "scripts/report_rubric_rlcr_run.py"
+PRODUCTION_PATH = "cygnus/adapters/scoring_arm_run_report.py"
 
 
 class ScoringArmRunFixture:
@@ -283,3 +284,9 @@ def test_update_plan_norms_do_not_count_as_direct_patched_actor_evidence(
     assert report["segment_telemetry"]["gradient_norm_available"] is True
     assert report["segment_telemetry"]["direct_gradient_available"] is False
     assert "direct gradient" in " ".join(report["evidence_gaps"])
+
+
+def test_frozen_arm_takes_priority_over_process_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("SCORING_ARM", "other")
+    ScoringArmRunFixture(tmp_path).write_launch_env()
+    assert ScoringArmRunReport.applies(tmp_path)

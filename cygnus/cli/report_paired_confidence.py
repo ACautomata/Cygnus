@@ -16,6 +16,7 @@ class PairedReportCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
+            prog="cygnus report paired-confidence",
             description=(
                 "Render the paired dual-path confidence evaluation report "
                 "from a paired summary.json artifact."
@@ -69,7 +70,3 @@ class PairedReportCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return PairedReportCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

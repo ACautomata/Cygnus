@@ -34,6 +34,7 @@ class ScoringCostCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
+            prog="cygnus summarize scoring-costs",
             description="Compute scoring-segment time shares."
         )
         parser.add_argument("reward_summary")
@@ -44,7 +45,3 @@ class ScoringCostCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return ScoringCostCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

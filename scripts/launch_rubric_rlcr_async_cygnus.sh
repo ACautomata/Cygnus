@@ -296,10 +296,10 @@ echo "EVIDENCE_DIR ${EVIDENCE_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_ENABLED=\"${HEALTH_ENABLED}\" \
     hydra.run.dir="${RUN_DIR}/hydra"
 
-/usr/bin/python3 "${REPO_ROOT}/scripts/summarize_reward_diagnostics.py" \
+/usr/bin/python3 -m cygnus.cli summarize reward-diagnostics \
     "${DIAG_DIR}" "${RUN_DIR}/reward_summary.json"
-/usr/bin/python3 "${REPO_ROOT}/scripts/summarize_scoring_costs.py" \
+/usr/bin/python3 -m cygnus.cli summarize scoring-costs \
     "${RUN_DIR}/reward_summary.json" "${RUN_DIR}/metrics.jsonl" \
     "${RUN_DIR}/scoring_costs.json"
-/usr/bin/python3 "${REPO_ROOT}/scripts/summarize_deferred_scoring.py" \
+/usr/bin/python3 -m cygnus.cli summarize deferred-scoring \
     "${EVIDENCE_DIR}" "${RUN_DIR}/deferred_scoring_summary.json"

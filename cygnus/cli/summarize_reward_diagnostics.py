@@ -1,4 +1,4 @@
-"""Summarize the deferred scoring evidence of one asynchronous run."""
+"""Summarize the per-rollout reward diagnostics of one run."""
 
 from __future__ import annotations
 
@@ -7,15 +7,15 @@ import json
 from pathlib import Path
 from typing import Sequence
 
-from cygnus.adapters.deferred_scoring import DeferredScoringSummary
+from cygnus.adapters.verl_reward import RewardDiagnosticsSummary
 
 
-class DeferredScoringSummaryCommand:
-    """Command that writes the two-weight-step summary for a run."""
+class DiagnosticsSummaryCommand:
+    """Command that writes the reward summary JSON for a run directory."""
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         args = self.build_parser().parse_args(argv)
-        payload = DeferredScoringSummary(Path(args.directory)).write(
+        payload = RewardDiagnosticsSummary(Path(args.directory)).write(
             Path(args.output)
         )
         print(json.dumps(payload, ensure_ascii=False, indent=2))
@@ -23,7 +23,8 @@ class DeferredScoringSummaryCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
-            description="Summarize Cygnus deferred scoring evidence."
+            prog="cygnus summarize reward-diagnostics",
+            description="Summarize Cygnus reward diagnostics."
         )
         parser.add_argument("directory")
         parser.add_argument("output")
@@ -31,8 +32,4 @@ class DeferredScoringSummaryCommand:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    return DeferredScoringSummaryCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
+    return DiagnosticsSummaryCommand().run(argv)

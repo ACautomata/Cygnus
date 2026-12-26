@@ -14,7 +14,9 @@ class RubricPromptComparisonReportCommand:
     """Reads summary.json and writes the auditable Markdown view."""
 
     def run(self, argv: Sequence[str] | None = None) -> int:
-        parser = argparse.ArgumentParser(description=__doc__)
+        parser = argparse.ArgumentParser(
+            prog="cygnus report prompt-comparison", description=__doc__
+        )
         parser.add_argument("--summary", required=True)
         parser.add_argument("--output", default=None)
         args = parser.parse_args(argv)
@@ -34,7 +36,3 @@ class RubricPromptComparisonReportCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return RubricPromptComparisonReportCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

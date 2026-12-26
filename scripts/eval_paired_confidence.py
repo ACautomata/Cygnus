@@ -10,7 +10,7 @@ request paths on the same saved solve segment and outcome:
 Both paths use greedy decoding with a fixed seed and never re-ask or impute.
 The command writes ``solve_segments.jsonl``, ``confidence_records.jsonl``, and
 ``summary.json`` into the output directory. Render the Markdown report with
-``scripts/report_paired_confidence.py``::
+``cygnus report paired-confidence``::
 
     vllm serve <checkpoint> --served-model-name rubric-rlcr-st --port 8000
     uv run python scripts/eval_paired_confidence.py \
@@ -18,7 +18,7 @@ The command writes ``solve_segments.jsonl``, ``confidence_records.jsonl``, and
         --model rubric-rlcr-st \
         --base-url http://127.0.0.1:8000/v1 \
         --output runs/paired/rubric-rlcr-st
-    uv run python scripts/report_paired_confidence.py \
+    uv run cygnus report paired-confidence \
         --summary runs/paired/rubric-rlcr-st/summary.json
 """
 

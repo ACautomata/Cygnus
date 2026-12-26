@@ -17,9 +17,6 @@ from cygnus.adapters.hotpotqa_finalization import (
 class HotpotQaFinalizeCommand:
     """Command that writes HotPotQA summaries/report and status artifacts."""
 
-    def __init__(self, scripts_dir: Path | None = None) -> None:
-        self.scripts_dir = scripts_dir
-
     def build_parser(self):
         parser = argparse.ArgumentParser(
             description=(
@@ -48,7 +45,6 @@ class HotpotQaFinalizeCommand:
         processor = HotpotQaPostprocessor(
             run_dir=run_dir,
             python_executable=sys.executable,
-            scripts_dir=self.scripts_dir,
         )
         try:
             result = processor.process(args.training_exit_code)
