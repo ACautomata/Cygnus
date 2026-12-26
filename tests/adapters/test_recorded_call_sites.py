@@ -281,7 +281,7 @@ def test_recorded_scoring_imports_bypass_the_verl_adapter():
         for name in RECORDED_REPLAY_MODULES
         if name != "verl_reward.py"
     ]
-    paths.append(ROOT / "scripts" / "audit_health.py")
+    paths.append(ROOT / "cygnus" / "cli" / "audit_health.py")
     offenders = []
     for path in paths:
         scanner = RecordedReplayScanner(path)

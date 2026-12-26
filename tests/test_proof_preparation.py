@@ -1,6 +1,6 @@
 """Lean dependency preparation and per-session Frontier build boundary.
 
-These tests drive ``scripts/prepare_proofs.py`` and the pytest proof fixture
+These tests drive ``proofs/tools/prepare_proofs.py`` and the pytest proof fixture
 through observable behavior: fake ``lake`` executables in temporary
 directories count dependency-preparation and project-build invocations, and a
 real temporary Git worktree demonstrates cross-worktree dependency reuse.
@@ -22,11 +22,11 @@ from typing import Iterator
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-PREPARE = ROOT / "scripts" / "prepare_proofs.py"
+PREPARE = ROOT / "proofs" / "tools" / "prepare_proofs.py"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import prepare_proofs  # noqa: E402
+from proofs.tools import prepare_proofs  # noqa: E402
 
 TOOLCHAIN = "leanprover/lean4:v4.36.0\n"
 MANIFEST = json.dumps(
@@ -159,7 +159,7 @@ class LakeLog:
 
 
 class PrepareScript:
-    """Run ``scripts/prepare_proofs.py`` as a subprocess."""
+    """Run ``proofs/tools/prepare_proofs.py`` as a subprocess."""
 
     def run(
         self,
@@ -441,11 +441,9 @@ class ProofRepo:
     def copy(self, tmp_path: Path) -> Path:
         repo = tmp_path / "repo"
         (repo / "tests" / "audit").mkdir(parents=True)
-        (repo / "scripts").mkdir()
         shutil.copy(ROOT / "pyproject.toml", repo / "pyproject.toml")
         shutil.copy(ROOT / "tests" / "conftest.py", repo / "tests" / "conftest.py")
         (repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
-        shutil.copy(PREPARE, repo / "scripts" / "prepare_proofs.py")
         for source in PROOF_AUDIT_FILES:
             shutil.copy(source, repo / "tests" / "audit" / source.name)
         shutil.copytree(
@@ -534,8 +532,8 @@ def test_concurrent_workers_serialize_first_preparation(tmp_path: Path) -> None:
 def test_fresh_git_worktree_reuses_prepared_dependencies(tmp_path: Path) -> None:
     main = tmp_path / "main"
     proofs = LeanProject().create(main)
-    (main / "scripts").mkdir()
-    shutil.copy(PREPARE, main / "scripts" / "prepare_proofs.py")
+    (main / "proofs" / "tools").mkdir()
+    shutil.copy(PREPARE, main / "proofs" / "tools" / "prepare_proofs.py")
     GitCommand().run(main, "init", "-q")
     GitCommand().run(main, "config", "user.email", "test@example.com")
     GitCommand().run(main, "config", "user.name", "Test")

@@ -15,15 +15,14 @@ from cygnus.adapters.segment_loss_update import (
     SegmentUpdateTelemetryFormatter,
     SegmentUpdateTelemetryLog,
 )
-from cygnus.reward.scoring_arm import ScoringTrainingConfig, SegmentType
+from cygnus.reward.scoring_arm import SegmentType
 from cygnus.reward.segment_loss import GradientEvidenceStatus
-from tests.adapters.test_dual_segment_training import DualSegmentRolloutFixture
 from tests.adapters.test_dual_segment_training import (
+    DualSegmentRolloutFixture,
     RolloutHarness,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-SYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
 
 
 
@@ -159,18 +158,6 @@ def test_adapter_from_environment_only_activates_for_the_st_arm():
                 "CYGNUS_SEGMENT_LOSS_MODE": "merged_token_mean",
             }
         )
-
-
-def test_launcher_configures_the_joint_segment_loss_only_for_the_st_arm():
-    text = SYNC_LAUNCHER.read_text(encoding="utf-8")
-
-    assert 'SEGMENT_LOSS_MODE="joint_token_mean"' in text
-    assert 'export CYGNUS_SEGMENT_LOSS_MODE="${SEGMENT_LOSS_MODE}"' in text
-    assert "SEGMENT_LOSS_MODE=${SEGMENT_LOSS_MODE}" in text
-    assert "env_vars.CYGNUS_SEGMENT_LOSS_MODE=" in text
-    assert "segment_loss_mode=${SEGMENT_LOSS_MODE}" in text
-    # The old arm never sets the segment loss mode.
-    assert text.count('SEGMENT_LOSS_MODE="joint_token_mean"') == 1
 
 
 def test_seam_records_the_expanded_batch_with_the_integration_evidence_gap(

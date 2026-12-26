@@ -1,7 +1,7 @@
 name: Validate
 
 # Deterministic repository validation. Every job invokes the same facade that
-# maintainers run locally (scripts/validate.py) with the full scope and one
+# maintainers run locally (.github/scripts/validate.py) with the full scope and one
 # stable check name. No AI model is called here, and this workflow is
 # independent of the Claude Code and PR Agent review workflows.
 
@@ -21,7 +21,7 @@ jobs:
       - name: Install dependencies
         run: uv sync
       - name: Run python-tests
-        run: uv run python scripts/validate.py --scope full --check python-tests
+        run: uv run python .github/scripts/validate.py --scope full --check python-tests
 
   shell-syntax:
     name: shell-syntax
@@ -32,7 +32,7 @@ jobs:
       - name: Install dependencies
         run: uv sync
       - name: Run shell-syntax
-        run: uv run python scripts/validate.py --scope full --check shell-syntax
+        run: uv run python .github/scripts/validate.py --scope full --check shell-syntax
 
   proof:
     name: proof
@@ -64,7 +64,7 @@ jobs:
         run: echo "PROOF_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - name: Run proof
         id: proof
-        run: uv run python scripts/validate.py --scope full --check proof
+        run: uv run python .github/scripts/validate.py --scope full --check proof
       - name: Save Lean dependency cache
         if: success() && steps.lean-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

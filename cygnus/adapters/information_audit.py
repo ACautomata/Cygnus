@@ -634,7 +634,7 @@ class AuditReportSerializer:
                     "audit_zero_variance_group_no_signal",
                 ],
                 "not_formalized": [
-                    "本实例的逐步精确有理数轨迹由 scripts/recompute_policy_optimization.py 独立复算，未在 Lean 中逐项形式化。",
+                    "本实例的逐步精确有理数轨迹由 proofs/verifiers/recompute_policy_optimization.py 独立复算，未在 Lean 中逐项形式化。",
                     "有限策略空间/有限置信度网格之外的真实 LLM 训练与 log-prob 估计未形式化，也不能由本报告外推。",
                 ],
             }

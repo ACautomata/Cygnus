@@ -24,7 +24,7 @@ switch worktrees itself.
   independently reviewable judgment. That agent receives a fixed worktree and
   no concurrent writers may touch it while it works.
 - After each merge, run the affected tests and the
-  shared production-contract tests (the `merge` scope of `scripts/validate.py`).
+  shared production-contract tests (the `merge` scope of `.github/scripts/validate.py`).
 - Run full validation once at `develop` integration completion, and again only when later
   `develop` changes invalidate that earlier full result.
 
@@ -55,16 +55,18 @@ teammate status, logs, or worktrees to decide whether work is complete.
 
 ## Layered validation
 
+Use `uv run cygnus --help` and `uv run poe --help` to inspect the installed CLI and tasks in the assigned worktree.
+
 Do not test documentation content, headings, links, counts or layout. Exercise runtime behavior and keep machine inputs in configuration files.
 
-`scripts/validate.py` runs tests, shell checks and proof checks. Ordo handles Git and Python lint separately. The facade docstring defines the scopes (`ticket`, `merge`, `full`,
+`.github/scripts/validate.py` runs tests, shell checks and proof checks. Ordo handles Git and Python lint separately. The facade docstring defines the scopes (`ticket`, `merge`, `full`,
 `proof`). A skipped check is evidence of a limited run and is never reported as
 passed.
 
 ## Proof-build protocol and CI cache
 
 Lean dependency preparation and Frontier compilation are implemented by
-`scripts/prepare_proofs.py`; the `proof` CI job in
+`proofs/tools/prepare_proofs.py`; the `proof` CI job in
 `.github/workflows/validate.yml` records the cache-hit flag and elapsed seconds
 in `GITHUB_STEP_SUMMARY`. Report cold and warm timings separately and do not
 claim a speedup without them.

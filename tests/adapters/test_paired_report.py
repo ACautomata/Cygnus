@@ -1,8 +1,6 @@
 """Tests for the paired-confidence summary assembler, renderer, and CLI."""
 
-import importlib.util
 import json
-from pathlib import Path
 
 import pytest
 
@@ -15,6 +13,7 @@ from cygnus.adapters.paired_records import (
     SolveSegmentRecord,
 )
 from cygnus.adapters.paired_report import PairedSummaryReport
+from cygnus.cli.report_paired_confidence import PairedReportCommand
 from cygnus.reward.confidence_paths import ConfidenceRequestPath
 from cygnus.reward.model import ParseStatus
 from tests.adapters.test_paired_eval import PairedEvaluationFixture
@@ -25,25 +24,14 @@ from tests.adapters.test_paired_eval import (
     ScriptedResponseGenerator,
 )
 
-ROOT = Path(__file__).resolve().parents[2]
-
 
 class ReportFixtures:
-    """Builds summary artifacts and loads the report command module."""
+    """Builds summary artifacts."""
 
     def run_full(self, tmp_path):
         harness = PairedHarness(tmp_path)
         harness.run(ScriptedResponseGenerator(PairedEvaluationFixture().full_script()))
         return harness
-
-    def load_command_module(self):
-        path = ROOT / "scripts" / "report_paired_confidence.py"
-        spec = importlib.util.spec_from_file_location(
-            "report_paired_confidence", path
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
 
 
 def test_summary_assembler_counts_missing_pairs_without_fabricating(tmp_path):
@@ -135,7 +123,7 @@ def test_report_cli_writes_markdown_and_json_audit(tmp_path):
     harness = ReportFixtures().run_full(tmp_path)
     output = tmp_path / "paired-report.md"
     json_output = tmp_path / "paired-report.json"
-    command = ReportFixtures().load_command_module().PairedReportCommand()
+    command = PairedReportCommand()
 
     exit_code = command.run(
         [
@@ -162,7 +150,7 @@ def test_report_cli_rejects_an_invalid_summary_without_traceback(
 ):
     bad = tmp_path / "summary.json"
     bad.write_text(json.dumps({"metadata": {}}), encoding="utf-8")
-    command = ReportFixtures().load_command_module().PairedReportCommand()
+    command = PairedReportCommand()
 
     exit_code = command.run(["--summary", str(bad)])
 

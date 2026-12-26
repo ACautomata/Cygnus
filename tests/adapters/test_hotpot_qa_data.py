@@ -16,7 +16,7 @@ from tests.adapters.fakes import (
     RecordingParquetWriter,
     TokenTableTokenizer,
 )
-from tests.adapters.test_cli import ScriptModuleLoader
+from cygnus.cli.build_hotpot_qa import HotpotQaBuild
 
 MODIFIED_PROBLEM = (
     "Question: Which film did the director of Film X make next? \n\n"
@@ -346,7 +346,6 @@ class SplitDatasetLibrary:
 
 
 def test_build_command_exports_train_and_test_and_writes_manifest(tmp_path):
-    module = ScriptModuleLoader().load("build_hotpot_qa")
     store = InMemoryParquetStore()
     library = SplitDatasetLibrary(
         {
@@ -354,7 +353,7 @@ def test_build_command_exports_train_and_test_and_writes_manifest(tmp_path):
             "test": HotpotQaDataFixture().upstream_dataset_rows(2, "te"),
         }
     )
-    command = module.HotpotQaBuild(
+    command = HotpotQaBuild(
         dataset_library=library,
         writer=store,
         reader=store,
@@ -378,7 +377,6 @@ def test_build_command_exports_train_and_test_and_writes_manifest(tmp_path):
 
 
 def test_build_command_full_validation_rejects_small_exports(tmp_path):
-    module = ScriptModuleLoader().load("build_hotpot_qa")
     store = InMemoryParquetStore()
     library = SplitDatasetLibrary(
         {
@@ -386,7 +384,7 @@ def test_build_command_full_validation_rejects_small_exports(tmp_path):
             "test": HotpotQaDataFixture().upstream_dataset_rows(2, "te"),
         }
     )
-    command = module.HotpotQaBuild(
+    command = HotpotQaBuild(
         dataset_library=library,
         writer=store,
         reader=store,

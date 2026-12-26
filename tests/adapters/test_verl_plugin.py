@@ -1,7 +1,6 @@
 """Behavior of the verl plugin and its launcher boundary."""
 
 import asyncio
-
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,22 +12,13 @@ from cygnus.verl.integration import CygnusPlugin
 
 ROOT = Path(__file__).resolve().parents[2]
 ST_CONFIG = ROOT / "configs" / "verl" / "rubric-rlcr-st.yaml"
-SYNC_LAUNCHER = ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
 
 
-def test_st_arm_recipe_and_launcher_enable_the_segment_loss_mode():
+def test_st_arm_recipe_enables_the_segment_loss_mode():
     config = ST_CONFIG.read_text(encoding="utf-8")
-    launcher = SYNC_LAUNCHER.read_text(encoding="utf-8")
 
     assert "actor_rollout_ref.actor.loss_agg_mode: token-mean" in config
     assert "algorithm.adv_estimator: grpo" in config
-    assert 'SEGMENT_LOSS_MODE="joint_token_mean"' in launcher
-    assert 'export CYGNUS_SEGMENT_LOSS_MODE="${SEGMENT_LOSS_MODE}"' in launcher
-    assert 'export CYGNUS_SCORING_LOSS_WEIGHT="${SCORING_LOSS_WEIGHT}"' in launcher
-    assert "env_vars.CYGNUS_SEGMENT_LOSS_MODE=" in launcher
-    assert "env_vars.CYGNUS_SCORING_LOSS_WEIGHT=" in launcher
-    # Only the st arm sets the joint loss mode; the old arm never does.
-    assert launcher.count('SEGMENT_LOSS_MODE="joint_token_mean"') == 1
 
 
 def test_plugin_registers_st_only_for_consistent_arm(monkeypatch):

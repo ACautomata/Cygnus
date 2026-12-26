@@ -13,7 +13,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "check_arm_symmetry.py"
 RECIPE = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
 MODEL = "/mnt/models/qwen2.5-math-7b"
 DATA = "/mnt/data/big-math-digits-tabc"
@@ -31,7 +30,7 @@ class RecordRun:
     ):
         args = [
             sys.executable,
-            str(SCRIPT),
+            "-m", "cygnus.cli", "train", "arm-symmetry",
             "record",
             "--arm",
             arm,

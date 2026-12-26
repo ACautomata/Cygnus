@@ -16,7 +16,7 @@
 #
 # This file contains the paper recipe only. Runtime values (model path, data
 # path, run directories, total steps, smoke-run batch reductions) are appended
-# by scripts/launch_rubric_rlcr_cygnus.sh and override these keys.
+# by uv run poe train-rubric-rlcr and override these keys.
 #
 # One step: 64 prompts x 32 rollouts = 2048 rollouts.
 # 0.5 epoch over the 30,000-problem train split = 15,000 problems ~= 234 steps.

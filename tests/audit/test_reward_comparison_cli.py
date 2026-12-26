@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-COMMAND = ROOT / "scripts/audit_information_state.py"
 
 
 def test_unified_cli_runs_every_declared_candidate_and_records_elimination(tmp_path):
@@ -14,7 +13,7 @@ def test_unified_cli_runs_every_declared_candidate_and_records_elimination(tmp_p
     output = tmp_path / "reward-report.json"
 
     result = subprocess.run(
-        [sys.executable, str(COMMAND), "--input", str(source), "--output", str(output), "--reward-comparison"],
+        [sys.executable, "-m", "cygnus.cli", "audit", "information", "--input", str(source), "--output", str(output), "--reward-comparison"],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
 
@@ -56,7 +55,7 @@ def test_unified_cli_runs_every_declared_candidate_and_records_elimination(tmp_p
 def test_cli_without_flag_keeps_t2_report_shape(tmp_path):
     output = tmp_path / "t2.json"
     result = subprocess.run(
-        [sys.executable, str(COMMAND), "--input", str(ROOT / "examples/audit/joint-policy-stochastic-inversion.json"), "--output", str(output)],
+        [sys.executable, "-m", "cygnus.cli", "audit", "information", "--input", str(ROOT / "examples/audit/joint-policy-stochastic-inversion.json"), "--output", str(output)],
         cwd=ROOT, capture_output=True, text=True, check=False,
     )
     assert result.returncode == 1

@@ -1,7 +1,7 @@
 """One arm's deployment record and the launch-time symmetry precheck.
 
 The launcher persists each arm's deployment to the run directory so the second
-arm can be compared against it, and ``scripts/check_arm_symmetry.py`` exposes
+arm can be compared against it, and ``cygnus train arm-symmetry`` exposes
 the comparison as a standalone command. These tests drive the record value
 object, the file adapter, and the script the way the launcher does.
 """
@@ -21,7 +21,6 @@ from cygnus.adapters.verl_config import (
 )
 
 ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / "scripts" / "check_arm_symmetry.py"
 RECIPE = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
 
 
@@ -46,7 +45,7 @@ scenario = ArmDeploymentFileScenario()
 class ScriptRun:
     def __call__(self, *args: str):
         return subprocess.run(
-            [sys.executable, str(SCRIPT), *args],
+            [sys.executable, "-m", "cygnus.cli", "train", "arm-symmetry", *args],
             cwd=ROOT,
             env={**os.environ, "PYTHONPATH": str(ROOT)},
             capture_output=True,

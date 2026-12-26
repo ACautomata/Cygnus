@@ -6,7 +6,7 @@ import json
 from cygnus.adapters.health_audit import HealthAuditReader, HealthAuditWriter
 from cygnus.adapters.health_evidence import HealthEvidenceReportService
 from cygnus.health.bootstrap import BootstrapConfig
-from scripts.report_health_evidence import HealthEvidenceReportCommand
+from cygnus.cli import main
 from tests.adapters.test_health_comparison import scenario
 
 import pytest
@@ -111,8 +111,8 @@ def test_cli_composes_labels_confidence_pairing_bootstrap_and_history(tmp_path):
     json_path = tmp_path / "evidence.json"
     report_path = tmp_path / "evidence.txt"
 
-    code = HealthEvidenceReportCommand().run(
-        [
+    code = main(
+        ["report", "health-evidence",
             "--before-audit",
             str(before_dir / "health_rollouts.jsonl"),
             "--after-audit",
@@ -197,8 +197,8 @@ def test_cli_composes_labels_confidence_pairing_bootstrap_and_history(tmp_path):
 
     second_path = tmp_path / "evidence-repeat.json"
     assert (
-        HealthEvidenceReportCommand().run(
-            [
+        main(
+            ["report", "health-evidence",
                 "--before-audit",
                 str(before_dir / "health_rollouts.jsonl"),
                 "--after-audit",
@@ -237,8 +237,8 @@ def test_aggregate_only_history_returns_insufficient_evidence_without_intervals(
     json_path = tmp_path / "history.json"
     report_path = tmp_path / "history.txt"
 
-    code = HealthEvidenceReportCommand().run(
-        [
+    code = main(
+        ["report", "health-evidence",
             "--history-aggregate",
             str(history_path),
             "--output-json",
@@ -275,8 +275,8 @@ def test_empty_deduplicated_view_is_explicit_without_erasing_full_view(tmp_path)
         encoding="utf-8",
     )
 
-    report = HealthEvidenceReportCommand().run(
-        [
+    report = main(
+        ["report", "health-evidence",
             "--before-audit",
             str(before_dir / "health_rollouts.jsonl"),
             "--after-audit",
@@ -325,8 +325,8 @@ def test_saved_run_configuration_and_readable_diagnostic_details_are_included(tm
         )
 
     assert (
-        HealthEvidenceReportCommand().run(
-            [
+        main(
+            ["report", "health-evidence",
                 "--before-audit",
                 str(before_dir / "health_rollouts.jsonl"),
                 "--after-audit",
@@ -411,8 +411,8 @@ def test_after_only_train_overlap_is_excluded_from_every_deduplicated_view(
         output = case / "evidence.json"
 
         assert (
-            HealthEvidenceReportCommand().run(
-                [
+            main(
+                ["report", "health-evidence",
                     "--before-audit",
                     str(before_dir / "health_rollouts.jsonl"),
                     "--after-audit",
@@ -483,8 +483,8 @@ def test_record_order_and_unmatched_rollouts_do_not_swap_bootstrap_labels(tmp_pa
     output = tmp_path / "reordered.json"
 
     assert (
-        HealthEvidenceReportCommand().run(
-            [
+        main(
+            ["report", "health-evidence",
                 "--before-audit",
                 str(before_dir / "health_rollouts.jsonl"),
                 "--after-audit",
@@ -588,8 +588,8 @@ def test_cli_serializes_mixed_missing_and_completed_finish_reason_buckets(tmp_pa
                 handle.write(json.dumps(row) + "\n")
 
     output = tmp_path / "evidence.json"
-    code = HealthEvidenceReportCommand().run(
-        [
+    code = main(
+        ["report", "health-evidence",
             "--before-audit",
             str(tmp_path / "before" / "health_rollouts.jsonl"),
             "--after-audit",
@@ -648,8 +648,8 @@ def test_single_audit_file_selects_each_checkpoint_attempt_and_strict_mode(tmp_p
         report["configuration"]["selection"]["before"]["reason"]
     )
     assert report["paired_outcomes"]["counts"]["gained"] == 1
-    assert HealthEvidenceReportCommand().run([]) == 0
-    assert HealthEvidenceReportCommand().run(["--strict-evidence"]) == 3
+    assert main(["report", "health-evidence"]) == 0
+    assert main(["report", "health-evidence", "--strict-evidence"]) == 3
 
 
 def test_explicit_partial_attempt_is_not_reported_as_complete(tmp_path):
@@ -694,7 +694,7 @@ def test_explicit_partial_attempt_is_not_reported_as_complete(tmp_path):
         assert "expected 4" in selection["reason"]
         assert "found 1" in selection["reason"]
     output = tmp_path / "partial.json"
-    assert HealthEvidenceReportCommand().run([
+    assert main(["report", "health-evidence",
         "--before-audit", str(audit_path),
         "--after-audit", str(audit_path),
         "--before-step", "10",

@@ -31,7 +31,7 @@ from cygnus.adapters.scoring_segment import (
 from cygnus.reward.model import ParseStatus
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
-from scripts.build_health_slice import HealthSliceBuildCommand
+from cygnus.cli.build_health_slice import HealthSliceBuildCommand
 
 from cygnus.adapters.health_audit import HealthAuditFactory
 from cygnus.adapters import health_audit
