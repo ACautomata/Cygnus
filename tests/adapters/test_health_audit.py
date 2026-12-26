@@ -21,7 +21,7 @@ from cygnus.adapters.health_reconciliation import (
 )
 from tests.adapters.test_health import HealthRunnerHarness
 
-from scripts.audit_health import HealthAuditCommand
+from cygnus.cli import main
 from cygnus.adapters import health_audit
 import subprocess
 import sys
@@ -229,7 +229,7 @@ def test_audit_cli_accepts_an_explicit_attempt_id(tmp_path, fixture, capsys):
     aggregate = dict(json.loads(path.read_text()), attempt_id="chosen")
     path.write_text(json.dumps(aggregate) + "\n")
 
-    assert HealthAuditCommand().run([
+    assert main(["audit", "health",
         "--run-dir", str(tmp_path), "--step", "10", "--attempt-id", "chosen"
     ]) == 0
     assert json.loads(capsys.readouterr().out)["attempt_id"] == "chosen"
@@ -669,7 +669,7 @@ def test_cli_prints_machine_readable_reconciliation_and_needs_no_training(
 
     fixture.save(tmp_path)
 
-    code = HealthAuditCommand().run(["--run-dir", str(tmp_path), "--step", "10"])
+    code = main(["audit", "health", "--run-dir", str(tmp_path), "--step", "10"])
 
     assert code == 0
     output = json.loads(capsys.readouterr().out)
@@ -724,11 +724,11 @@ def test_cli_is_executable_from_a_source_checkout_without_pytest_imports(
 ):
 
     fixture.save(tmp_path)
-    script = Path(__file__).resolve().parents[2] / "scripts" / "audit_health.py"
+    root = Path(__file__).resolve().parents[2]
 
     completed = subprocess.run(
-        [sys.executable, str(script), "--run-dir", str(tmp_path), "--step", "10"],
-        cwd=tmp_path,
+        [sys.executable, "-m", "cygnus.cli", "audit", "health", "--run-dir", str(tmp_path), "--step", "10"],
+        cwd=root,
         capture_output=True,
         text=True,
         check=False,
@@ -736,3 +736,21 @@ def test_cli_is_executable_from_a_source_checkout_without_pytest_imports(
 
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout)["status"] == "matched"
+
+
+def test_cli_strict_gate_rejects_aggregate_only_history(tmp_path, fixture, capsys):
+    fixture.save(tmp_path)
+    (tmp_path / "health_rollouts.jsonl").unlink()
+    args = ["audit", "health", "--run-dir", str(tmp_path), "--step", "10"]
+
+    assert main(args) == 0
+    row = json.loads(capsys.readouterr().out)
+    assert row["status"] == "insufficient_evidence"
+    assert row["recomputed"] is None
+
+    assert main([*args, "--strict-evidence"]) == 2
+    error = json.loads(capsys.readouterr().out)
+    assert error["status"] == "error"
+    assert error["step"] == 10
+    assert "aggregate-only" in error["message"]
+    assert "recomputed" not in error

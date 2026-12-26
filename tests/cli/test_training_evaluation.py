@@ -8,7 +8,8 @@ from wsgiref.simple_server import make_server
 import pytest
 
 from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
-from scripts.eval_math import EvaluationRun, PaperEvalCommand
+from cygnus.cli import main
+from cygnus.cli.eval_math import EvaluationRun, PaperEvalCommand
 from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 
 from cygnus.adapters.generator import OpenAIModelCatalog
@@ -88,7 +89,7 @@ def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(tmp_path, monk
     checkpoint = TrainingRunFixture().write(run_dir)
     captured = {}
     monkeypatch.setattr(
-        "scripts.eval_math.OpenAIModelCatalog.verify_checkpoint",
+        "cygnus.cli.eval_math.OpenAIModelCatalog.verify_checkpoint",
         lambda self, urls, served, expected: None,
     )
 
@@ -133,7 +134,7 @@ def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tm
     TrainingRunFixture().write(run_dir)
     captured = {}
     monkeypatch.setattr(
-        "scripts.eval_math.OpenAIModelCatalog.verify_checkpoint",
+        "cygnus.cli.eval_math.OpenAIModelCatalog.verify_checkpoint",
         lambda self, urls, served, expected: None,
     )
 
@@ -143,7 +144,7 @@ def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tm
 
     monkeypatch.setattr(EvaluationRun, "run", record_run)
     real_argv = [
-        "scripts/eval_math.py",
+        "cygnus", "eval", "math",
         "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
         "--model", "rubric-rlcr",
         "--training-run-dir", str(run_dir),
@@ -152,8 +153,8 @@ def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(tm
     ]
     monkeypatch.setattr(sys, "argv", real_argv)
 
-    assert PaperEvalCommand().run() == 0
-    assert captured["launch"]["argv"] == real_argv[1:]
+    assert main() == 0
+    assert captured["launch"]["argv"] == real_argv[3:]
 
 
 class TrainingEvaluationScenario:
@@ -203,7 +204,7 @@ def test_bound_evaluation_has_a_fixed_output_and_auditable_argv(tmp_path, monkey
     TrainingRunFixture().write(run_dir)
     reports = []
     monkeypatch.setattr(
-        "scripts.eval_math.OpenAIModelCatalog.verify_checkpoint",
+        "cygnus.cli.eval_math.OpenAIModelCatalog.verify_checkpoint",
         lambda self, urls, served, expected: None,
     )
 
@@ -305,7 +306,7 @@ def test_eval_command_rejects_a_served_model_from_another_checkpoint(
     run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
     TrainingRunFixture().write(run_dir)
     monkeypatch.setattr(
-        "scripts.eval_math.OpenAIModelCatalog.list_models",
+        "cygnus.cli.eval_math.OpenAIModelCatalog.list_models",
         lambda self, base_url, timeout: [
             {"id": "wrong-checkpoint", "root": "/another/checkpoint"}
         ],

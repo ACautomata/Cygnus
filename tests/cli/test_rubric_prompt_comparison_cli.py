@@ -1,6 +1,6 @@
 """The fixed-checkpoint old/new rubric comparison CLI seam.
 
-Traced production paths: scripts/eval_rubric_prompt_comparison.py,
+Traced production paths: cygnus/cli/eval_rubric_prompt_comparison.py,
 cygnus/adapters/prompt_comparison.py, and
 cygnus/evaluation/prompt_comparison.py.
 """
@@ -20,7 +20,7 @@ from cygnus.evaluation.prompt_comparison import (
     ScoringResponseQuality,
 )
 from cygnus.reward.rubric import Rubric
-from scripts.eval_rubric_prompt_comparison import RubricPromptComparisonCommand
+from cygnus.cli.eval_rubric_prompt_comparison import RubricPromptComparisonCommand
 from cygnus.cli.report_rubric_prompt_comparison import RubricPromptComparisonReportCommand
 from tests.adapters.fakes import StaticDatasetLoader
 from tests.adapters.test_paired_eval import AnswerJudge, PairedEvaluationFixture

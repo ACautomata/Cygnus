@@ -1,8 +1,9 @@
-import importlib.util
 import json
 from pathlib import Path
 
 import pytest
+
+from cygnus.cli.compare_paper_eval import PaperComparisonCommand
 
 from cygnus.adapters.paper_comparison import (
     EvaluationSummary,
@@ -79,13 +80,6 @@ class ComparisonFixtures:
             paths[model_name] = path
         return paths
 
-    def load_command_module(self):
-        path = ROOT / "scripts" / "compare_paper_eval.py"
-        spec = importlib.util.spec_from_file_location("compare_paper_eval", path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
-        return module
-
 
 def test_comparison_command_writes_paper_and_cygnus_metrics_side_by_side(
     tmp_path,
@@ -93,7 +87,7 @@ def test_comparison_command_writes_paper_and_cygnus_metrics_side_by_side(
     fixtures = ComparisonFixtures()
     paths = fixtures.write_results(tmp_path)
     output = tmp_path / "comparison.md"
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     exit_code = command.run(
         [
@@ -132,7 +126,7 @@ def test_comparison_rejects_a_smoke_result_as_a_full_paper_result(tmp_path):
     payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
     payload["results"][0]["n"] = 20
     paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     exit_code = command.run(
         [
@@ -156,7 +150,7 @@ def test_comparison_rejects_a_missing_benchmark(tmp_path):
         row for row in payload["results"] if row["dataset"] != "GPQA"
     ]
     paths["RLVR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     exit_code = command.run(
         [
@@ -178,7 +172,7 @@ def test_comparison_rejects_a_result_whose_summary_model_disagrees_with_label(tm
     payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
     payload["summary"]["models"][0]["model"] = "RLVR-math"
     paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     with pytest.raises(ValueError, match="RLCR-math.*summary.*model"):
         EvaluationSummary.load(paths["RLCR-math"], expected_model="RLCR-math")
@@ -190,7 +184,7 @@ def test_comparison_rejects_a_row_model_that_disagrees_with_the_label(tmp_path):
     payload = json.loads(paths["RLVR-math"].read_text(encoding="utf-8"))
     payload["results"][0]["model"] = "RLCR-math"
     paths["RLVR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     with pytest.raises(ValueError, match="RLVR-math.*row model"):
         EvaluationSummary.load(paths["RLVR-math"], expected_model="RLVR-math")
@@ -216,7 +210,7 @@ def test_comparison_rejects_an_id_average_with_the_wrong_dataset_count(tmp_path)
     payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
     payload["summary"]["models"][0]["id_average"]["datasets"] = 2
     paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     summary = EvaluationSummary.load(paths["RLCR-math"], "RLCR-math")
     with pytest.raises(ValueError, match="RLCR-math.*id_average.*expected 3.*found 2"):
@@ -234,7 +228,7 @@ def test_comparison_rejects_a_null_ood_average(tmp_path):
     payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
     payload["summary"]["models"][0]["ood_average"] = None
     paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     with pytest.raises(ValueError, match="RLCR-math.*ood_average"):
         EvaluationSummary.load(paths["RLCR-math"], "RLCR-math")
@@ -246,7 +240,7 @@ def test_comparison_rejects_duplicate_dataset_rows(tmp_path):
     payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
     payload["results"].append(dict(payload["results"][0]))
     paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     with pytest.raises(ValueError, match="RLCR-math.*duplicate.*MATH-500"):
         EvaluationSummary.load(paths["RLCR-math"], "RLCR-math")
@@ -258,7 +252,7 @@ def test_comparison_rejects_an_average_that_disagrees_with_its_rows(tmp_path):
     payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
     payload["summary"]["models"][0]["id_average"]["accuracy"] = 0.99
     paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     summary = EvaluationSummary.load(paths["RLCR-math"], "RLCR-math")
     with pytest.raises(ValueError, match="RLCR-math.*id_average.*accuracy"):
@@ -275,7 +269,7 @@ def test_comparison_cli_prints_one_line_error_without_traceback(tmp_path, capsys
     paths = fixtures.write_results(tmp_path)
     broken = tmp_path / "broken.json"
     broken.write_text('{"results": [', encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     exit_code = command.run(
         [
@@ -295,7 +289,7 @@ def test_comparison_cli_prints_one_line_error_without_traceback(tmp_path, capsys
 
 
 def test_comparison_cli_reports_a_missing_file_without_traceback(tmp_path, capsys):
-    command = fixtures_command = ComparisonFixtures().load_command_module().PaperComparisonCommand()
+    command = fixtures_command = PaperComparisonCommand()
     missing = tmp_path / "missing.json"
 
     exit_code = command.run(
@@ -317,7 +311,7 @@ def test_comparison_lists_rubric_rlcr_beside_baselines_with_na_paper_numbers(tmp
     fixtures = ComparisonFixtures()
     paths = fixtures.write_results(tmp_path, extra_models=("rubric-rlcr",))
     output = tmp_path / "comparison.md"
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     exit_code = command.run(
         [
@@ -359,7 +353,7 @@ def test_comparison_prints_provenance_and_per_dataset_failure_counts(tmp_path, c
     payload["results"][0]["reask_count"] = 29
     payload["results"][0]["judge_parse_failures"] = 1
     paths["RLCR-math"].write_text(json.dumps(payload), encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     exit_code = command.run(
         [
@@ -383,7 +377,7 @@ def test_comparison_cli_rejects_a_corrupt_reference_without_traceback(tmp_path, 
     paths = fixtures.write_results(tmp_path)
     bad_reference = tmp_path / "bad-reference.json"
     bad_reference.write_text('{"datasets": [', encoding="utf-8")
-    command = fixtures.load_command_module().PaperComparisonCommand()
+    command = PaperComparisonCommand()
 
     exit_code = command.run(
         [

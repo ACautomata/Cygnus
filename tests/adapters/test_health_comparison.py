@@ -12,7 +12,7 @@ from cygnus.adapters.health_audit import (
 )
 from cygnus.adapters.health_comparison import HealthUpstreamComparison
 
-from scripts.compare_health_protocols import HealthComparisonCommand
+from cygnus.cli import main
 import asyncio
 from tests.adapters.test_health import HealthRunnerHarness
 
@@ -314,8 +314,8 @@ def test_cli_reads_only_saved_rollouts_and_train_question_jsonl(tmp_path, capsys
     train_path.write_text(json.dumps({"question": "overlap"}) + "\n", encoding="utf-8")
     output_path = tmp_path / "comparison.json"
 
-    code = HealthComparisonCommand().run(
-        [
+    code = main(
+        ["audit", "health-protocols",
             "--audit",
             str(tmp_path / "health_rollouts.jsonl"),
             "--step",

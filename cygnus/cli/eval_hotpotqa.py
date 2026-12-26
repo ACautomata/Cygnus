@@ -36,8 +36,8 @@ from cygnus.adapters.eval import (
     RubricScoringStrategy,
 )
 from cygnus.adapters.generator import (
-    OpenAIModelCatalog,
     OpenAICompatibleGenerator,
+    OpenAIModelCatalog,
     RoundRobinGenerator,
 )
 from cygnus.adapters.hotpot_qa_data import ParquetRowReader, ParquetRowReaderPort
@@ -61,6 +61,7 @@ from cygnus.adapters.metrics import (
 )
 from cygnus.adapters.prompts import PaperPromptCatalog
 from cygnus.adapters.scorer import OpenAICompatibleScorer
+from cygnus.cli.evaluation import EvaluationSetup
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.policy import DomainPolicyCatalog
@@ -75,6 +76,7 @@ class HotpotQaEvalCommand:
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         raw_argv = list(argv) if argv is not None else sys.argv[1:]
+        setup = EvaluationSetup(SystemExit)
         args = self.build_parser().parse_args(raw_argv)
         run_dir = args.run_dir or args.run_dir_option
         if args.run_dir and args.run_dir_option:
@@ -98,7 +100,7 @@ class HotpotQaEvalCommand:
         dataset = contract.dataset_spec()
         parquet_path = contract.test_parquet_path(args.test_parquet)
         served_model = args.served_model or model.model_id
-        urls = self.endpoint_urls(args.base_url)
+        urls = setup.endpoint_urls(args.base_url)
         if args.concurrency < 1:
             raise SystemExit("concurrency must be at least 1")
         launch = HotpotQaEvaluationLaunch(binding)
@@ -114,7 +116,7 @@ class HotpotQaEvalCommand:
         except (OSError, ValueError, RuntimeError) as error:
             raise SystemExit(str(error)) from error
 
-        generator = self.build_generator(urls, served_model, args.timeout)
+        generator = setup.build_generator(urls, served_model, args.timeout)
         if args.dry_run:
             print(f"BOUND_EVAL {binding.checkpoint_dir} rows=500")
             return 0
@@ -156,30 +158,6 @@ class HotpotQaEvalCommand:
         self.print_rows(rows)
         self.print_summary(PaperSummary.from_rows(rows, [dataset]))
         return 0
-
-    def endpoint_urls(self, value: str) -> tuple[str, ...]:
-        urls = tuple(url.strip() for url in value.split(",") if url.strip())
-        if not urls:
-            raise SystemExit("at least one --base-url endpoint is required")
-        return urls
-
-    def build_generator(
-        self,
-        urls: Sequence[str],
-        served_model: str,
-        timeout: float,
-    ) -> OpenAICompatibleGenerator | RoundRobinGenerator:
-        generators = [
-            OpenAICompatibleGenerator(
-                base_url=url,
-                model=served_model,
-                timeout_seconds=timeout,
-            )
-            for url in urls
-        ]
-        if len(generators) == 1:
-            return generators[0]
-        return RoundRobinGenerator(generators)
 
     def build_evaluator(
         self,

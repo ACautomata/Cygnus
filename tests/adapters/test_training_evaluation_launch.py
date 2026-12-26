@@ -6,7 +6,7 @@ from cygnus.adapters.training_evaluation import (
     TrainingEvaluationBinding,
     TrainingEvaluationLaunch,
 )
-from tests.adapters.test_training_evaluation import TrainingRunFixture
+from tests.cli.test_training_evaluation import TrainingRunFixture
 
 
 class RecordingReportRunner:

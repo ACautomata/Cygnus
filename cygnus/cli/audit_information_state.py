@@ -20,16 +20,16 @@ Exit codes: ``0`` means no refutation (or an evidence-gate report),
 
 Usage::
 
-    python scripts/audit_information_state.py \
+    cygnus audit information \
         --input examples/audit/det-verifier-minimal.json \
         --output /path/outside/repo/report.json
-    python scripts/audit_information_state.py \
+    cygnus audit information \
         --input examples/audit/joint-policy-stochastic-inversion.json \
         --output /path/outside/repo/t2.json
-    python scripts/audit_information_state.py \
+    cygnus audit information \
         --input examples/audit/reward-comparison-study.json \
         --output /path/outside/repo/t3.json --reward-comparison
-    python scripts/audit_information_state.py \
+    cygnus audit information \
         --input examples/audit/real-material-spec125.json \
         --output /path/outside/repo/t6.json
 
@@ -64,10 +64,6 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-SOURCE_ROOT = Path(__file__).resolve().parents[1]
-if str(SOURCE_ROOT) not in sys.path:
-    sys.path.insert(0, str(SOURCE_ROOT))
-
 from cygnus.adapters.information_audit import AuditReportSerializer, ClaimDocumentReader
 from cygnus.adapters.joint_policy import JointPolicyDocumentReader, JointPolicyReport
 from cygnus.adapters.real_material_audit import (
@@ -79,6 +75,9 @@ from cygnus.audit.policy_optimization import PolicyOptimizationRunner
 from cygnus.audit.real_material import RealMaterialAuditor
 from cygnus.audit.service import InformationStateAuditor
 from cygnus.audit.study import EstimatorStudyRunner
+
+
+SOURCE_ROOT = Path(__file__).resolve().parents[2]
 
 
 class InformationAuditCommand:
@@ -161,6 +160,7 @@ class InformationAuditCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
+            prog="cygnus audit information",
             description=(
                 "Enumerate a frozen finite joint law and audit conditional Brier "
                 "risk, expected paper reward, and information-state claims."
@@ -194,7 +194,3 @@ class InformationAuditCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return InformationAuditCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
