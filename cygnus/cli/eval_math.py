@@ -7,7 +7,7 @@ the Llama judge are separate endpoints::
         --served-model-name rlcr-math --port 8000
     vllm serve meta-llama/Llama-3.1-8B-Instruct \
         --served-model-name llama-judge --port 8001
-    uv run python scripts/eval_math.py \
+    uv run cygnus eval math \
         --config configs/eval/paper-all.json \
         --model RLCR-math --served-model rlcr-math \
         --base-url http://127.0.0.1:8000/v1 \
@@ -20,7 +20,7 @@ The T7 math-only flow is unchanged: the default config is
 
 Full eight-dataset comparison runs (``configs/eval/paper-all.json`` or
 ``configs/eval/paper-all-external.json``) serve one checkpoint with
-``scripts/serve_eval_replicas.sh`` and the Llama-3.1-8B-Instruct judge on a
+``uv run poe serve-eval-replicas`` and the Llama-3.1-8B-Instruct judge on a
 separate port, then pass ``--judge-base-url`` / ``--judge-served-model``.
 The external preset expands ``CYGNUS_EVAL_OUTPUT_ROOT``,
 ``CYGNUS_RLCR_CHECKPOINT``, ``CYGNUS_RLVR_CHECKPOINT``,
@@ -37,7 +37,7 @@ into ``runs/evaluation/global_step_234/``; ``--limit``, ``--datasets`` and
 nonempty before evaluation can begin.
 Afterwards compare ``summary.json`` files side by side::
 
-    uv run python scripts/compare_paper_eval.py \
+    uv run cygnus eval compare-paper \
         --result RLCR-math=<rlcr>/summary.json \
         --result RLVR-math=<rlvr>/summary.json \
         --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json
@@ -45,7 +45,7 @@ Afterwards compare ``summary.json`` files side by side::
 For the final T11 cross-stack report and spec hypothesis verdict, pass the
 T10 run's ``report.json`` (written by ``cygnus report rubric-rlcr``)::
 
-    uv run python scripts/compare_paper_eval.py \
+    uv run cygnus eval compare-paper \
         --result RLCR-math=<rlcr>/summary.json \
         --result RLVR-math=<rlvr>/summary.json \
         --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json \
@@ -65,7 +65,6 @@ from pathlib import Path
 from typing import Sequence
 
 from cygnus.adapters.datasets import (
-    DatasetSpec,
     HuggingFaceDatasetLoader,
 )
 from cygnus.adapters.eval import (
@@ -81,16 +80,8 @@ from cygnus.adapters.eval import (
     RubricScoringStrategy,
 )
 from cygnus.adapters.generator import (
-    OpenAIModelCatalog,
     OpenAICompatibleGenerator,
-    RoundRobinGenerator,
-)
-from cygnus.adapters.judge import (
-    ExactMatchJudge,
-    JudgeCatalog,
-    JudgePrompt,
-    LlmCorrectnessJudge,
-    MathCorrectnessJudge,
+    OpenAIModelCatalog,
 )
 from cygnus.adapters.metrics import (
     EvaluationRow,
@@ -105,15 +96,14 @@ from cygnus.adapters.training_evaluation import (
     TrainingEvaluationBinding,
     TrainingEvaluationLaunch,
 )
+from cygnus.cli.evaluation import EvaluationSetup
+from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
 from cygnus.reward.rules import (
     AnswerExtractor,
-    OutcomeJudge,
 )
-
-from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 
 
 class PaperEvalCommand:
@@ -121,11 +111,12 @@ class PaperEvalCommand:
 
     def run(self, argv: Sequence[str] | None = None) -> int:
         argv = list(argv) if argv is not None else sys.argv[1:]
+        setup = EvaluationSetup(SystemExit)
         args = self.build_parser().parse_args(argv)
         config = EvaluationConfigLoader(
             environment=dict(os.environ)
         ).load(Path(args.config))
-        model = self.select_models(config, args.model)[0]
+        model = setup.select_models(config, args.model)[0]
         try:
             binding = (
                 TrainingEvaluationBinding.load(Path(args.training_run_dir))
@@ -145,9 +136,9 @@ class PaperEvalCommand:
                 args.output, args.limit, args.datasets
             )
             model = replace(model, model_id=str(launch.checkpoint_dir))
-        datasets = self.select_datasets(config, args.datasets, args.limit)
+        datasets = setup.select_datasets(config, args.datasets, args.limit)
         served_model = args.served_model or model.model_id
-        urls = self.endpoint_urls(args.base_url)
+        urls = setup.endpoint_urls(args.base_url)
         concurrency = (
             config.concurrency
             if args.concurrency is None
@@ -174,11 +165,11 @@ class PaperEvalCommand:
             except (OSError, ValueError, RuntimeError) as error:
                 raise SystemExit(str(error)) from error
 
-        generator = self.build_generator(urls, served_model, args.timeout)
+        generator = setup.build_generator(urls, served_model, args.timeout)
         needs_llm_judge = any(
             dataset.correctness == "llm" for dataset in datasets
         )
-        judge_catalog = self.build_judge_catalog(
+        judge_catalog = setup.build_judge_catalog(
             config, args, needs_llm_judge
         )
         evaluator = PaperEvaluation(
@@ -234,33 +225,6 @@ class PaperEvalCommand:
         if launch is not None:
             launch.run_report()
         return 0
-
-    def endpoint_urls(self, value: str) -> tuple[str, ...]:
-        """Split a comma-separated endpoint list and reject an empty result."""
-        urls = tuple(
-            url.strip() for url in value.split(",") if url.strip()
-        )
-        if not urls:
-            raise SystemExit("at least one --base-url endpoint is required")
-        return urls
-
-    def build_generator(
-        self,
-        urls: Sequence[str],
-        served_model: str,
-        timeout: float,
-    ) -> OpenAICompatibleGenerator | RoundRobinGenerator:
-        generators = [
-            OpenAICompatibleGenerator(
-                base_url=url,
-                model=served_model,
-                timeout_seconds=timeout,
-            )
-            for url in urls
-        ]
-        if len(generators) == 1:
-            return generators[0]
-        return RoundRobinGenerator(generators)
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
@@ -351,78 +315,6 @@ class PaperEvalCommand:
             help="per-request HTTP timeout in seconds",
         )
         return parser
-
-    def select_models(
-        self, config: EvaluationConfig, name: str
-    ) -> tuple[ModelSpec, ...]:
-        matches = tuple(
-            model for model in config.models if model.name == name
-        )
-        if not matches:
-            choices = ", ".join(model.name for model in config.models)
-            raise SystemExit(
-                f"unknown model {name!r}; config has: {choices}"
-            )
-        return matches
-
-    def select_datasets(
-        self,
-        config: EvaluationConfig,
-        names: str | None,
-        limit: int | None,
-    ) -> tuple[DatasetSpec, ...]:
-        known = {dataset.name: dataset for dataset in config.datasets}
-        if names is None:
-            selected = tuple(config.datasets)
-        else:
-            requested = [
-                name.strip() for name in names.split(",") if name.strip()
-            ]
-            unknown = [
-                name for name in requested if name not in known
-            ]
-            if unknown:
-                choices = ", ".join(known)
-                raise SystemExit(
-                    f"unknown dataset(s) {unknown}; config has: {choices}"
-                )
-            selected = tuple(known[name] for name in requested)
-
-        if limit is None:
-            return selected
-        return tuple(replace(dataset, limit=limit) for dataset in selected)
-
-    def build_judge_catalog(
-        self,
-        config: EvaluationConfig,
-        args: argparse.Namespace,
-        needs_llm_judge: bool,
-    ) -> JudgeCatalog:
-        llm_judge = None
-        if needs_llm_judge:
-            if args.judge_base_url is None:
-                raise SystemExit(
-                    "a selected dataset uses LLM correctness, but no "
-                    "--judge-base-url was given"
-                )
-            judge_generator = OpenAICompatibleGenerator(
-                base_url=args.judge_base_url,
-                model=args.judge_served_model or config.judge.model_id,
-                timeout_seconds=args.timeout,
-            )
-            llm_judge = LlmCorrectnessJudge(
-                generator=judge_generator,
-                prompt=JudgePrompt(),
-                answer_extractor=AnswerExtractor(),
-                settings=config.judge,
-            )
-        return JudgeCatalog(
-            math_judge=MathCorrectnessJudge(
-                AnswerExtractor(), OutcomeJudge()
-            ),
-            exact_judge=ExactMatchJudge(AnswerExtractor()),
-            llm_judge=llm_judge,
-        )
 
     def build_confidence_strategies(
         self,

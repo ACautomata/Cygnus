@@ -10,7 +10,7 @@ from cygnus.adapters.comparison_report import (
 )
 from cygnus.adapters.paper_comparison import EvaluationSummary, PaperReference
 from cygnus.evaluation.protocol import ProtocolEvidence
-from scripts.compare_paper_eval import PaperComparisonCommand
+from cygnus.cli.compare_paper_eval import PaperComparisonCommand
 
 
 ROOT = Path(__file__).resolve().parents[2]
