@@ -37,3 +37,6 @@ pythonpath = ["."]
 markers = [
     "proof: Lean proof audit tests; require a prepared Frontier build",
 ]
+
+[tool.poe.tasks]
+install-git-hooks = "bash .githooks/install.sh"

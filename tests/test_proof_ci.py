@@ -117,7 +117,7 @@ def test_proof_job_runs_the_shared_facade_command() -> None:
     job = ProofWorkflow().job()
     runs = ProofWorkflow().run_steps(job)
     assert any(
-        "uv run python scripts/validate.py" in command
+        "uv run python .github/scripts/validate.py" in command
         and "--scope full" in command
         and "--check proof" in command
         for command in runs
