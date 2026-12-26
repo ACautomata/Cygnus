@@ -10,6 +10,7 @@ from typing import Sequence
 
 COMMANDS = {
     "train grpo": "train_grpo",
+    "train rubric-rlcr-async": "train_rubric_async",
     "train rlcr": "train_rlcr",
     "train rubric-rlcr": "train_rubric_rlcr",
     "check release": "check_release",
