@@ -9,7 +9,7 @@ committed.
 Example on the training server::
 
     cd /openbayes/home/cygnus
-    PYTHONPATH=src /usr/bin/python3 src/scripts/build_health_slice.py \
+    uv run cygnus data build health-slice \
         --source-parquet data/big-math-digits/test.parquet \
         --output data/health-slice/health-slice-500.jsonl \
         --size 500
