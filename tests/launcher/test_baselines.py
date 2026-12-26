@@ -14,7 +14,7 @@ from cygnus.launcher.checkout import Checkout
 from cygnus.launcher.runtime import ProcessRunner, TrainingRuntime
 
 
-@pytest.mark.parametrize("family", ["grpo", "rlcr"])
+@pytest.mark.parametrize("family", ["grpo", "rlcr", "rubric-rlcr-async"])
 def test_paper_plan_ignores_ambient_bimodal_arm(family, tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
     monkeypatch.setenv("PLAN_ONLY", "1")
@@ -99,9 +99,12 @@ def deployment(tmp_path, monkeypatch):
     )
 
 
-def test_precheck_validates_recipe_without_starting_processes(deployment, tmp_path):
+@pytest.mark.parametrize("family", ["rlcr", "rubric-rlcr-async"])
+def test_precheck_validates_recipe_without_starting_processes(
+    family, deployment, tmp_path
+):
     runner = RecordingRunner()
-    launcher = BaselineLauncher("rlcr", runner)
+    launcher = BaselineLauncher(family, runner)
     env = dict(deployment, PRECHECK_ONLY="1")
     assert launcher.run(env) == 0
     assert launcher.run(dict(env, RECIPE_PATH=str(tmp_path / "bad"))) == 2
@@ -153,11 +156,12 @@ def test_real_launch_contract(
     assert "algorithm.adv_estimator=grpo" in (run / "recipe_overrides.txt").read_text()
 
 
+@pytest.mark.parametrize("family", ["rlcr", "rubric-rlcr-async"])
 def test_frozen_launch_runs_from_run_directory_and_preserves_legacy_script(
-    deployment, tmp_path
+    family, deployment, tmp_path
 ):
     runner = RecordingRunner(status=7)
-    launcher = BaselineLauncher("rlcr", runner)
+    launcher = BaselineLauncher(family, runner)
     assert launcher.run(deployment) == 7
     run = tmp_path / "runs/smoke"
     assert (run / "exit_code").read_text() == "7\n"
@@ -212,3 +216,71 @@ def test_rlcr_uses_tagged_dataset_and_records_resolved_settings(deployment, tmp_
     run = tmp_path / "runs/smoke"
     assert "RUN_NAME=smoke" in (run / "launch_env.txt").read_text()
     assert "reward_shape=paper" in (run / "plan.txt").read_text()
+
+
+def test_async_rejects_scoring_arm_before_sequence_check(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setenv("PLAN_ONLY", "1")
+    monkeypatch.setenv("TRAIN_BATCH", "3")
+    monkeypatch.setenv("ROLLOUT_N", "5")
+    monkeypatch.setenv("SCORING_ARM", "rubric-rlcr-st")
+    assert main(["train", "rubric-rlcr-async"]) == 2
+    assert "requires synchronous scoring" in capsys.readouterr().err
+    monkeypatch.delenv("SCORING_ARM")
+    assert main(["train", "rubric-rlcr-async"]) == 1
+    assert not list(tmp_path.iterdir())
+
+
+def test_async_scores_after_rollout_and_summarizes_evidence(deployment, tmp_path):
+    runner = RecordingRunner()
+    launcher = BaselineLauncher("rubric-rlcr-async", runner)
+    assert launcher.run(deployment) == 0
+    run = tmp_path / "runs/smoke"
+    argv, env, log = runner.calls[2]
+    options = dict(arg.split("=", 1) for arg in argv if "=" in arg)
+    assert options["trainer.v1.trainer_mode"] == "colocate_async"
+    sampler = "trainer.v1.sampler.custom_sampler."
+    assert options[sampler + "name"] == "CygnusDeferredScoringReplayBuffer"
+    assert options[sampler + "path"].endswith("/cygnus/adapters/deferred_sampling.py")
+    assert not any("agent_loop" in arg for arg in argv)
+    assert options["trainer.total_training_steps"] == "12"
+    assert options["trainer.save_freq"] == "12"
+    assert options["trainer.default_local_dir"] == str(tmp_path / "checkpoints/smoke")
+    assert options["actor_rollout_ref.rollout.max_model_len"] == "3584"
+    assert options["reward.num_workers"] == "8"
+    assert env["CYGNUS_CONFIDENCE_SOURCE"] == "none"
+    assert env["CYGNUS_HEALTH_ENABLED"] == "0"
+    assert env["CYGNUS_REWARD_SHAPE"] == "paper"
+    assert "CYGNUS_REWARD_TAU" not in env
+    assert "CYGNUS_REWARD_DOMAIN" not in env
+    assert env["CYGNUS_DEFERRED_SCORING"] == "1"
+    assert env["CYGNUS_REWARD_DIAGNOSTICS_DIR"] == str(
+        run / "reward_diagnostics_rollout"
+    )
+    assert env["CYGNUS_DEFERRED_DIAGNOSTICS_DIR"] == str(run / "reward_diagnostics")
+    ray = "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_"
+    assert options[ray + "SCORING_CONCURRENCY"] == '"64"'
+    assert (
+        options[ray + "REWARD_DIAGNOSTICS_DIR"] == env["CYGNUS_REWARD_DIAGNOSTICS_DIR"]
+    )
+    assert log == run / "train.log"
+    assert "rubric-rlcr-async.yaml" in (run / "env.txt").read_text()
+    assert "SCORING_MAX_TOKENS=512" in (run / "launch_env.txt").read_text()
+    assert [cmd[cmd.index("summarize") + 1 :] for cmd, _, _ in runner.calls[3:]] == [
+        [
+            "reward-diagnostics",
+            str(run / "reward_diagnostics"),
+            str(run / "reward_summary.json"),
+        ],
+        [
+            "scoring-costs",
+            str(run / "reward_summary.json"),
+            str(run / "metrics.jsonl"),
+            str(run / "scoring_costs.json"),
+        ],
+        [
+            "deferred-scoring",
+            str(run / "deferred_scoring"),
+            str(run / "deferred_scoring_summary.json"),
+        ],
+    ]
