@@ -331,6 +331,19 @@ def test_image_descriptions_are_reader_facing_glossary_text(repo: Path) -> None:
     assert "README.md:1:" in output and "README.md:2:" in output
 
 
+def test_inline_images_separate_words_and_preserve_heading_anchors(repo: Path) -> None:
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "# confidence ![diagram](https://example.org/image.svg) reward\n"
+        "[Top](#confidence--reward)\n"
+        'confidence <img src="https://example.org/image.svg" alt="RLVR"> reward\n',
+    )
+    assert ReadmeHarness.check(repo).splitlines() == [
+        "README.md:3: GLOSSARY.md _Avoid_ term 'RLVR'",
+    ]
+
+
 def test_actions_badges_match_the_workflow_file_and_declared_name(repo: Path) -> None:
     DocLayoutHarness.write_doc(
         repo,
@@ -399,6 +412,22 @@ def test_a_url_separates_words_in_a_glossary_phrase(repo: Path) -> None:
         repo, "README.md", "confidence https://example.org/RLVR reward\n"
     )
     ReadmeHarness.check(repo, valid=True)
+
+
+def test_repository_references_separate_words_in_a_glossary_phrase(repo: Path) -> None:
+    DocLayoutHarness.write_doc(repo, "cygnus/cli.py")
+    DocLayoutHarness.write_doc(repo, "dev.yaml")
+    DocLayoutHarness.write_doc(
+        repo,
+        "README.md",
+        "confidence scripts/validate.py reward\n"
+        "confidence `cygnus.cli` reward\n"
+        "confidence `--config=dev.yaml` reward\n"
+        "confidence **reward**\n",
+    )
+    assert ReadmeHarness.check(repo).splitlines() == [
+        "README.md:4: GLOSSARY.md _Avoid_ term 'confidence reward'",
+    ]
 
 
 def test_exact_canonical_spelling_retains_precedence_over_conflicting_aliases(

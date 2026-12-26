@@ -23,6 +23,9 @@ from markdown_it import MarkdownIt
 from check_support import CheckOutcome, FileWalk, GitFiles
 from doc_layout import POLICY_PATH, SKIPPED_DIRS, DocumentPolicy, PolicyError
 
+# Whitespace would join words on opposite sides into a glossary phrase.
+PROSE_SEPARATOR = "…"
+
 
 class RepositoryTree:
     """Files in the Git index that are also available in this checkout."""
@@ -96,7 +99,7 @@ class RepositoryTree:
         return None
 
     def mask_reference(self, match: re.Match[str]) -> str:
-        return " " if self.reference(match) else match[0]
+        return PROSE_SEPARATOR if self.reference(match) else match[0]
 
     def missing_references(self, text: str) -> Iterator[str]:
         for match in self.references.finditer(text):
@@ -225,16 +228,23 @@ class MarkdownDocument:
                 if child.type in ("text", "text_special", "code_inline"):
                     text.append(child.content)
                     literals.append(" " if in_link or html.in_link else child.content)
-                elif child.type == "html_inline":
-                    html.start = line
-                    html.feed(child.content)
+                elif child.type in ("image", "html_inline"):
+                    if child.type == "image":
+                        self.links.append(Link(line, child.attrs["src"], child.content))
+                    else:
+                        html.start = line
+                        previous = len(self.links)
+                        html.feed(child.content)
+                        if len(self.links) == previous or self.links[-1].alt is None:
+                            continue
+                    # Image descriptions are checked separately from the paragraph.
+                    text.append(PROSE_SEPARATOR)
+                    literals.append(PROSE_SEPARATOR)
                 elif child.type == "link_open":
                     in_link = True
                     self.links.append(Link(line, child.attrs["href"]))
                 elif child.type == "link_close":
                     in_link = False
-                elif child.type == "image":
-                    self.links.append(Link(line, child.attrs["src"], child.content))
                 elif child.type in ("softbreak", "hardbreak"):
                     text.append("\n")
                     literals.append("\n")
@@ -328,8 +338,7 @@ class ReadmeContractCheck:
 
     @classmethod
     def mask_urls(cls, text: str) -> str:
-        # Whitespace would join words on opposite sides into a glossary phrase.
-        return cls.bare_url.sub("…", text)
+        return cls.bare_url.sub(PROSE_SEPARATOR, text)
 
     @classmethod
     def check(cls, root: Path) -> CheckOutcome:
