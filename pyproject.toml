@@ -9,6 +9,9 @@ dependencies = [
     "wrapt>=2.5.2",
 ]
 
+[project.scripts]
+cygnus = "cygnus.cli:main"
+
 [project.entry-points."verl.plugins"]
 cygnus = "cygnus.verlplugin"
 

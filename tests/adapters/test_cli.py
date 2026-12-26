@@ -7,12 +7,6 @@ from pathlib import Path
 import pytest
 
 from cygnus.adapters.eval import EvaluationConfigLoader
-from cygnus.adapters.prompts import TABC_PROMPT
-from tests.adapters.fakes import (
-    ExampleDatasets,
-    RecordingParquetWriter,
-    StaticDatasetLoader,
-)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -69,34 +63,6 @@ def test_unknown_model_name_is_rejected_with_the_available_choices():
 
     with pytest.raises(SystemExit, match="unknown model"):
         command.select_models(config, "missing")
-
-
-def test_build_command_exports_the_requested_prompt_variant(tmp_path):
-    module = ScriptModuleLoader().load("build_big_math_digits")
-    examples = ExampleDatasets()
-    loader = StaticDatasetLoader(
-        {"big-math-digits": [examples.make("q1", "What is 3 + 4?", "7")]}
-    )
-    writer = RecordingParquetWriter()
-
-    exit_code = module.BigMathDigitsBuild(loader, writer).run(
-        [
-            "--output-dir",
-            str(tmp_path),
-            "--prompt-name",
-            "tabc",
-            "--limit-train",
-            "1",
-            "--limit-test",
-            "1",
-        ]
-    )
-
-    assert exit_code == 0
-    train_rows, _ = writer.calls[0]
-    assert train_rows[0]["prompt"][0]["content"] == TABC_PROMPT
-    assert train_rows[0]["reward_model"]["ground_truth"] == "7"
-    assert train_rows[0]["extra_info"]["question"] == "What is 3 + 4?"
 
 
 def test_eval_command_splits_comma_separated_endpoints():

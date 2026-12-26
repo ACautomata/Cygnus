@@ -1,6 +1,6 @@
 import json
 
-from scripts.fetch_paper_eval_data import PaperEvalDataFetcher
+from cygnus.cli.fetch_paper_eval_data import PaperEvalDataFetcher
 
 
 class FakeReader:
