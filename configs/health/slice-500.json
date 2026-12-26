@@ -7,5 +7,5 @@
   "size": 500,
   "selection": "first 500 rows in source parquet order",
   "output": "data/health-slice/health-slice-500.jsonl",
-  "build_command": "PYTHONPATH=src /usr/bin/python3 src/scripts/build_health_slice.py --source-parquet data/big-math-digits/test.parquet --output data/health-slice/health-slice-500.jsonl --size 500"
+  "build_command": "uv run cygnus data build health-slice --source-parquet data/big-math-digits/test.parquet --output data/health-slice/health-slice-500.jsonl --size 500"
 }

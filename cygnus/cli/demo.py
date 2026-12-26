@@ -127,11 +127,3 @@ class DemoCommand:
 
     def format_number(self, value: float | None) -> str:
         return "n/a" if value is None else f"{value:.3f}"
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    return DemoCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
