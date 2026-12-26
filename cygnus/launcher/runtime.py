@@ -47,6 +47,7 @@ class SequenceError(ValueError):
 @dataclass
 class TrainingRuntime:
     runner: Runner
+    dtk_path: str = '/opt/dtk/env.sh'
 
     def check_sequences(self, train_batch: str, rollout_n: str) -> int:
         count = int(train_batch) * int(rollout_n)
@@ -57,7 +58,7 @@ class TrainingRuntime:
         return count
 
     def dtk(self, argv: list[str]) -> list[str]:
-        return ["bash", "-c", 'source /opt/dtk/env.sh && exec "$@"', "cygnus", *argv]
+        return ["bash", "-c", f'source {shlex.quote(self.dtk_path)} && exec "$@"', "cygnus", *argv]
 
     def train(self, overrides: list[str], env: dict[str, str], log: Path | None) -> int:
         return self.runner.run(

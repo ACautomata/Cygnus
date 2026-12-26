@@ -80,3 +80,5 @@ class TestDeploymentTasks:
         assert tasks["check-verl"] == "python -m cygnus.cli check verl"
         assert tasks["train-grpo"] == "python -m cygnus.cli train grpo"
         assert tasks["train-rlcr"] == "python -m cygnus.cli train rlcr"
+        assert tasks["train-hotpotqa"] == "python -m cygnus.cli train hotpotqa-async"
+        assert tasks["serve-eval-replicas"] == "python -m cygnus.cli eval serve-replicas"

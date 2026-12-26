@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from cygnus.launcher.checkout import Checkout
+from cygnus.launcher.runtime import TrainingRuntime, ProcessRunner
 from cygnus.adapters.hotpot_qa_data import (
     HotpotQaInputContract,
     ParquetRowReader,
@@ -481,11 +482,12 @@ class HotpotQaLaunchContract:
     def __init__(self, settings: HotpotQaLaunchSettings) -> None:
         self.settings = settings
 
-    def validate(self) -> None:
+    def validate(self, *, check_paths: bool = True) -> None:
         settings = self.settings
         errors: list[str] = []
         self._validate_identity(errors)
-        self._validate_paths(errors)
+        if check_paths:
+            self._validate_paths(errors)
         if settings.experiment_mode in ("full", "smoke"):
             expected = {
                 key: (getattr(settings, attribute), wanted)
@@ -993,7 +995,7 @@ class HotpotQaFrozenRecordStore:
 
 
 class HotpotQaFrozenScriptWriter:
-    """Creates the per-run launcher copy once, pinning every launch input."""
+    """Pin run identity and paths. The CLI derives fixed budgets from the mode."""
 
     def __init__(
         self,
@@ -1004,32 +1006,9 @@ class HotpotQaFrozenScriptWriter:
         self.layout = layout
 
     def write_once(self) -> None:
-        target = self.layout.launch_script
-        if target.exists():
-            return
-        source = self.settings.launcher_script.read_text(encoding="utf-8")
-        pinned = self._pinned_values()
-        lines = source.splitlines(keepends=True)
-        missing: list[str] = []
-        for key, value in pinned.items():
-            replacement = f'{key}="{self._escape(value)}"\n'
-            matches = [
-                index
-                for index, line in enumerate(lines)
-                if line.startswith(f"{key}=")
-            ]
-            if matches:
-                lines[matches[0]] = replacement
-                for extra in reversed(matches[1:]):
-                    lines.pop(extra)
-            else:
-                missing.append(f'{key}="{self._escape(value)}"')
-        if missing:
-            insert_at = 1 if lines and lines[0].startswith("#!") else 0
-            block = [line + "\n" for line in missing]
-            lines[insert_at:insert_at] = block
-        target.write_text("".join(lines), encoding="utf-8")
-        target.chmod(0o755)
+        TrainingRuntime(ProcessRunner()).freeze(
+            self.layout.run_dir, "hotpotqa-async", self._pinned_values()
+        )
 
     def _pinned_values(self) -> dict[str, str]:
         settings = self.settings
@@ -1049,45 +1028,7 @@ class HotpotQaFrozenScriptWriter:
             "LAUNCHER_SCRIPT": str(settings.launcher_script),
             "INSTANCE_NAME": settings.instance_name,
             "PYTHON_EXECUTABLE": settings.python_executable,
-            "TOTAL_STEPS": str(settings.total_steps),
-            "TRAIN_BATCH": str(settings.train_batch),
-            "ROLLOUT_N": str(settings.rollout_n),
-            "MINI_BATCH": str(settings.mini_batch),
-            "MICRO_BATCH": str(settings.micro_batch),
-            "MAX_PROMPT_LEN": str(settings.max_prompt_len),
-            "MAX_RESPONSE_LEN": str(settings.max_response_len),
-            "MAX_MODEL_LEN": str(settings.max_model_len),
-            "SAVE_FREQ": str(settings.save_freq),
-            "RESUME_MODE": settings.resume_mode,
-            "HEALTH_ENABLED": "1" if settings.health_enabled else "0",
-            "CONFIDENCE_SOURCE": settings.confidence_source,
-            "REWARD_DOMAIN": settings.reward_domain,
-            "REWARD_SHAPE": settings.reward_shape,
-            "REWARD_TAU": (
-                "" if settings.reward_tau is None else str(settings.reward_tau)
-            ),
-            "DEFERRED_SCORING": "1" if settings.deferred_scoring else "0",
-            "SCORING_MAX_TOKENS": str(settings.scoring_max_tokens),
-            "SCORING_REASK_MAX_TOKENS": str(settings.scoring_reask_max_tokens),
-            "SCORING_CONCURRENCY": str(settings.scoring_concurrency),
-            "REWARD_NUM_WORKERS": str(settings.reward_num_workers),
-            "GPU_MEM_UTIL": str(settings.gpu_mem_util),
-            "TENSOR_PARALLEL": str(settings.tensor_parallel),
-            "OPTIMIZER_OFFLOAD": (
-                "true" if settings.optimizer_offload else "false"
-            ),
-            "FSDP_OFFLOAD_POLICY": (
-                "true" if settings.fsdp_offload_policy else "false"
-            ),
         }
-
-    def _escape(self, value: str) -> str:
-        return (
-            value.replace("\\", "\\\\")
-            .replace('"', '\\"')
-            .replace("$", "\\$")
-            .replace("`", "\\`")
-        )
 
 
 class HotpotQaPreparedRun:
