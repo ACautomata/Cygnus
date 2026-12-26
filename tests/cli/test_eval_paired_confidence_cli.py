@@ -1,6 +1,6 @@
 """Paired CLI seam.
 
-Traced production paths: scripts/eval_paired_confidence.py and
+Traced production paths: cygnus/cli/eval_paired_confidence.py and
 cygnus/adapters/saved_solve_pairing.py.
 """
 
@@ -13,7 +13,7 @@ from cygnus.adapters.datasets import DatasetSpec, EvalExample
 from cygnus.adapters.eval import EvaluationConfigLoader
 from cygnus.adapters.judge import JudgeCatalog
 from cygnus.reward.reflective import ReflectiveRubric
-from scripts.eval_paired_confidence import PairedConfidenceEvalCommand
+from cygnus.cli.eval_paired_confidence import PairedConfidenceEvalCommand
 from tests.adapters.fakes import StaticDatasetLoader
 from tests.adapters.test_paired_eval import PairedEvaluationFixture
 from tests.adapters.test_paired_eval import (
@@ -391,7 +391,9 @@ def test_saved_training_smoke_rejects_an_ambiguous_solve_set(tmp_path):
     command, arguments, _ = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
     arguments = arguments[:-2]
 
-    assert command.run(arguments) == 2
+    with pytest.raises(SystemExit) as result:
+        command.run(arguments)
+    assert result.value.code == 2
     assert not harness.generator.requests
 
 

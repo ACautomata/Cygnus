@@ -11,18 +11,16 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
-from cygnus.adapters.datasets import DatasetLoader, DatasetSpec, HuggingFaceDatasetLoader
-from cygnus.adapters.eval import EvaluationConfig, EvaluationConfigLoader, ModelSpec
-from cygnus.adapters.generator import Generator, OpenAICompatibleGenerator, OpenAIModelCatalog, RoundRobinGenerator
-from cygnus.adapters.judge import ExactMatchJudge, JudgeCatalog, LlmCorrectnessJudge, JudgePrompt, MathCorrectnessJudge
+from cygnus.adapters.datasets import DatasetLoader, HuggingFaceDatasetLoader
+from cygnus.adapters.eval import EvaluationConfigLoader
+from cygnus.adapters.generator import Generator, OpenAIModelCatalog
 from cygnus.adapters.prompt_comparison import RubricPromptComparisonRun
 from cygnus.adapters.prompts import PaperPromptCatalog
+from cygnus.cli.evaluation import EvaluationSetup
 from cygnus.reward.prompt_comparison import RubricComparisonPromptCatalog
-from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
 
 GeneratorFactory = Callable[[Sequence[str], str, float], Generator]
 
@@ -39,9 +37,10 @@ class RubricPromptComparisonCommand:
         model_catalog: OpenAIModelCatalog | None = None,
     ) -> None:
         self.environment = dict(os.environ) if environment is None else dict(environment)
+        self.setup = EvaluationSetup(prompt_comparison=True)
         self.real_model_evidence = generator_factory is None
-        self.generator_factory = generator_factory or self.build_generator
-        self.judge_catalog_factory = judge_catalog_factory or self.build_judge_catalog
+        self.generator_factory = generator_factory or self.setup.build_generator
+        self.judge_catalog_factory = judge_catalog_factory or self.setup.build_judge_catalog
         self.dataset_loader = dataset_loader or HuggingFaceDatasetLoader()
         self.model_catalog = model_catalog or OpenAIModelCatalog()
 
@@ -65,11 +64,9 @@ class RubricPromptComparisonCommand:
         try:
             config = EvaluationConfigLoader(environment=self.environment).load(Path(args.config))
             model = next(model for model in config.models if model.name == args.model)
-            datasets = self.select_datasets(config, args.datasets, args.limit)
+            datasets = self.setup.select_datasets(config, args.datasets, args.limit)
             served_model = args.served_model or model.model_id
-            urls = tuple(url.strip() for url in args.base_url.split(",") if url.strip())
-            if not urls:
-                raise ValueError("at least one --base-url endpoint is required")
+            urls = self.setup.endpoint_urls(args.base_url)
             self.model_catalog.verify_checkpoint(urls, served_model, model.model_id, args.timeout)
             generator = self.generator_factory(urls, served_model, args.timeout)
             needs_llm_judge = any(dataset.correctness == "llm" for dataset in datasets)
@@ -100,34 +97,6 @@ class RubricPromptComparisonCommand:
         print(f"PROMPT_COMPARISON\trecords={len(records)}")
         print(f"OUTPUT\t{output_dir}")
         return 0
-
-    def select_datasets(self, config: EvaluationConfig, names: str | None, limit: int | None):
-        known = {dataset.name: dataset for dataset in config.datasets}
-        selected = config.datasets if names is None else tuple(
-            known[name.strip()] for name in names.split(",") if name.strip()
-        )
-        if limit is not None:
-            return tuple(replace(dataset, limit=limit) for dataset in selected)
-        return selected
-
-    def build_generator(self, urls, served_model, timeout):
-        generators = [OpenAICompatibleGenerator(url, served_model, timeout) for url in urls]
-        return generators[0] if len(generators) == 1 else RoundRobinGenerator(generators)
-
-    def build_judge_catalog(self, config, args, needs_llm_judge):
-        llm_judge = None
-        if needs_llm_judge:
-            if not args.judge_base_url:
-                raise ValueError("a selected dataset needs --judge-base-url")
-            llm_judge = LlmCorrectnessJudge(
-                OpenAICompatibleGenerator(args.judge_base_url, args.judge_served_model or config.judge.model_id, args.timeout),
-                JudgePrompt(), AnswerExtractor(), config.judge,
-            )
-        return JudgeCatalog(
-            math_judge=MathCorrectnessJudge(AnswerExtractor(), OutcomeJudge()),
-            exact_judge=ExactMatchJudge(AnswerExtractor()),
-            llm_judge=llm_judge,
-        )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

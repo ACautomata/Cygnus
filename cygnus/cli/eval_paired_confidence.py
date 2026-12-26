@@ -13,7 +13,7 @@ The command writes ``solve_segments.jsonl``, ``confidence_records.jsonl``, and
 ``cygnus report paired-confidence``::
 
     vllm serve <checkpoint> --served-model-name rubric-rlcr-st --port 8000
-    uv run python scripts/eval_paired_confidence.py \
+    uv run cygnus eval paired-confidence \
         --config configs/eval/rubric-rlcr-st-paired.json \
         --model rubric-rlcr-st \
         --base-url http://127.0.0.1:8000/v1 \
@@ -27,39 +27,30 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Mapping, Sequence
 
 from cygnus.adapters.datasets import (
     DatasetLoader,
-    DatasetSpec,
     HuggingFaceDatasetLoader,
 )
 from cygnus.adapters.eval import (
     EvaluationConfig,
     EvaluationConfigLoader,
-    ModelSpec,
 )
 from cygnus.adapters.generator import (
     Generator,
-    OpenAICompatibleGenerator,
     OpenAIModelCatalog,
-    RoundRobinGenerator,
 )
 from cygnus.adapters.judge import (
-    ExactMatchJudge,
     JudgeCatalog,
-    JudgePrompt,
-    LlmCorrectnessJudge,
-    MathCorrectnessJudge,
 )
 from cygnus.adapters.paired_eval import PairedEvaluationRun
 from cygnus.adapters.paired_records import PairedExample
-from cygnus.adapters.saved_solve_pairing import SavedTrainingSolveImporter
 from cygnus.adapters.prompts import PaperPromptCatalog
+from cygnus.adapters.saved_solve_pairing import SavedTrainingSolveImporter
+from cygnus.cli.evaluation import EvaluationSetup
 from cygnus.reward.confidence_paths import TrainingPromptRequestBuilder
-from cygnus.reward.rules import AnswerExtractor, OutcomeJudge
 
 GeneratorFactory = Callable[[Sequence[str], str, float], Generator]
 JudgeCatalogFactory = Callable[
@@ -82,18 +73,19 @@ class PairedConfidenceEvalCommand:
         self.environment = (
             dict(os.environ) if environment is None else dict(environment)
         )
+        self.setup = EvaluationSetup()
         self.real_model_evidence = generator_factory is None
         self.model_catalog = model_catalog or OpenAIModelCatalog()
         self.generator_factory = (
-            generator_factory or self.build_generator
+            generator_factory or self.setup.build_generator
         )
         self.judge_catalog_factory = (
-            judge_catalog_factory or self.build_judge_catalog
+            judge_catalog_factory or self.setup.build_judge_catalog
         )
         self.dataset_loader = dataset_loader or HuggingFaceDatasetLoader()
         self.training_prompt_builder = training_prompt_builder
 
-    def build_parser(self) -> argparse.ArgumentParser:
+    def build_parser(self, argv: Sequence[str] | None = None) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
             description=(
                 "Run the paired dual-path confidence evaluation: one saved "
@@ -175,7 +167,7 @@ class PairedConfidenceEvalCommand:
         parser.add_argument(
             "--saved-solve-key",
             default=None,
-            required="--saved-training-solve" in sys.argv[1:],
+            required="--saved-training-solve" in (sys.argv[1:] if argv is None else argv),
             help="the one solve rollout key to reuse for the two-path smoke",
         )
         parser.add_argument(
@@ -187,15 +179,15 @@ class PairedConfidenceEvalCommand:
         return parser
 
     def run(self, argv: Sequence[str] | None = None) -> int:
-        args = self.build_parser().parse_args(argv)
+        args = self.build_parser(argv).parse_args(argv)
         try:
             config = EvaluationConfigLoader(
                 environment=self.environment
             ).load(Path(args.config))
-            model = self.select_models(config, args.model)[0]
-            datasets = self.select_datasets(config, args.datasets, args.limit)
+            model = self.setup.select_models(config, args.model)[0]
+            datasets = self.setup.select_datasets(config, args.datasets, args.limit)
             served_model = args.served_model or model.model_id
-            urls = self.endpoint_urls(args.base_url)
+            urls = self.setup.endpoint_urls(args.base_url)
             needs_llm_judge = any(
                 dataset.correctness == "llm" for dataset in datasets
             )
@@ -323,101 +315,6 @@ class PairedConfidenceEvalCommand:
                 else None
             ),
         }
-
-    def endpoint_urls(self, value: str) -> tuple[str, ...]:
-        urls = tuple(
-            url.strip() for url in value.split(",") if url.strip()
-        )
-        if not urls:
-            raise ValueError("at least one --base-url endpoint is required")
-        return urls
-
-    def select_models(
-        self, config: EvaluationConfig, name: str
-    ) -> tuple[ModelSpec, ...]:
-        matches = tuple(
-            model for model in config.models if model.name == name
-        )
-        if not matches:
-            choices = ", ".join(model.name for model in config.models)
-            raise ValueError(
-                f"unknown model {name!r}; config has: {choices}"
-            )
-        return matches
-
-    def select_datasets(
-        self,
-        config: EvaluationConfig,
-        names: str | None,
-        limit: int | None,
-    ) -> tuple[DatasetSpec, ...]:
-        known = {dataset.name: dataset for dataset in config.datasets}
-        if names is None:
-            selected = tuple(config.datasets)
-        else:
-            requested = [
-                name.strip() for name in names.split(",") if name.strip()
-            ]
-            unknown = [name for name in requested if name not in known]
-            if unknown:
-                choices = ", ".join(known)
-                raise ValueError(
-                    f"unknown dataset(s) {unknown}; config has: {choices}"
-                )
-            selected = tuple(known[name] for name in requested)
-        if limit is None:
-            return selected
-        return tuple(replace(dataset, limit=limit) for dataset in selected)
-
-    def build_generator(
-        self,
-        urls: Sequence[str],
-        served_model: str,
-        timeout: float,
-    ) -> Generator:
-        generators = [
-            OpenAICompatibleGenerator(
-                base_url=url,
-                model=served_model,
-                timeout_seconds=timeout,
-            )
-            for url in urls
-        ]
-        if len(generators) == 1:
-            return generators[0]
-        return RoundRobinGenerator(generators)
-
-    def build_judge_catalog(
-        self,
-        config: EvaluationConfig,
-        args: argparse.Namespace,
-        needs_llm_judge: bool,
-    ) -> JudgeCatalog:
-        llm_judge = None
-        if needs_llm_judge:
-            if args.judge_base_url is None:
-                raise ValueError(
-                    "a selected dataset uses LLM correctness, but no "
-                    "--judge-base-url was given"
-                )
-            judge_generator = OpenAICompatibleGenerator(
-                base_url=args.judge_base_url,
-                model=args.judge_served_model or config.judge.model_id,
-                timeout_seconds=args.timeout,
-            )
-            llm_judge = LlmCorrectnessJudge(
-                generator=judge_generator,
-                prompt=JudgePrompt(),
-                answer_extractor=AnswerExtractor(),
-                settings=config.judge,
-            )
-        return JudgeCatalog(
-            math_judge=MathCorrectnessJudge(
-                AnswerExtractor(), OutcomeJudge()
-            ),
-            exact_judge=ExactMatchJudge(AnswerExtractor()),
-            llm_judge=llm_judge,
-        )
 
     def print_summary(
         self, pairs: Sequence[PairedExample], output_dir: Path

@@ -18,7 +18,7 @@ from cygnus.adapters.hotpotqa_report import (
     HotpotQaRunIdentityReader,
 )
 from cygnus.evaluation.criteria import CriterionStatus
-from scripts.eval_hotpotqa import HotpotQaEvalCommand
+from cygnus.cli.eval_hotpotqa import HotpotQaEvalCommand
 from scripts.export_hotpotqa_checkpoint import HotpotQaCheckpointExportCommand
 from cygnus.adapters.hotpotqa_checkpoint import (
     HotpotQaCheckpointExporter,
@@ -32,7 +32,7 @@ from cygnus.adapters.hotpotqa_evaluation import (
     HotpotQaTestDatasetLoader,
 )
 
-TRACED_EVAL = "scripts/eval_hotpotqa.py"
+TRACED_EVAL = "cygnus/cli/eval_hotpotqa.py"
 TRACED_EXPORT = "scripts/export_hotpotqa_checkpoint.py"
 TRACED_CHECKPOINT = "cygnus/adapters/hotpotqa_checkpoint.py"
 
@@ -447,10 +447,10 @@ def test_eval_command_verifies_served_checkpoint_and_records_full_protocol(
         verifications.append((tuple(urls), served_model, Path(checkpoint)))
 
     monkeypatch.setattr(
-        "scripts.eval_hotpotqa.OpenAIModelCatalog.verify_checkpoint", verify
+        "cygnus.cli.eval_hotpotqa.OpenAIModelCatalog.verify_checkpoint", verify
     )
     monkeypatch.setattr(
-        "scripts.eval_hotpotqa.EvaluationRun.run",
+        "cygnus.cli.eval_hotpotqa.EvaluationRun.run",
         lambda run, *args, **kwargs: evaluator_run(run, *args, **kwargs),
     )
 
@@ -535,9 +535,9 @@ def test_eval_command_refuses_to_run_when_served_model_root_differs(
         called = True
 
     monkeypatch.setattr(
-        "scripts.eval_hotpotqa.OpenAIModelCatalog.verify_checkpoint", verify
+        "cygnus.cli.eval_hotpotqa.OpenAIModelCatalog.verify_checkpoint", verify
     )
-    monkeypatch.setattr("scripts.eval_hotpotqa.EvaluationRun.run", unexpected_run)
+    monkeypatch.setattr("cygnus.cli.eval_hotpotqa.EvaluationRun.run", unexpected_run)
 
     with pytest.raises(SystemExit, match="different root"):
         HotpotQaEvalCommand(reader=RecordingRowsReader(TestRowFactory().rows())).run(
@@ -561,7 +561,7 @@ def test_eval_command_rejects_a_smoke_run_before_verifying_served_model(
         verified = True
 
     monkeypatch.setattr(
-        "scripts.eval_hotpotqa.OpenAIModelCatalog.verify_checkpoint", verify
+        "cygnus.cli.eval_hotpotqa.OpenAIModelCatalog.verify_checkpoint", verify
     )
 
     with pytest.raises(SystemExit, match="full"):
@@ -578,8 +578,8 @@ def test_eval_launch_journal_rejects_a_different_checkpoint_and_output(tmp_path)
     fixture.complete_checkpoint()
     binding = HotpotQaEvaluationBinding.load(fixture.runs_dir)
     launch = HotpotQaEvaluationLaunch(binding)
-    launch.write_journal(["scripts/eval_hotpotqa.py"], 12288)
-    launch.write_journal(["scripts/eval_hotpotqa.py"], 12288)
+    launch.write_journal(["cygnus", "eval", "hotpotqa"], 12288)
+    launch.write_journal(["cygnus", "eval", "hotpotqa"], 12288)
 
     with pytest.raises(ValueError, match="output directory"):
         launch.binding.validate_launch(tmp_path / "other")
@@ -589,7 +589,7 @@ def test_eval_launch_journal_rejects_a_different_checkpoint_and_output(tmp_path)
     journal["checkpoint_step"] = 234
     journal_path.write_text(json.dumps(journal), encoding="utf-8")
     with pytest.raises(ValueError, match="different checkpoint"):
-        launch.write_journal(["scripts/eval_hotpotqa.py"], 12288)
+        launch.write_journal(["cygnus", "eval", "hotpotqa"], 12288)
 
 
 class FakeModelMerger:

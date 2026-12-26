@@ -7,6 +7,11 @@ from typing import Sequence
 
 
 COMMANDS = {
+    "eval compare-paper": "compare_paper_eval",
+    "eval prompt-comparison": "eval_rubric_prompt_comparison",
+    "eval paired-confidence": "eval_paired_confidence",
+    "eval hotpotqa": "eval_hotpotqa",
+    "eval math": "eval_math",
     "data build big-math-digits": "build_big_math_digits",
     "data build health-slice": "build_health_slice",
     "data build hotpotqa": "build_hotpot_qa",
