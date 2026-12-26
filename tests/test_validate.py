@@ -286,7 +286,7 @@ def test_repository_shell_scripts_pass_shell_syntax_check() -> None:
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["checks"][0]["status"] == "passed"
-    assert "launch_rubric_rlcr_cygnus.sh" in payload["checks"][0]["output"]
+    assert "install.sh" in payload["checks"][0]["output"]
 
 
 def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> None:

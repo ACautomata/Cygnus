@@ -164,20 +164,3 @@ def test_preset_yaml_is_a_flat_scalar_mapping():
             assert isinstance(value, (bool, int, float, str)), (
                 f"{name}.yaml key {key!r} is not a scalar"
             )
-
-
-def test_rubric_launcher_scales_the_overlong_buffer_for_smoke_runs():
-    text = (
-        ROOT / "scripts" / "launch_rubric_rlcr_cygnus.sh"
-    ).read_text(encoding="utf-8")
-
-    assert "OVERLONG_BUFFER_LEN=${OVERLONG_BUFFER_LEN:-}" in text
-    assert (
-        '"reward.reward_kwargs.max_resp_len=${MAX_RESPONSE_LEN}"' in text
-    )
-    assert (
-        '"reward.reward_kwargs.overlong_buffer_cfg.len='
-        '${OVERLONG_BUFFER_LEN}"' in text
-    )
-    assert '"${OVERLONG_ARGS[@]}"' in text
-    assert "run_time_overlong_args" in text
