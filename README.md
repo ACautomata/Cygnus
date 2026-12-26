@@ -1,1 +1,143 @@
 # Cygnus
+
+[![Validate][badge]][workflow]
+
+Cygnus 是研究推理模型置信度的训练框架。模型先解题，再按一组固定的通用检查项（rubric）
+给自己的解答打分。模型用**置信度**表示它认为最终答案正确的概率。训练时，置信度参与奖励计算。
+
+[快速开始](#快速开始) · [方法](#方法对照) · [审计](#离线健康审计) · [评测](#数学评测) ·
+[训练](#训练) · [贡献](#贡献) · [术语表](GLOSSARY.md) · [Lean 证明](proofs/README.md)
+
+## 快速开始
+
+**本地即可运行，无需 GPU 或模型服务。** 安装 uv 和 Python 3.10 或更高版本后，在仓库根目录执行以下命令。
+首次安装依赖可能需要联网，之后可离线运行示例。
+
+```bash
+uv sync
+uv run python -m cygnus.cli
+```
+
+[示例程序](cygnus/cli.py)读取[六条解答](examples/rubric-rlcr-rollouts.jsonl)和
+[预写的打分文本](examples/scripted-scorer.json)，逐条打印奖励。用最后两行核对结果。
+
+```text
+calibration n=6 AUROC=1.000 Brier=0.174 ECE=0.262
+reward_shape=paper tau=0.200
+```
+
+这些指标只描述六条固定样例。示例不训练模型，也不生成 checkpoint。
+[项目配置](pyproject.toml)列出了运行依赖 `math-verify==0.7.0` 和 `pyyaml>=6`。
+
+## 方法对照
+
+在本仓库中，**标准 GRPO** 只根据格式和答案正确性计算奖励。**RLCR** 让模型在回答中同时报告置信度，
+并在奖励中加入 [Brier 项][reward]。Cygnus 默认沿用论文代码的奖励形状。置信度越接近目标值，Brier 项越高。
+
+示例中的 `r2` 和 `r5` 都符合格式要求，但答案都错了，目标值为 0。
+`r2` 的置信度为 0.8，奖励为 0.680。`r5` 的置信度为 0.2，更接近目标值，因此奖励更高（0.980）。
+
+- [`rubric-rlcr`][scoring] 将置信度移到解题段之后的打分段。只有解题段接收策略梯度。
+- [`rubric-rlcr-st`][segments] 也训练有效的打分段，打分段的奖励只用 Brier 项。
+  解题段与打分段分别按题目成组，各自计算 GRPO advantage，共享模型权重。
+
+推理时，这两种方法都[按需提供置信度][on-demand]，常规解题响应不含置信度。
+请求置信度时，模型要额外生成打分段，成本高于 RLCR 在同一响应中报告置信度的做法。
+
+## 离线健康审计
+
+**没有训练日志**也可以运行[审计测试](tests/adapters/test_health_audit.py)。测试会临时生成记录，检查复算结果。
+
+```bash
+uv run pytest -q \
+  tests/adapters/test_health_audit.py
+```
+
+**已有训练记录**时，将 `RUN_DIR` 设为存放以下三份文件的目录。把命令中的 10 换成这批记录对应的训练步数。
+
+- `health_metrics.jsonl` 存放原汇总。
+- `health_rollouts.jsonl` 存放逐样本审计记录。
+- `health_payloads.jsonl` 存放记录引用的原文。
+
+```bash
+uv run python \
+  scripts/audit_health.py \
+  --run-dir "$RUN_DIR" --step 10
+```
+
+双峰奖励还需传入 `--reward-shape bimodal` 和原来的 `--reward-tau` 值。
+[审计程序](scripts/audit_health.py)只读取本地记录，无需加载模型。可根据输出中的 `status` 判断复算结果。
+
+- `matched` 表示逐样本复算与原汇总一致。
+- `insufficient_evidence` 表示证据不足。只有汇总时，无法还原逐样本分布。
+
+固定健康切片用于跟踪训练，不能替代独立留出测试。
+
+## 数学评测
+
+**需要外部模型服务和数据。** 准备[默认配置](configs/eval/math-paper.json)中的 MATH-500 和 Big-Math-Digits
+数据集，用 `RLCR-math` 对应的 checkpoint 启动 vLLM 的 OpenAI 兼容服务。
+将服务中的模型名设为 `rlcr-math`，将 `POLICY_URL` 设为以 `/v1` 结尾的服务地址。
+以下命令用 `--with` 临时添加评测所需的 `datasets` 包。
+
+```bash
+uv run --with datasets \
+  python scripts/eval_math.py \
+  --model RLCR-math \
+  --served-model rlcr-math \
+  --base-url "$POLICY_URL"
+```
+
+在配置的 `output_dir` 下，进入 `RLCR-math` 目录查看生成记录 `generations.jsonl` 和汇总 `summary.json`。
+其他任务见[评测配置](configs/eval/)。
+
+## 训练
+
+**[训练脚本](scripts/launch_rubric_rlcr_cygnus.sh)需要八卡 DCU 实例。** 远程运行时先通过 SSH 登录。
+确认 DTK 环境可用且 PyTorch 能识别全部八张卡，
+再准备 verl-das、[verl 补丁](patches/verl/README.md)、Ray 和 vLLM。
+挂载模型、数据集与健康切片，为 checkpoint 准备可写的持久卷目录。
+
+- 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/two-arm-recipes.md)分别启动。
+- 训练打分段时，设置 `SCORING_ARM=rubric-rlcr-st` 以选用[分段训练配置](configs/verl/rubric-rlcr-st.yaml)，
+  不要同时设置 `REWARD_ARM`。
+
+仓库不附带训练产物。checkpoint、样本和数据集保存在持久卷。
+实验日志和最终运行记录发布到 [GitHub Releases](https://github.com/ACautomata/Cygnus/releases)。
+
+## 仓库导航
+
+- 查概念与出处，见[术语表](GLOSSARY.md)、[RLCR 论文解读](docs/wiki/rlcr/README.md)和[相关工作](docs/wiki/related/README.md)。
+- 核对实现，见[设计决策](docs/adr/)与[奖励计算](cygnus/reward/)。
+- 核对证明，见[分段训练的主张与定理][research]和 [Lean 证明包](proofs/README.md)。
+  分段训练的证明只覆盖给定假设下的有限代数，训练效果和分布式实现的正确性仍需另行验证。
+
+## 贡献
+
+先建 GitHub issue，再按 [Git Flow 贡献指南](docs/agents/contribution-policy.md)
+从 `develop` 切出 `feature/<issue>-<slug>` 分支。
+每次克隆仓库后安装一次 Git hooks，提交前运行[工单检查](docs/agents/workspace-protocol.md)。
+
+```bash
+bash scripts/install_git_hooks.sh
+uv run python scripts/validate.py \
+  --scope ticket
+```
+
+提交信息和 PR 标题遵循 Conventional Commits。向 `develop` 提交 PR，在正文关联 issue。
+更多协作规则见 [AGENTS.md](AGENTS.md)。
+
+## 引用与许可证
+
+引用 RLCR 方法时请注明原论文
+[*Beyond Binary Rewards: Training LMs to Reason About Their Uncertainty*][paper]
+（arXiv:2507.16806v2）。Cygnus 采用 [GPL-3.0](LICENSE) 许可证。
+
+[badge]: https://github.com/ACautomata/Cygnus/actions/workflows/validate.yml/badge.svg?event=pull_request
+[workflow]: https://github.com/ACautomata/Cygnus/actions/workflows/validate.yml
+[paper]: https://arxiv.org/html/2507.16806v2
+[scoring]: docs/adr/0001-scoring-segment-is-inference-only.md
+[reward]: docs/adr/0002-reward-follows-paper-code.md
+[on-demand]: docs/adr/0005-confidence-on-demand.md
+[segments]: docs/adr/0008-train-scoring-segments-as-separate-grpo-groups.md
+[research]: docs/research/rubric-rlcr-st-segment-algebra.md

@@ -98,6 +98,17 @@ jobs:
       - name: Run doc-layout
         run: uv run python scripts/validate.py --scope full --check doc-layout
 
+  readme-contract:
+    name: readme-contract
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run readme-contract
+        run: uv run python scripts/validate.py --scope full --check readme-contract
+
   proof-docs:
     name: proof-docs
     runs-on: ubuntu-latest

@@ -10,6 +10,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "markdown-it-py>=3",
     "pytest>=8",
 ]
 
