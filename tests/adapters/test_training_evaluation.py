@@ -9,7 +9,7 @@ import pytest
 
 from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
 from scripts.eval_math import EvaluationRun, PaperEvalCommand
-from scripts.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 
 from cygnus.adapters.generator import OpenAIModelCatalog
 from cygnus.adapters import generator

@@ -659,7 +659,7 @@ finish_run() {
     echo "${status}" > "${RUN_DIR}/exit_code"
     if [[ -f "${RUN_DIR}/launch_env.txt" ]]; then
         PYTHONPATH="${REPO_ROOT}" /usr/bin/python3 \
-            "${REPO_ROOT}/scripts/report_rubric_rlcr_run.py" "${RUN_DIR}" || true
+            -m cygnus.cli report rubric-rlcr "${RUN_DIR}" || true
     fi
     exit "${status}"
 }
@@ -1075,9 +1075,9 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_HEALTH_TEMPERATURE=\"${HEALTH_TEMPERATURE}\" \
     hydra.run.dir="${RUN_DIR}/hydra"
 
-/usr/bin/python3 "${REPO_ROOT}/scripts/summarize_reward_diagnostics.py" \
+/usr/bin/python3 -m cygnus.cli summarize reward-diagnostics \
     "${DIAG_DIR}" "${RUN_DIR}/reward_summary.json"
-/usr/bin/python3 "${REPO_ROOT}/scripts/summarize_scoring_costs.py" \
+/usr/bin/python3 -m cygnus.cli summarize scoring-costs \
     "${RUN_DIR}/reward_summary.json" "${RUN_DIR}/metrics.jsonl" \
     "${RUN_DIR}/scoring_costs.json"
 if [[ -f "${HEALTH_OUTPUT_DIR}/health_summary.json" ]]; then

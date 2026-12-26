@@ -43,7 +43,7 @@ Afterwards compare ``summary.json`` files side by side::
         --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json
 
 For the final T11 cross-stack report and spec hypothesis verdict, pass the
-T10 run's ``report.json`` (written by ``scripts/report_rubric_rlcr_run.py``)::
+T10 run's ``report.json`` (written by ``cygnus report rubric-rlcr``)::
 
     uv run python scripts/compare_paper_eval.py \
         --result RLCR-math=<rlcr>/summary.json \
@@ -113,7 +113,7 @@ from cygnus.reward.rules import (
     OutcomeJudge,
 )
 
-from scripts.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 
 
 class PaperEvalCommand:

@@ -7,7 +7,7 @@ run, show which arm it is, and surface the pilot criteria the arm is judged by.
 
 import json
 
-from scripts.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 from tests.adapters.test_run_report import RunFixture
 
 

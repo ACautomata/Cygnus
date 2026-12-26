@@ -21,7 +21,7 @@ from cygnus.evaluation.prompt_comparison import (
 )
 from cygnus.reward.rubric import Rubric
 from scripts.eval_rubric_prompt_comparison import RubricPromptComparisonCommand
-from scripts.report_rubric_prompt_comparison import RubricPromptComparisonReportCommand
+from cygnus.cli.report_rubric_prompt_comparison import RubricPromptComparisonReportCommand
 from tests.adapters.fakes import StaticDatasetLoader
 from tests.adapters.test_paired_eval import AnswerJudge, PairedEvaluationFixture
 

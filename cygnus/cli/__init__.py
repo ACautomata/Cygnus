@@ -1,29 +1,30 @@
 """Cygnus command line and legacy scoring demo."""
 
 import argparse
+import importlib
 import sys
 from typing import Sequence
 
-from cygnus.cli import (
-    build_big_math_digits,
-    build_health_slice,
-    build_hotpot_qa,
-    fetch_paper_eval_data,
-)
-from cygnus.cli.demo import DemoCommand
 
 COMMANDS = {
-    "data build big-math-digits": build_big_math_digits.main,
-    "data build health-slice": build_health_slice.main,
-    "data build hotpotqa": build_hotpot_qa.main,
-    "data fetch paper-eval": fetch_paper_eval_data.main,
+    "data build big-math-digits": "build_big_math_digits",
+    "data build health-slice": "build_health_slice",
+    "data build hotpotqa": "build_hotpot_qa",
+    "data fetch paper-eval": "fetch_paper_eval_data",
+    "summarize scoring-costs": "summarize_scoring_costs",
+    "summarize reward-diagnostics": "summarize_reward_diagnostics",
+    "summarize deferred-scoring": "summarize_deferred_scoring",
+    "report rubric-rlcr": "report_rubric_rlcr_run",
+    "report prompt-comparison": "report_rubric_prompt_comparison",
+    "report paired-confidence": "report_paired_confidence",
+    "report hotpotqa": "report_hotpotqa_run",
 }
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = list(sys.argv[1:] if argv is None else argv)
     if not args or (args[0].startswith("-") and args[0] not in ("-h", "--help")):
-        return DemoCommand().run(args)
+        return importlib.import_module("cygnus.cli.demo").DemoCommand().run(args)
 
     # Parse one word at a time so each command owns its flags, including --help.
     path = ""
@@ -40,4 +41,4 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.add_argument("command", choices=choices)
         path = prefix + parser.parse_args(args[:1]).command
         args = args[1:]
-    return COMMANDS[path](args)
+    return importlib.import_module(f"cygnus.cli.{COMMANDS[path]}").main(args)

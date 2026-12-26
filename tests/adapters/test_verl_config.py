@@ -430,7 +430,7 @@ def test_rubric_launcher_generates_the_acceptance_report_in_the_run_dir():
         encoding="utf-8"
     )
 
-    assert 'scripts/report_rubric_rlcr_run.py" "${RUN_DIR}"' in text
+    assert '-m cygnus.cli report rubric-rlcr "${RUN_DIR}"' in text
     assert "trap finish_run EXIT" in text
     assert 'exit "${status}"' in text
     assert 'PYTHONPATH="${REPO_ROOT}" /usr/bin/python3' in text

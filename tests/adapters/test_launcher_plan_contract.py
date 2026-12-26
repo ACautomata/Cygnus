@@ -570,7 +570,6 @@ class MutationFixture:
             "check_arm_symmetry.py",
             "source_revision.sh",
             "check_verl.sh",
-            "report_rubric_rlcr_run.py",
         ):
             (scripts / name).symlink_to(ROOT / "scripts" / name)
         (repo / "configs").symlink_to(ROOT / "configs")

@@ -206,5 +206,5 @@ echo "DIAG_DIR ${DIAG_DIR}"
     +ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_DIAGNOSTICS_DIR="${DIAG_DIR}" \
     hydra.run.dir="${RUN_DIR}/hydra"
 
-/usr/bin/python3 "${REPO_ROOT}/scripts/summarize_reward_diagnostics.py" \
+/usr/bin/python3 -m cygnus.cli summarize reward-diagnostics \
     "${DIAG_DIR}" "${RUN_DIR}/reward_summary.json"

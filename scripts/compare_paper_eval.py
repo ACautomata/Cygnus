@@ -51,7 +51,7 @@ class PaperComparisonCommand:
             default=None,
             metavar="REPORT_JSON",
             help=(
-                "T10 run report.json (from scripts/report_rubric_rlcr_run.py); "
+                "T10 run report.json (from cygnus report rubric-rlcr); "
                 "required for the T11 cross-stack conclusion"
             ),
         )

@@ -43,6 +43,7 @@ class HotpotQaReportCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
+            prog="cygnus report hotpotqa",
             description=(
                 "Generate the HotPotQA-Modified run report from frozen launch, "
                 "training, checkpoint, and held-out evaluation artifacts."
@@ -69,7 +70,3 @@ class HotpotQaReportCommand:
 
 def main(argv: Sequence[str] | None = None) -> int:
     return HotpotQaReportCommand().run(argv)
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
