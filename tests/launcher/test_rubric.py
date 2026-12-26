@@ -2,8 +2,9 @@
 
 import os
 import shutil
-from pathlib import Path
 import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import pytest
 
@@ -28,7 +29,14 @@ class TrainingHost:
 
 
 @pytest.fixture
-def deployment(tmp_path, monkeypatch):
+def volume():
+    # Linux pytest defaults to /tmp, which the launcher rejects as ephemeral.
+    with TemporaryDirectory(prefix="cygnus-test-rubric-", dir="/var/tmp") as folder:
+        yield Path(folder)
+
+
+@pytest.fixture
+def deployment(volume, monkeypatch):
     monkeypatch.setattr(Checkout, "source_revision", lambda self: ("abcdef", "abcdef"))
     monkeypatch.setattr(Checkout, "release", lambda self: ("release/1.2.3", "abcdef"))
     monkeypatch.setattr(Checkout, "check_verl", lambda self: None)
@@ -40,15 +48,15 @@ def deployment(tmp_path, monkeypatch):
         "python-packages",
         "src/third_party/verl-das/third_party/verl/verl",
     ):
-        (tmp_path / folder).mkdir(parents=True)
+        (volume / folder).mkdir(parents=True)
     for file in ("data/train.parquet", "data/test.parquet", "health"):
-        (tmp_path / file).touch()
+        (volume / file).touch()
     return dict(
-        PROJECT_ROOT=str(tmp_path),
-        MODEL_PATH=str(tmp_path / "model"),
-        DATA_DIR=str(tmp_path / "data"),
-        CKPT_ROOT=str(tmp_path / "ckpt"),
-        HEALTH_SLICE_PATH=str(tmp_path / "health"),
+        PROJECT_ROOT=str(volume),
+        MODEL_PATH=str(volume / "model"),
+        DATA_DIR=str(volume / "data"),
+        CKPT_ROOT=str(volume / "ckpt"),
+        HEALTH_SLICE_PATH=str(volume / "health"),
         RUN_NAME="trial",
         RUN_SHA="abcdef",
         CYGNUS_REWARD_SHAPE="bimodal",
@@ -57,7 +65,7 @@ def deployment(tmp_path, monkeypatch):
     )
 
 
-def test_pilot_precheck_is_read_only(deployment, tmp_path, capsys):
+def test_pilot_precheck_is_read_only(deployment, volume, capsys):
     host = TrainingHost()
     env = dict(
         deployment,
@@ -67,7 +75,7 @@ def test_pilot_precheck_is_read_only(deployment, tmp_path, capsys):
     )
     assert RubricLauncher(host).run(env) == 0
     assert "PRECHECK PILOT: st_pilot=1 gradient_pilot=1" in capsys.readouterr().out
-    assert not list((tmp_path / "ckpt").iterdir())
+    assert not list((volume / "ckpt").iterdir())
     assert any(
         "import cygnus.adapters.scoring_training_loop" in argv[-1]
         for argv, _, _ in host.calls
@@ -86,11 +94,11 @@ def test_pilot_precheck_is_read_only(deployment, tmp_path, capsys):
         ("st-pilot", "rubric-rlcr-st", "2", "1", 0),
     ],
 )
-def test_training_and_report(deployment, tmp_path, mode, arm, batch, steps, status):
+def test_training_and_report(deployment, volume, mode, arm, batch, steps, status):
     host = TrainingHost(status)
     env = dict(deployment, EXPERIMENT_MODE=mode, SCORING_ARM=arm)
     assert RubricLauncher(host).run(env) == status
-    run = tmp_path / "ckpt/cygnus/trial/runs"
+    run = volume / "ckpt/cygnus/trial/runs"
     assert (run / "exit_code").read_text().strip() == str(status)
     assert (run / "report.json").is_file() and (run / "report.md").is_file()
     assert (run / "launch.sh").stat().st_mode & 0o100
@@ -115,7 +123,7 @@ def test_training_and_report(deployment, tmp_path, mode, arm, batch, steps, stat
     assert "trainer.max_actor_ckpt_to_keep=1000" in argv
     assert "trainer.del_local_ckpt_after_load=False" in argv
     assert "reward.reward_manager.name=VerlRewardManager" in argv
-    assert env["PYTHONPATH"].startswith(str(tmp_path / "python-packages") + ":")
+    assert env["PYTHONPATH"].startswith(str(volume / "python-packages") + ":")
     assert env["CYGNUS_REWARD_SHAPE"] == "paper" and "CYGNUS_REWARD_TAU" not in env
     assert env["VLLM_PLUGINS"] == ""
     manager = (
@@ -170,11 +178,11 @@ def test_training_and_report(deployment, tmp_path, mode, arm, batch, steps, stat
         "PPO_MINI_BATCH_SIZE",
     ],
 )
-def test_refuse_incompatible_resume(key, deployment, tmp_path, capsys):
+def test_refuse_incompatible_resume(key, deployment, volume, capsys):
     host = TrainingHost()
     launcher = RubricLauncher(host)
     assert launcher.run(deployment) == 0
-    run = tmp_path / "ckpt/cygnus/trial/runs"
+    run = volume / "ckpt/cygnus/trial/runs"
     record = run / "launch_env.txt"
     frozen = dict(line.split("=", 1) for line in record.read_text().splitlines())
     frozen[key] = "incompatible"
@@ -187,20 +195,20 @@ def test_refuse_incompatible_resume(key, deployment, tmp_path, capsys):
 
 
 def test_frozen_bimodal_cli_replays_its_plan_and_rejects_stale_cache(
-    deployment, tmp_path
+    deployment, volume
 ):
     host = TrainingHost()
     env = dict(
         deployment,
         REWARD_ARM="b",
         REWARD_TAU="0.3",
-        ARM_RECORD_DIR=str(tmp_path / "ckpt/arms"),
+        ARM_RECORD_DIR=str(volume / "ckpt/arms"),
     )
     assert RubricLauncher(host).run(env) == 0
-    run = tmp_path / "ckpt/cygnus/trial/runs"
+    run = volume / "ckpt/cygnus/trial/runs"
     command = [str(run / "launch.sh")]
     options = dict(
-        cwd=tmp_path,
+        cwd=volume,
         env=dict(
             os.environ,
             PLAN_ONLY="1",
@@ -255,17 +263,17 @@ def test_frozen_bimodal_cli_replays_its_plan_and_rejects_stale_cache(
     ],
 )
 def test_plan_rejects_changes_to_fixed_contract_before_io(
-    deployment, tmp_path, monkeypatch, key, value
+    deployment, volume, monkeypatch, key, value
 ):
     for name, setting in deployment.items():
         monkeypatch.setenv(name, setting)
     monkeypatch.setenv("PLAN_ONLY", "1")
     monkeypatch.setenv(key, value)
     assert main(["train", "rubric-rlcr"]) == 2
-    assert not list((tmp_path / "ckpt").iterdir())
+    assert not list((volume / "ckpt").iterdir())
 
 
-def test_real_launch_refuses_dirty_source(deployment, tmp_path, monkeypatch, capsys):
+def test_real_launch_refuses_dirty_source(deployment, volume, monkeypatch, capsys):
     monkeypatch.setattr(
         Checkout, "source_revision", lambda self: ("abcdef", "abcdef-dirty")
     )
@@ -273,11 +281,11 @@ def test_real_launch_refuses_dirty_source(deployment, tmp_path, monkeypatch, cap
     assert RubricLauncher(host).run(deployment) == 2
     assert "clean Git deployment" in capsys.readouterr().err
     assert not host.calls
-    assert not list((tmp_path / "ckpt").iterdir())
+    assert not list((volume / "ckpt").iterdir())
 
 
-def test_other_release_cannot_certify_loaded_launcher(deployment, tmp_path, capsys):
-    release = tmp_path / "other-release"
+def test_other_release_cannot_certify_loaded_launcher(deployment, volume, capsys):
+    release = volume / "other-release"
     shutil.copytree(
         Path(__file__).resolve().parents[2] / "configs", release / "configs"
     )
@@ -288,4 +296,11 @@ def test_other_release_cannot_certify_loaded_launcher(deployment, tmp_path, caps
     assert RubricLauncher(host).run(dict(deployment, REPO_ROOT=str(release))) == 2
     assert "loaded launcher" in capsys.readouterr().err
     assert not host.calls
-    assert not list((tmp_path / "ckpt").iterdir())
+    assert not list((volume / "ckpt").iterdir())
+
+
+def test_ephemeral_model_path_is_rejected(deployment, capsys):
+    host = TrainingHost()
+    assert RubricLauncher(host).run(dict(deployment, MODEL_PATH="/tmp/model")) == 2
+    assert "unsafe non-persistent path: /tmp/model" in capsys.readouterr().err
+    assert not host.calls
