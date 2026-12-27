@@ -1,4 +1,4 @@
-"""Audit the paper-code reward against its pointwise Lean identity."""
+"""Audit cygnus/reward/formula.py through the configured paper reward shape."""
 
 import subprocess
 import sys
