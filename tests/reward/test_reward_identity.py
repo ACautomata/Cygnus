@@ -1,6 +1,5 @@
 """Audit the paper-code reward against its pointwise Lean identity."""
 
-import shutil
 import subprocess
 import sys
 from fractions import Fraction
@@ -10,6 +9,8 @@ import pytest
 from microscopium import CheckRunner, Lean, SpecRegistry
 
 from cygnus.reward.formula import RewardFormula
+from cygnus.reward.model import RewardConfig
+from cygnus.reward.shape import RewardShapeSelector
 
 
 @pytest.mark.parametrize(
@@ -35,7 +36,7 @@ def test_reward_binding(method, relation_id, tmp_path, monkeypatch):
 
 
 def test_valid_reward_identity():
-    formula = RewardFormula()
+    shape = RewardShapeSelector().select(RewardConfig(), RewardFormula())
     # For q = k/256 the square has denominator at most 2**16. Halving
     # gives at most 2**17, with numerators below 2**19 (binary64 has
     # 53 significant bits). Require zero error on this grid only.
@@ -43,9 +44,10 @@ def test_valid_reward_identity():
         for k in range(257):
             confidence = k / 256
             q = Fraction.from_float(confidence)
-            brier = formula.brier_term(outcome, confidence)
+            composition = shape.compose(True, outcome, confidence)
+            brier = composition.brier_term
             assert Fraction.from_float(brier) == 1 - (outcome - q) ** 2
-            reward = formula.compose(True, outcome, brier, 0.5)
+            reward = composition.reward
             assert Fraction.from_float(reward) == 1 + outcome * q - q**2 / 2, (outcome, q)
 
 
@@ -57,33 +59,12 @@ def test_compose_outside_identity_domain():
     assert formula.compose(True, 1, 0.25, 0.5) == 1.125  # supplied term differs from 0.75
 
 
-def test_identity_detects_wrong_brier_weight(tmp_path):
-    test = Path(__file__).resolve()
-    root = test.parents[2]
-    for relative in (
-        "cygnus/__init__.py",
-        "cygnus/reward/__init__.py",
-        "cygnus/reward/formula.py",
-        test.relative_to(root),
-    ):
-        target = tmp_path / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(root / relative, target)
-
-    source = tmp_path / "cygnus/reward/formula.py"
-    original = source.read_text()
-    mutant = original.replace(
-        "brier_coefficient * brier",
-        "(brier_coefficient if outcome else 0.25) * brier",
-    )
-    assert mutant != original
-    source.write_text(mutant)
+def test_identity_detects_wrong_brier_weight(wrong_weight_repo):
     (binding,) = SpecRegistry().collect(RewardFormula.compose)
     (node,) = binding.relation.tests
-    assert node == f"{test.relative_to(root).as_posix()}::test_valid_reward_identity"
     result = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "--color=no", node],
-        cwd=tmp_path,
+        cwd=wrong_weight_repo,
         capture_output=True,
         text=True,
         timeout=60,

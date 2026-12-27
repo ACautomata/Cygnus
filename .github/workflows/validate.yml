@@ -22,16 +22,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Run the installed example without Lean or dev dependencies
-        run: |
-          uv sync --no-dev --no-editable
-          export PATH="$PWD/.venv/bin"
-          python -I -c "from microscopium import Lean, Relation, check"
-          python -I -m cygnus.cli
       - name: Install dependencies
         run: uv sync
       - name: Run python-tests
         run: uv run python scripts/validate.py --scope full --check python-tests
+
+  installed-example:
+    name: installed-example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run installed-example
+        run: uv run python scripts/validate.py --scope full --check installed-example
 
   shell-syntax:
     name: shell-syntax
@@ -50,6 +55,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: astral-sh/setup-uv@v5
       - name: Install dependencies
         run: uv sync

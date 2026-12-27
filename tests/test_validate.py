@@ -22,6 +22,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
 STABLE_CHECKS = {
     "contribution-policy",
     "python-tests",
+    "installed-example",
     "shell-syntax",
     "proof",
     "reward-identity",
@@ -133,8 +134,9 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
 
     result, payload = FacadeHarness.run_json(root, "--scope", "full")
 
-    assert result.returncode == 1  # No pilot installed in this fixture.
-    assert payload["summary"]["failed"] == 1
+    assert result.returncode == 1  # Fixture lacks both a lockfile and the reward pilot.
+    assert payload["summary"]["failed"] == 2
+    assert FacadeHarness.checks_by_name(payload)["installed-example"]["status"] == "failed"
     assert FacadeHarness.checks_by_name(payload)["reward-identity"]["status"] == "failed"
     assert payload["scope"] == "full"
     assert {check["name"] for check in payload["checks"]} == STABLE_CHECKS
@@ -347,6 +349,7 @@ def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> Non
     jobs = workflow["jobs"]
     assert {job.get("name", key) for key, job in jobs.items()} == full_checks - {"reward-identity"}
     proof_steps = jobs["proof"]["steps"]
+    assert proof_steps[0]["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
     assert any(
         "--scope full --check reward-identity" in step.get("run", "")
         and step["if"] == "always()"
@@ -488,19 +491,14 @@ def test_proof_check_fails_when_no_proof_tests_are_collected(tmp_path: Path) -> 
 
 
 @pytest.fixture
-def reward_checkout(tmp_path, monkeypatch):
-    root = FacadeHarness.make_root(tmp_path)
+def reward_checkout(reward_repo, monkeypatch):
+    root = reward_repo
     for path in (
-        "cygnus/__init__.py",
-        "cygnus/reward/__init__.py",
-        "cygnus/reward/formula.py",
-        "tests/reward/test_reward_identity.py",
         "proofs/lakefile.toml",
         "proofs/Frontier/Bridge/RewardIdentity.lean",
     ):
         (root / path).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / path, root / path)
-    FacadeHarness.init_git_repo(root)
     # Keep git for revision capture while removing Lean from PATH.
     (root / "git").symlink_to(shutil.which("git"))
     monkeypatch.setenv("PATH", str(root))
@@ -579,3 +577,18 @@ def test_collection_error_still_writes_report(reward_checkout):
     assert report["git_sha"] and report["suite"]["microscopium_version"]
     assert report["suite"]["entries"] == []
     assert "collection: broken binding" in report["summary"]["errors"]
+
+
+@pytest.mark.parametrize(("output", "status"), [("f" * 40, 1), ("", 0), ("HEAD", 0)])
+def test_invalid_git_revision_blocks_reward_report(reward_checkout, output, status):
+    git = reward_checkout / "git"
+    git.unlink()
+    git.write_text(f"#!/bin/sh\necho '{output}'\nexit {status}\n")
+    git.chmod(0o755)
+    result, payload = FacadeHarness.run_json(
+        reward_checkout, "--scope", "proof", "--check", "reward-identity"
+    )
+    assert result.returncode == 1, payload
+    report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+    assert report["git_sha"] is None
+    assert any("git" in error for error in report["summary"]["errors"])
