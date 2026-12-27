@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from importlib import import_module
 from pathlib import Path
@@ -80,6 +82,9 @@ class ValidationFacade:
                 frozenset({"ticket", "merge", "full"}),
                 self.run_python_tests,
             )
+        )
+        self.register(
+            Check("installed-example", frozenset({"full"}), self.run_installed_example)
         )
         self.register(
             Check(
@@ -157,11 +162,12 @@ class ValidationFacade:
 
     @classmethod
     def _run_command(
-        cls, name: str, command: list[str], cwd: Path
+        cls, name: str, command: list[str], cwd: Path, *, env: dict[str, str] | None = None
     ) -> CheckOutcome:
         completed = subprocess.run(
             command,
             cwd=cwd,
+            env=env,
             capture_output=True,
             text=True,
             check=False,
@@ -222,6 +228,27 @@ class ValidationFacade:
                         for found in directory.rglob("test_*.py")
                     )
         return sorted(selected)
+
+    def run_installed_example(self, ctx: Context) -> CheckOutcome:
+        name = "installed-example"
+        with tempfile.TemporaryDirectory() as directory:
+            project_env = Path(directory) / "venv"
+            install = self._run_command(
+                name,
+                ["uv", "sync", "--frozen", "--no-dev", "--no-editable"],
+                ctx.root,
+                env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(project_env)},
+            )
+            if install.status != "passed":
+                return install
+            # Only the wheel and its runtime dependencies are visible to the demo.
+            binaries = project_env / "bin"
+            return self._run_command(
+                name,
+                [str(binaries / "python"), "-I", "-m", "cygnus.cli"],
+                ctx.root,
+                env={**os.environ, "PATH": str(binaries)},
+            )
 
     def run_python_tests(self, ctx: Context) -> CheckOutcome:
         name = "python-tests"

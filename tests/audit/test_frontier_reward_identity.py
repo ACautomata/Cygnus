@@ -1,7 +1,6 @@
 """A Python coefficient mutation must fail even with the real Lean proof."""
 
 import json
-import shutil
 
 import pytest
 
@@ -10,22 +9,10 @@ from tests.test_validate import FacadeHarness, ROOT
 pytestmark = pytest.mark.proof
 
 
-def test_reward_gate_distinguishes_implementation_drift(frontier_build, tmp_path):
+def test_reward_gate_distinguishes_implementation_drift(frontier_build, wrong_weight_repo):
     frontier_build.require_success()
-    root = FacadeHarness.make_root(tmp_path)
+    root = wrong_weight_repo
     (root / "proofs").symlink_to(ROOT / "proofs", target_is_directory=True)
-    for relative in (
-        "cygnus/__init__.py",
-        "cygnus/reward/__init__.py",
-        "cygnus/reward/formula.py",
-        "tests/reward/test_reward_identity.py",
-    ):
-        target = root / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / relative, target)
-    source = root / "cygnus/reward/formula.py"
-    source.write_text(source.read_text().replace("brier_coefficient * brier", "0.25 * brier"))
-    FacadeHarness.init_git_repo(root)
     result, payload = FacadeHarness.run_json(
         root, "--scope", "proof", "--check", "reward-identity"
     )

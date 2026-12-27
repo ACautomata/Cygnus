@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from importlib import import_module
@@ -35,9 +36,14 @@ class RewardEvidence:
 def main() -> int:
     errors = []
     try:
-        revision = subprocess.run(
+        git = subprocess.run(
             ["git", "rev-parse", "HEAD"], capture_output=True, text=True, cwd=ROOT
-        ).stdout.strip()
+        )
+        revision = git.stdout.strip()
+        if git.returncode or not re.fullmatch(r"[0-9a-f]{40}", revision):
+            errors.append(f"git rev-parse HEAD exited {git.returncode}: "
+                          f"{git.stderr.strip() or 'invalid commit SHA'}")
+            revision = None
     except OSError as error:
         revision = None
         errors.append(f"git: {error}")

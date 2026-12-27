@@ -28,6 +28,7 @@ reward_shape=paper tau=0.200
 
 这些指标只描述六条固定样例。示例不训练模型，也不生成 checkpoint。
 [项目配置](pyproject.toml)列出了运行依赖 `math-verify==0.7.0`、`pyyaml>=6` 和按 Git 提交锁定的 Microscopium。
+使用同步训练脚本时，将 `PYTHON_BIN` 指向已安装上述依赖的 Python 3.11+ 解释器，训练节点也需安装这些依赖。
 普通推理和训练无需安装 Lean，只有证明验证需要 Lean 工具链。
 
 ## 方法对照

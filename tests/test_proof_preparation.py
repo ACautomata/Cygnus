@@ -448,7 +448,12 @@ def test_changed_toolchain_or_manifest_uses_a_new_dependency_identity(
     assert (tmp_path / "cache" / identity_b / "ready.json").is_file()
 
 
-PROOF_AUDIT_FILES = sorted((ROOT / "tests" / "audit").glob("test_frontier_*.py"))
+# FakeLake models the Frontier build and axiom audits. The reward gate
+# requires real Lean verdicts from Microscopium and runs in the proof job.
+PROOF_AUDIT_FILES = sorted(
+    path for path in (ROOT / "tests" / "audit").glob("test_frontier_*.py")
+    if path.name != "test_frontier_reward_identity.py"
+)
 
 
 class ProofRepo:
@@ -460,7 +465,8 @@ class ProofRepo:
         (repo / "tests" / "audit").mkdir(parents=True)
         (repo / "scripts").mkdir()
         shutil.copy(ROOT / "pyproject.toml", repo / "pyproject.toml")
-        shutil.copy(ROOT / "tests" / "conftest.py", repo / "tests" / "conftest.py")
+        for name in ("conftest.py", "test_validate.py"):
+            shutil.copy(ROOT / "tests" / name, repo / "tests" / name)
         (repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
         shutil.copy(PREPARE, repo / "scripts" / "prepare_proofs.py")
         for source in PROOF_AUDIT_FILES:
