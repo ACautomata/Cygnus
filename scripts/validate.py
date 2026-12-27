@@ -93,6 +93,17 @@ class ValidationFacade:
         )
         self.register(
             Check(
+                "reward-identity",
+                frozenset({"full", "proof"}),
+                lambda ctx: self._run_command(
+                    "reward-identity",
+                    [sys.executable, "-m", "scripts.reward_identity"],
+                    ctx.root,
+                ),
+            )
+        )
+        self.register(
+            Check(
                 "doc-layout",
                 frozenset({"ticket", "merge", "full"}),
                 self.run_doc_layout,
