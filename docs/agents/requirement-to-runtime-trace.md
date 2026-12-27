@@ -874,6 +874,48 @@ claim-to-theorem mapping and its empirical boundaries are recorded in
           "exercises": "cygnus/evaluation/prompt_comparison.py"
         }
       ]
+    },
+    {
+      "id": "paper-reward-identity",
+      "requirement": "The valid paper-code reward combines reward.brier_term and reward.compose under the declared premises. The proof and finite Python comparison are independently required.",
+      "production_entry": {
+        "path": "cygnus/cli.py",
+        "markers": ["default=RewardShapeKind.PAPER.value"]
+      },
+      "call_chain": [
+        {
+          "step": "The demo scores records with the configured reward",
+          "path": "cygnus/cli.py",
+          "marker": "self.reward_entry(scorer, config).score_batch(records)"
+        },
+        {
+          "step": "The reward entry dispatches to the selected shape",
+          "path": "cygnus/reward/entry.py",
+          "marker": "self.shape.compose(format_valid, outcome, confidence)"
+        },
+        {
+          "step": "The paper shape composes the computed Brier term",
+          "path": "cygnus/reward/shape.py",
+          "marker": "reward=self.formula.compose("
+        },
+        {
+          "step": "The binary outcome and confidence supply the intermediate Brier term",
+          "path": "cygnus/reward/formula.py",
+          "marker": "reward.brier_term"
+        },
+        {
+          "step": "Composition uses that term with the paper coefficient",
+          "path": "cygnus/reward/formula.py",
+          "marker": "reward.compose"
+        }
+      ],
+      "tests": [
+        {
+          "path": "tests/reward/test_reward_identity.py",
+          "name": "test_valid_reward_identity",
+          "exercises": "cygnus/reward/formula.py"
+        }
+      ]
     }
   ]
 }

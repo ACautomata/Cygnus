@@ -8,6 +8,10 @@ name: Validate
 on:
   pull_request:
 
+env:
+  UV_PYTHON: "3.11"
+  UV_LOCKED: "true"
+
 permissions:
   contents: read
 
@@ -22,6 +26,17 @@ jobs:
         run: uv sync
       - name: Run python-tests
         run: uv run python scripts/validate.py --scope full --check python-tests
+
+  installed-example:
+    name: installed-example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run installed-example
+        run: uv run python scripts/validate.py --scope full --check installed-example
 
   shell-syntax:
     name: shell-syntax
@@ -40,6 +55,8 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
       - uses: astral-sh/setup-uv@v5
       - name: Install dependencies
         run: uv sync
@@ -65,6 +82,16 @@ jobs:
       - name: Run proof
         id: proof
         run: uv run python scripts/validate.py --scope full --check proof
+      - name: Run reward identity
+        if: ${{ !cancelled() }}
+        run: uv run python scripts/validate.py --scope full --check reward-identity
+      - name: Upload reward identity evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reward-identity
+          path: reports/reward-identity.json
+          if-no-files-found: error
       - name: Save Lean dependency cache
         if: success() && steps.lean-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4

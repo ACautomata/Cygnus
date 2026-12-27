@@ -339,6 +339,7 @@ class ScoringArmLauncherFixture:
             abs(hash(tmp_path))
         )
         values = {
+            "PYTHON_BIN": sys.executable,
             "MODEL_PATH": str(base / "model"),
             "DATA_DIR": str(base / "data"),
             "HEALTH_SLICE_PATH": str(base / "health.jsonl"),
