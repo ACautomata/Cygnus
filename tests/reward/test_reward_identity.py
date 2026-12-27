@@ -31,7 +31,7 @@ def test_reward_binding(method, relation_id, tmp_path, monkeypatch):
     assert binding.relation.id == relation_id
     assert binding.relation.tests == ("tests/reward/test_reward_identity.py::test_valid_reward_identity",)
     resolved = CheckRunner(projects={"cygnus": proofs}).resolve(binding)
-    assert resolved.spec == proofs / "Frontier/Bridge/RewardIdentity.lean"
+    assert resolved.spec == proofs.resolve() / "Frontier/Bridge/RewardIdentity.lean"
 
 
 def test_valid_reward_identity():
