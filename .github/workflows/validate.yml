@@ -8,6 +8,10 @@ name: Validate
 on:
   pull_request:
 
+env:
+  UV_PYTHON: "3.11"
+  UV_LOCKED: "true"
+
 permissions:
   contents: read
 
@@ -18,6 +22,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+      - name: Run the installed example without Lean or dev dependencies
+        run: |
+          uv sync --no-dev --no-editable
+          export PATH="$PWD/.venv/bin"
+          python -I -c "from microscopium import Lean, Relation, check"
+          python -I -m cygnus.cli
       - name: Install dependencies
         run: uv sync
       - name: Run python-tests

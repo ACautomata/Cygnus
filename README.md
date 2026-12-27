@@ -10,11 +10,11 @@ Cygnus 是研究推理模型置信度的训练框架。模型先解题，再按�
 
 ## 快速开始
 
-**本地即可运行，无需 GPU 或模型服务。** 安装 uv 和 Python 3.10 或更高版本后，在仓库根目录执行以下命令。
+**本地即可运行，无需 GPU 或模型服务。** 安装 Git、uv 和 Python 3.11 或更高版本后，在仓库根目录执行以下命令。
 首次安装依赖可能需要联网，之后可离线运行示例。
 
 ```bash
-uv sync
+uv sync --locked
 uv run python -m cygnus.cli
 ```
 
@@ -27,7 +27,8 @@ reward_shape=paper tau=0.200
 ```
 
 这些指标只描述六条固定样例。示例不训练模型，也不生成 checkpoint。
-[项目配置](pyproject.toml)列出了运行依赖 `math-verify==0.7.0` 和 `pyyaml>=6`。
+[项目配置](pyproject.toml)列出了运行依赖 `math-verify==0.7.0`、`pyyaml>=6` 和按 Git 提交锁定的 Microscopium。
+普通推理和训练无需安装 Lean，只有证明验证需要 Lean 工具链。
 
 ## 方法对照
 

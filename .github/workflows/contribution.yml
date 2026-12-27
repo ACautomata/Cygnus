@@ -12,6 +12,10 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
 
+env:
+  UV_PYTHON: "3.11"
+  UV_LOCKED: "true"
+
 permissions:
   contents: read
   issues: read
