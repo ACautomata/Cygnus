@@ -83,7 +83,7 @@ jobs:
         id: proof
         run: uv run python scripts/validate.py --scope full --check proof
       - name: Run reward identity
-        if: always()
+        if: ${{ !cancelled() }}
         run: uv run python scripts/validate.py --scope full --check reward-identity
       - name: Upload reward identity evidence
         if: always()

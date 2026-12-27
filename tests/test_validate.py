@@ -352,7 +352,7 @@ def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> Non
     assert proof_steps[0]["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
     assert any(
         "--scope full --check reward-identity" in step.get("run", "")
-        and step["if"] == "always()"
+        and step["if"] == "${{ !cancelled() }}"
         for step in proof_steps
     )
     assert any(
