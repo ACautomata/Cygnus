@@ -5,9 +5,10 @@ from __future__ import annotations
 import atexit
 import json
 import shutil
-import tempfile
 import weakref
 from pathlib import Path
+import tempfile
+import unittest
 
 import pytest
 
@@ -24,6 +25,7 @@ from cygnus.adapters.verl_config import GrpoRecipe
 from cygnus.reward.calibration import Calibrator
 from cygnus.cli.precheck_hotpotqa_smoke import HotpotQaSmokeAdmission
 from cygnus.cli.report_hotpotqa_run import HotpotQaReportCommand
+
 
 TRACED_SMOKE_GATE = "cygnus/cli/precheck_hotpotqa_smoke.py"
 TRACED_REPORT = "cygnus/adapters/hotpotqa_report.py"
@@ -438,382 +440,389 @@ class ReportSectionReader:
         }
 
 
-def test_empty_run_dir_marks_all_five_sections_incomplete(tmp_path):
-    run_dir = tmp_path / "cygnus" / "hotpotqa-full-empty" / "runs"
-    run_dir.mkdir(parents=True)
-
-    report = HotpotQaReportBuilder().build(run_dir)
-
-    payload = report.as_dict()
-    assert [section["criterion_id"] for section in payload["sections"]] == SECTION_IDS
-    assert set(ReportSectionReader().statuses(payload).values()) == {"INCOMPLETE"}
-    assert payload["overall_status"] == "INCOMPLETE"
-    assert payload["persistent_paths"]["run_dir"] == str(run_dir)
-    assert payload["persistent_paths"]["ckpt_dir"] == str(
-        run_dir.parent / "checkpoints"
-    )
-    assert not (run_dir.parent / "checkpoints").exists()
-
-
-def test_complete_smoke_run_judges_only_its_channel_and_not_quality(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="smoke")
-    fixture.complete(include_evaluation=False)
-
-    report = HotpotQaReportBuilder().build(fixture.run_dir)
-    payload = report.as_dict()
-    statuses = ReportSectionReader().statuses(payload)
-
-    assert statuses == {
-        "local_contract": "PASS",
-        "smoke_channel": "PASS",
-        "full_training": "INCOMPLETE",
-        "checkpoint_integrity": "PASS",
-        "held_out_evaluation": "INCOMPLETE",
-    }
-    assert payload["overall_status"] == "INCOMPLETE"
-    smoke_details = next(
-        section["details"]
-        for section in payload["sections"]
-        if section["criterion_id"] == "smoke_channel"
-    )
-    assert "accuracy" not in smoke_details
-    assert "auroc" not in smoke_details
-    assert "brier_score" not in smoke_details
-    assert payload["held_out"] == {}
-    markdown = HotpotQaReportWriter().render(payload)
-    assert "smoke 只判通道" in markdown
-
-
-def test_complete_full_run_with_smoke_channel_passes_all_five_sections(tmp_path):
-    smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
-    smoke.complete(include_evaluation=False)
-    full = ReportRunFixture(tmp_path / "full", mode="full")
-    full.complete()
-
-    report = HotpotQaReportBuilder().build(
-        full.run_dir,
-        smoke_run_dir=smoke.run_dir,
-        publish_location="https://github.com/org/repo/releases/tag/run-1",
-    )
-    payload = report.as_dict()
-
-    assert ReportSectionReader().statuses(payload) == {
-        section_id: "PASS" for section_id in SECTION_IDS
-    }
-    assert payload["overall_status"] == "PASS"
-    assert payload["run_name"] == full.run_name
-    assert payload["experiment_mode"] == "full"
-    assert payload["instance"] == "instance-1"
-    assert payload["resources"]["n_gpus_per_node"] == 8
-    assert payload["start_state"] == "prepared"
-    assert payload["end_state"] == "succeeded"
-    assert payload["publish_location"] == (
-        "https://github.com/org/repo/releases/tag/run-1"
-    )
-    assert payload["persistent_paths"]["ckpt_dir"] == str(full.ckpt_dir)
-    assert payload["persistent_paths"]["evidence_dir"] == str(full.layout.evidence_dir)
-    held_out = payload["held_out"]
-    assert held_out["recomputed"]["n"] == 500
-    assert held_out["counts"]["missing_examples"] == 0
-    assert held_out["counts"]["parse_failures"] == 2
-    assert held_out["counts"]["reask_count"] == 3
-    assert held_out["counts"]["judge_parse_failures"] == 4
-    assert held_out["counts"]["truncated_examples"] == 1
-    assert held_out["metrics"]["accuracy"] == held_out["recomputed"]["accuracy"]
-    assert "Big-Math" in " ".join(payload["scope_notes"])
-    assert "不代表" in payload["sections"][2]["evidence"]
-
-
-def test_nonzero_exit_code_fails_the_run_sections(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-    fixture.write_exit_code(1)
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    statuses = ReportSectionReader().statuses(payload)
-
-    assert statuses["full_training"] == "FAIL"
-    assert statuses["checkpoint_integrity"] == "FAIL"
-    assert statuses["held_out_evaluation"] == "FAIL"
-    assert payload["overall_status"] == "FAIL"
-    assert payload["end_state"] == "failed_exit_1"
-
-
-def test_missing_exit_code_keeps_the_run_incomplete(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-    (fixture.run_dir / "exit_code").unlink()
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    statuses = ReportSectionReader().statuses(payload)
-
-    assert statuses["local_contract"] == "PASS"
-    assert statuses["full_training"] == "INCOMPLETE"
-    assert statuses["checkpoint_integrity"] == "INCOMPLETE"
-    assert payload["overall_status"] == "INCOMPLETE"
-    assert payload["end_state"] == "not_finished"
-
-
-def test_missing_final_checkpoint_keeps_checkpoint_section_incomplete(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-    fixture.write_checkpoints(skip_step=312)
-    shutil.rmtree(fixture.ckpt_dir / "global_step_312", ignore_errors=True)
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-
-    assert (
-        ReportSectionReader().statuses(payload)["checkpoint_integrity"] == "INCOMPLETE"
-    )
-    checkpoint = next(
-        section
-        for section in payload["sections"]
-        if section["criterion_id"] == "checkpoint_integrity"
-    )
-    assert "312" in checkpoint["evidence"]
-
-
-def test_local_contract_rejects_tampered_frozen_record(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-    record_path = fixture.layout.launch_record
-    record = json.loads(record_path.read_text(encoding="utf-8"))
-    record["reward"]["shape"] = "bimodal"
-    record_path.write_text(json.dumps(record), encoding="utf-8")
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-
-    assert ReportSectionReader().statuses(payload)["local_contract"] == "FAIL"
-    assert payload["overall_status"] == "FAIL"
-
-
-def test_held_out_evaluation_requires_500_unique_bound_examples(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-    evaluation_dir = fixture.run_dir / "evaluation" / "global_step_312"
-    generations_path = evaluation_dir / "generations.jsonl"
-    lines = generations_path.read_text(encoding="utf-8").splitlines()
-    generations_path.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert (
-        ReportSectionReader().statuses(payload)["held_out_evaluation"] == "INCOMPLETE"
-    )
-    assert payload["held_out"]["counts"]["missing_examples"] == 1
-
-
-def test_held_out_evaluation_rejects_duplicate_examples(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.write_metrics()
-    fixture.write_reward_and_deferred()
-    fixture.write_exit_code(0)
-    fixture.write_checkpoints()
-    fixture.write_held_out_evaluation(duplicate_last=True)
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
-    assert payload["overall_status"] == "FAIL"
-
-
-def test_held_out_evaluation_rejects_wrong_checkpoint_binding(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.write_metrics()
-    fixture.write_reward_and_deferred()
-    fixture.write_exit_code(0)
-    fixture.write_checkpoints()
-    fixture.write_held_out_evaluation(checkpoint_step=312)
-    summary_path = fixture.run_dir / "evaluation" / "global_step_312" / "summary.json"
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    summary["metadata"]["checkpoint_step"] = 234
-    summary_path.write_text(json.dumps(summary), encoding="utf-8")
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
-    assert "234" in str(payload["sections"][4]["evidence"])
-
-
-def test_held_out_evaluation_rejects_mismatched_recomputed_metrics(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.write_metrics()
-    fixture.write_reward_and_deferred()
-    fixture.write_exit_code(0)
-    fixture.write_checkpoints()
-    fixture.write_held_out_evaluation()
-    summary_path = fixture.run_dir / "evaluation" / "global_step_312" / "summary.json"
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    summary["results"][0]["accuracy"] = 0.99
-    summary_path.write_text(json.dumps(summary), encoding="utf-8")
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
-
-
-def test_held_out_evaluation_rejects_incomplete_generation_protocol(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.write_metrics()
-    fixture.write_reward_and_deferred()
-    fixture.write_exit_code(0)
-    fixture.write_checkpoints()
-    fixture.write_held_out_evaluation()
-    summary_path = fixture.run_dir / "evaluation" / "global_step_312" / "summary.json"
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    summary["metadata"]["generation"]["temperature"] = 0.7
-    summary_path.write_text(json.dumps(summary), encoding="utf-8")
-
-    payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
-
-
-def test_report_cli_writes_json_and_markdown_reports(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-
-    exit_code = HotpotQaReportCommand().run(
-        [
-            str(fixture.run_dir),
-            "--publish-location",
-            "https://github.com/org/repo/releases/tag/run-2",
-        ]
-    )
-
-    assert exit_code == 0
-    report_path = fixture.run_dir / "report.json"
-    markdown_path = fixture.run_dir / "report.md"
-    assert report_path.is_file()
-    assert markdown_path.is_file()
-    payload = json.loads(report_path.read_text(encoding="utf-8"))
-    assert payload["publish_location"] == (
-        "https://github.com/org/repo/releases/tag/run-2"
-    )
-    assert [section["criterion_id"] for section in payload["sections"]] == SECTION_IDS
-    markdown = markdown_path.read_text(encoding="utf-8")
-    assert "本地合同" in markdown
-    assert "smoke 通道" in markdown
-    assert "full 训练" in markdown
-    assert "checkpoint 完整性" in markdown
-    assert "held-out 评测" in markdown
-
-
-def test_smoke_rejects_scoring_weights_from_a_future_trainer_step(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="smoke")
-    fixture.complete(include_evaluation=False)
-    path = fixture.run_dir / "deferred_scoring_summary.json"
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload["by_step"] = {
-        str(step): {"n": 2048, "scoring_weight_steps": {str(step - 1): 2048}}
-        for step in range(1, 5)
-    }
-    payload["by_step"]["3"]["scoring_weight_steps"] = {"7": 2048}
-    path.write_text(json.dumps(payload), encoding="utf-8")
-
-    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-
-    assert ReportSectionReader().statuses(report)["smoke_channel"] == "FAIL"
-    assert "7" in report["sections"][1]["evidence"]
-
-
-def test_held_out_rejects_synchronized_forged_outcome_and_accuracy(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-    evaluation = fixture.run_dir / "evaluation" / "global_step_312"
-    path = evaluation / "generations.jsonl"
-    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
-    for record in records:
-        record["outcome"] = 1
-    path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
-    summary_path = evaluation / "summary.json"
-    summary = json.loads(summary_path.read_text(encoding="utf-8"))
-    summary["results"][0]["accuracy"] = 1.0
-    summary_path.write_text(json.dumps(summary), encoding="utf-8")
-
-    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-
-    assert ReportSectionReader().statuses(report)["held_out_evaluation"] == "FAIL"
-    assert report["held_out"]["recomputed"]["accuracy"] == 0.5
-
-
-def test_full_training_cannot_pass_without_recoverable_final_checkpoint(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="full")
-    fixture.complete()
-    shutil.rmtree(fixture.ckpt_dir / "global_step_312")
-
-    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    statuses = ReportSectionReader().statuses(report)
-
-    assert statuses["checkpoint_integrity"] == "INCOMPLETE"
-    assert statuses["full_training"] == "INCOMPLETE"
-    assert "checkpoint" in report["sections"][2]["evidence"]
-
-
-def test_smoke_requires_actual_samples_covering_all_eight_cards(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="smoke")
-    fixture.complete(include_evaluation=False)
-    fixture.run_dir.joinpath("hy_smi.log").write_text(
-        "=== 2026-12-16T12:00:00Z title=device_sample_failure "
-        "command=hy-smi exit_code=None error=command not found ===\n",
-        encoding="utf-8",
-    )
-
-    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-    statuses = ReportSectionReader().statuses(report)
-
-    assert statuses["smoke_channel"] == "INCOMPLETE"
-    assert report["sections"][1]["details"]["device_evidence"]["failure_count"] == 1
-
-
-def test_smoke_accepts_a_real_complete_eight_card_sample(tmp_path):
-    fixture = ReportRunFixture(tmp_path, mode="smoke")
-    fixture.complete(include_evaluation=False)
-    cards = "".join(
-        f"HCU[{card}] : HCU util in last second : {card + 10}%\n"
-        f"HCU[{card}] : vram Total Used Memory (MiB): {32_000 + card}\n"
-        for card in range(8)
-    )
-    fixture.run_dir.joinpath("hy_smi.log").write_text(
-        "=== 2026-12-16T12:00:00Z title=device_sample "
-        "command=hy-smi exit_code=0 ===\n"
-        + cards
-        + "=== 2026-12-16T12:00:00Z end_device_sample ===\n",
-        encoding="utf-8",
-    )
-
-    report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
-
-    assert ReportSectionReader().statuses(report)["smoke_channel"] == "PASS"
-    assert report["sections"][1]["details"]["device_evidence"]["observed_cards"] == list(range(8))
-
-
-def test_full_admission_selects_only_an_independent_current_revision_smoke(tmp_path):
-    smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
-    smoke.complete(include_evaluation=False)
-    admission = HotpotQaSmokeAdmission()
-
-    selected = admission.select(
-        smoke.persistent / "cygnus", "abcdef1", "hotpotqa-full-new"
-    )
-    assert selected == smoke.run_dir
-    with pytest.raises(ValueError, match="revision"):
-        admission.select(
-            smoke.persistent / "cygnus", "different", "hotpotqa-full-new"
+class TestHotpotqaReport(unittest.TestCase):
+    def _tmp_path(self) -> Path:
+        folder = tempfile.TemporaryDirectory(prefix="cygnus-test-")
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name)
+
+    def test_empty_run_dir_marks_all_five_sections_incomplete(self):
+        tmp_path = self._tmp_path()
+        run_dir = tmp_path / "cygnus" / "hotpotqa-full-empty" / "runs"
+        run_dir.mkdir(parents=True)
+
+        report = HotpotQaReportBuilder().build(run_dir)
+
+        payload = report.as_dict()
+        assert [section["criterion_id"] for section in payload["sections"]] == SECTION_IDS
+        assert set(ReportSectionReader().statuses(payload).values()) == {"INCOMPLETE"}
+        assert payload["overall_status"] == "INCOMPLETE"
+        assert payload["persistent_paths"]["run_dir"] == str(run_dir)
+        assert payload["persistent_paths"]["ckpt_dir"] == str(
+            run_dir.parent / "checkpoints"
         )
-    with pytest.raises(ValueError):
-        admission.select(
-            smoke.persistent / "cygnus", "abcdef1", smoke.run_name
+        assert not (run_dir.parent / "checkpoints").exists()
+
+    def test_complete_smoke_run_judges_only_its_channel_and_not_quality(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="smoke")
+        fixture.complete(include_evaluation=False)
+
+        report = HotpotQaReportBuilder().build(fixture.run_dir)
+        payload = report.as_dict()
+        statuses = ReportSectionReader().statuses(payload)
+
+        assert statuses == {
+            "local_contract": "PASS",
+            "smoke_channel": "PASS",
+            "full_training": "INCOMPLETE",
+            "checkpoint_integrity": "PASS",
+            "held_out_evaluation": "INCOMPLETE",
+        }
+        assert payload["overall_status"] == "INCOMPLETE"
+        smoke_details = next(
+            section["details"]
+            for section in payload["sections"]
+            if section["criterion_id"] == "smoke_channel"
+        )
+        assert "accuracy" not in smoke_details
+        assert "auroc" not in smoke_details
+        assert "brier_score" not in smoke_details
+        assert payload["held_out"] == {}
+        markdown = HotpotQaReportWriter().render(payload)
+        assert "smoke 只判通道" in markdown
+
+    def test_complete_full_run_with_smoke_channel_passes_all_five_sections(self):
+        tmp_path = self._tmp_path()
+        smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
+        smoke.complete(include_evaluation=False)
+        full = ReportRunFixture(tmp_path / "full", mode="full")
+        full.complete()
+
+        report = HotpotQaReportBuilder().build(
+            full.run_dir,
+            smoke_run_dir=smoke.run_dir,
+            publish_location="https://github.com/org/repo/releases/tag/run-1",
+        )
+        payload = report.as_dict()
+
+        assert ReportSectionReader().statuses(payload) == {
+            section_id: "PASS" for section_id in SECTION_IDS
+        }
+        assert payload["overall_status"] == "PASS"
+        assert payload["run_name"] == full.run_name
+        assert payload["experiment_mode"] == "full"
+        assert payload["instance"] == "instance-1"
+        assert payload["resources"]["n_gpus_per_node"] == 8
+        assert payload["start_state"] == "prepared"
+        assert payload["end_state"] == "succeeded"
+        assert payload["publish_location"] == (
+            "https://github.com/org/repo/releases/tag/run-1"
+        )
+        assert payload["persistent_paths"]["ckpt_dir"] == str(full.ckpt_dir)
+        assert payload["persistent_paths"]["evidence_dir"] == str(full.layout.evidence_dir)
+        held_out = payload["held_out"]
+        assert held_out["recomputed"]["n"] == 500
+        assert held_out["counts"]["missing_examples"] == 0
+        assert held_out["counts"]["parse_failures"] == 2
+        assert held_out["counts"]["reask_count"] == 3
+        assert held_out["counts"]["judge_parse_failures"] == 4
+        assert held_out["counts"]["truncated_examples"] == 1
+        assert held_out["metrics"]["accuracy"] == held_out["recomputed"]["accuracy"]
+        assert "Big-Math" in " ".join(payload["scope_notes"])
+        assert "不代表" in payload["sections"][2]["evidence"]
+
+    def test_nonzero_exit_code_fails_the_run_sections(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+        fixture.write_exit_code(1)
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        statuses = ReportSectionReader().statuses(payload)
+
+        assert statuses["full_training"] == "FAIL"
+        assert statuses["checkpoint_integrity"] == "FAIL"
+        assert statuses["held_out_evaluation"] == "FAIL"
+        assert payload["overall_status"] == "FAIL"
+        assert payload["end_state"] == "failed_exit_1"
+
+    def test_missing_exit_code_keeps_the_run_incomplete(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+        (fixture.run_dir / "exit_code").unlink()
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        statuses = ReportSectionReader().statuses(payload)
+
+        assert statuses["local_contract"] == "PASS"
+        assert statuses["full_training"] == "INCOMPLETE"
+        assert statuses["checkpoint_integrity"] == "INCOMPLETE"
+        assert payload["overall_status"] == "INCOMPLETE"
+        assert payload["end_state"] == "not_finished"
+
+    def test_missing_final_checkpoint_keeps_checkpoint_section_incomplete(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+        fixture.write_checkpoints(skip_step=312)
+        shutil.rmtree(fixture.ckpt_dir / "global_step_312", ignore_errors=True)
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+
+        assert (
+            ReportSectionReader().statuses(payload)["checkpoint_integrity"] == "INCOMPLETE"
+        )
+        checkpoint = next(
+            section
+            for section in payload["sections"]
+            if section["criterion_id"] == "checkpoint_integrity"
+        )
+        assert "312" in checkpoint["evidence"]
+
+    def test_local_contract_rejects_tampered_frozen_record(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+        record_path = fixture.layout.launch_record
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        record["reward"]["shape"] = "bimodal"
+        record_path.write_text(json.dumps(record), encoding="utf-8")
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+
+        assert ReportSectionReader().statuses(payload)["local_contract"] == "FAIL"
+        assert payload["overall_status"] == "FAIL"
+
+    def test_held_out_evaluation_requires_500_unique_bound_examples(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+        evaluation_dir = fixture.run_dir / "evaluation" / "global_step_312"
+        generations_path = evaluation_dir / "generations.jsonl"
+        lines = generations_path.read_text(encoding="utf-8").splitlines()
+        generations_path.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        assert (
+            ReportSectionReader().statuses(payload)["held_out_evaluation"] == "INCOMPLETE"
+        )
+        assert payload["held_out"]["counts"]["missing_examples"] == 1
+
+    def test_held_out_evaluation_rejects_duplicate_examples(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.write_metrics()
+        fixture.write_reward_and_deferred()
+        fixture.write_exit_code(0)
+        fixture.write_checkpoints()
+        fixture.write_held_out_evaluation(duplicate_last=True)
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
+        assert payload["overall_status"] == "FAIL"
+
+    def test_held_out_evaluation_rejects_wrong_checkpoint_binding(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.write_metrics()
+        fixture.write_reward_and_deferred()
+        fixture.write_exit_code(0)
+        fixture.write_checkpoints()
+        fixture.write_held_out_evaluation(checkpoint_step=312)
+        summary_path = fixture.run_dir / "evaluation" / "global_step_312" / "summary.json"
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        summary["metadata"]["checkpoint_step"] = 234
+        summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
+        assert "234" in str(payload["sections"][4]["evidence"])
+
+    def test_held_out_evaluation_rejects_mismatched_recomputed_metrics(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.write_metrics()
+        fixture.write_reward_and_deferred()
+        fixture.write_exit_code(0)
+        fixture.write_checkpoints()
+        fixture.write_held_out_evaluation()
+        summary_path = fixture.run_dir / "evaluation" / "global_step_312" / "summary.json"
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        summary["results"][0]["accuracy"] = 0.99
+        summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
+
+    def test_held_out_evaluation_rejects_incomplete_generation_protocol(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.write_metrics()
+        fixture.write_reward_and_deferred()
+        fixture.write_exit_code(0)
+        fixture.write_checkpoints()
+        fixture.write_held_out_evaluation()
+        summary_path = fixture.run_dir / "evaluation" / "global_step_312" / "summary.json"
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        summary["metadata"]["generation"]["temperature"] = 0.7
+        summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+        payload = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        assert ReportSectionReader().statuses(payload)["held_out_evaluation"] == "FAIL"
+
+    def test_report_cli_writes_json_and_markdown_reports(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+
+        exit_code = HotpotQaReportCommand().run(
+            [
+                str(fixture.run_dir),
+                "--publish-location",
+                "https://github.com/org/repo/releases/tag/run-2",
+            ]
         )
 
+        assert exit_code == 0
+        report_path = fixture.run_dir / "report.json"
+        markdown_path = fixture.run_dir / "report.md"
+        assert report_path.is_file()
+        assert markdown_path.is_file()
+        payload = json.loads(report_path.read_text(encoding="utf-8"))
+        assert payload["publish_location"] == (
+            "https://github.com/org/repo/releases/tag/run-2"
+        )
+        assert [section["criterion_id"] for section in payload["sections"]] == SECTION_IDS
+        markdown = markdown_path.read_text(encoding="utf-8")
+        assert "本地合同" in markdown
+        assert "smoke 通道" in markdown
+        assert "full 训练" in markdown
+        assert "checkpoint 完整性" in markdown
+        assert "held-out 评测" in markdown
 
-def test_smoke_primary_with_full_run_audits_the_full_checkpoint(tmp_path):
-    smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
-    smoke.complete(include_evaluation=False)
-    full = ReportRunFixture(tmp_path / "full", mode="full")
-    full.complete()
-    shutil.rmtree(full.ckpt_dir / "global_step_312")
+    def test_smoke_rejects_scoring_weights_from_a_future_trainer_step(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="smoke")
+        fixture.complete(include_evaluation=False)
+        path = fixture.run_dir / "deferred_scoring_summary.json"
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload["by_step"] = {
+            str(step): {"n": 2048, "scoring_weight_steps": {str(step - 1): 2048}}
+            for step in range(1, 5)
+        }
+        payload["by_step"]["3"]["scoring_weight_steps"] = {"7": 2048}
+        path.write_text(json.dumps(payload), encoding="utf-8")
 
-    report = HotpotQaReportBuilder().build(
-        smoke.run_dir, full_run_dir=full.run_dir
-    ).as_dict()
-    statuses = ReportSectionReader().statuses(report)
+        report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
 
-    assert statuses["smoke_channel"] == "PASS"
-    assert statuses["full_training"] == "INCOMPLETE"
-    assert statuses["checkpoint_integrity"] == "INCOMPLETE"
+        assert ReportSectionReader().statuses(report)["smoke_channel"] == "FAIL"
+        assert "7" in report["sections"][1]["evidence"]
+
+    def test_held_out_rejects_synchronized_forged_outcome_and_accuracy(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+        evaluation = fixture.run_dir / "evaluation" / "global_step_312"
+        path = evaluation / "generations.jsonl"
+        records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+        for record in records:
+            record["outcome"] = 1
+        path.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8")
+        summary_path = evaluation / "summary.json"
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+        summary["results"][0]["accuracy"] = 1.0
+        summary_path.write_text(json.dumps(summary), encoding="utf-8")
+
+        report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+
+        assert ReportSectionReader().statuses(report)["held_out_evaluation"] == "FAIL"
+        assert report["held_out"]["recomputed"]["accuracy"] == 0.5
+
+    def test_full_training_cannot_pass_without_recoverable_final_checkpoint(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="full")
+        fixture.complete()
+        shutil.rmtree(fixture.ckpt_dir / "global_step_312")
+
+        report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        statuses = ReportSectionReader().statuses(report)
+
+        assert statuses["checkpoint_integrity"] == "INCOMPLETE"
+        assert statuses["full_training"] == "INCOMPLETE"
+        assert "checkpoint" in report["sections"][2]["evidence"]
+
+    def test_smoke_requires_actual_samples_covering_all_eight_cards(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="smoke")
+        fixture.complete(include_evaluation=False)
+        fixture.run_dir.joinpath("hy_smi.log").write_text(
+            "=== 2026-12-16T12:00:00Z title=device_sample_failure "
+            "command=hy-smi exit_code=None error=command not found ===\n",
+            encoding="utf-8",
+        )
+
+        report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+        statuses = ReportSectionReader().statuses(report)
+
+        assert statuses["smoke_channel"] == "INCOMPLETE"
+        assert report["sections"][1]["details"]["device_evidence"]["failure_count"] == 1
+
+    def test_smoke_accepts_a_real_complete_eight_card_sample(self):
+        tmp_path = self._tmp_path()
+        fixture = ReportRunFixture(tmp_path, mode="smoke")
+        fixture.complete(include_evaluation=False)
+        cards = "".join(
+            f"HCU[{card}] : HCU util in last second : {card + 10}%\n"
+            f"HCU[{card}] : vram Total Used Memory (MiB): {32_000 + card}\n"
+            for card in range(8)
+        )
+        fixture.run_dir.joinpath("hy_smi.log").write_text(
+            "=== 2026-12-16T12:00:00Z title=device_sample "
+            "command=hy-smi exit_code=0 ===\n"
+            + cards
+            + "=== 2026-12-16T12:00:00Z end_device_sample ===\n",
+            encoding="utf-8",
+        )
+
+        report = HotpotQaReportBuilder().build(fixture.run_dir).as_dict()
+
+        assert ReportSectionReader().statuses(report)["smoke_channel"] == "PASS"
+        assert report["sections"][1]["details"]["device_evidence"]["observed_cards"] == list(range(8))
+
+    def test_full_admission_selects_only_an_independent_current_revision_smoke(self):
+        tmp_path = self._tmp_path()
+        smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
+        smoke.complete(include_evaluation=False)
+        admission = HotpotQaSmokeAdmission()
+
+        selected = admission.select(
+            smoke.persistent / "cygnus", "abcdef1", "hotpotqa-full-new"
+        )
+        assert selected == smoke.run_dir
+        with pytest.raises(ValueError, match="revision"):
+            admission.select(
+                smoke.persistent / "cygnus", "different", "hotpotqa-full-new"
+            )
+        with pytest.raises(ValueError):
+            admission.select(
+                smoke.persistent / "cygnus", "abcdef1", smoke.run_name
+            )
+
+    def test_smoke_primary_with_full_run_audits_the_full_checkpoint(self):
+        tmp_path = self._tmp_path()
+        smoke = ReportRunFixture(tmp_path / "smoke", mode="smoke")
+        smoke.complete(include_evaluation=False)
+        full = ReportRunFixture(tmp_path / "full", mode="full")
+        full.complete()
+        shutil.rmtree(full.ckpt_dir / "global_step_312")
+
+        report = HotpotQaReportBuilder().build(
+            smoke.run_dir, full_run_dir=full.run_dir
+        ).as_dict()
+        statuses = ReportSectionReader().statuses(report)
+
+        assert statuses["smoke_channel"] == "PASS"
+        assert statuses["full_training"] == "INCOMPLETE"
+        assert statuses["checkpoint_integrity"] == "INCOMPLETE"
