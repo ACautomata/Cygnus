@@ -5,6 +5,8 @@ not execute the verl plugin, Ray, TransferQueue or FSDP; that integration remain
 server-pilot scope.
 """
 
+import unittest
+import tempfile
 import json
 from pathlib import Path
 
@@ -23,6 +25,7 @@ from cygnus.adapters.segment_loss_update import (
 )
 
 PRODUCTION_PATH = "cygnus/adapters/segment_loss_update.py"
+
 
 class CompletedGrpoBatch:
     """The exact real-row DataProto view available before actor update."""
@@ -179,95 +182,98 @@ class RecorderFixture:
         )
 
 
-def test_observer_reports_independent_actual_grpo_group_statistics(tmp_path):
-    payload = RecorderFixture().record(tmp_path, CompletedGrpoBatch().make())
+class TestSegmentTqAdvantage(unittest.TestCase):
+    def _tmp_path(self):
+        return Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
 
-    assert payload["event"] == "grpo_advantage"
-    assert payload["partition_id"] == "train"
-    assert payload["global_step"] == 7
-    groups = {row["uid"]: row for row in payload["groups"]}
-    assert set(groups) == {"group-1:solve", "group-1:scoring"}
-    assert groups["group-1:solve"]["reward_mean"] == pytest.approx(1.0)
-    assert groups["group-1:solve"]["advantage_mean"] == pytest.approx(0.0)
-    assert groups["group-1:scoring"]["reward_mean"] == pytest.approx(0.66)
-    assert groups["group-1:scoring"]["nonzero_advantage_proportion"] == 0.5
-    assert groups["group-1:scoring"]["accepted"] == 1
-    assert groups["group-1:scoring"]["parse_failures"] == 1
-    assert groups["group-1:scoring"]["effective_tokens"] == 2
-    assert groups["group-1:scoring"]["unique_confidences"] == 1
+    def test_observer_reports_independent_actual_grpo_group_statistics(self):
+        tmp_path = self._tmp_path()
+        payload = RecorderFixture().record(tmp_path, CompletedGrpoBatch().make())
 
+        assert payload["event"] == "grpo_advantage"
+        assert payload["partition_id"] == "train"
+        assert payload["global_step"] == 7
+        groups = {row["uid"]: row for row in payload["groups"]}
+        assert set(groups) == {"group-1:solve", "group-1:scoring"}
+        assert groups["group-1:solve"]["reward_mean"] == pytest.approx(1.0)
+        assert groups["group-1:solve"]["advantage_mean"] == pytest.approx(0.0)
+        assert groups["group-1:scoring"]["reward_mean"] == pytest.approx(0.66)
+        assert groups["group-1:scoring"]["nonzero_advantage_proportion"] == 0.5
+        assert groups["group-1:scoring"]["accepted"] == 1
+        assert groups["group-1:scoring"]["parse_failures"] == 1
+        assert groups["group-1:scoring"]["effective_tokens"] == 2
+        assert groups["group-1:scoring"]["unique_confidences"] == 1
 
-def test_pilot_observer_saves_the_actual_token_level_actor_material(tmp_path):
-    material = RecorderFixture().material(
-        tmp_path, CompletedGrpoBatch().make(), gradient_pilot=1
-    )
+    def test_pilot_observer_saves_the_actual_token_level_actor_material(self):
+        tmp_path = self._tmp_path()
+        material = RecorderFixture().material(
+            tmp_path, CompletedGrpoBatch().make(), gradient_pilot=1
+        )
 
-    assert material["row_count"] == 4
-    assert material["scoring_nonzero_advantage_rows"] == 1
-    assert material["invalid_or_truncated_scoring_rows"] == 1
-    rows = [
-        json.loads(line)
-        for line in Path(material["path"]).read_text(encoding="utf-8").splitlines()
-    ]
-    assert len(rows) == 4
-    scoring = rows[1]
-    assert scoring["prompt_token_ids"] == [101, 102, 103]
-    assert scoring["response_token_ids"] == [21, 22]
-    assert scoring["response_mask"] == [1, 1]
-    assert scoring["rollout_log_probs"] == pytest.approx([-0.4, -0.5])
-    assert scoring["old_log_probs"] == pytest.approx([-0.41, -0.51])
-    assert scoring["advantages"] == pytest.approx([0.3, 0.3])
-    assert scoring["generation_steps"] == {
-        "global_steps": 1, "min_global_steps": 0, "max_global_steps": 0
-    }
-    assert scoring["prompt_messages"] == [
-        {"role": "user", "content": "Solve 1 + 1"}
-    ]
-    assert scoring["gold_answer"] == "2"
-    assert scoring["question"] == "What is 1 + 1?"
-    assert scoring["brier_term"] == pytest.approx(0.36)
-    assert rows[3]["response_mask"] == [0, 0]
-    assert rows[3]["advantages"] == pytest.approx([0.0, 0.0])
-    assert material["path"].endswith("actor-batch-material-step-000001.jsonl")
-    saved = [
-        json.loads(line)
-        for line in Path(material["path"]).read_text(encoding="utf-8").splitlines()
-    ]
-    assert len(saved) == 4
-    assert material["row_count"] == 4
-    assert saved[1]["response_token_ids"] == [21, 22]
-    assert material["old_logprob_source"] == (
-        "actor_recomputed_same_initial_checkpoint"
-    )
-    assert material["scope"] == "post_grpo_pre_actor_update_real_rows"
+        assert material["row_count"] == 4
+        assert material["scoring_nonzero_advantage_rows"] == 1
+        assert material["invalid_or_truncated_scoring_rows"] == 1
+        rows = [
+            json.loads(line)
+            for line in Path(material["path"]).read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(rows) == 4
+        scoring = rows[1]
+        assert scoring["prompt_token_ids"] == [101, 102, 103]
+        assert scoring["response_token_ids"] == [21, 22]
+        assert scoring["response_mask"] == [1, 1]
+        assert scoring["rollout_log_probs"] == pytest.approx([-0.4, -0.5])
+        assert scoring["old_log_probs"] == pytest.approx([-0.41, -0.51])
+        assert scoring["advantages"] == pytest.approx([0.3, 0.3])
+        assert scoring["generation_steps"] == {
+            "global_steps": 1, "min_global_steps": 0, "max_global_steps": 0
+        }
+        assert scoring["prompt_messages"] == [
+            {"role": "user", "content": "Solve 1 + 1"}
+        ]
+        assert scoring["gold_answer"] == "2"
+        assert scoring["question"] == "What is 1 + 1?"
+        assert scoring["brier_term"] == pytest.approx(0.36)
+        assert rows[3]["response_mask"] == [0, 0]
+        assert rows[3]["advantages"] == pytest.approx([0.0, 0.0])
+        assert material["path"].endswith("actor-batch-material-step-000001.jsonl")
+        saved = [
+            json.loads(line)
+            for line in Path(material["path"]).read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(saved) == 4
+        assert material["row_count"] == 4
+        assert saved[1]["response_token_ids"] == [21, 22]
+        assert material["old_logprob_source"] == (
+            "actor_recomputed_same_initial_checkpoint"
+        )
+        assert material["scope"] == "post_grpo_pre_actor_update_real_rows"
 
+    def test_pilot_material_excludes_real_tq_dp_padding_rows(self):
+        tmp_path = self._tmp_path()
+        material = RecorderFixture().material(tmp_path, CompletedActorBatch().make())
 
-def test_pilot_material_excludes_real_tq_dp_padding_rows(tmp_path):
-    material = RecorderFixture().material(tmp_path, CompletedActorBatch().make())
+        rows = [
+            json.loads(line)
+            for line in Path(material["path"]).read_text().splitlines()
+        ]
+        assert material["row_count"] == len(rows) == 4
+        assert not any("padding" in row["key"] for row in rows)
 
-    rows = [
-        json.loads(line)
-        for line in Path(material["path"]).read_text().splitlines()
-    ]
-    assert material["row_count"] == len(rows) == 4
-    assert not any("padding" in row["key"] for row in rows)
+    def test_full_run_observer_does_not_materialize_actor_token_payloads(self):
+        tmp_path = self._tmp_path()
+        payload = RecorderFixture().material(
+            tmp_path, CompletedGrpoBatch().make(), gradient_pilot=0
+        )
 
+        assert payload["path"] is None
+        assert not (tmp_path / "actor-batch-material-step-000001.jsonl").exists()
 
-def test_full_run_observer_does_not_materialize_actor_token_payloads(tmp_path):
-    payload = RecorderFixture().material(
-        tmp_path, CompletedGrpoBatch().make(), gradient_pilot=0
-    )
+    def test_observer_rejects_a_session_whose_advantage_broadcasts_across_segments(self):
+        tmp_path = self._tmp_path()
+        batch = CompletedGrpoBatch().make()
+        keys = ["group-1_0_0", "group-1_0_1", "group-1_1_0", "group-1_1_1"]
+        batch.keys = keys
 
-    assert payload["path"] is None
-    assert not (tmp_path / "actor-batch-material-step-000001.jsonl").exists()
-
-
-def test_observer_rejects_a_session_whose_advantage_broadcasts_across_segments(
-    tmp_path,
-):
-    batch = CompletedGrpoBatch().make()
-    keys = ["group-1_0_0", "group-1_0_1", "group-1_1_0", "group-1_1_1"]
-    batch.keys = keys
-
-    with pytest.raises(ValueError, match="does not isolate"):
-        RecorderFixture().record(tmp_path, batch)
+        with pytest.raises(ValueError, match="does not isolate"):
+            RecorderFixture().record(tmp_path, batch)
