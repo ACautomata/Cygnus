@@ -11,7 +11,11 @@ from pathlib import Path
 import pytest
 
 from cygnus.adapters.datasets import DatasetSpec, EvalExample
-from cygnus.adapters.eval import GenerationSettings, ModelSpec
+from cygnus.adapters.eval import (
+    EvaluationConfigLoader,
+    GenerationSettings,
+    ModelSpec,
+)
 from cygnus.adapters.generator import GenerationRequest, GenerationResponse
 from cygnus.adapters.judge import (
     JudgeCatalog,
@@ -19,6 +23,7 @@ from cygnus.adapters.judge import (
     Judgement,
 )
 from cygnus.adapters.paired_eval import PairedEvaluationRun
+from cygnus.adapters.paired_report import PairedSummaryReport
 from cygnus.adapters.paired_records import (
     ConfidencePairing,
     ConfidenceRecord,
@@ -36,6 +41,7 @@ from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.reward.reflective import ReflectiveRubric
 from tests.adapters.fakes import StaticDatasetLoader
 
+ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = GenerationSettings()
 CATALOG = PaperPromptCatalog()
 MODEL = ModelSpec(
@@ -255,6 +261,114 @@ class PairedEvaluationFixture:
 class TestPairedEval(unittest.TestCase):
     def _tmp_path(self):
         return Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+
+    def test_paired_config_2048_budget_reaches_requests_summary_and_report(self):
+        tmp_path = self._tmp_path()
+        config = EvaluationConfigLoader().load(
+            ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
+        )
+        harness = PairedHarness(tmp_path)
+        generator = ScriptedResponseGenerator(PairedEvaluationFixture().full_script())
+
+        harness.run(generator, settings=config.generation)
+
+        assert len(generator.requests) == 6
+        confidence_requests = generator.requests[1::3] + generator.requests[2::3]
+        assert len(confidence_requests) == 4
+        assert all(req.max_tokens == 2048 for req in confidence_requests)
+        summary = harness.summary()
+        assert summary["metadata"]["generation"]["rubric_max_tokens"] == 2048
+        records = harness.confidence_records()
+        assert len(records) == 4
+        assert all(record.max_tokens == 2048 for record in records)
+        audit_rows = [
+            json.loads(line)
+            for line in (harness.output_dir / "request_audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        assert len(audit_rows) == 4
+        assert all(row["max_tokens"] == 2048 for row in audit_rows)
+        rendered = PairedSummaryReport.load(
+            harness.output_dir / "summary.json"
+        ).render()
+        assert "rubric_max_tokens=2048" in rendered
+
+    def test_both_paths_record_parse_failure_without_fabricating_001(self):
+        tmp_path = self._tmp_path()
+        fixture = PairedEvaluationFixture()
+        script = [
+            GenerationResponse(
+                text="3 + 4 = 7. <answer>7</answer>", finish_reason="stop"
+            ),
+            GenerationResponse(
+                text="<analysis>\n1. **Uncertain Reasoning Steps**: 3 + 4...",
+                finish_reason="length",
+            ),
+            GenerationResponse(
+                text="</analysis>\n<confidence", finish_reason="stop"
+            ),
+            GenerationResponse(
+                text="4 + 5 = 5. <answer>5</answer>", finish_reason="stop"
+            ),
+            GenerationResponse(
+                text=fixture.scoring_response(0.8), finish_reason="stop"
+            ),
+            GenerationResponse(
+                text="Checked. <confidence>0.6</confidence>", finish_reason="stop"
+            ),
+        ]
+        harness = PairedHarness(tmp_path)
+        generator = ScriptedResponseGenerator(script)
+
+        pairs = harness.run(generator, settings=GenerationSettings(rubric_max_tokens=2048))
+
+        assert len(pairs) == 2
+        assert all(pair.complete for pair in pairs)
+        records = harness.confidence_records()
+        assert len(records) == 4
+        first_train, first_follow, second_train, second_follow = records
+        for failed in (first_train, first_follow):
+            assert failed.parse_status is ParseStatus.FAILED
+            assert failed.confidence is None
+            assert failed.confidence != 0.01
+            assert failed.parse_failure is not None
+            assert failed.max_tokens == 2048
+        assert first_train.truncated is True
+        assert first_train.parse_failure == "truncated"
+        assert first_train.finish_reason == "length"
+        assert first_follow.truncated is False
+        assert first_follow.parse_failure == "missing_confidence"
+        assert second_train.parse_status is ParseStatus.SUCCESS
+        assert second_train.confidence == 0.8
+        assert second_follow.parse_status is ParseStatus.SUCCESS
+        assert second_follow.confidence == 0.6
+
+        audit_rows = [
+            json.loads(line)
+            for line in (harness.output_dir / "request_audit.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+            if line.strip()
+        ]
+        assert len(audit_rows) == 4
+        for row in audit_rows[:2]:
+            assert row["parse_status"] == "failed"
+            assert row["confidence"] is None
+            assert row["parse_failure"] is not None
+        assert audit_rows[0]["response"] == "<analysis>\n1. **Uncertain Reasoning Steps**: 3 + 4..."
+        assert audit_rows[0]["truncated"] is True
+        assert audit_rows[1]["response"] == "</analysis>\n<confidence"
+        summary = harness.summary()
+        assert summary["pairing"]["complete_pairs"] == 2
+        by_path = {
+            row["request_path"]: row for row in summary["report"]["path_rows"]
+        }
+        assert by_path["training_prompt"]["parse_failures"] == 0
+        assert by_path["training_prompt"]["truncated_count"] == 1
+        assert by_path["user_followup"]["parse_failures"] == 1
+        assert by_path["user_followup"]["truncated_count"] == 0
 
     def test_one_solve_feeds_both_confidence_paths_with_shared_outcome(self):
         tmp_path = self._tmp_path()

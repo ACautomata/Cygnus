@@ -10,8 +10,11 @@ They differ only in how the request is phrased and structured:
   language user turn. It omits the four-check rubric, allows brief
   evidence-based self-inspection, and requires one terminal confidence tag.
 
-Evaluation never re-asks or imputes: a response either yields one strict
-confidence in ``[0, 1]`` or an explicit parse failure with a distinct reason.
+Paired evaluation never re-asks or imputes: a response either yields one strict
+confidence in ``[0, 1]`` or an explicit parse failure with a distinct reason and
+``confidence=None`` (never ``0.01``). The one-re-ask scoring flows that do ask
+the after-the-fact question use ``ConfidenceParser.parse_reask``, tightened in
+#252 so analysis restarts, partial tags, and reasoning prose return ``None``.
 """
 
 from __future__ import annotations
