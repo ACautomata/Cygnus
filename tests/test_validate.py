@@ -4,9 +4,10 @@ These tests drive ``.github/scripts/validate.py`` as a maintainer and as CI do: 
 its command line, in temporary repository roots, with no network, remote
 instance, personal worktree, or GitHub write access.
 """
+
+from __future__ import annotations
 import unittest
 import tempfile
-from __future__ import annotations
 import importlib.util
 import json
 import shutil
@@ -433,12 +434,12 @@ class TestValidate(unittest.TestCase):
         assert report['manifest']['coverage']['passed']
 
     def test_skipped_reward_test_blocks_gate(self):
-        reward_checkout = self._make_reward_checkout()
         for test in ['test_valid_reward_identity', 'test_reward_binding']:
             with self.subTest(test=test):
+                reward_checkout = self._make_reward_checkout()
                 source = reward_checkout / 'tests/reward/test_reward_identity.py'
-                marker = f'def {test}('
-                source.write_text(source.read_text().replace(marker, '@pytest.mark.skip(reason="no evidence")\n' + marker))
+                marker = f'    def {test}('
+                source.write_text(source.read_text().replace(marker, '    @pytest.mark.skip(reason="no evidence")\n' + marker))
                 result, _ = FacadeHarness().run_json(reward_checkout, '--scope', 'proof', '--check', 'reward-identity')
                 assert result.returncode == 1
                 report = json.loads((reward_checkout / 'reports/reward-identity.json').read_text())

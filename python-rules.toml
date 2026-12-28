@@ -28,7 +28,9 @@ max_instance_attributes = 10
 # Rule 2: framework / schema base classes allowed for inheritance (glob patterns on
 # dotted names, e.g. "torch.nn.*"). typing.Protocol, abc.ABC, builtin Exception
 # subclasses, and local Protocol/ABC interface classes are always allowed.
+# "str" allows `class X(str, Enum)` value-enumeration mixins (canonical base name `str`).
 allowed_bases = [
+  "str",
   "torch.nn.Module",
   "monai.transforms.Transform",
   "diffusers.ModelMixin",

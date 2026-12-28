@@ -19,6 +19,7 @@ REPORT = ROOT / "reports/reward-identity.json"
 PROJECTS = {"cygnus": ROOT / "proofs"}
 METHODS = ("brier_term", "compose")
 TEST_FILE = "tests/reward/test_reward_identity.py"
+TEST_CLASS = "TestRewardIdentity"
 
 
 class RewardEvidence:
@@ -62,7 +63,11 @@ def main() -> int:
         errors.append(f"collection: {error}")
 
     tests = pytest.main(
-        ["-q", f"{TEST_FILE}::test_reward_binding", f"{TEST_FILE}::test_valid_reward_identity"],
+        [
+            "-q",
+            f"{TEST_FILE}::{TEST_CLASS}::test_reward_binding",
+            f"{TEST_FILE}::{TEST_CLASS}::test_valid_reward_identity",
+        ],
         plugins=[evidence],
     )
     manifest = Manifest.build(
