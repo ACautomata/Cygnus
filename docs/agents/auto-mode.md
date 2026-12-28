@@ -25,4 +25,4 @@
 
 - `python-rules.toml` 保持严格（`exclude = []`），仅在 `allowed_bases` 中额外允许 `"str"` / `"builtins.str"`（用于 `class X(str, Enum)` 字符串值枚举，保持运行时枚举语义不变）。`allowed_bases` 中另有框架基类与 `unittest.TestCase`。
 - 在 `develop` 存量 Python 测试与部分旧脚本完成 `PY101` 等规则的并行清理之前，全仓 `make lint-python` 仍会报告存量违规；CI 的 `git-flow-lint.yml` 保留全量 `make lint-python` 检查（不缩小范围、不加目录豁免），待清理线落地后归零。
-- Cygnus 既有的 `python-standards` 门禁（`scripts/python_standards.py`）继续按增量基线约束 `cygnus/`、`scripts/`、`tests/`；`.github/` 与 `.githooks/` 下 vendored 的 Ordo 治理模块及其自测（`.github/tests/`）由 `lint_python.py` 与 `python-rules.toml` 约束。
+- Python OOP/组合规则统一由 `lint_python.py` 与 `python-rules.toml` 约束（`exclude = []`，覆盖 `cygnus/`、`tests/`、`.github/scripts/` 与 `.githooks/lib/` 下全部受版本控制的 `.py` 文件；早期基于 `scripts/python_standards.py` 的增量基线门禁已在 #211 退役）。

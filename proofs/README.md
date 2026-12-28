@@ -69,16 +69,7 @@ import 方向为 `Layers` ← `Bridge|Estimator|Mechanism` ← `Grid`，无环�
 | `Frontier.lean` | 汇总导入（31 个叶子模块，无新增断言） | — | 0 |
 | **合计** | | | **263** |
 
-每行定理声明数、分类计数与 TeX 标签一致性由确定性检查核对（无需 Lean 构建）：
-
-```bash
-uv run python scripts/validate.py --scope full --check proof-docs
-```
-
-辅助引理分类的唯一机器可读来源是 `proofs/theorem-classification.json`；检查从当前
-`Frontier/**/*.lean` 重新统计定理声明，按「名字以 `_rat` 结尾 → `_rat` 桥接推论；
-在分类名单中 → 辅助引理；其余 → 主陈述」归类，并与本 README 的模块表、分类表、
-辅助引理名单、TeX 条目数与标签逐一比对。临时增删定理而不更新本文件会使该检查失败。
+辅助引理分类见 `proofs/theorem-classification.json`。
 
 ## 定理计数
 
@@ -158,7 +149,6 @@ TeX 文稿有 **84** 个编号条目（76 个 `theorem` + 7 个 `lemma` + 1 个 
 标签 `thm:<Lean 名>` 与 Lean 定理名一一对应：spec #57 的 60 条主陈述全部带标签，
 T1–T5 新增定理均未加入 TeX，T6 六条已加入 `sec-paper-accuracy.tex`；下面 84 条标签覆盖 #126 之前的文稿与 T6。另有 8 条辅助引理
 （E3 分解 7 条 + `est_reward_hasDerivAt`）与 10 条 `_rat` 推论在文稿中展开陈述。
-标签一致性由 `uv run python scripts/validate.py --scope full --check proof-docs` 确定性核对：
 每个 `\label{thm:X}` 的 `X` 必须是 Lean 定理名，无重复、无孤立标签，且 `\ref{thm:X}` 均指向
 已有标签；实际结果：84 个标签全部命中。
 
@@ -433,9 +423,9 @@ toolchain 只带 `leanchecker`/`leanchecker-paranoid`），且无法在本票内
 9. **网格层**：整数标度 + kernel `decide`，是反例判定与 attainment 证据，不替代全称
    定理。
 10. **入口**：spec #57 不新增 Python 测试或运行时入口；spec #125 新增统一研究审计入口
-    `scripts/audit_information_state.py`（按声明覆盖 T1–T6；旧 `scripts/audit_joint_policy.py` 已删除），
-    并提供独立精确复算 `scripts/recompute_information_witness.py`、`scripts/recompute_joint_policy.py`、
-    `scripts/recompute_estimator_study.py` 与 `scripts/recompute_policy_optimization.py`，
+    `cygnus audit information`（按声明覆盖 T1–T6），
+    并提供独立精确复算 `proofs/verifiers/recompute_information_witness.py`、`proofs/verifiers/recompute_joint_policy.py`、
+    `proofs/verifiers/recompute_estimator_study.py` 与 `proofs/verifiers/recompute_policy_optimization.py`，
     不修改生产 `RewardEntry`、默认奖励配置或训练路径。T4 的 `estimator_study` 对照与 T5 的
     `policy_optimization` 对照均在同一命令中运行；T6 在真实材料缺失时输出 `insufficient_evidence`，
     显式轨迹输入时按字段执行精确测量或逐项降级。

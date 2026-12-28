@@ -53,7 +53,5 @@ excluded_dirs = [
 ]
 
 # Repo-relative glob patterns excluded from all Python rule checks.
-# Kept empty intentionally on Cygnus: no permanent scope exemptions. Full-repo
-# `make lint-python` reaching 0 violations depends on the parallel legacy/test
-# PY101 cleanup landing on develop.
+# Kept empty intentionally on Cygnus: no scope exemptions.
 exclude = []

@@ -13,6 +13,9 @@ from cygnus.adapters.health_reconciliation import (
     HealthObservationReader,
 )
 from tests.adapters.test_health_audit import AuditFixture
+import unittest
+import tempfile
+from pathlib import Path
 
 
 class ReplayEnvironment:
@@ -45,106 +48,115 @@ class ReplayEnvironment:
         )
 
 
-@pytest.fixture
-def replay():
-    return ReplayEnvironment()
+class TestReplayShape(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self._tmp_path = Path(tmp_dir.name)
+        monkeypatch = pytest.MonkeyPatch()
+        self.addCleanup(monkeypatch.undo)
+        self._monkeypatch = monkeypatch
 
+    def _fixture_replay(self):
+        return ReplayEnvironment()
 
-def test_paper_replay_reproduces_the_saved_rewards_bit_for_bit(
-    tmp_path, replay, monkeypatch
-):
-    monkeypatch.delenv("CYGNUS_REWARD_SHAPE", raising=False)
-    replay.save(tmp_path)
+    def test_paper_replay_reproduces_the_saved_rewards_bit_for_bit(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        replay = self._fixture_replay()
+        monkeypatch.delenv("CYGNUS_REWARD_SHAPE", raising=False)
+        replay.save(tmp_path)
 
-    observations, audits = replay.replay(tmp_path)
+        observations, audits = replay.replay(tmp_path)
 
-    assert [item.reward for item in observations] == [
-        audit.reward for audit in audits
-    ]
-    assert replay.reconcile(tmp_path).status == "matched"
+        assert [item.reward for item in observations] == [
+            audit.reward for audit in audits
+        ]
+        assert replay.reconcile(tmp_path).status == "matched"
 
+    def test_bimodal_replay_reproduces_the_saved_rewards_bit_for_bit(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        replay = self._fixture_replay()
+        replay.set_shape(monkeypatch, "bimodal")
+        replay.save(tmp_path)
+        audits = replay.rows(tmp_path)
+        assert {row["reward_shape"] for row in audits} == {"bimodal"}
 
-def test_bimodal_replay_reproduces_the_saved_rewards_bit_for_bit(
-    tmp_path, replay, monkeypatch
-):
-    replay.set_shape(monkeypatch, "bimodal")
-    replay.save(tmp_path)
-    audits = replay.rows(tmp_path)
-    assert {row["reward_shape"] for row in audits} == {"bimodal"}
+        observations, saved = replay.replay(tmp_path)
 
-    observations, saved = replay.replay(tmp_path)
+        assert [item.reward for item in observations] == [
+            audit.reward for audit in saved
+        ]
+        assert replay.reconcile(tmp_path).status == "matched"
 
-    assert [item.reward for item in observations] == [
-        audit.reward for audit in saved
-    ]
-    assert replay.reconcile(tmp_path).status == "matched"
+    def test_replay_fails_when_the_environment_shape_differs_from_the_record(self):
+        for recorded, actual in [("paper", "bimodal"), ("bimodal", "paper")]:
+            with self.subTest(recorded=recorded, actual=actual):
+                tmp_dir = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp_dir.cleanup)
+                tmp_path = Path(tmp_dir.name)
+                monkeypatch = pytest.MonkeyPatch()
+                self.addCleanup(monkeypatch.undo)
+                replay = self._fixture_replay()
+                monkeypatch.setenv("CYGNUS_REWARD_SHAPE", recorded)
+                replay.save(tmp_path)
+                replay.set_shape(monkeypatch, actual)
 
+                with pytest.raises(ValueError) as excinfo:
+                    replay.reconcile(tmp_path)
 
-@pytest.mark.parametrize(
-    ("recorded", "actual"),
-    [("paper", "bimodal"), ("bimodal", "paper")],
-)
-def test_replay_fails_when_the_environment_shape_differs_from_the_record(
-    tmp_path, replay, monkeypatch, recorded, actual
-):
-    monkeypatch.setenv("CYGNUS_REWARD_SHAPE", recorded)
-    replay.save(tmp_path)
-    replay.set_shape(monkeypatch, actual)
+                message = str(excinfo.value)
+                assert f"recorded={recorded!r}" in message
+                assert f"actual={actual!r}" in message
 
-    with pytest.raises(ValueError) as excinfo:
-        replay.reconcile(tmp_path)
+    def test_replay_rejects_rows_that_disagree_on_the_recorded_shape(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        replay = self._fixture_replay()
+        monkeypatch.delenv("CYGNUS_REWARD_SHAPE", raising=False)
+        replay.save(tmp_path)
+        rows = replay.rows(tmp_path)
+        rows[0]["reward_shape"] = "bimodal"
+        replay.write_rows(tmp_path, rows)
 
-    message = str(excinfo.value)
-    assert f"recorded={recorded!r}" in message
-    assert f"actual={actual!r}" in message
+        with pytest.raises(ValueError) as excinfo:
+            replay.reconcile(tmp_path)
 
+        message = str(excinfo.value)
+        assert "'paper'" in message
+        assert "'bimodal'" in message
 
-def test_replay_rejects_rows_that_disagree_on_the_recorded_shape(
-    tmp_path, replay, monkeypatch
-):
-    monkeypatch.delenv("CYGNUS_REWARD_SHAPE", raising=False)
-    replay.save(tmp_path)
-    rows = replay.rows(tmp_path)
-    rows[0]["reward_shape"] = "bimodal"
-    replay.write_rows(tmp_path, rows)
+    def test_rows_written_before_the_shape_columns_replay_as_the_paper_shape(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        replay = self._fixture_replay()
+        monkeypatch.delenv("CYGNUS_REWARD_SHAPE", raising=False)
+        replay.save(tmp_path)
+        rows = replay.rows(tmp_path)
+        for row in rows:
+            for field in ("reward_shape", "gate", "shape_term"):
+                del row[field]
+        replay.write_rows(tmp_path, rows)
 
-    with pytest.raises(ValueError) as excinfo:
-        replay.reconcile(tmp_path)
+        observations, audits = replay.replay(tmp_path)
 
-    message = str(excinfo.value)
-    assert "'paper'" in message
-    assert "'bimodal'" in message
+        assert [item.reward for item in observations] == [
+            audit.reward for audit in audits
+        ]
+        assert replay.reconcile(tmp_path).status == "matched"
 
+    def test_replay_compares_the_recorded_gate_and_shape_term(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        replay = self._fixture_replay()
+        replay.set_shape(monkeypatch, "bimodal")
+        replay.save(tmp_path)
+        rows = replay.rows(tmp_path)
+        rows[0]["gate"] = 0.123
+        replay.write_rows(tmp_path, rows)
 
-def test_rows_written_before_the_shape_columns_replay_as_the_paper_shape(
-    tmp_path, replay, monkeypatch
-):
-    monkeypatch.delenv("CYGNUS_REWARD_SHAPE", raising=False)
-    replay.save(tmp_path)
-    rows = replay.rows(tmp_path)
-    for row in rows:
-        for field in ("reward_shape", "gate", "shape_term"):
-            del row[field]
-    replay.write_rows(tmp_path, rows)
+        with pytest.raises(ValueError) as excinfo:
+            replay.reconcile(tmp_path)
 
-    observations, audits = replay.replay(tmp_path)
-
-    assert [item.reward for item in observations] == [
-        audit.reward for audit in audits
-    ]
-    assert replay.reconcile(tmp_path).status == "matched"
-
-
-def test_replay_compares_the_recorded_gate_and_shape_term(
-    tmp_path, replay, monkeypatch
-):
-    replay.set_shape(monkeypatch, "bimodal")
-    replay.save(tmp_path)
-    rows = replay.rows(tmp_path)
-    rows[0]["gate"] = 0.123
-    replay.write_rows(tmp_path, rows)
-
-    with pytest.raises(ValueError) as excinfo:
-        replay.reconcile(tmp_path)
-
-    assert "gate" in str(excinfo.value)
+        assert "gate" in str(excinfo.value)

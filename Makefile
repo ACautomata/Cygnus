@@ -4,12 +4,12 @@
 PYTHON ?= python3
 LINT_GIT = $(PYTHON) .githooks/lib/lint_git.py
 LINT_PYTHON = $(PYTHON) .githooks/lib/lint_python.py
-BOOTSTRAP = $(PYTHON) .github/bootstrap_repo.py
-LIFECYCLE = $(PYTHON) .github/branch_lifecycle.py
-REVIEW = $(PYTHON) .github/ai_review.py
-AUTOFIX = $(PYTHON) .github/review_autofix.py
+BOOTSTRAP = $(PYTHON) .github/scripts/bootstrap_repo.py
+LIFECYCLE = $(PYTHON) .github/scripts/branch_lifecycle.py
+REVIEW = $(PYTHON) .github/scripts/ai_review.py
+AUTOFIX = $(PYTHON) .github/scripts/review_autofix.py
 
-.PHONY: help hooks lint lint-git lint-python lint-python-staged test check \
+.PHONY: help hooks lint lint-git lint-python lint-python-staged test test-unit check \
 	hook-pre-commit hook-commit-msg hook-pre-push lint-pull-request \
 	bootstrap bootstrap-dry-run bootstrap-auto auto-mode template-manifest \
 	lifecycle-pr lifecycle-issue lifecycle-deleted-ref lifecycle-sweep \
@@ -26,7 +26,8 @@ help:
 	@echo "lint-python            - check all repo Python files for OOP/composition rules"
 	@echo "lint-python-staged     - check staged Python files only"
 	@echo "lint-pull-request      - check PR branch, target, issue link and commits (env: HEAD_BRANCH, BASE_BRANCH, PR_BODY)"
-	@echo "test                   - run the Ordo governance unit tests (.github/tests)"
+	@echo "test                   - run the Ordo governance unit tests (tests/test_*.py unittest suites)"
+	@echo "test-unit              - alias for test (stdlib unittest governance suites)"
 	@echo "check                  - lint + test (the same checks CI runs)"
 	@echo "hook-pre-commit        - run branch and staged Python checks for the pre-commit hook"
 	@echo "hook-commit-msg        - check one commit message file (env: MSG)"
@@ -70,10 +71,14 @@ lint-python:
 lint-python-staged:
 	$(LINT_PYTHON) --staged
 
-# Cygnus business tests run through scripts/validate.py (CI validate.yml); this target
-# runs the vendored Ordo governance self-tests in .github/tests.
+# Cygnus business tests run through .github/scripts/validate.py (CI validate.yml); this target
+# runs the stdlib-only Ordo governance self-tests without touching proof-marked tests.
+GOVERNANCE_TESTS = tests.test_ai_review tests.test_auto_mode tests.test_branch_lifecycle tests.test_lint_python tests.test_repo_layout tests.test_review_autofix
+
 test:
-	$(PYTHON) -m unittest discover -s .github/tests
+	$(PYTHON) -m unittest $(GOVERNANCE_TESTS)
+
+test-unit: test
 
 check: lint test
 

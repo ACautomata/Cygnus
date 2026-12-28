@@ -11,6 +11,7 @@ from cygnus.adapters.rubric_agent_loop import (
 )
 from cygnus.reward.model import ParseStatus, RolloutRecord
 from cygnus.adapters.scoring_segment import ScoringSegmentResult
+import unittest
 
 SOLVE_TEXT = "<think>3 + 4 = 7</think><answer>7</answer>"
 RAW_PROMPT = [
@@ -115,99 +116,6 @@ class Harness:
         }
 
 
-@pytest.fixture
-def harness() -> Harness:
-    return Harness()
-
-
-def test_solve_tokens_are_the_only_response_tokens(harness):
-    loop, _, runner, _ = harness.make()
-
-    output = asyncio.run(loop.run({}, **harness.kwargs()))
-
-    assert output.response_ids == [2, 3, 4]
-    assert output.response_mask == [1, 1, 1]
-    assert len(runner.requests) == 1
-
-
-def test_scoring_segment_metadata_is_recorded_in_extra_fields(harness):
-    loop, _, runner, _ = harness.make()
-
-    output = asyncio.run(loop.run({}, **harness.kwargs()))
-
-    extra = output.extra_fields
-    assert extra["scoring_text"] == (
-        "<analysis>ok</analysis><confidence>0.8</confidence>"
-    )
-    assert extra["reask_text"] == ""
-    assert extra["scoring_parse_status"] == ParseStatus.SUCCESS.value
-    assert extra["scoring_confidence"] == pytest.approx(0.8)
-    assert extra["scoring_elapsed_s"] == pytest.approx(2.5)
-    assert extra["scoring_generate_s"] == pytest.approx(2.0)
-    assert extra["reask_generate_s"] == pytest.approx(0.0)
-    assert extra["solve_generate_s"] == pytest.approx(1.25)
-    assert extra["scoring_step"] == 7
-
-
-def test_scoring_runner_receives_the_solve_conversation_and_an_unmodified_solve_segment(
-    harness,
-):
-    loop, _, runner, _ = harness.make()
-
-    asyncio.run(loop.run({}, **harness.kwargs()))
-
-    messages, record = runner.requests[0]
-    assert messages == RAW_PROMPT
-    assert record.solve_segment == "<think>3 + 4 = 7</think>"
-    assert record.group_id == "group-1"
-    assert record.rollout_id == "group-1:3"
-    assert record.question == "What is 3 + 4?"
-    assert record.gold_answer == "7"
-
-
-def test_a_scoring_generation_error_does_not_fail_the_solve_rollout(harness):
-    loop, _, _, _ = harness.make(error=RuntimeError("server rejected prompt"))
-
-    output = asyncio.run(loop.run({}, **harness.kwargs()))
-
-    assert output.response_ids == [2, 3, 4]
-    assert "server rejected prompt" in output.extra_fields["scoring_error"]
-    assert output.extra_fields["scoring_parse_status"] == "error"
-
-
-def test_record_factory_falls_back_to_the_prompt_text_for_the_question():
-    factory = AgentLoopRolloutRecordFactory()
-    kwargs = {
-        "raw_prompt": [dict(message) for message in RAW_PROMPT],
-        "uid": "group-9",
-        "session_id": 1,
-        "reward_model": {"ground_truth": "7"},
-        "extra_info": {},
-    }
-
-    record = factory.create(kwargs, SOLVE_TEXT)
-
-    assert record.question == "What is 3 + 4?"
-    assert record.group_id == "group-9"
-    assert record.rollout_id == "group-9:1"
-    assert record.gold_answer == "7"
-
-
-def test_record_factory_uses_extra_info_and_accepts_missing_session_id():
-    factory = AgentLoopRolloutRecordFactory()
-    kwargs = {
-        "raw_prompt": [],
-        "uid": "group-9",
-        "reward_model": {"ground_truth": "7"},
-        "extra_info": {"question": "q"},
-    }
-
-    record = factory.create(kwargs, SOLVE_TEXT)
-
-    assert record.question == "q"
-    assert record.rollout_id == "group-9:0"
-
-
 class BatchEncodingDouble:
     """Double for transformers 5.x, which returns a mapping from the template."""
 
@@ -240,18 +148,6 @@ class TokenizerWithTensor:
         return "decoded"
 
 
-def test_chat_template_reads_input_ids_from_a_batch_encoding():
-    template = TokenizerChatTemplate(TokenizerWithBatchEncoding())
-
-    assert template.tokenize(RAW_PROMPT) == [11, 12, 13]
-
-
-def test_chat_template_reads_tensor_input_ids():
-    template = TokenizerChatTemplate(TokenizerWithTensor())
-
-    assert template.tokenize(RAW_PROMPT) == [21, 22]
-
-
 class FakeTokenOutput:
     def __init__(self, token_ids, extra_fields, **attributes):
         self.token_ids = token_ids
@@ -272,74 +168,166 @@ class FakeServerManager:
         return self.output
 
 
-def test_rollout_server_generator_records_the_policy_weight_step():
-    manager = FakeServerManager(
-        FakeTokenOutput([1, 2], {"global_steps": 11, "min_global_steps": 11})
-    )
-    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a", 2: "b"}))
+class TestRubricAgentLoop(unittest.TestCase):
+    def _fixture_harness(self):
+        return Harness()
 
-    generation = asyncio.run(generator.generate([5, 6], {"max_tokens": 8}))
+    def test_solve_tokens_are_the_only_response_tokens(self):
+        harness = self._fixture_harness()
+        loop, _, runner, _ = harness.make()
 
-    assert generation.text == "ab"
-    assert generation.token_ids == (1, 2)
-    assert generation.weight_step == 11
+        output = asyncio.run(loop.run({}, **harness.kwargs()))
 
+        assert output.response_ids == [2, 3, 4]
+        assert output.response_mask == [1, 1, 1]
+        assert len(runner.requests) == 1
 
-def test_rollout_server_generator_reports_no_weight_step_without_the_field():
-    manager = FakeServerManager(FakeTokenOutput([1], {}))
-    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+    def test_scoring_segment_metadata_is_recorded_in_extra_fields(self):
+        harness = self._fixture_harness()
+        loop, _, runner, _ = harness.make()
 
-    generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+        output = asyncio.run(loop.run({}, **harness.kwargs()))
 
-    assert generation.weight_step is None
+        extra = output.extra_fields
+        assert extra["scoring_text"] == (
+            "<analysis>ok</analysis><confidence>0.8</confidence>"
+        )
+        assert extra["reask_text"] == ""
+        assert extra["scoring_parse_status"] == ParseStatus.SUCCESS.value
+        assert extra["scoring_confidence"] == pytest.approx(0.8)
+        assert extra["scoring_elapsed_s"] == pytest.approx(2.5)
+        assert extra["scoring_generate_s"] == pytest.approx(2.0)
+        assert extra["reask_generate_s"] == pytest.approx(0.0)
+        assert extra["solve_generate_s"] == pytest.approx(1.25)
+        assert extra["scoring_step"] == 7
 
+    def test_scoring_runner_receives_the_solve_conversation_and_an_unmodified_solve_segment(self):
+        harness = self._fixture_harness()
+        loop, _, runner, _ = harness.make()
 
-def test_rollout_server_generator_preserves_finish_reason_from_extra_fields():
-    manager = FakeServerManager(FakeTokenOutput([1], {"finish_reason": "length"}))
-    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
-    generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
-    assert generation.stop_reason == "length"
+        asyncio.run(loop.run({}, **harness.kwargs()))
 
+        messages, record = runner.requests[0]
+        assert messages == RAW_PROMPT
+        assert record.solve_segment == "<think>3 + 4 = 7</think>"
+        assert record.group_id == "group-1"
+        assert record.rollout_id == "group-1:3"
+        assert record.question == "What is 3 + 4?"
+        assert record.gold_answer == "7"
 
-def test_rollout_server_generator_reads_log_probs_from_the_server_output():
-    manager = FakeServerManager(
-        FakeTokenOutput([1, 2], {}, log_probs=[-0.25, -0.75])
-    )
-    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a", 2: "b"}))
+    def test_a_scoring_generation_error_does_not_fail_the_solve_rollout(self):
+        harness = self._fixture_harness()
+        loop, _, _, _ = harness.make(error=RuntimeError("server rejected prompt"))
 
-    generation = asyncio.run(generator.generate([5, 6], {"max_tokens": 8}))
+        output = asyncio.run(loop.run({}, **harness.kwargs()))
 
-    assert generation.logprobs == (-0.25, -0.75)
+        assert output.response_ids == [2, 3, 4]
+        assert "server rejected prompt" in output.extra_fields["scoring_error"]
+        assert output.extra_fields["scoring_parse_status"] == "error"
 
+    def test_record_factory_falls_back_to_the_prompt_text_for_the_question(self):
+        factory = AgentLoopRolloutRecordFactory()
+        kwargs = {
+            "raw_prompt": [dict(message) for message in RAW_PROMPT],
+            "uid": "group-9",
+            "session_id": 1,
+            "reward_model": {"ground_truth": "7"},
+            "extra_info": {},
+        }
 
-def test_rollout_server_generator_falls_back_to_extra_field_logprobs():
-    manager = FakeServerManager(
-        FakeTokenOutput([1], {"logprobs": [-0.5]})
-    )
-    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+        record = factory.create(kwargs, SOLVE_TEXT)
 
-    generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+        assert record.question == "What is 3 + 4?"
+        assert record.group_id == "group-9"
+        assert record.rollout_id == "group-9:1"
+        assert record.gold_answer == "7"
 
-    assert generation.logprobs == (-0.5,)
+    def test_record_factory_uses_extra_info_and_accepts_missing_session_id(self):
+        factory = AgentLoopRolloutRecordFactory()
+        kwargs = {
+            "raw_prompt": [],
+            "uid": "group-9",
+            "reward_model": {"ground_truth": "7"},
+            "extra_info": {"question": "q"},
+        }
 
+        record = factory.create(kwargs, SOLVE_TEXT)
 
-def test_rollout_server_generator_falls_back_to_min_global_steps():
-    manager = FakeServerManager(
-        FakeTokenOutput([1], {"min_global_steps": 12, "max_global_steps": 12})
-    )
-    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+        assert record.question == "q"
+        assert record.rollout_id == "group-9:0"
 
-    generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+    def test_chat_template_reads_input_ids_from_a_batch_encoding(self):
+        template = TokenizerChatTemplate(TokenizerWithBatchEncoding())
 
-    assert generation.weight_step == 12
+        assert template.tokenize(RAW_PROMPT) == [11, 12, 13]
 
+    def test_chat_template_reads_tensor_input_ids(self):
+        template = TokenizerChatTemplate(TokenizerWithTensor())
 
-def test_rollout_server_generator_falls_back_to_max_global_steps():
-    manager = FakeServerManager(
-        FakeTokenOutput([1], {"max_global_steps": 13})
-    )
-    generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+        assert template.tokenize(RAW_PROMPT) == [21, 22]
 
-    generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+    def test_rollout_server_generator_records_the_policy_weight_step(self):
+        manager = FakeServerManager(
+            FakeTokenOutput([1, 2], {"global_steps": 11, "min_global_steps": 11})
+        )
+        generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a", 2: "b"}))
 
-    assert generation.weight_step == 13
+        generation = asyncio.run(generator.generate([5, 6], {"max_tokens": 8}))
+
+        assert generation.text == "ab"
+        assert generation.token_ids == (1, 2)
+        assert generation.weight_step == 11
+
+    def test_rollout_server_generator_reports_no_weight_step_without_the_field(self):
+        manager = FakeServerManager(FakeTokenOutput([1], {}))
+        generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+
+        generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+
+        assert generation.weight_step is None
+
+    def test_rollout_server_generator_preserves_finish_reason_from_extra_fields(self):
+        manager = FakeServerManager(FakeTokenOutput([1], {"finish_reason": "length"}))
+        generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+        generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+        assert generation.stop_reason == "length"
+
+    def test_rollout_server_generator_reads_log_probs_from_the_server_output(self):
+        manager = FakeServerManager(
+            FakeTokenOutput([1, 2], {}, log_probs=[-0.25, -0.75])
+        )
+        generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a", 2: "b"}))
+
+        generation = asyncio.run(generator.generate([5, 6], {"max_tokens": 8}))
+
+        assert generation.logprobs == (-0.25, -0.75)
+
+    def test_rollout_server_generator_falls_back_to_extra_field_logprobs(self):
+        manager = FakeServerManager(
+            FakeTokenOutput([1], {"logprobs": [-0.5]})
+        )
+        generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+
+        generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+
+        assert generation.logprobs == (-0.5,)
+
+    def test_rollout_server_generator_falls_back_to_min_global_steps(self):
+        manager = FakeServerManager(
+            FakeTokenOutput([1], {"min_global_steps": 12, "max_global_steps": 12})
+        )
+        generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+
+        generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+
+        assert generation.weight_step == 12
+
+    def test_rollout_server_generator_falls_back_to_max_global_steps(self):
+        manager = FakeServerManager(
+            FakeTokenOutput([1], {"max_global_steps": 13})
+        )
+        generator = RolloutServerGenerator(manager, FakeTokenizer({1: "a"}))
+
+        generation = asyncio.run(generator.generate([5], {"max_tokens": 8}))
+
+        assert generation.weight_step == 13

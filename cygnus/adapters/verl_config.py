@@ -95,6 +95,35 @@ class GrpoRecipe:
         return str(value)
 
 
+class SegmentExpandedBatchValidation:
+    """Translate ST's two-row expansion at the pinned framework boundary.
+
+    verl validates ``ppo_mini_batch_size`` before rollout.n is applied. The
+    explicit ST arm produces two prompt rows for every input prompt; ordinary
+    arms retain the original prompt count and validation behavior.
+    """
+
+    def prompt_rows(
+        self,
+        *,
+        train_batch_size: int,
+        scoring_arm: str,
+        segment_loss_mode: str,
+    ) -> int:
+        expanded = bool(scoring_arm) or bool(segment_loss_mode)
+        if not expanded:
+            return train_batch_size
+        if (
+            scoring_arm != "rubric-rlcr-st"
+            or segment_loss_mode != "joint_token_mean"
+        ):
+            raise ValueError(
+                "expanded actor validation requires the explicit "
+                "rubric-rlcr-st arm with two segment rows per prompt"
+            )
+        return train_batch_size * 2
+
+
 class PaperMathRecipe:
     """The exact synchronous Math contract required by the main experiment."""
 

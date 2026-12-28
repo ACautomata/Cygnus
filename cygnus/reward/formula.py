@@ -15,7 +15,9 @@ _REWARD_IDENTITY = Lean(
     theorem="Frontier.est_reward_simplify_of_valid",
 )
 _BINARY_OUTCOME = Condition("domain", "outcome in {0, 1}")
-_IDENTITY_TESTS = ("tests/reward/test_reward_identity.py::test_valid_reward_identity",)
+_IDENTITY_TESTS = (
+    "tests/reward/test_reward_identity.py::TestRewardIdentity::test_valid_reward_identity",
+)
 
 
 class RewardFormula:

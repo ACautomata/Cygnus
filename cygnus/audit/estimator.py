@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from enum import Enum
 from fractions import Fraction
 from itertools import product
+from typing import Protocol
 
 from cygnus.audit.evaluation import RewardSpec
 from cygnus.audit.model import (
@@ -381,7 +382,7 @@ class WeightedBaselineSpec:
         ) / sum(self.weights, Fraction(0))
 
 
-class WeightingRule:
+class WeightingRule(Protocol):
     """Interface for declared baseline weights."""
 
     def weight(self, realisation: RolloutRealisation) -> Fraction:

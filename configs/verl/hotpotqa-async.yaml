@@ -16,7 +16,7 @@
 # and the placeholder reward is overwritten by the custom replay buffer with
 # the QA rubric and normalized exact match at the trainer step's weights.
 # Runtime values (paths, run directories, smoke-run scale overrides) are
-# appended by scripts/launch_hotpotqa_async_cygnus.sh.
+# appended by cygnus train hotpotqa-async.
 
 trainer.total_epochs: 1
 trainer.total_training_steps: 312

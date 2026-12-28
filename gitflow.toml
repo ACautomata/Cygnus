@@ -57,7 +57,7 @@ issue_link_patterns = [
   '(?i)(?<![A-Za-z0-9_])(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+(?:(?:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#\d+|https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/\d+)(?!\w)',
   'https?://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/\d+\b',
 ]
-# Closing keywords used by .github/branch_lifecycle.py to close issues when
+# Closing keywords used by .github/scripts/branch_lifecycle.py to close issues when
 # a PR is merged into a non-default branch (GitHub itself only honors closing
 # keywords when the merge target is the repository's default branch).
 # Each pattern must contain a named group `ref` matching the issue reference.

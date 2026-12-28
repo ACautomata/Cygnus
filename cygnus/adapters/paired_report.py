@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 from typing import Mapping, Sequence
 
-from cygnus.evaluation.formatting import MetricFormat
+from cygnus.evaluation.formatting import metric_format
 
 
 class PairedSummaryReport:
@@ -115,11 +115,11 @@ class PairedSummaryReport:
                 f"| {row.get('model')} | {row.get('request_path')} | "
                 f"{row.get('dataset')} | {row.get('domain')} | "
                 f"{row.get('n')} | {row.get('valid_calibration_n')} | "
-                f"{MetricFormat.percent(row.get('accuracy'))} | "
-                f"{MetricFormat.precise_metric(row.get('auroc'))} | "
-                f"{MetricFormat.precise_metric(row.get('brier_score'))} | "
-                f"{MetricFormat.precise_metric(row.get('ece'))} | "
-                f"{MetricFormat.precise_metric(row.get('mean_confidence'))} | "
+                f"{metric_format.percent(row.get('accuracy'))} | "
+                f"{metric_format.precise_metric(row.get('auroc'))} | "
+                f"{metric_format.precise_metric(row.get('brier_score'))} | "
+                f"{metric_format.precise_metric(row.get('ece'))} | "
+                f"{metric_format.precise_metric(row.get('mean_confidence'))} | "
                 f"{row.get('parse_failures')} | {row.get('truncated_count')} |"
             )
         lines.append("")
@@ -139,11 +139,11 @@ class PairedSummaryReport:
             lines.append(
                 f"| {average.get('model')} | {average.get('request_path')} | "
                 f"{average.get('domain')} | {average.get('datasets')} | "
-                f"{MetricFormat.percent(average.get('accuracy'))} | "
-                f"{MetricFormat.precise_metric(average.get('auroc'))} | "
-                f"{MetricFormat.precise_metric(average.get('brier_score'))} | "
-                f"{MetricFormat.precise_metric(average.get('ece'))} | "
-                f"{MetricFormat.precise_metric(average.get('mean_confidence'))} |"
+                f"{metric_format.percent(average.get('accuracy'))} | "
+                f"{metric_format.precise_metric(average.get('auroc'))} | "
+                f"{metric_format.precise_metric(average.get('brier_score'))} | "
+                f"{metric_format.precise_metric(average.get('ece'))} | "
+                f"{metric_format.precise_metric(average.get('mean_confidence'))} |"
             )
         lines.append("")
         return lines
@@ -198,9 +198,9 @@ class PairedSummaryReport:
                 metric = metrics.get(name) or {}
                 lines.append(
                     f"| {name} | "
-                    f"{MetricFormat.precise_metric(metric.get('observed'))} | "
-                    f"{MetricFormat.precise_metric(metric.get('lower'))} | "
-                    f"{MetricFormat.precise_metric(metric.get('upper'))} | "
+                    f"{metric_format.precise_metric(metric.get('observed'))} | "
+                    f"{metric_format.precise_metric(metric.get('lower'))} | "
+                    f"{metric_format.precise_metric(metric.get('upper'))} | "
                     f"{metric.get('defined_count')} | "
                     f"{metric.get('undefined_count')} |"
                 )
@@ -227,10 +227,10 @@ class PairedSummaryReport:
             lines.append(
                 f"| {example.get('model')} | {example.get('dataset')} | "
                 f"{example.get('example_id')} | {example.get('outcome')} | "
-                f"{MetricFormat.precise_metric(training.get('confidence'))} | "
-                f"{MetricFormat.precise_metric(followup.get('confidence'))} | "
-                f"{MetricFormat.precise_metric(example.get('delta_confidence'))} | "
-                f"{MetricFormat.precise_metric(example.get('delta_brier'))} | "
+                f"{metric_format.precise_metric(training.get('confidence'))} | "
+                f"{metric_format.precise_metric(followup.get('confidence'))} | "
+                f"{metric_format.precise_metric(example.get('delta_confidence'))} | "
+                f"{metric_format.precise_metric(example.get('delta_brier'))} | "
                 f"{missing} |"
             )
         lines.append("")

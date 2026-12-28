@@ -18,7 +18,7 @@ uv sync --locked
 uv run python -m cygnus.cli
 ```
 
-[示例程序](cygnus/cli.py)读取[六条解答](examples/rubric-rlcr-rollouts.jsonl)和
+[示例程序](cygnus/cli/demo.py)读取[六条解答](examples/rubric-rlcr-rollouts.jsonl)和
 [预写的打分文本](examples/scripted-scorer.json)，逐条打印奖励。用最后两行核对结果。
 
 ```text
@@ -27,7 +27,7 @@ reward_shape=paper tau=0.200
 ```
 
 这些指标只描述六条固定样例。示例不训练模型，也不生成 checkpoint。
-[项目配置](pyproject.toml)列出了运行依赖 `math-verify==0.7.0`、`pyyaml>=6` 和按 Git 提交锁定的 Microscopium。
+[项目配置](pyproject.toml)列出了运行依赖 `math-verify==0.7.0`、`pyyaml>=6`、`wrapt>=2.5.2` 和按 Git 提交锁定的 Microscopium。
 使用同步训练脚本时，将 `PYTHON_BIN` 指向已安装上述依赖的 Python 3.11+ 解释器，训练节点也需安装这些依赖。
 普通推理和训练无需安装 Lean，只有证明验证需要 Lean 工具链。
 
@@ -62,13 +62,12 @@ uv run pytest -q \
 - `health_payloads.jsonl` 存放记录引用的原文。
 
 ```bash
-uv run python \
-  scripts/audit_health.py \
+uv run cygnus audit health \
   --run-dir "$RUN_DIR" --step 10
 ```
 
 双峰奖励还需传入 `--reward-shape bimodal` 和原来的 `--reward-tau` 值。
-[审计程序](scripts/audit_health.py)只读取本地记录，无需加载模型。可根据输出中的 `status` 判断复算结果。
+[审计程序](cygnus/cli/audit_health.py)只读取本地记录，无需加载模型。可根据输出中的 `status` 判断复算结果。
 
 - `matched` 表示逐样本复算与原汇总一致。
 - `insufficient_evidence` 表示证据不足。只有汇总时，无法还原逐样本分布。
@@ -84,7 +83,7 @@ uv run python \
 
 ```bash
 uv run --with datasets \
-  python scripts/eval_math.py \
+  cygnus eval math \
   --model RLCR-math \
   --served-model rlcr-math \
   --base-url "$POLICY_URL"
@@ -95,14 +94,17 @@ uv run --with datasets \
 
 ## 训练
 
-**[训练脚本](scripts/launch_rubric_rlcr_cygnus.sh)需要八卡 DCU 实例。** 远程运行时先通过 SSH 登录。
+**训练任务需要八卡 DCU 实例。** 远程运行时先通过 SSH 登录。
 确认 DTK 环境可用且 PyTorch 能识别全部八张卡，
-再准备 verl-das、[verl 补丁](patches/verl/README.md)、Ray 和 vLLM。
+再准备干净的 verl-das `580141f9`（内置 verl `88512193`）、Ray、vLLM 和本包依赖（含 `wrapt`）。
+启动器通过 `VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin` 加载[verl 插件](cygnus/verlplugin.py)，不再给 verl 打源码补丁。
 挂载模型、数据集与健康切片，为 checkpoint 准备可写的持久卷目录。
 
 - 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/two-arm-recipes.md)分别启动。
 - 训练打分段时，设置 `SCORING_ARM=rubric-rlcr-st` 以选用[分段训练配置](configs/verl/rubric-rlcr-st.yaml)，
   不要同时设置 `REWARD_ARM`。
+- 预发布与训练提交只从 `release/<x.y.z>` 分支发起，提交前运行 `uv run poe check-experiment-release`；
+  本地预览可用 `uv run cygnus train recipe configs/verl/rubric-rlcr.yaml --arm b` 或查看 `uv run poe --help`。
 
 仓库不附带训练产物。checkpoint、样本和数据集保存在持久卷。
 实验日志和最终运行记录发布到 [GitHub Releases](https://github.com/ACautomata/Cygnus/releases)。
@@ -116,13 +118,13 @@ uv run --with datasets \
 
 ## 贡献
 
-先建 GitHub issue，再按 [Git Flow 贡献指南](docs/agents/contribution-policy.md)
+先建 GitHub issue，再按 [Git Flow 贡献指南](docs/agents/git-flow.md)
 从 `develop` 切出 `feature/<issue>-<slug>` 分支。
 每次克隆仓库后安装一次 Git hooks，提交前运行[工单检查](docs/agents/workspace-protocol.md)。
 
 ```bash
-bash scripts/install_git_hooks.sh
-uv run python scripts/validate.py \
+uv run poe install-git-hooks
+uv run python .github/scripts/validate.py \
   --scope ticket
 ```
 

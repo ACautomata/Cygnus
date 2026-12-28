@@ -10,8 +10,7 @@ from cygnus.audit.model import AuditDeclarationError
 class ExactRational:
     """Single exact-rational parser shared by every research audit adapter."""
 
-    @staticmethod
-    def parse(value: object, field: str = "value") -> Fraction:
+    def parse(self, value: object, field: str = "value") -> Fraction:
         if isinstance(value, bool) or isinstance(value, float):
             raise AuditDeclarationError(
                 f"{field} must be an exact rational string or integer; Python float is forbidden"
@@ -31,8 +30,7 @@ class ExactRational:
             f"{field} must be an exact rational string or integer"
         )
 
-    @staticmethod
-    def display(value: str | None, limit: int = 24, digits: int = 6) -> str:
+    def display(self, value: str | None, limit: int = 24, digits: int = 6) -> str:
         """Human-readable exact text, truncating long fractions as a decimal string."""
         if value is None:
             return "无"
@@ -46,3 +44,6 @@ class ExactRational:
         scaled = (abs(fraction.numerator) * (10 ** digits)) // fraction.denominator
         whole, remainder = divmod(scaled, 10 ** digits)
         return f"{sign}{whole}.{remainder:0{digits}d} (truncated)"
+
+
+exact_rational = ExactRational()

@@ -797,7 +797,7 @@ class DualSegmentAgentLoopManager:
     @staticmethod
     def _verl_manager_class() -> Any:
         module = importlib.import_module("verl.trainer.ppo.v1.agent_loop_tq")
-        return getattr(module, "DualSegmentAgentLoopManagerTQ")
+        return getattr(module, "AgentLoopManagerTQ")
 
     def generate_sequences(self, prompts: Any) -> None:
         """Delegate generation, then expand the batch into solve/scoring rows."""
@@ -813,6 +813,10 @@ class DualSegmentAgentLoopManager:
 @dataclass(frozen=True)
 class ScoredSegmentOutput:
     """One scored AgentLoop trajectory ready for TransferQueue storage."""
+
+    GENERATION_STEP_FIELDS = (
+        "global_steps", "min_global_steps", "max_global_steps"
+    )
 
     prompt_ids: list[int]
     response_ids: list[int]
@@ -857,6 +861,35 @@ class DualSegmentAgentLoopWorker:
         """Expand one real AgentLoopOutput and store both scored segments."""
         data = self._rollout_data(output, kwargs)
         outputs = self.expand_completed_rollout(data)
+        steps = self._generation_steps(output.extra_fields)
+        raw_prompt = output.extra_fields.get("raw_prompt") or kwargs.get("raw_prompt")
+        extra_info = kwargs.get("extra_info") or {}
+        reward_model = kwargs.get("reward_model") or {}
+        question = extra_info.get("question")
+        gold_answer = reward_model.get("ground_truth")
+        if not question or gold_answer is None or not raw_prompt:
+            raise ValueError(
+                "ST saved segments require the dataloader question, gold "
+                "answer and raw prompt for paired-confidence reuse"
+            )
+        outputs = [
+            ScoredSegmentOutput(
+                prompt_ids=item.prompt_ids,
+                response_ids=item.response_ids,
+                response_mask=item.response_mask,
+                response_logprobs=item.response_logprobs,
+                reward_score=item.reward_score,
+                segment_type=item.segment_type,
+                extra_fields={
+                    **steps,
+                    **item.extra_fields,
+                    "question": str(question),
+                    "gold_answer": str(gold_answer),
+                    "raw_prompt": raw_prompt,
+                },
+            )
+            for item in outputs
+        ]
         return await self.writer.write(outputs, kwargs, validate)
 
     def _rollout_data(self, output: Any, kwargs: Mapping[str, Any]) -> Any:
@@ -879,12 +912,25 @@ class DualSegmentAgentLoopWorker:
             fields["rollout_log_probs"] = torch.tensor(
                 output.response_logprobs, dtype=torch.float32
             ).unsqueeze(0)
-        non_tensor = dict(kwargs)
-        non_tensor["tool_extra_fields"] = [dict(output.extra_fields)]
+        numpy = importlib.import_module("numpy")
+        non_tensor = {
+            key: self._non_tensor_row(numpy, value)
+            for key, value in kwargs.items()
+        }
+        non_tensor["tool_extra_fields"] = self._non_tensor_row(
+            numpy, dict(output.extra_fields)
+        )
         return protocol.DataProto(
             batch=tensordict.TensorDict(fields, batch_size=[1]),
             non_tensor_batch=non_tensor,
         )
+
+    @staticmethod
+    def _non_tensor_row(numpy: Any, value: Any) -> Any:
+        """Keep one scalar or nested message value in a shape-(1,) row."""
+        row = numpy.empty(1, dtype=object)
+        row[0] = value
+        return row
 
     def expand_completed_rollout(self, data: Any) -> list[ScoredSegmentOutput]:
         """Return separately rewarded solve and scoring AgentLoop outputs."""
@@ -931,6 +977,25 @@ class DualSegmentAgentLoopWorker:
                 "scoring_arm": "rubric-rlcr-st",
             },
         )
+
+    @staticmethod
+    def _generation_steps(source: Mapping[str, Any]) -> dict[str, int]:
+        """Keep the rollout server's version metadata beside each segment."""
+        steps = {
+            key: source[key]
+            for key in ScoredSegmentOutput.GENERATION_STEP_FIELDS
+            if source.get(key) is not None
+        }
+        if "global_steps" not in steps:
+            raise ValueError(
+                "ST rollout output has no behavior-policy generation steps"
+            )
+        # LLMServerClient sets both bounds to the server-reported global step
+        # when a synchronous generation has no partial-rollout span.
+        for key in ("min_global_steps", "max_global_steps"):
+            if key not in steps:
+                steps[key] = steps["global_steps"]
+        return {key: int(value) for key, value in steps.items()}
 
 
 class DualSegmentTransferQueueWriter:
@@ -995,16 +1060,27 @@ class DualSegmentTransferQueueWriter:
             field["rm_scores"] = rm_scores
             keys.append(key)
             fields.append(field)
-            extra = dict(kwargs.get("extra_fields") or {})
+            generation_steps = {
+                key: field["extra_fields"].get(key)
+                for key in ScoredSegmentOutput.GENERATION_STEP_FIELDS
+            }
+            missing = [
+                key for key, value in generation_steps.items() if value is None
+            ]
+            if missing:
+                raise ValueError(
+                    "ST TQ tags require the rollout generation steps; missing "
+                    f"{missing!r}"
+                )
             tags.append(
                 {
                     "status": "success",
                     "prompt_len": len(output.prompt_ids),
                     "response_len": len(output.response_ids),
                     "seq_len": len(output.prompt_ids) + len(output.response_ids),
-                    "global_steps": kwargs["global_steps"],
-                    "min_global_steps": extra.get("min_global_steps"),
-                    "max_global_steps": extra.get("max_global_steps"),
+                    "global_steps": int(kwargs["global_steps"]),
+                    "min_global_steps": generation_steps["min_global_steps"],
+                    "max_global_steps": generation_steps["max_global_steps"],
                 }
             )
         batch = td_utils.list_of_dict_to_tensordict(fields)

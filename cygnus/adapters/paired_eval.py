@@ -312,6 +312,7 @@ class PairedEvaluationRun:
         training_prompt_builder: TrainingPromptRequestBuilder | None = None,
         confidence_parser: StrictConfidenceParser | None = None,
         bootstrap_config: BootstrapConfig | None = None,
+        saved_training_solve: bool = False,
     ) -> None:
         self.generator = generator
         self.judge_catalog = judge_catalog
@@ -319,18 +320,29 @@ class PairedEvaluationRun:
         self.training_prompt_builder = (
             training_prompt_builder or ReflectiveTrainingPromptBuilder()
         )
-        self.output_dir = Path(output_dir)
+        output_dir = Path(output_dir)
         self.confidence_interpreter = ConfidenceResponseInterpreter(
             strict_parser=confidence_parser
         )
         self.solve_log = JsonlRecordLog(
-            self.output_dir / "solve_segments.jsonl"
+            output_dir / "solve_segments.jsonl"
         )
         self.confidence_log = JsonlRecordLog(
-            self.output_dir / "confidence_records.jsonl"
+            output_dir / "confidence_records.jsonl"
         )
-        self.summary_path = self.output_dir / "summary.json"
+        self.request_audit_log = JsonlRecordLog(
+            output_dir / "request_audit.jsonl"
+        )
         self.bootstrap_config = bootstrap_config or BootstrapConfig()
+        self.saved_training_solve = bool(saved_training_solve)
+
+    @property
+    def output_dir(self) -> Path:
+        return self.solve_log.path.parent
+
+    @property
+    def summary_path(self) -> Path:
+        return self.output_dir / "summary.json"
 
     def run(
         self,
@@ -351,6 +363,8 @@ class PairedEvaluationRun:
             )
             for dataset in datasets
         }
+        if not resume:
+            self.request_audit_log.reset()
         if resume:
             stored_solves = [
                 SolveSegmentRecord.from_dict(payload)
@@ -498,6 +512,7 @@ class PairedEvaluationRun:
     ) -> None:
         record = self._confidence_record(pending, settings)
         self.confidence_log.append(record.as_dict())
+        self.request_audit_log.append(self._request_audit(pending, record))
         confidences[
             (
                 record.model,
@@ -673,6 +688,39 @@ class PairedEvaluationRun:
         )
 
     @staticmethod
+    def _request_audit(
+        pending: PendingConfidence, record: ConfidenceRecord
+    ) -> dict[str, object]:
+        settings = {
+            "temperature": record.temperature,
+            "top_p": 1.0,
+            "max_tokens": record.max_tokens,
+            "seed": record.seed,
+        }
+        return {
+            "model": pending.model.name,
+            "model_id": pending.model.model_id,
+            "dataset": pending.dataset.name,
+            "example_id": pending.example.example_id,
+            "question_hash": pending.solve.question_hash,
+            "request_path": pending.path.value,
+            "messages": [
+                {"role": turn.role, "content": turn.content}
+                for turn in pending.request.messages
+            ],
+            **settings,
+            "finish_reason": record.finish_reason,
+            "response": record.response,
+            "parse_status": record.parse_status.value,
+            "parse_failure": record.parse_failure,
+            "confidence": record.confidence,
+            "truncated": record.truncated,
+            "saved_solve_rollout_key": (
+                pending.solve.saved_training_provenance or {}
+            ).get("rollout_key"),
+        }
+
+    @staticmethod
     def _validate_settings(settings: GenerationSettings) -> None:
         if settings.temperature != 0.0:
             raise ValueError(
@@ -724,7 +772,21 @@ class PairedEvaluationRun:
                     f"not match configured model_id {model.model_id!r} for "
                     f"{solve.model!r}"
                 )
-            if (
+            imported_training_solve = (
+                self.saved_training_solve
+                and solve.saved_training_provenance is not None
+            )
+            if imported_training_solve:
+                if not (
+                    solve.temperature == 0.7
+                    and solve.max_tokens == 4096
+                    and solve.seed == 43
+                ):
+                    raise ValueError(
+                        "saved training solve must preserve rollout decoding "
+                        "temperature=0.7, max_tokens=4096 and seed=43"
+                    )
+            elif (
                 solve.temperature != settings.temperature
                 or solve.max_tokens != settings.max_tokens
                 or solve.seed != settings.seed
@@ -823,9 +885,7 @@ class PairedEvaluationRun:
         system_prompt: str,
     ) -> ConfidenceRequest:
         if path is ConfidenceRequestPath.TRAINING_PROMPT:
-            request = self.training_prompt_builder.build(
-                record, system_prompt
-            )
+            request = self.training_prompt_builder.build(record)
         else:
             request = UserFollowupRequestBuilder().build(
                 record, system_prompt
