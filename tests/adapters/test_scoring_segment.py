@@ -37,12 +37,17 @@ class TokenizerDouble:
 class GeneratorDouble:
     """Scripted text generator that records every generation request."""
 
-    def __init__(self, responses, weight_steps=None):
+    def __init__(self, responses, weight_steps=None, stop_reasons=None):
         self.responses = list(responses)
         self.weight_steps = (
             list(weight_steps)
             if weight_steps is not None
             else [None] * len(self.responses)
+        )
+        self.stop_reasons = (
+            list(stop_reasons)
+            if stop_reasons is not None
+            else ["completed"] * len(self.responses)
         )
         self.requests = []
 
@@ -53,7 +58,7 @@ class GeneratorDouble:
         return TextGeneration(
             text=self.responses.pop(0),
             token_ids=[1, 2, 3],
-            stop_reason="completed",
+            stop_reason=self.stop_reasons.pop(0),
             weight_step=self.weight_steps.pop(0),
         )
 
@@ -73,9 +78,9 @@ class Clock:
 class RunnerHarness:
     """Builds the scoring runner with fakes at the generation seam."""
 
-    def make(self, responses, config=None, clock=None):
+    def make(self, responses, config=None, clock=None, stop_reasons=None):
         tokenizer = TokenizerDouble()
-        generator = GeneratorDouble(responses)
+        generator = GeneratorDouble(responses, stop_reasons=stop_reasons)
         runner = ScoringSegmentRunner(
             template=tokenizer,
             generator=generator,
@@ -206,6 +211,47 @@ class TestScoringSegment(unittest.TestCase):
         assert result.parse_status is ParseStatus.FAILED
         assert result.confidence is None
         assert result.reask_text == "still no number"
+
+    def test_512_truncated_score_and_analysis_restart_reask_fail_and_keep_text(self):
+        score_text = "<analysis>\n1. Uncertain steps: 3 + 4 = 7, still checking"
+        reask_text = "<analysis>\n1. **Uncertain Reasoning Steps**: The solution..."
+        harness = RunnerHarness()
+        runner, _, generator = harness.make(
+            [score_text, reask_text],
+            config=ScoringSegmentConfig(max_tokens=512, reask_max_tokens=20),
+            stop_reasons=["length", "length"],
+        )
+
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
+
+        assert len(generator.requests) == 2
+        assert generator.requests[0][1]["max_tokens"] == 512
+        assert generator.requests[1][1]["max_tokens"] == 20
+        assert result.parse_status is ParseStatus.FAILED
+        assert result.confidence is None
+        assert result.confidence_initial is None
+        assert result.score_text == score_text
+        assert result.reask_text == reask_text
+        assert result.scoring_finish_reason == "length"
+
+    def test_truncated_score_and_tagged_reask_succeeds_once_at_20_tokens(self):
+        score_text = "<analysis>\n1. Uncertain steps without a confidence tag"
+        harness = RunnerHarness()
+        runner, _, generator = harness.make(
+            [score_text, "<confidence>65</confidence>"],
+            config=ScoringSegmentConfig(max_tokens=512, reask_max_tokens=20),
+            stop_reasons=["length", "completed"],
+        )
+
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
+
+        assert len(generator.requests) == 2
+        assert generator.requests[1][1]["max_tokens"] == 20
+        assert result.parse_status is ParseStatus.REASKED_SUCCESS
+        assert result.confidence == pytest.approx(0.65)
+        assert result.confidence_initial is None
+        assert result.score_text == score_text
+        assert result.reask_text == "<confidence>65</confidence>"
 
     def test_generation_time_is_measured_on_the_injected_clock(self):
         harness = RunnerHarness()
