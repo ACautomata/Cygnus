@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 import pytest
+import unittest
+import tempfile
 
 
 class LauncherRun:
@@ -32,35 +34,42 @@ class LauncherRun:
         )
 
 
-@pytest.fixture
-def launcher(tmp_path):
-    return LauncherRun(tmp_path)
+class TestArmLauncherWiring(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self._tmp_path = Path(tmp_dir.name)
 
+    def _fixture_launcher(self):
+        tmp_path = self._tmp_path
+        return LauncherRun(tmp_path)
 
-def test_an_unknown_arm_is_rejected_before_any_path_check(launcher):
-    result = launcher(REWARD_ARM="c")
+    def test_an_unknown_arm_is_rejected_before_any_path_check(self):
+        launcher = self._fixture_launcher()
+        result = launcher(REWARD_ARM="c")
 
-    assert result.returncode == 2
-    assert "REWARD_ARM must be a or b" in result.stderr
+        assert result.returncode == 2
+        assert "REWARD_ARM must be a or b" in result.stderr
 
+    def test_a_tau_without_the_bimodal_arm_is_rejected(self):
+        for arm in ["", "a"]:
+            with self.subTest(arm=arm):
+                launcher = self._fixture_launcher()
+                result = launcher(REWARD_ARM=arm, REWARD_TAU="0.3")
 
-@pytest.mark.parametrize("arm", ["", "a"])
-def test_a_tau_without_the_bimodal_arm_is_rejected(launcher, arm):
-    result = launcher(REWARD_ARM=arm, REWARD_TAU="0.3")
+                assert result.returncode == 2
+                assert "REWARD_TAU" in result.stderr
 
-    assert result.returncode == 2
-    assert "REWARD_TAU" in result.stderr
+    def test_an_arm_needs_the_shared_record_directory(self):
+        launcher = self._fixture_launcher()
+        result = launcher(REWARD_ARM="b", REWARD_TAU="0.2")
 
+        assert result.returncode == 2
+        assert "ARM_RECORD_DIR" in result.stderr
 
-def test_an_arm_needs_the_shared_record_directory(launcher):
-    result = launcher(REWARD_ARM="b", REWARD_TAU="0.2")
+    def test_the_record_directory_without_an_arm_is_rejected(self):
+        launcher = self._fixture_launcher()
+        result = launcher(ARM_RECORD_DIR="/mnt/checkpoints/arm-records")
 
-    assert result.returncode == 2
-    assert "ARM_RECORD_DIR" in result.stderr
-
-
-def test_the_record_directory_without_an_arm_is_rejected(launcher):
-    result = launcher(ARM_RECORD_DIR="/mnt/checkpoints/arm-records")
-
-    assert result.returncode == 2
-    assert "ARM_RECORD_DIR" in result.stderr
+        assert result.returncode == 2
+        assert "ARM_RECORD_DIR" in result.stderr

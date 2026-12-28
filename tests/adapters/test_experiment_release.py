@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 
 import pytest
+import unittest
+import tempfile
 
 
 class ExperimentCheckout:
@@ -26,32 +28,42 @@ class ExperimentCheckout:
         )
 
 
-@pytest.mark.parametrize("branch", ["feature/demo", "develop", "main", "hotfix/1.2.3", "release/demo"])
-def test_non_release_cannot_submit_even_at_same_commit(tmp_path, branch):
-    repo = ExperimentCheckout(tmp_path)
-    repo.git("update-ref", "refs/remotes/origin/release/1.2.3", repo.sha)
-    repo.git("switch", "-qc", branch)
-    result = repo.check()
-    assert result.returncode == 2
-    assert branch in result.stderr
+class TestExperimentRelease(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self._tmp_path = Path(tmp_dir.name)
 
+    def test_non_release_cannot_submit_even_at_same_commit(self):
+        for branch in ["feature/demo", "develop", "main", "hotfix/1.2.3", "release/demo"]:
+            with self.subTest(branch=branch):
+                tmp_dir = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp_dir.cleanup)
+                tmp_path = Path(tmp_dir.name)
+                repo = ExperimentCheckout(tmp_path)
+                repo.git("update-ref", "refs/remotes/origin/release/1.2.3", repo.sha)
+                repo.git("switch", "-qc", branch)
+                result = repo.check()
+                assert result.returncode == 2
+                assert branch in result.stderr
 
-def test_release_submission_identifies_exact_clean_source(tmp_path):
-    repo = ExperimentCheckout(tmp_path)
-    result = repo.check()
-    assert result.returncode == 0
-    assert f"release/1.2.3 {repo.sha}" in result.stdout
-    (tmp_path / "uncommitted.py").touch()
-    assert repo.check().returncode == 2
-    repo.git("add", "uncommitted.py")
-    assert repo.check().returncode == 2
+    def test_release_submission_identifies_exact_clean_source(self):
+        tmp_path = self._tmp_path
+        repo = ExperimentCheckout(tmp_path)
+        result = repo.check()
+        assert result.returncode == 0
+        assert f"release/1.2.3 {repo.sha}" in result.stdout
+        (tmp_path / "uncommitted.py").touch()
+        assert repo.check().returncode == 2
+        repo.git("add", "uncommitted.py")
+        assert repo.check().returncode == 2
 
-
-def test_frozen_server_checkout_needs_exact_remote_release_tip(tmp_path):
-    repo = ExperimentCheckout(tmp_path)
-    repo.git("switch", "-q", "--detach")
-    assert repo.check().returncode == 2
-    repo.git("update-ref", "refs/remotes/origin/release/1.2.3", repo.sha)
-    assert repo.check().returncode == 0
-    repo.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "next")
-    assert repo.check().returncode == 2
+    def test_frozen_server_checkout_needs_exact_remote_release_tip(self):
+        tmp_path = self._tmp_path
+        repo = ExperimentCheckout(tmp_path)
+        repo.git("switch", "-q", "--detach")
+        assert repo.check().returncode == 2
+        repo.git("update-ref", "refs/remotes/origin/release/1.2.3", repo.sha)
+        assert repo.check().returncode == 0
+        repo.git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "--allow-empty", "-qm", "next")
+        assert repo.check().returncode == 2
