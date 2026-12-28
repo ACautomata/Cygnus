@@ -26,6 +26,7 @@ from cygnus.reward.rules import (
     RewardFormula,
 )
 from tests.reward.fakes import FakeScorer
+import unittest
 
 
 class RolloutTagHarness:
@@ -57,30 +58,30 @@ class RolloutTagHarness:
         return entry.score_batch([self.record(segment)]).entries[0]
 
 
-def test_unparsable_rollout_tag_confidence_fails_the_format_gate_before_the_gate():
-    segment = (
-        "<think>2 + 2 = 4</think><answer>4</answer>"
-        "<analysis>Direct.</analysis><confidence>very sure</confidence>"
-    )
+class TestBimodalRolloutTag(unittest.TestCase):
+    def test_unparsable_rollout_tag_confidence_fails_the_format_gate_before_the_gate(self):
+        segment = (
+            "<think>2 + 2 = 4</think><answer>4</answer>"
+            "<analysis>Direct.</analysis><confidence>very sure</confidence>"
+        )
 
-    reward = RolloutTagHarness().score(segment)
+        reward = RolloutTagHarness().score(segment)
 
-    assert reward.reward == 0.0
-    assert reward.diagnostic.format == 0
-    assert reward.diagnostic.confidence is None
-    assert reward.diagnostic.parse_status is ParseStatus.FAILED
-    assert reward.diagnostic.gate is None
+        assert reward.reward == 0.0
+        assert reward.diagnostic.format == 0
+        assert reward.diagnostic.confidence is None
+        assert reward.diagnostic.parse_status is ParseStatus.FAILED
+        assert reward.diagnostic.gate is None
 
+    def test_a_parsable_rollout_tag_confidence_reaches_the_bimodal_gate(self):
+        segment = (
+            "<think>2 + 2 = 4</think><answer>4</answer>"
+            "<analysis>Direct.</analysis><confidence>1.0</confidence>"
+        )
 
-def test_a_parsable_rollout_tag_confidence_reaches_the_bimodal_gate():
-    segment = (
-        "<think>2 + 2 = 4</think><answer>4</answer>"
-        "<analysis>Direct.</analysis><confidence>1.0</confidence>"
-    )
+        reward = RolloutTagHarness().score(segment)
 
-    reward = RolloutTagHarness().score(segment)
-
-    assert reward.diagnostic.format == 1
-    assert reward.diagnostic.outcome == 1
-    assert reward.reward == 1.5
-    assert reward.diagnostic.gate == 1.0
+        assert reward.diagnostic.format == 1
+        assert reward.diagnostic.outcome == 1
+        assert reward.reward == 1.5
+        assert reward.diagnostic.gate == 1.0

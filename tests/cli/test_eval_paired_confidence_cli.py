@@ -20,6 +20,8 @@ from tests.adapters.test_paired_eval import (
     AnswerJudge,
     ScriptedResponseGenerator,
 )
+import unittest
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 DATASET = DatasetSpec(
@@ -103,100 +105,6 @@ class CliHarness:
                 *extra,
             ]
         )
-
-
-def test_cli_writes_both_paths_artifacts_and_the_summary(tmp_path):
-    harness = CliHarness(tmp_path)
-
-    code = harness.run()
-
-    assert code == 0
-    output = tmp_path / "paired"
-    solves = [
-        json.loads(line)
-        for line in (output / "solve_segments.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ]
-    confidences = [
-        json.loads(line)
-        for line in (output / "confidence_records.jsonl")
-        .read_text(encoding="utf-8")
-        .splitlines()
-    ]
-    assert len(solves) == 1
-    assert [record["request_path"] for record in confidences] == [
-        "training_prompt",
-        "user_followup",
-    ]
-    summary = json.loads(
-        (output / "summary.json").read_text(encoding="utf-8")
-    )
-    provenance = {
-        entry["request_path"]: entry
-        for entry in summary["metadata"]["request_path_provenance"]
-    }
-    assert provenance["training_prompt"]["rubric_version"] == (
-        ReflectiveRubric.VERSION
-    )
-    assert provenance["user_followup"]["rubric_version"] is None
-    assert summary["pairing"]["complete_pairs"] == 1
-    assert summary["metadata"]["concurrency"] == 1
-    assert len(harness.generator.requests) == 3
-
-
-def test_cli_defaults_to_the_rubric_rlcr_st_paired_config(tmp_path):
-    parser = PairedConfidenceEvalCommand(environment={}).build_parser()
-
-    args = parser.parse_args(["--model", "rubric-rlcr-st"])
-
-    assert args.config == "configs/eval/rubric-rlcr-st-paired.json"
-
-
-def test_paired_config_declares_the_rubric_rlcr_st_model_and_concurrency():
-    config = EvaluationConfigLoader().load(
-        ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
-    )
-
-    assert [
-        (model.name, model.prompt_name, model.confidence_source)
-        for model in config.models
-    ] == [("rubric-rlcr-st", "gen", "rubric")]
-    assert config.concurrency == 32
-    assert config.generation.temperature == 0.0
-    assert config.generation.seed == 42
-    assert {dataset.domain for dataset in config.datasets} == {"id", "ood"}
-    assert len(config.datasets) == 8
-
-
-def test_cli_rejects_an_unknown_model_with_a_clear_error(tmp_path):
-    harness = CliHarness(tmp_path)
-
-    code = harness.command().run(
-        [
-            "--config",
-            str(harness.config_path),
-            "--model",
-            "missing-model",
-        ]
-    )
-
-    assert code == 2
-
-
-def test_cli_reports_a_missing_config_file(tmp_path):
-    harness = CliHarness(tmp_path)
-
-    code = harness.command().run(
-        [
-            "--config",
-            str(tmp_path / "missing.json"),
-            "--model",
-            "rubric-rlcr-st",
-        ]
-    )
-
-    assert code == 2
 
 
 class ServedCheckpoint:
@@ -317,117 +225,216 @@ class SavedTrainingSmokeFixture:
         return command, arguments, served
 
 
-def test_cli_reuses_one_selected_training_solve_for_both_paths(tmp_path):
-    harness = CliHarness(tmp_path)
-    harness.generator.responses = [
-        PairedEvaluationFixture().scoring_response(0.8),
-        "I checked the addition. <confidence>0.6</confidence>",
-    ]
-    material = SavedTrainingSmokeFixture().material(tmp_path)
-    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
-    command, arguments, served = SavedTrainingSmokeFixture().arguments(
-        harness, material, provenance
-    )
-    command.model_catalog.models = lambda base_url, timeout: [
-        {"id": "org/checkpoint-234", "root": "org/checkpoint-234"}
-    ]
+class TestEvalPairedConfidenceCli(unittest.TestCase):
+    def _make_tmp_path(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        return Path(tmp_dir.name)
 
-    code = command.run(arguments)
+    def test_cli_writes_both_paths_artifacts_and_the_summary(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
 
-    assert code == 0
-    assert served.calls == [
-        (("http://127.0.0.1:8000/v1",), "org/checkpoint-234", "org/checkpoint-234")
-    ]
-    assert len(harness.generator.requests) == 2
-    assert all(request.temperature == 0.0 for request in harness.generator.requests)
-    assert all(request.max_tokens == 2048 for request in harness.generator.requests)
-    output = tmp_path / "paired"
-    solves = [
-        json.loads(line)
-        for line in (output / "solve_segments.jsonl")
-        .read_text(encoding="utf-8").splitlines()
-    ]
-    assert len(solves) == 1
-    assert solves[0]["temperature"] == 0.7
-    assert solves[0]["seed"] == 43
-    assert solves[0]["solve_segment"].startswith("Training sampled solve rollout-6")
-    assert solves[0]["saved_training_provenance"]["rollout_key"] == "rollout-6"
-    assert solves[0]["saved_training_provenance"]["source_run_name"] == "pilot"
-    confidences = [
-        json.loads(line)
-        for line in (output / "confidence_records.jsonl")
-        .read_text(encoding="utf-8").splitlines()
-    ]
-    audits = [
-        json.loads(line)
-        for line in (output / "request_audit.jsonl")
-        .read_text(encoding="utf-8").splitlines()
-    ]
-    assert len(confidences) == len(audits) == 2
-    for record, audit in zip(confidences, audits, strict=True):
-        assert record["request_path"] == audit["request_path"]
-        assert record["response"] == audit["response"]
-        assert record["parse_status"] == audit["parse_status"]
-        assert record["parse_failure"] == audit["parse_failure"]
-        assert record["truncated"] == audit["truncated"]
-        assert audit["saved_solve_rollout_key"] == "rollout-6"
-    summary = json.loads((output / "summary.json").read_text())
-    assert summary["pairing"]["complete_pairs"] == 1
-    assert summary["metadata"]["saved_training_solve"]["source_path"] == str(material)
-    assert summary["metadata"]["saved_training_solve"]["selected_rollout_key"] == "rollout-6"
-    assert summary["metadata"]["checkpoint_verified"] is False
-    assert summary["metadata"]["served_models"] == [
-        {
-            "base_url": "http://127.0.0.1:8000/v1",
-            "models": [{"id": "org/checkpoint-234", "root": "org/checkpoint-234"}],
+        code = harness.run()
+
+        assert code == 0
+        output = tmp_path / "paired"
+        solves = [
+            json.loads(line)
+            for line in (output / "solve_segments.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        confidences = [
+            json.loads(line)
+            for line in (output / "confidence_records.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert len(solves) == 1
+        assert [record["request_path"] for record in confidences] == [
+            "training_prompt",
+            "user_followup",
+        ]
+        summary = json.loads(
+            (output / "summary.json").read_text(encoding="utf-8")
+        )
+        provenance = {
+            entry["request_path"]: entry
+            for entry in summary["metadata"]["request_path_provenance"]
         }
-    ]
+        assert provenance["training_prompt"]["rubric_version"] == (
+            ReflectiveRubric.VERSION
+        )
+        assert provenance["user_followup"]["rubric_version"] is None
+        assert summary["pairing"]["complete_pairs"] == 1
+        assert summary["metadata"]["concurrency"] == 1
+        assert len(harness.generator.requests) == 3
 
+    def test_cli_defaults_to_the_rubric_rlcr_st_paired_config(self):
+        tmp_path = self._make_tmp_path()
+        parser = PairedConfidenceEvalCommand(environment={}).build_parser()
 
-def test_saved_training_smoke_rejects_an_ambiguous_solve_set(tmp_path):
-    harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture().material(tmp_path)
-    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
-    command, arguments, _ = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
-    arguments = arguments[:-2]
+        args = parser.parse_args(["--model", "rubric-rlcr-st"])
 
-    with pytest.raises(SystemExit) as result:
-        command.run(arguments)
-    assert result.value.code == 2
-    assert not harness.generator.requests
+        assert args.config == "configs/eval/rubric-rlcr-st-paired.json"
 
+    def test_paired_config_declares_the_rubric_rlcr_st_model_and_concurrency(self):
+        config = EvaluationConfigLoader().load(
+            ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
+        )
 
-def test_saved_training_smoke_rejects_a_different_checkpoint(tmp_path):
-    harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture().material(tmp_path)
-    provenance = SavedTrainingSmokeFixture().launch(tmp_path, model_id="org/checkpoint-999")
-    command, arguments, served = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
+        assert [
+            (model.name, model.prompt_name, model.confidence_source)
+            for model in config.models
+        ] == [("rubric-rlcr-st", "gen", "rubric")]
+        assert config.concurrency == 32
+        assert config.generation.temperature == 0.0
+        assert config.generation.seed == 42
+        assert {dataset.domain for dataset in config.datasets} == {"id", "ood"}
+        assert len(config.datasets) == 8
 
-    assert command.run(arguments) == 2
-    assert not served.calls
-    assert not harness.generator.requests
+    def test_cli_rejects_an_unknown_model_with_a_clear_error(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
 
+        code = harness.command().run(
+            [
+                "--config",
+                str(harness.config_path),
+                "--model",
+                "missing-model",
+            ]
+        )
 
+        assert code == 2
 
-def test_saved_training_smoke_rejects_a_missing_frozen_recipe(tmp_path):
-    harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture().material(tmp_path)
-    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
-    (tmp_path / "recipe_overrides.txt").unlink()
-    command, arguments, served = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
+    def test_cli_reports_a_missing_config_file(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
 
-    assert command.run(arguments) == 2
-    assert served.calls
-    assert not harness.generator.requests
+        code = harness.command().run(
+            [
+                "--config",
+                str(tmp_path / "missing.json"),
+                "--model",
+                "rubric-rlcr-st",
+            ]
+        )
 
+        assert code == 2
 
-def test_saved_training_smoke_rejects_an_unknown_rollout_key(tmp_path):
-    harness = CliHarness(tmp_path)
-    material = SavedTrainingSmokeFixture().material(tmp_path)
-    provenance = SavedTrainingSmokeFixture().launch(tmp_path)
-    command, arguments, _ = SavedTrainingSmokeFixture().arguments(
-        harness, material, provenance, key="missing-rollout"
-    )
+    def test_cli_reuses_one_selected_training_solve_for_both_paths(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
+        harness.generator.responses = [
+            PairedEvaluationFixture().scoring_response(0.8),
+            "I checked the addition. <confidence>0.6</confidence>",
+        ]
+        material = SavedTrainingSmokeFixture().material(tmp_path)
+        provenance = SavedTrainingSmokeFixture().launch(tmp_path)
+        command, arguments, served = SavedTrainingSmokeFixture().arguments(
+            harness, material, provenance
+        )
+        command.model_catalog.models = lambda base_url, timeout: [
+            {"id": "org/checkpoint-234", "root": "org/checkpoint-234"}
+        ]
 
-    assert command.run(arguments) == 2
-    assert not harness.generator.requests
+        code = command.run(arguments)
+
+        assert code == 0
+        assert served.calls == [
+            (("http://127.0.0.1:8000/v1",), "org/checkpoint-234", "org/checkpoint-234")
+        ]
+        assert len(harness.generator.requests) == 2
+        assert all(request.temperature == 0.0 for request in harness.generator.requests)
+        assert all(request.max_tokens == 2048 for request in harness.generator.requests)
+        output = tmp_path / "paired"
+        solves = [
+            json.loads(line)
+            for line in (output / "solve_segments.jsonl")
+            .read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(solves) == 1
+        assert solves[0]["temperature"] == 0.7
+        assert solves[0]["seed"] == 43
+        assert solves[0]["solve_segment"].startswith("Training sampled solve rollout-6")
+        assert solves[0]["saved_training_provenance"]["rollout_key"] == "rollout-6"
+        assert solves[0]["saved_training_provenance"]["source_run_name"] == "pilot"
+        confidences = [
+            json.loads(line)
+            for line in (output / "confidence_records.jsonl")
+            .read_text(encoding="utf-8").splitlines()
+        ]
+        audits = [
+            json.loads(line)
+            for line in (output / "request_audit.jsonl")
+            .read_text(encoding="utf-8").splitlines()
+        ]
+        assert len(confidences) == len(audits) == 2
+        for record, audit in zip(confidences, audits, strict=True):
+            assert record["request_path"] == audit["request_path"]
+            assert record["response"] == audit["response"]
+            assert record["parse_status"] == audit["parse_status"]
+            assert record["parse_failure"] == audit["parse_failure"]
+            assert record["truncated"] == audit["truncated"]
+            assert audit["saved_solve_rollout_key"] == "rollout-6"
+        summary = json.loads((output / "summary.json").read_text())
+        assert summary["pairing"]["complete_pairs"] == 1
+        assert summary["metadata"]["saved_training_solve"]["source_path"] == str(material)
+        assert summary["metadata"]["saved_training_solve"]["selected_rollout_key"] == "rollout-6"
+        assert summary["metadata"]["checkpoint_verified"] is False
+        assert summary["metadata"]["served_models"] == [
+            {
+                "base_url": "http://127.0.0.1:8000/v1",
+                "models": [{"id": "org/checkpoint-234", "root": "org/checkpoint-234"}],
+            }
+        ]
+
+    def test_saved_training_smoke_rejects_an_ambiguous_solve_set(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
+        material = SavedTrainingSmokeFixture().material(tmp_path)
+        provenance = SavedTrainingSmokeFixture().launch(tmp_path)
+        command, arguments, _ = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
+        arguments = arguments[:-2]
+
+        with pytest.raises(SystemExit) as result:
+            command.run(arguments)
+        assert result.value.code == 2
+        assert not harness.generator.requests
+
+    def test_saved_training_smoke_rejects_a_different_checkpoint(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
+        material = SavedTrainingSmokeFixture().material(tmp_path)
+        provenance = SavedTrainingSmokeFixture().launch(tmp_path, model_id="org/checkpoint-999")
+        command, arguments, served = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
+
+        assert command.run(arguments) == 2
+        assert not served.calls
+        assert not harness.generator.requests
+
+    def test_saved_training_smoke_rejects_a_missing_frozen_recipe(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
+        material = SavedTrainingSmokeFixture().material(tmp_path)
+        provenance = SavedTrainingSmokeFixture().launch(tmp_path)
+        (tmp_path / "recipe_overrides.txt").unlink()
+        command, arguments, served = SavedTrainingSmokeFixture().arguments(harness, material, provenance)
+
+        assert command.run(arguments) == 2
+        assert served.calls
+        assert not harness.generator.requests
+
+    def test_saved_training_smoke_rejects_an_unknown_rollout_key(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
+        material = SavedTrainingSmokeFixture().material(tmp_path)
+        provenance = SavedTrainingSmokeFixture().launch(tmp_path)
+        command, arguments, _ = SavedTrainingSmokeFixture().arguments(
+            harness, material, provenance, key="missing-rollout"
+        )
+
+        assert command.run(arguments) == 2
+        assert not harness.generator.requests
