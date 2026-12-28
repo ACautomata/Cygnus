@@ -17,38 +17,40 @@ from tests.reward.test_entry_bimodal import (
     BimodalRollouts,
     scenario,
 )
+import unittest
 
 
-def test_bimodal_entry_imputes_a_group_where_every_confidence_failed():
-    rollouts = BimodalRollouts()
-    records = [rollouts.make("r1", "g1"), rollouts.make("r2", "g1")]
-    scorer = FakeScorer(
-        scores={
-            "r1": "<analysis>bad</analysis>",
-            "r2": "<analysis>bad</analysis>",
-        },
-        reasks={"r1": "bad", "r2": "bad"},
-    )
+class TestBimodalEntryDegenerate(unittest.TestCase):
 
-    result = BimodalEntryHarness().score(records, scorer, scenario.bimodal_config())
+    def test_bimodal_entry_imputes_a_group_where_every_confidence_failed(self):
+        rollouts = BimodalRollouts()
+        records = [rollouts.make("r1", "g1"), rollouts.make("r2", "g1")]
+        scorer = FakeScorer(
+            scores={
+                "r1": "<analysis>bad</analysis>",
+                "r2": "<analysis>bad</analysis>",
+            },
+            reasks={"r1": "bad", "r2": "bad"},
+        )
 
-    assert [entry.diagnostic.parse_status for entry in result.entries] == [
-        ParseStatus.IMPUTED,
-        ParseStatus.IMPUTED,
-    ]
-    assert [
-        entry.diagnostic.confidence for entry in result.entries
-    ] == pytest.approx([0.5, 0.5])
-    assert all(entry.diagnostic.gate is not None for entry in result.entries)
-    assert all(entry.reward > 0.0 for entry in result.entries)
+        result = BimodalEntryHarness().score(records, scorer, scenario.bimodal_config())
 
+        assert [entry.diagnostic.parse_status for entry in result.entries] == [
+            ParseStatus.IMPUTED,
+            ParseStatus.IMPUTED,
+        ]
+        assert [
+            entry.diagnostic.confidence for entry in result.entries
+        ] == pytest.approx([0.5, 0.5])
+        assert all(entry.diagnostic.gate is not None for entry in result.entries)
+        assert all(entry.reward > 0.0 for entry in result.entries)
 
-def test_bimodal_entry_records_the_tau_its_config_carried():
-    record = BimodalRollouts().make("r1", "g1")
-    scorer = FakeScorer(scores={"r1": "<confidence>0.8</confidence>"})
+    def test_bimodal_entry_records_the_tau_its_config_carried(self):
+        record = BimodalRollouts().make("r1", "g1")
+        scorer = FakeScorer(scores={"r1": "<confidence>0.8</confidence>"})
 
-    result = BimodalEntryHarness().score(
-        [record], scorer, scenario.bimodal_config(tau=0.35)
-    )
+        result = BimodalEntryHarness().score(
+            [record], scorer, scenario.bimodal_config(tau=0.35)
+        )
 
-    assert result.entries[0].diagnostic.reward_tau == pytest.approx(0.35)
+        assert result.entries[0].diagnostic.reward_tau == pytest.approx(0.35)
