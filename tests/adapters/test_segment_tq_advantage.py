@@ -72,7 +72,7 @@ class RecorderFixture:
     def material(self, tmp_path, batch, gradient_pilot=1):
         log = SegmentUpdateTelemetryLog(tmp_path / 'segment_update_telemetry.jsonl')
         lengths = (3, 2, 3, 2, 1, 1)
-        return ActorBatchMaterialRecorder(telemetry_log=log, environ={'CYGNUS_ST_GRADIENT_PILOT': str(gradient_pilot)}, batch_tags=[{'global_steps': 1, 'min_global_steps': 0, 'max_global_steps': 0, 'response_len': lengths[i], 'is_padding': i >= 4} for i in range(len(batch.keys))]).record(data=batch, batch_keys=batch.keys, partition_id='train', global_step=1)
+        return ActorBatchMaterialRecorder(telemetry_log=log, environ={'CYGNUS_ST_GRADIENT_PILOT': str(gradient_pilot)}, batch_tags=[{'global_steps': 1, 'min_global_steps': 0, 'max_global_steps': 0, 'response_len': lengths[i], 'prompt_len': 3, 'is_padding': i >= 4} for i in range(len(batch.keys))]).record(data=batch, batch_keys=batch.keys, partition_id='train', global_step=1)
 
 class NonPrefixPaddingMaterialBatch:
     """TQ actor batch where padding rows sit before and between real rows."""
