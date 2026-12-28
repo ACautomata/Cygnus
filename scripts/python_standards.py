@@ -479,8 +479,19 @@ class ModuleVisitor(ast.NodeVisitor):
         return has_name and has_main
 
 
+# Vendored Ordo governance tooling and its self-tests live under .github/ and
+# .githooks/ and are governed by Ordo's stricter AST ruleset (.githooks/lib/
+# lint_python.py with python-rules.toml, run via `make lint-python`). Business
+# code under cygnus/, scripts/, and tests/ remains governed by this module.
+GOVERNANCE_TOOLING_ROOTS = (".github", ".githooks")
+
+
 class SourceScanner:
     """Scan Python sources for mechanical standard violations."""
+
+    def is_governance_tooling(self, relative: str) -> bool:
+        parts = Path(relative).parts
+        return bool(parts and parts[0] in GOVERNANCE_TOOLING_ROOTS)
 
     def is_test_module(self, relative: str) -> bool:
         path = Path(relative)
@@ -494,6 +505,8 @@ class SourceScanner:
         )
 
     def scan_source(self, relative: str, source: str) -> list[Violation]:
+        if self.is_governance_tooling(relative):
+            return []
         tree = ast.parse(source, filename=relative)
         visitor = ModuleVisitor(relative, self.is_test_module(relative))
         visitor.visit(tree)
@@ -505,6 +518,8 @@ class SourceScanner:
         return self.scan_source(relative, source)
 
     def package_violations(self, root: Path, relative: str) -> list[Violation]:
+        if self.is_governance_tooling(relative):
+            return []
         violations: list[Violation] = []
         directory = Path(relative).parent
         while str(directory) not in ("", "."):

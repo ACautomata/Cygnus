@@ -19,8 +19,10 @@ editing that block.
       "paths": [
         "AGENTS.md",
         "README.md",
+        "REVIEW.md",
         "GLOSSARY.md",
         "docs/agents/**",
+        ".claude/rules/**",
         ".claude/skills/**",
         ".github/pull_request_template.md"
       ],

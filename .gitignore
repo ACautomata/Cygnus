@@ -15,6 +15,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!.githooks/lib/
 lib64/
 parts/
 sdist/
@@ -236,3 +237,6 @@ proofs/.lake/
 # Local transient research corpus and probes (never committed)
 .analysis/
 /reports/reward-identity.json
+
+# Claude Code local settings
+**/.claude/settings.local.json

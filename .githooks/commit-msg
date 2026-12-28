@@ -1,5 +1,15 @@
-#!/usr/bin/env bash
-# Validate the commit subject against docs/agents/contribution-policy.md.
-set -euo pipefail
+#!/bin/sh
+# Enforce Conventional Commits: Ordo gitflow rules (make hook-commit-msg) and
+# Cygnus contribution-policy subject rules. Each check runs when its files exist
+# so the hook also works in isolated single-policy hook test fixtures.
+set -u
 root="$(git rev-parse --show-toplevel)"
-exec python3 "$root/scripts/contribution_policy.py" subject --subject "$(head -n 1 "$1")"
+status=0
+
+if [ -f "$root/Makefile" ]; then
+  MSG="$1" make -s --no-print-directory -C "$root" hook-commit-msg || status=1
+fi
+if [ -f "$root/scripts/contribution_policy.py" ]; then
+  python3 "$root/scripts/contribution_policy.py" subject --subject "$(head -n 1 "$1")" || status=1
+fi
+exit "$status"
