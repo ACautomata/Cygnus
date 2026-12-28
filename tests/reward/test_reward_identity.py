@@ -40,20 +40,24 @@ class TestRewardIdentity(unittest.TestCase):
         source.write_text(mutant)
         return root
 
-    def test_reward_binding(self):
+    def _assert_reward_binding(self, method, relation_id):
         tmp_path = self._tmp_path()
         monkeypatch = pytest.MonkeyPatch()
         self.addCleanup(monkeypatch.undo)
-        for method, relation_id in [(RewardFormula.brier_term, 'reward.brier_term'), (RewardFormula.compose, 'reward.compose')]:
-            with self.subTest(method=method, relation_id=relation_id):
-                proofs = Path(__file__).resolve().parents[2] / 'proofs'
-                monkeypatch.chdir(tmp_path)
-                binding, = SpecRegistry().collect(method)
-                assert binding.lean == Lean(project='cygnus', module='Frontier.Bridge.RewardIdentity', theorem='Frontier.est_reward_simplify_of_valid')
-                assert binding.relation.id == relation_id
-                assert binding.relation.tests == ('tests/reward/test_reward_identity.py::TestRewardIdentity::test_valid_reward_identity',)
-                resolved = CheckRunner(projects={'cygnus': proofs}).resolve(binding)
-                assert resolved.spec == proofs.resolve() / 'Frontier/Bridge/RewardIdentity.lean'
+        proofs = Path(__file__).resolve().parents[2] / 'proofs'
+        monkeypatch.chdir(tmp_path)
+        binding, = SpecRegistry().collect(method)
+        assert binding.lean == Lean(project='cygnus', module='Frontier.Bridge.RewardIdentity', theorem='Frontier.est_reward_simplify_of_valid')
+        assert binding.relation.id == relation_id
+        assert binding.relation.tests == ('tests/reward/test_reward_identity.py::TestRewardIdentity::test_valid_reward_identity',)
+        resolved = CheckRunner(projects={'cygnus': proofs}).resolve(binding)
+        assert resolved.spec == proofs.resolve() / 'Frontier/Bridge/RewardIdentity.lean'
+
+    def test_reward_binding_brier_term(self):
+        self._assert_reward_binding(RewardFormula.brier_term, 'reward.brier_term')
+
+    def test_reward_binding_compose(self):
+        self._assert_reward_binding(RewardFormula.compose, 'reward.compose')
 
     def test_valid_reward_identity(self):
         shape = RewardShapeSelector().select(RewardConfig(), RewardFormula())

@@ -65,7 +65,8 @@ def main() -> int:
     tests = pytest.main(
         [
             "-q",
-            f"{TEST_FILE}::{TEST_CLASS}::test_reward_binding",
+            f"{TEST_FILE}::{TEST_CLASS}::test_reward_binding_brier_term",
+            f"{TEST_FILE}::{TEST_CLASS}::test_reward_binding_compose",
             f"{TEST_FILE}::{TEST_CLASS}::test_valid_reward_identity",
         ],
         plugins=[evidence],

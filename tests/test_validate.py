@@ -434,7 +434,7 @@ class TestValidate(unittest.TestCase):
         assert report['manifest']['coverage']['passed']
 
     def test_skipped_reward_test_blocks_gate(self):
-        for test in ['test_valid_reward_identity', 'test_reward_binding']:
+        for test in ['test_valid_reward_identity', 'test_reward_binding_brier_term', 'test_reward_binding_compose']:
             with self.subTest(test=test):
                 reward_checkout = self._make_reward_checkout()
                 source = reward_checkout / 'tests/reward/test_reward_identity.py'

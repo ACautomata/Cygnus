@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 import json
+from pathlib import Path
 import pytest
 from tests.conftest import FRONTIER_BUILD_SESSION
 from tests.test_validate import FacadeHarness, ROOT
