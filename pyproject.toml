@@ -2,9 +2,10 @@
 name = "cygnus"
 version = "0.1.0"
 description = "rubric-rlcr training research framework"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "math-verify==0.7.0",
+    "microscopium @ git+https://github.com/ACautomata/Microscopium.git@4f87791f7b77456bce7178c56ff791335b9949b9",
     "pyyaml>=6",
     "wrapt>=2.5.2",
 ]
@@ -28,6 +29,9 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.metadata]
+allow-direct-references = true
 
 [tool.hatch.build.targets.wheel]
 packages = ["cygnus"]

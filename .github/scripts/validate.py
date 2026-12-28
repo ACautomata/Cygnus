@@ -20,7 +20,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
+import tempfile
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -83,7 +85,22 @@ class ValidationFacade:
             )
         )
         self.register(
+            Check("installed-example", frozenset({"full"}), self.run_installed_example)
+        )
+        self.register(
             Check("proof", frozenset({"full", "proof"}), self.run_proof)
+        )
+        self.register(
+            Check(
+                "reward-identity",
+                frozenset({"full", "proof"}),
+                lambda ctx: self._run_command(
+                    "reward-identity",
+                    [sys.executable, "-m", "cygnus.cli.reward_identity"],
+                    ctx.root,
+                    env={**os.environ, "PYTHONPATH": str(ctx.root)},
+                ),
+            )
         )
 
     def register(self, check: Check) -> None:
@@ -98,11 +115,12 @@ class ValidationFacade:
 
     @classmethod
     def _run_command(
-        cls, name: str, command: list[str], cwd: Path
+        cls, name: str, command: list[str], cwd: Path, *, env: dict[str, str] | None = None
     ) -> CheckOutcome:
         completed = subprocess.run(
             command,
             cwd=cwd,
+            env=env,
             capture_output=True,
             text=True,
             check=False,
@@ -214,6 +232,26 @@ class ValidationFacade:
             *sorted(selected),
         ]
         return self._run_pytest(name, command, ctx.root)
+
+    def run_installed_example(self, ctx: Context) -> CheckOutcome:
+        name = "installed-example"
+        with tempfile.TemporaryDirectory() as directory:
+            project_env = Path(directory) / "venv"
+            install = self._run_command(
+                name,
+                ["uv", "sync", "--frozen", "--no-dev", "--no-editable"],
+                ctx.root,
+                env={**os.environ, "UV_PROJECT_ENVIRONMENT": str(project_env)},
+            )
+            if install.status != "passed":
+                return install
+            binaries = project_env / "bin"
+            return self._run_command(
+                name,
+                [str(binaries / "python"), "-I", "-m", "cygnus.cli"],
+                ctx.root,
+                env={**os.environ, "PATH": str(binaries)},
+            )
 
     @staticmethod
     def _tracked_files(root: Path) -> list[str]:

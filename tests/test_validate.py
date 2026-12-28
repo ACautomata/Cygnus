@@ -13,6 +13,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -20,8 +22,10 @@ VALIDATE = ROOT / ".github" / "scripts" / "validate.py"
 WORKFLOW = ROOT / ".github" / "workflows" / "validate.yml"
 STABLE_CHECKS = {
     "python-tests",
+    "installed-example",
     "shell-syntax",
     "proof",
+    "reward-identity",
 }
 SHARED_CONTRACT_TESTS = (
     "tests/adapters/test_arm_launcher_wiring.py",
@@ -47,6 +51,13 @@ class FacadeHarness:
         ):
             shutil.copy(
                 ROOT / ".github" / "scripts" / name, root / ".github" / "scripts" / name
+            )
+        (root / "cygnus" / "cli").mkdir(parents=True)
+        shutil.copy(ROOT / "cygnus" / "__init__.py", root / "cygnus" / "__init__.py")
+        for name in ("__init__.py", "reward_identity.py"):
+            shutil.copy(
+                ROOT / "cygnus" / "cli" / name,
+                root / "cygnus" / "cli" / name,
             )
         return root
 
@@ -102,22 +113,24 @@ def test_full_scope_selects_every_registered_check(tmp_path: Path) -> None:
 
     result, payload = FacadeHarness().run_json(root, "--scope", "full")
 
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == 1
     assert payload["scope"] == "full"
     assert {check["name"] for check in payload["checks"]} == STABLE_CHECKS
     by_name = FacadeHarness().checks_by_name(payload)
     assert by_name["python-tests"]["status"] == "passed"
     assert by_name["proof"]["status"] == "passed"
+    assert by_name["installed-example"]["status"] == "failed"
+    assert by_name["reward-identity"]["status"] == "failed"
     assert by_name["shell-syntax"]["status"] == "skipped"
     assert by_name["shell-syntax"]["reason"]
 
 
-def test_proof_scope_selects_only_the_proof_check(tmp_path: Path) -> None:
+def test_proof_scope_includes_reward_identity(tmp_path: Path) -> None:
     root = FacadeHarness().make_root(tmp_path)
 
     result, payload = FacadeHarness().run_json(root, "--scope", "proof")
 
-    assert [check["name"] for check in payload["checks"]] == ["proof"]
+    assert [check["name"] for check in payload["checks"]] == ["proof", "reward-identity"]
     # No proof tests collected is a failed proof check, never green.
     assert result.returncode != 0
     assert payload["checks"][0]["status"] == "failed"
@@ -300,7 +313,20 @@ def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> Non
     assert "pull_request" in triggers
 
     jobs = workflow["jobs"]
-    assert {job.get("name", key) for key, job in jobs.items()} == full_checks
+    assert {job.get("name", key) for key, job in jobs.items()} == full_checks - {"reward-identity"}
+    proof_steps = jobs["proof"]["steps"]
+    assert proof_steps[0]["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
+    assert any(
+        "--scope full --check reward-identity" in step.get("run", "")
+        and step["if"] == "${{ !cancelled() }}"
+        for step in proof_steps
+    )
+    assert any(
+        step.get("uses", "").startswith("actions/upload-artifact@")
+        and step["if"] == "always()"
+        and step["with"]["path"] == "reports/reward-identity.json"
+        for step in proof_steps
+    )
 
     for key, job in jobs.items():
         name = job.get("name", key)
@@ -319,9 +345,9 @@ def test_ci_workflow_runs_the_same_facade_for_every_check(tmp_path: Path) -> Non
             assert forbidden not in joined.lower(), (name, forbidden)
 
 
-def test_existing_ai_review_workflows_are_preserved() -> None:
-    assert (ROOT / ".github" / "workflows" / "claude-code.yml").is_file()
-    assert (ROOT / ".github" / "workflows" / "ai-review.yml").is_file()
+def test_existing_review_and_policy_workflows_are_preserved() -> None:
+    for name in ("claude-code.yml", "pr-agent.yml", "claude-review.yml", "contribution.yml", "git-flow-lint.yml"):
+        assert (ROOT / ".github" / "workflows" / name).is_file()
 
 
 def test_facade_does_not_reference_remote_or_personal_paths() -> None:
@@ -368,7 +394,7 @@ def test_proof_check_runs_only_proof_marked_tests(tmp_path: Path) -> None:
         "    assert True\n"
     )
 
-    result, payload = FacadeHarness().run_json(root, "--scope", "proof")
+    result, payload = FacadeHarness().run_json(root, "--scope", "proof", "--check", "proof")
 
     assert result.returncode == 0, result.stdout + result.stderr
     assert payload["checks"][0]["status"] == "passed"
@@ -387,7 +413,7 @@ def test_proof_check_fails_when_a_proof_marked_test_fails(tmp_path: Path) -> Non
         "    assert False\n"
     )
 
-    result, payload = FacadeHarness().run_json(root, "--scope", "proof")
+    result, payload = FacadeHarness().run_json(root, "--scope", "proof", "--check", "proof")
 
     assert result.returncode != 0
     assert payload["checks"][0]["status"] == "failed"
@@ -422,7 +448,7 @@ def test_proof_check_fails_when_no_proof_tests_are_collected(tmp_path: Path) -> 
     (root / "pyproject.toml").write_text(PROOF_MARKER_CONFIG)
     (root / "tests" / "test_plain.py").write_text("def test_plain():\n    assert True\n")
 
-    result, payload = FacadeHarness().run_json(root, "--scope", "proof")
+    result, payload = FacadeHarness().run_json(root, "--scope", "proof", "--check", "proof")
 
     assert result.returncode != 0
     assert payload["checks"][0]["name"] == "proof"
@@ -463,3 +489,107 @@ class TestMovedEntrypoints:
         assert result.returncode == 0, result.stdout + result.stderr
         command = harness.checks_by_name(payload)["python-tests"]["command"]
         assert all(f"tests/{suite}" in command for suite in suites)
+
+
+@pytest.fixture
+def reward_checkout(reward_repo, monkeypatch):
+    root = reward_repo
+    for path in (
+        "proofs/lakefile.toml",
+        "proofs/Frontier/Bridge/RewardIdentity.lean",
+    ):
+        (root / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / path, root / path)
+    # Keep git for revision capture while removing Lean from PATH.
+    (root / "git").symlink_to(shutil.which("git"))
+    monkeypatch.setenv("PATH", str(root))
+    return root
+
+
+def test_missing_toolchain_preserves_passed_evidence(reward_checkout):
+    result, payload = FacadeHarness().run_json(
+        reward_checkout, "--scope", "full", "--check", "reward-identity"
+    )
+    assert result.returncode == 1, payload
+    report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+    assert report["git_sha"] and report["suite"]["microscopium_version"]
+    assert report["manifest"]["coverage"]["passed"]
+    assert len(report["suite"]["entries"]) == 2
+    for entry in report["suite"]["entries"]:
+        assert entry["result"]["verdict"] == "UNAVAILABLE"
+        assert entry["result"]["reason"]
+        assert [row["status"] for row in entry["binding"]["tests"].values()] == ["passed"]
+
+
+def test_wrong_existing_theorem_fails_binding_contract(reward_checkout):
+    source = reward_checkout / "cygnus/reward/formula.py"
+    source.write_text(source.read_text().replace(
+        "est_reward_simplify_of_valid", "est_reward_expectation_bridge"
+    ))
+    result, _ = FacadeHarness().run_json(
+        reward_checkout, "--scope", "proof", "--check", "reward-identity"
+    )
+    assert result.returncode == 1
+    report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+    assert report["summary"]["pytest_exit"] == 1
+    assert report["manifest"]["coverage"]["passed"]
+
+
+@pytest.mark.parametrize("test", ["test_valid_reward_identity", "test_reward_binding"])
+def test_skipped_reward_test_blocks_gate(reward_checkout, test):
+    source = reward_checkout / "tests/reward/test_reward_identity.py"
+    marker = f"def {test}("
+    source.write_text(source.read_text().replace(
+        marker, '@pytest.mark.skip(reason="no evidence")\n' + marker
+    ))
+    result, _ = FacadeHarness().run_json(
+        reward_checkout, "--scope", "proof", "--check", "reward-identity"
+    )
+    assert result.returncode == 1
+    report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+    assert report["summary"]["pytest_exit"] == 0
+    assert any(
+        row["status"] == "skipped" and "no evidence" in row["reason"]
+        for row in report["tests"].values()
+    )
+    if test == "test_valid_reward_identity":
+        assert {gap["reason"] for gap in report["summary"]["gaps"]} == {"test_skipped"}
+
+
+def test_deleted_reward_binding_reports_coverage_gap(reward_checkout):
+    source = reward_checkout / "cygnus/reward/formula.py"
+    text = source.read_text()
+    source.write_text(text[:text.index("    @check(")] + text[text.index("    def brier_term"):])
+    result, _ = FacadeHarness().run_json(
+        reward_checkout, "--scope", "proof", "--check", "reward-identity"
+    )
+    assert result.returncode == 1
+    report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+    assert {"reason": "missing_relation", "id": "reward.brier_term"} in report["summary"]["gaps"]
+
+
+def test_collection_error_still_writes_report(reward_checkout):
+    (reward_checkout / "cygnus/reward/formula.py").write_text('raise ValueError("broken binding")')
+    result, _ = FacadeHarness().run_json(
+        reward_checkout, "--scope", "proof", "--check", "reward-identity"
+    )
+    assert result.returncode == 1
+    report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+    assert report["git_sha"] and report["suite"]["microscopium_version"]
+    assert report["suite"]["entries"] == []
+    assert "collection: broken binding" in report["summary"]["errors"]
+
+
+@pytest.mark.parametrize(("output", "status"), [("f" * 40, 1), ("", 0), ("HEAD", 0)])
+def test_invalid_git_revision_blocks_reward_report(reward_checkout, output, status):
+    git = reward_checkout / "git"
+    git.unlink()
+    git.write_text(f"#!/bin/sh\necho '{output}'\nexit {status}\n")
+    git.chmod(0o755)
+    result, payload = FacadeHarness().run_json(
+        reward_checkout, "--scope", "proof", "--check", "reward-identity"
+    )
+    assert result.returncode == 1, payload
+    report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+    assert report["git_sha"] is None
+    assert any("git" in error for error in report["summary"]["errors"])

@@ -184,6 +184,7 @@ class ScoringArmLauncherFixture:
     def launcher_env(self, tmp_path, **overrides):
         base = Path("/var/tmp/cygnus-launcher-nonexistent") / str(abs(hash(tmp_path)))
         values = {
+            "PYTHON_BIN": sys.executable,
             "MODEL_PATH": str(base / "model"),
             "DATA_DIR": str(base / "data"),
             "HEALTH_SLICE_PATH": str(base / "health.jsonl"),
