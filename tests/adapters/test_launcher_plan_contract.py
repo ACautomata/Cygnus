@@ -17,6 +17,8 @@ Evidence limits:
 
 from __future__ import annotations
 
+import tempfile
+import unittest
 import json
 import math
 import os
@@ -261,22 +263,29 @@ class PlanContract:
         assert plan["reward_tau"] == ""
 
 
-def test_the_paper_arm_plan_renders_its_recipe_and_shared_record(tmp_path):
-    record_dir = tmp_path / "ckpt" / "arm-records"
+class TestLauncherPlanContract(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self._tmp_path = Path(tmp_dir.name)
 
-    observation = PlanRunner().observe(tmp_path, arm="a", record_dir=record_dir)
+    def test_the_paper_arm_plan_renders_its_recipe_and_shared_record(self):
+        tmp_path = self._tmp_path
+        record_dir = tmp_path / "ckpt" / "arm-records"
 
-    PlanContract().assert_arm_plan(observation, arm="a", shape="paper", tau=None)
+        observation = PlanRunner().observe(tmp_path, arm="a", record_dir=record_dir)
 
+        PlanContract().assert_arm_plan(observation, arm="a", shape="paper", tau=None)
 
-def test_the_bimodal_arm_plan_renders_its_recipe_and_shared_record(tmp_path):
-    record_dir = tmp_path / "ckpt" / "arm-records"
+    def test_the_bimodal_arm_plan_renders_its_recipe_and_shared_record(self):
+        tmp_path = self._tmp_path
+        record_dir = tmp_path / "ckpt" / "arm-records"
 
-    observation = PlanRunner().observe(
-        tmp_path, arm="b", tau="0.3", record_dir=record_dir
-    )
+        observation = PlanRunner().observe(
+            tmp_path, arm="b", tau="0.3", record_dir=record_dir
+        )
 
-    PlanContract().assert_arm_plan(observation, arm="b", shape="bimodal", tau="0.3")
+        PlanContract().assert_arm_plan(observation, arm="b", shape="bimodal", tau="0.3")
 
 
 class AdapterProbe:
@@ -339,111 +348,116 @@ class AdapterProbe:
         return (logistic((confidence - midpoint) / tau) - lower) / (upper - lower)
 
 
-def test_the_paper_arm_plan_export_selects_the_paper_reward_shape(tmp_path):
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner().observe(tmp_path, arm="a", record_dir=record_dir)
+class TestLauncherPlanContract2(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self._tmp_path = Path(tmp_dir.name)
 
-    result = AdapterProbe().run(tmp_path, observation.plan)
+    def test_the_paper_arm_plan_export_selects_the_paper_reward_shape(self):
+        tmp_path = self._tmp_path
+        record_dir = tmp_path / "ckpt" / "arm-records"
+        observation = PlanRunner().observe(tmp_path, arm="a", record_dir=record_dir)
 
-    assert result["reward_shape"] == "paper"
-    assert result["reward_tau"] is None
-    assert result["gate"] is None
-    assert result["shape_term"] is None
-    # Paper reward at outcome=1, confidence=0.8:
-    # 0.5 + 0.5 * outcome + 0.5 * (1 - (outcome - confidence) ** 2).
-    assert result["reward"] == pytest.approx(1.48)
+        result = AdapterProbe().run(tmp_path, observation.plan)
 
+        assert result["reward_shape"] == "paper"
+        assert result["reward_tau"] is None
+        assert result["gate"] is None
+        assert result["shape_term"] is None
+        # Paper reward at outcome=1, confidence=0.8:
+        # 0.5 + 0.5 * outcome + 0.5 * (1 - (outcome - confidence) ** 2).
+        assert result["reward"] == pytest.approx(1.48)
 
-def test_the_bimodal_arm_plan_export_selects_the_bimodal_shape_and_tau(tmp_path):
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner().observe(
-        tmp_path, arm="b", tau="0.3", record_dir=record_dir
-    )
+    def test_the_bimodal_arm_plan_export_selects_the_bimodal_shape_and_tau(self):
+        tmp_path = self._tmp_path
+        record_dir = tmp_path / "ckpt" / "arm-records"
+        observation = PlanRunner().observe(
+            tmp_path, arm="b", tau="0.3", record_dir=record_dir
+        )
 
-    result = AdapterProbe().run(tmp_path, observation.plan)
+        result = AdapterProbe().run(tmp_path, observation.plan)
 
-    gate = AdapterProbe().expected_gate(0.8, 0.3)
-    assert result["reward_shape"] == "bimodal"
-    assert result["reward_tau"] == 0.3
-    assert result["gate"] == pytest.approx(gate)
-    assert result["reward"] == pytest.approx(0.7 + 0.8 * gate)
-    assert result["shape_term"] == pytest.approx(0.7 + 0.8 * gate - 1.48)
+        gate = AdapterProbe().expected_gate(0.8, 0.3)
+        assert result["reward_shape"] == "bimodal"
+        assert result["reward_tau"] == 0.3
+        assert result["gate"] == pytest.approx(gate)
+        assert result["reward"] == pytest.approx(0.7 + 0.8 * gate)
+        assert result["shape_term"] == pytest.approx(0.7 + 0.8 * gate - 1.48)
 
+    def test_the_bimodal_arm_plan_defaults_its_tau_to_two_tenths(self):
+        tmp_path = self._tmp_path
+        record_dir = tmp_path / "ckpt" / "arm-records"
+        observation = PlanRunner().observe(tmp_path, arm="b", record_dir=record_dir)
 
-def test_the_bimodal_arm_plan_defaults_its_tau_to_two_tenths(tmp_path):
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    observation = PlanRunner().observe(tmp_path, arm="b", record_dir=record_dir)
+        assert observation.plan["reward_tau"] == "0.2"
+        result = AdapterProbe().run(tmp_path, observation.plan)
 
-    assert observation.plan["reward_tau"] == "0.2"
-    result = AdapterProbe().run(tmp_path, observation.plan)
+        gate = AdapterProbe().expected_gate(0.8, 0.2)
+        assert result["reward_shape"] == "bimodal"
+        assert result["reward_tau"] == 0.2
+        assert result["gate"] == pytest.approx(gate)
+        assert result["reward"] == pytest.approx(0.7 + 0.8 * gate)
 
-    gate = AdapterProbe().expected_gate(0.8, 0.2)
-    assert result["reward_shape"] == "bimodal"
-    assert result["reward_tau"] == 0.2
-    assert result["gate"] == pytest.approx(gate)
-    assert result["reward"] == pytest.approx(0.7 + 0.8 * gate)
+    def test_the_default_single_run_plan_pins_the_paper_shape_despite_ambient_env(self):
+        tmp_path = self._tmp_path
+        observation = PlanRunner().observe(
+            tmp_path,
+            ambient={
+                "CYGNUS_REWARD_SHAPE": "bimodal",
+                "CYGNUS_REWARD_TAU": "0.3",
+            },
+        )
 
+        assert observation.returncode == 0, observation.stderr
+        assert observation.plan["reward_arm"] == ""
+        assert observation.plan["reward_shape"] == "paper"
+        assert observation.plan["reward_tau"] == ""
+        assert observation.recipe_lines == GrpoRecipe.load(RECIPE_PATH).overrides()
+        assert observation.plan["arm_record"] == ""
+        assert not list((tmp_path / "ckpt").rglob("arm_deployment-*.json"))
+        result = AdapterProbe().run(tmp_path, observation.plan)
+        assert result["reward_shape"] == "paper"
+        assert result["reward_tau"] is None
+        assert result["reward"] == pytest.approx(1.48)
 
-def test_the_default_single_run_plan_pins_the_paper_shape_despite_ambient_env(
-    tmp_path,
-):
-    observation = PlanRunner().observe(
-        tmp_path,
-        ambient={
-            "CYGNUS_REWARD_SHAPE": "bimodal",
-            "CYGNUS_REWARD_TAU": "0.3",
-        },
-    )
+    def test_the_two_arms_share_one_record_directory_and_compare(self):
+        tmp_path = self._tmp_path
+        record_dir = tmp_path / "ckpt" / "arm-records"
+        runner = PlanRunner()
 
-    assert observation.returncode == 0, observation.stderr
-    assert observation.plan["reward_arm"] == ""
-    assert observation.plan["reward_shape"] == "paper"
-    assert observation.plan["reward_tau"] == ""
-    assert observation.recipe_lines == GrpoRecipe.load(RECIPE_PATH).overrides()
-    assert observation.plan["arm_record"] == ""
-    assert not list((tmp_path / "ckpt").rglob("arm_deployment-*.json"))
-    result = AdapterProbe().run(tmp_path, observation.plan)
-    assert result["reward_shape"] == "paper"
-    assert result["reward_tau"] is None
-    assert result["reward"] == pytest.approx(1.48)
+        paper = runner.observe(tmp_path, arm="a", record_dir=record_dir, run_name="arm-a")
+        bimodal = runner.observe(
+            tmp_path, arm="b", tau="0.2", record_dir=record_dir, run_name="arm-b"
+        )
 
+        PlanContract().assert_arm_plan(paper, arm="a", shape="paper", tau=None)
+        PlanContract().assert_arm_plan(bimodal, arm="b", shape="bimodal", tau="0.2")
+        assert "ARM SYMMETRY OK" in bimodal.stdout
+        assert "skipping cross-arm comparison" not in bimodal.stdout
+        assert sorted(path.name for path in record_dir.iterdir()) == [
+            "arm_deployment-a.json",
+            "arm_deployment-b.json",
+        ]
+        assert not list(paper.run_dir.glob("arm_deployment-*.json"))
+        assert not list(bimodal.run_dir.glob("arm_deployment-*.json"))
 
-def test_the_two_arms_share_one_record_directory_and_compare(tmp_path):
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    runner = PlanRunner()
+    def test_a_diverging_second_arm_fails_the_plan_precheck(self):
+        tmp_path = self._tmp_path
+        record_dir = tmp_path / "ckpt" / "arm-records"
+        runner = PlanRunner()
+        first = runner.observe(tmp_path, arm="a", record_dir=record_dir, run_name="arm-a")
+        assert first.returncode == 0, first.stderr
 
-    paper = runner.observe(tmp_path, arm="a", record_dir=record_dir, run_name="arm-a")
-    bimodal = runner.observe(
-        tmp_path, arm="b", tau="0.2", record_dir=record_dir, run_name="arm-b"
-    )
+        second = runner.observe(
+            tmp_path,
+            arm="b",
+            tau="0.2",
+            record_dir=record_dir,
+            run_name="arm-b",
+            ambient={"MODEL_PATH": str(tmp_path / "other-model")},
+        )
 
-    PlanContract().assert_arm_plan(paper, arm="a", shape="paper", tau=None)
-    PlanContract().assert_arm_plan(bimodal, arm="b", shape="bimodal", tau="0.2")
-    assert "ARM SYMMETRY OK" in bimodal.stdout
-    assert "skipping cross-arm comparison" not in bimodal.stdout
-    assert sorted(path.name for path in record_dir.iterdir()) == [
-        "arm_deployment-a.json",
-        "arm_deployment-b.json",
-    ]
-    assert not list(paper.run_dir.glob("arm_deployment-*.json"))
-    assert not list(bimodal.run_dir.glob("arm_deployment-*.json"))
-
-
-def test_a_diverging_second_arm_fails_the_plan_precheck(tmp_path):
-    record_dir = tmp_path / "ckpt" / "arm-records"
-    runner = PlanRunner()
-    first = runner.observe(tmp_path, arm="a", record_dir=record_dir, run_name="arm-a")
-    assert first.returncode == 0, first.stderr
-
-    second = runner.observe(
-        tmp_path,
-        arm="b",
-        tau="0.2",
-        record_dir=record_dir,
-        run_name="arm-b",
-        ambient={"MODEL_PATH": str(tmp_path / "other-model")},
-    )
-
-    assert second.returncode == 2
-    assert "model_path" in second.stderr
-    assert not (record_dir / "arm_deployment-b.json").exists()
+        assert second.returncode == 2
+        assert "model_path" in second.stderr
+        assert not (record_dir / "arm_deployment-b.json").exists()
