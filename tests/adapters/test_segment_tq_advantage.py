@@ -7,6 +7,7 @@ server-pilot scope.
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -167,6 +168,7 @@ class RecorderFixture:
                     "min_global_steps": 0,
                     "max_global_steps": 0,
                     "response_len": lengths[i],
+                    "prompt_len": 3,
                     "is_padding": i >= 4,
                 }
                 for i in range(len(batch.keys))
@@ -251,6 +253,173 @@ def test_pilot_material_excludes_real_tq_dp_padding_rows(tmp_path):
     ]
     assert material["row_count"] == len(rows) == 4
     assert not any("padding" in row["key"] for row in rows)
+
+
+class NonPrefixPaddingMaterialBatch:
+    """TQ actor batch where padding rows sit before and between real rows."""
+
+    def __init__(self):
+        self.real_prompts = [
+            [101, 102],
+            [201, 202, 203, 204, 205],
+            [301, 302, 303],
+            [401, 402, 403, 404],
+        ]
+        self.real_keys = [
+            "group-a_solve_0_0",
+            "group-a_scoring_0_0",
+            "group-b_solve_1_0",
+            "group-b_scoring_1_0",
+        ]
+        # Positions 0 and 3 are TQ DP padding; real rows are 1, 2, 4, 5.
+        plan = [
+            (None, "pad-0", [999], [98, 98]),
+            (0, self.real_keys[0], self.real_prompts[0], [11, 12]),
+            (1, self.real_keys[1], self.real_prompts[1], [21, 22, 23]),
+            (None, "pad-3", [888], [97]),
+            (2, self.real_keys[2], self.real_prompts[2], [31]),
+            (3, self.real_keys[3], self.real_prompts[3], [41, 42, 43, 44]),
+        ]
+        keys = []
+        tags = []
+        prompts = []
+        responses = []
+        masks = []
+        logprobs = []
+        rewards = []
+        advantages = []
+        extras = []
+        uids = []
+        for position, (real_index, key, prompt, response) in enumerate(plan):
+            is_padding = real_index is None
+            keys.append(key)
+            tags.append(
+                {
+                    "global_steps": 1,
+                    "min_global_steps": 0,
+                    "max_global_steps": 0,
+                    "prompt_len": len(prompt),
+                    "response_len": len(response),
+                    "is_padding": is_padding,
+                }
+            )
+            prompts.append(torch.tensor(prompt, dtype=torch.int64))
+            responses.append(torch.tensor(response, dtype=torch.int64))
+            masks.append(torch.ones(len(response), dtype=torch.int64))
+            logprobs.append(torch.full((len(response),), -0.25, dtype=torch.float32))
+            score_row = [0.0] * len(response)
+            score_row[-1] = 1.5 if not is_padding else -7.0
+            rewards.append(torch.tensor(score_row, dtype=torch.float32))
+            advantages.append(
+                torch.zeros(len(response), dtype=torch.float32)
+                if is_padding
+                else torch.full((len(response),), 0.5, dtype=torch.float32)
+            )
+            uids.append(f"uid-{position}")
+            segment_type = (
+                "padding"
+                if is_padding
+                else ("scoring" if real_index % 2 else "solve")
+            )
+            extras.append(
+                {
+                    "global_steps": 1,
+                    "min_global_steps": 0,
+                    "max_global_steps": 0,
+                    "segment_fields": {
+                        "segment_type": segment_type,
+                        "question_group": f"qg-{position}",
+                        "confidence": 0.5 if segment_type == "scoring" else None,
+                        "outcome": 1 if segment_type == "scoring" else None,
+                        "accepted": not is_padding,
+                        "parse_status": "success",
+                        "truncated": False,
+                    },
+                    "question": f"question-{position}",
+                    "gold_answer": f"gold-{position}",
+                    "raw_prompt": [{"role": "user", "content": f"raw-{position}"}],
+                }
+            )
+        batch = TensorDict(
+            {
+                "prompts": torch.nested.as_nested_tensor(prompts, layout=torch.jagged),
+                "responses": torch.nested.as_nested_tensor(responses, layout=torch.jagged),
+                "response_mask": torch.nested.as_nested_tensor(masks, layout=torch.jagged),
+                "rollout_log_probs": torch.nested.as_nested_tensor(logprobs, layout=torch.jagged),
+                "old_log_probs": torch.nested.as_nested_tensor(logprobs, layout=torch.jagged),
+                "advantages": torch.nested.as_nested_tensor(advantages, layout=torch.jagged),
+                "rm_scores": torch.nested.as_nested_tensor(rewards, layout=torch.jagged),
+                "extra_fields": NonTensorStack(*extras),
+                "uid": NonTensorStack(*uids),
+            },
+            batch_size=[len(plan)],
+        ).to_padded_tensor()
+        self.data = PaddedDataProto(batch, keys)
+        self.tags = tags
+
+    def record(self, tmp_path, tokenizer=None):
+        return ActorBatchMaterialRecorder(
+            telemetry_log=SegmentUpdateTelemetryLog(tmp_path / "material.jsonl"),
+            environ={"CYGNUS_ST_GRADIENT_PILOT": "1"},
+            tokenizer=tokenizer,
+            batch_tags=self.tags,
+        ).record(
+            data=self.data,
+            batch_keys=self.data.keys,
+            partition_id="train",
+            global_step=1,
+        )
+
+
+def test_pilot_material_aligns_extra_fields_with_non_prefix_tq_padding(tmp_path):
+    fixture = NonPrefixPaddingMaterialBatch()
+    material = fixture.record(tmp_path)
+
+    rows = [
+        json.loads(line)
+        for line in Path(material["path"]).read_text(encoding="utf-8").splitlines()
+    ]
+    assert [row["key"] for row in rows] == fixture.real_keys
+    assert [row["uid"] for row in rows] == ["uid-1", "uid-2", "uid-4", "uid-5"]
+    assert [row["question"] for row in rows] == [
+        "question-1", "question-2", "question-4", "question-5"
+    ]
+    assert [row["gold_answer"] for row in rows] == [
+        "gold-1", "gold-2", "gold-4", "gold-5"
+    ]
+    assert [row["prompt_messages"] for row in rows] == [
+        [{"role": "user", "content": "raw-1"}],
+        [{"role": "user", "content": "raw-2"}],
+        [{"role": "user", "content": "raw-4"}],
+        [{"role": "user", "content": "raw-5"}],
+    ]
+    assert [row["segment_type"] for row in rows] == [
+        "solve", "scoring", "solve", "scoring"
+    ]
+    assert [row["reward"] for row in rows] == pytest.approx([1.5, 1.5, 1.5, 1.5])
+
+
+def test_pilot_material_trims_padded_prompts_by_tag_prompt_len(tmp_path):
+    fixture = NonPrefixPaddingMaterialBatch()
+    decoded = []
+
+    def decode(token_ids, skip_special_tokens=False):
+        decoded.append(list(token_ids))
+        return f"decoded:{list(token_ids)}"
+
+    material = fixture.record(
+        tmp_path,
+        tokenizer=SimpleNamespace(decode=decode),
+    )
+
+    rows = [
+        json.loads(line)
+        for line in Path(material["path"]).read_text(encoding="utf-8").splitlines()
+    ]
+    for index, row in enumerate(rows):
+        assert row["prompt_token_ids"] == fixture.real_prompts[index]
+        assert 0 not in row["prompt_token_ids"]
+        assert row["prompt_text"] == f"decoded:{fixture.real_prompts[index]}"
 
 
 def test_full_run_observer_does_not_materialize_actor_token_payloads(tmp_path):

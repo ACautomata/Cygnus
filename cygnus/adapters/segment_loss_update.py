@@ -446,7 +446,6 @@ class ActorBatchMaterialRecorder:
                 "ST pilot actor material requires the real TQ tensors; "
                 f"missing {missing!r}"
             )
-        extra_fields = list(data.batch["extra_fields"])
         batch_tags = self.batch_tags
         if batch_tags is None or len(batch_tags) != len(batch_keys):
             raise ValueError("ST pilot actor material requires the real TQ tags")
@@ -460,6 +459,7 @@ class ActorBatchMaterialRecorder:
         if len(real_indices) != len(batch_keys):
             data = self._real_rows(data, real_indices)
             batch_keys = [batch_keys[index] for index in real_indices]
+        extra_fields = data.batch["extra_fields"]
         response_lengths = [
             int(batch_tags[index]["response_len"]) for index in real_indices
         ]
@@ -476,7 +476,10 @@ class ActorBatchMaterialRecorder:
                 raise ValueError("ST pilot actor material requires extra_fields")
             segment = dict(extra.get("segment_fields", {}))
             response_length = int(response_lengths[index])
-            prompt_ids = self._ids(data.batch["prompts"][index])
+            # to_padded_tensor() right-pads 1D TQ prompts with trailing zeros;
+            # prompt_len is the unpadded prompt length recorded by the rollout tag.
+            prompt_length = int(batch_tags[index]["prompt_len"])
+            prompt_ids = self._ids(data.batch["prompts"][index][:prompt_length])
             response_ids = self._ids(
                 data.batch["responses"][index][:response_length]
             )
@@ -714,8 +717,8 @@ class SegmentTqAdvantageRecorder:
     def _rows(
         self, data: Any, batch_keys: Sequence[str]
     ) -> list[dict[str, Any]]:
-        uids = [str(value) for value in data.non_tensor_batch["uid"]]
         extra_fields = list(data.batch["extra_fields"])
+        uids = [str(value) for value in data.non_tensor_batch["uid"]]
         if not (len(batch_keys) == len(uids) == len(extra_fields)):
             raise ValueError("ST GRPO telemetry fields have inconsistent row counts")
         sessions: dict[str, str] = {}
