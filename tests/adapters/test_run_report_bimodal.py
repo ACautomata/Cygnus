@@ -9,6 +9,9 @@ import json
 
 from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 from tests.adapters.test_run_report import RunFixture
+import unittest
+import tempfile
+from pathlib import Path
 
 
 class ArmRunFixture:
@@ -75,88 +78,96 @@ class RunReportBimodalScenario:
 scenario = RunReportBimodalScenario()
 
 
-def test_a_low_bimodal_auroc_is_reported_not_failed(tmp_path):
-    fixture = ArmRunFixture(tmp_path)
-    fixture.write_launch_env()
-    fixture.run.write_training()
-    fixture.run.write_health(auroc=0.55, parse_failure_after=0.005)
-    fixture.write_reward_summary()
-    fixture.run.write_evaluation()
+class TestRunReportBimodal(unittest.TestCase):
 
-    report = scenario.report_of(tmp_path)
-    statuses = {
-        item["criterion_id"]: item["status"] for item in report["criteria"]
-    }
+    def _tmp_path(self):
+        folder = tempfile.TemporaryDirectory(prefix="cygnus-test-")
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name).resolve()
 
-    assert statuses == {
-        "training": "PASS",
-        "auroc": "REPORT",
-        "pilot": "REPORT",
-        "parse": "PASS",
-    }
-    assert report["overall_status"] == "PASS"
+    def test_a_low_bimodal_auroc_is_reported_not_failed(self):
+        tmp_path = self._tmp_path()
+        fixture = ArmRunFixture(tmp_path)
+        fixture.write_launch_env()
+        fixture.run.write_training()
+        fixture.run.write_health(auroc=0.55, parse_failure_after=0.005)
+        fixture.write_reward_summary()
+        fixture.run.write_evaluation()
 
+        report = scenario.report_of(tmp_path)
+        statuses = {
+            item["criterion_id"]: item["status"] for item in report["criteria"]
+        }
 
-def test_the_paper_run_keeps_the_auroc_gate(tmp_path):
-    fixture = ArmRunFixture(tmp_path, arm="a", shape="paper", tau="")
-    fixture.write_launch_env()
-    fixture.run.write_training()
-    fixture.run.write_health(auroc=0.55, parse_failure_after=0.005)
-    fixture.write_reward_summary()
-    fixture.run.write_evaluation()
+        assert statuses == {
+            "training": "PASS",
+            "auroc": "REPORT",
+            "pilot": "REPORT",
+            "parse": "PASS",
+        }
+        assert report["overall_status"] == "PASS"
 
-    report = scenario.report_of(tmp_path)
+    def test_the_paper_run_keeps_the_auroc_gate(self):
+        tmp_path = self._tmp_path()
+        fixture = ArmRunFixture(tmp_path, arm="a", shape="paper", tau="")
+        fixture.write_launch_env()
+        fixture.run.write_training()
+        fixture.run.write_health(auroc=0.55, parse_failure_after=0.005)
+        fixture.write_reward_summary()
+        fixture.run.write_evaluation()
 
-    assert report["overall_status"] == "FAIL"
+        report = scenario.report_of(tmp_path)
 
+        assert report["overall_status"] == "FAIL"
 
-def test_the_report_shows_the_arm_and_the_pilot_criteria(tmp_path):
-    fixture = ArmRunFixture(tmp_path)
-    fixture.write_launch_env()
-    fixture.run.write_training()
-    fixture.run.write_health()
-    fixture.write_reward_summary()
-    fixture.run.write_evaluation()
+    def test_the_report_shows_the_arm_and_the_pilot_criteria(self):
+        tmp_path = self._tmp_path()
+        fixture = ArmRunFixture(tmp_path)
+        fixture.write_launch_env()
+        fixture.run.write_training()
+        fixture.run.write_health()
+        fixture.write_reward_summary()
+        fixture.run.write_evaluation()
 
-    scenario.report_of(tmp_path)
-    markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
-    payload = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
-    pilot = {
-        item["criterion_id"]: item
-        for item in payload["criteria"]
-        if item["criterion_id"] == "pilot"
-    }["pilot"]
+        scenario.report_of(tmp_path)
+        markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
+        payload = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+        pilot = {
+            item["criterion_id"]: item
+            for item in payload["criteria"]
+            if item["criterion_id"] == "pilot"
+        }["pilot"]
 
-    assert "B 臂" in markdown
-    assert "bimodal" in markdown
-    assert "pilot 判据" in markdown
-    assert "0.6200" in pilot["evidence"]
-    assert "0.1800" in pilot["evidence"]
-    assert "0.4100" in pilot["evidence"]
-    assert "0.3000" in pilot["evidence"]
+        assert "B 臂" in markdown
+        assert "bimodal" in markdown
+        assert "pilot 判据" in markdown
+        assert "0.6200" in pilot["evidence"]
+        assert "0.1800" in pilot["evidence"]
+        assert "0.4100" in pilot["evidence"]
+        assert "0.3000" in pilot["evidence"]
 
+    def test_the_health_curves_include_the_pilot_panels(self):
+        tmp_path = self._tmp_path()
+        fixture = ArmRunFixture(tmp_path, arm="a", shape="paper", tau="")
+        fixture.write_launch_env()
+        fixture.run.write_training()
+        fixture.run.write_health()
+        fixture.write_reward_summary()
+        RunReportCommand().run([str(fixture.run.run_dir)])
+        paper_svg = (tmp_path / "health_curves.svg").read_text(encoding="utf-8")
 
-def test_the_health_curves_include_the_pilot_panels(tmp_path):
-    fixture = ArmRunFixture(tmp_path, arm="a", shape="paper", tau="")
-    fixture.write_launch_env()
-    fixture.run.write_training()
-    fixture.run.write_health()
-    fixture.write_reward_summary()
-    RunReportCommand().run([str(fixture.run.run_dir)])
-    paper_svg = (tmp_path / "health_curves.svg").read_text(encoding="utf-8")
+        assert "gate mean" not in paper_svg
 
-    assert "gate mean" not in paper_svg
+        bimodal_dir = tmp_path / "bimodal"
+        fixture = ArmRunFixture(bimodal_dir)
+        fixture.write_launch_env()
+        fixture.run.write_training()
+        fixture.run.write_health()
+        fixture.write_reward_summary()
+        RunReportCommand().run([str(bimodal_dir)])
+        bimodal_svg = (bimodal_dir / "health_curves.svg").read_text(
+            encoding="utf-8"
+        )
 
-    bimodal_dir = tmp_path / "bimodal"
-    fixture = ArmRunFixture(bimodal_dir)
-    fixture.write_launch_env()
-    fixture.run.write_training()
-    fixture.run.write_health()
-    fixture.write_reward_summary()
-    RunReportCommand().run([str(bimodal_dir)])
-    bimodal_svg = (bimodal_dir / "health_curves.svg").read_text(
-        encoding="utf-8"
-    )
-
-    assert "gate mean" in bimodal_svg
-    assert "low-confidence accuracy" in bimodal_svg
+        assert "gate mean" in bimodal_svg
+        assert "low-confidence accuracy" in bimodal_svg

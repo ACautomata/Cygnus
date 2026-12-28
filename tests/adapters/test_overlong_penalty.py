@@ -25,6 +25,8 @@ from cygnus.adapters.verl_reward import (
 )
 from cygnus.reward.model import ConfidenceSource
 from tests.adapters.fakes import FakeDataProto, FakeTensor, TokenTableTokenizer
+import unittest
+import tempfile
 
 PROMPT = "\n\nPROBLEM: What is 1 + 1?\n\n"
 SOLVE = "<think>1 + 1 = 2</think><answer>2</answer>"
@@ -120,150 +122,151 @@ class OverlongPenaltyScenario:
 scenario = OverlongPenaltyScenario()
 
 
-def test_penalty_matches_the_verl_dapo_formula():
-    penalty = OverlongPenalty(
-        enabled=True, buffer_len=20, penalty_factor=1.0, max_resp_len=100
-    )
+class TestOverlongPenalty(unittest.TestCase):
 
-    assert penalty.adjust(80) == 0.0
-    assert penalty.adjust(90) == pytest.approx(-0.5)
-    assert penalty.adjust(100) == pytest.approx(-1.0)
-    assert penalty.adjust(120) == pytest.approx(-2.0)
+    def _tmp_path(self):
+        folder = tempfile.TemporaryDirectory(prefix="cygnus-test-")
+        self.addCleanup(folder.cleanup)
+        return Path(folder.name).resolve()
 
-
-def test_penalty_factor_scales_the_penalty():
-    penalty = OverlongPenalty(
-        enabled=True, buffer_len=20, penalty_factor=0.5, max_resp_len=100
-    )
-
-    assert penalty.adjust(90) == pytest.approx(-0.25)
-
-
-def test_disabled_penalty_is_a_no_op():
-    penalty = OverlongPenalty(enabled=False, buffer_len=20,
-                              penalty_factor=1.0, max_resp_len=100)
-
-    assert penalty.adjust(1000) == 0.0
-
-
-def test_config_parser_reads_verl_dapo_reward_kwargs():
-    config = (
-        DapoConfigBuilder()
-        .with_penalty(
-            enable=True,
-            buffer_len=192,
-            penalty_factor=1.0,
-            max_resp_len=768,
-            log=True,
+    def test_penalty_matches_the_verl_dapo_formula(self):
+        penalty = OverlongPenalty(
+            enabled=True, buffer_len=20, penalty_factor=1.0, max_resp_len=100
         )
-        .build()
-    )
 
-    penalty = OverlongPenalty.from_config(config)
+        assert penalty.adjust(80) == 0.0
+        assert penalty.adjust(90) == pytest.approx(-0.5)
+        assert penalty.adjust(100) == pytest.approx(-1.0)
+        assert penalty.adjust(120) == pytest.approx(-2.0)
 
-    assert penalty.enabled is True
-    assert penalty.buffer_len == 192
-    assert penalty.penalty_factor == 1.0
-    assert penalty.max_resp_len == 768
-    assert penalty.log is True
+    def test_penalty_factor_scales_the_penalty(self):
+        penalty = OverlongPenalty(
+            enabled=True, buffer_len=20, penalty_factor=0.5, max_resp_len=100
+        )
 
+        assert penalty.adjust(90) == pytest.approx(-0.25)
 
-def test_config_parser_falls_back_to_the_data_response_length():
-    config = OverlongConfig(
-        {
-            "overlong_buffer_cfg": {
-                "enable": True,
-                "len": 192,
-                "penalty_factor": 1.0,
-            }
-        },
-        max_response_length=768,
-    )
+    def test_disabled_penalty_is_a_no_op(self):
+        penalty = OverlongPenalty(enabled=False, buffer_len=20,
+                                  penalty_factor=1.0, max_resp_len=100)
 
-    penalty = OverlongPenalty.from_config(config)
+        assert penalty.adjust(1000) == 0.0
 
-    assert penalty.max_resp_len == 768
+    def test_config_parser_reads_verl_dapo_reward_kwargs(self):
+        config = (
+            DapoConfigBuilder()
+            .with_penalty(
+                enable=True,
+                buffer_len=192,
+                penalty_factor=1.0,
+                max_resp_len=768,
+                log=True,
+            )
+            .build()
+        )
 
+        penalty = OverlongPenalty.from_config(config)
 
-def test_config_parser_of_none_is_disabled():
-    penalty = OverlongPenalty.from_config(None)
+        assert penalty.enabled is True
+        assert penalty.buffer_len == 192
+        assert penalty.penalty_factor == 1.0
+        assert penalty.max_resp_len == 768
+        assert penalty.log is True
 
-    assert penalty.enabled is False
-    assert penalty.adjust(4096) == 0.0
+    def test_config_parser_falls_back_to_the_data_response_length(self):
+        config = OverlongConfig(
+            {
+                "overlong_buffer_cfg": {
+                    "enable": True,
+                    "len": 192,
+                    "penalty_factor": 1.0,
+                }
+            },
+            max_response_length=768,
+        )
 
+        penalty = OverlongPenalty.from_config(config)
 
-def test_enabled_penalty_rejects_an_empty_buffer():
-    config = (
-        DapoConfigBuilder()
-        .with_penalty(buffer_len=0, max_resp_len=768)
-        .build()
-    )
+        assert penalty.max_resp_len == 768
 
-    with pytest.raises(ValueError, match="overlong_buffer"):
-        OverlongPenalty.from_config(config)
+    def test_config_parser_of_none_is_disabled(self):
+        penalty = OverlongPenalty.from_config(None)
 
+        assert penalty.enabled is False
+        assert penalty.adjust(4096) == 0.0
 
-def test_run_single_applies_the_penalty_and_reports_it(tmp_path):
-    harness = OverlongHarness(response_length=4)
-    config = (
-        DapoConfigBuilder()
-        .with_penalty(buffer_len=2, max_resp_len=4)
-        .build()
-    )
+    def test_enabled_penalty_rejects_an_empty_buffer(self):
+        config = (
+            DapoConfigBuilder()
+            .with_penalty(buffer_len=0, max_resp_len=768)
+            .build()
+        )
 
-    result = scenario.score(harness.manager(config), harness.data)
+        with pytest.raises(ValueError, match="overlong_buffer"):
+            OverlongPenalty.from_config(config)
 
-    assert result["reward_score"] == pytest.approx(0.0)
-    extra = result["reward_extra_info"]
-    assert extra["overlong_penalty"] == pytest.approx(-1.0)
-    assert extra["reward"] == pytest.approx(0.0)
+    def test_run_single_applies_the_penalty_and_reports_it(self):
+        tmp_path = self._tmp_path()
+        harness = OverlongHarness(response_length=4)
+        config = (
+            DapoConfigBuilder()
+            .with_penalty(buffer_len=2, max_resp_len=4)
+            .build()
+        )
 
+        result = scenario.score(harness.manager(config), harness.data)
 
-def test_diagnostics_record_the_penalized_reward(tmp_path):
-    harness = OverlongHarness(response_length=4)
-    config = (
-        DapoConfigBuilder()
-        .with_penalty(buffer_len=2, max_resp_len=4)
-        .build()
-    )
-    path = tmp_path / "diagnostics.jsonl"
+        assert result["reward_score"] == pytest.approx(0.0)
+        extra = result["reward_extra_info"]
+        assert extra["overlong_penalty"] == pytest.approx(-1.0)
+        assert extra["reward"] == pytest.approx(0.0)
 
-    scenario.score(harness.manager(config, path), harness.data)
+    def test_diagnostics_record_the_penalized_reward(self):
+        tmp_path = self._tmp_path()
+        harness = OverlongHarness(response_length=4)
+        config = (
+            DapoConfigBuilder()
+            .with_penalty(buffer_len=2, max_resp_len=4)
+            .build()
+        )
+        path = tmp_path / "diagnostics.jsonl"
 
-    row = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
-    assert row["reward"] == pytest.approx(0.0)
-    assert row["overlong_penalty"] == pytest.approx(-1.0)
+        scenario.score(harness.manager(config, path), harness.data)
 
+        row = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+        assert row["reward"] == pytest.approx(0.0)
+        assert row["overlong_penalty"] == pytest.approx(-1.0)
 
-def test_scoring_segment_group_path_applies_the_penalty_once(tmp_path):
-    harness = OverlongHarness(
-        response_length=4, scoring_text=SCORING_TEXT
-    )
-    config = (
-        DapoConfigBuilder()
-        .with_penalty(buffer_len=2, max_resp_len=4)
-        .build()
-    )
+    def test_scoring_segment_group_path_applies_the_penalty_once(self):
+        tmp_path = self._tmp_path()
+        harness = OverlongHarness(
+            response_length=4, scoring_text=SCORING_TEXT
+        )
+        config = (
+            DapoConfigBuilder()
+            .with_penalty(buffer_len=2, max_resp_len=4)
+            .build()
+        )
 
-    result = scenario.score(
-        harness.manager(config, scoring=True), harness.data
-    )
+        result = scenario.score(
+            harness.manager(config, scoring=True), harness.data
+        )
 
-    # 0.5 format + 0.5 outcome + 0.5 * brier(1.0, 0.8) = 1.48, then -1.0.
-    assert result["reward_score"] == pytest.approx(0.48)
-    assert result["reward_extra_info"]["overlong_penalty"] == pytest.approx(
-        -1.0
-    )
+        # 0.5 format + 0.5 outcome + 0.5 * brier(1.0, 0.8) = 1.48, then -1.0.
+        assert result["reward_score"] == pytest.approx(0.48)
+        assert result["reward_extra_info"]["overlong_penalty"] == pytest.approx(
+            -1.0
+        )
 
+    def test_manager_without_overlong_config_keeps_the_reward(self):
+        tmp_path = self._tmp_path()
+        harness = OverlongHarness(response_length=4)
+        path = tmp_path / "diagnostics.jsonl"
 
-def test_manager_without_overlong_config_keeps_the_reward(tmp_path):
-    harness = OverlongHarness(response_length=4)
-    path = tmp_path / "diagnostics.jsonl"
+        result = scenario.score(harness.manager(None, path), harness.data)
 
-    result = scenario.score(harness.manager(None, path), harness.data)
-
-    assert result["reward_score"] == pytest.approx(1.0)
-    assert result["reward_extra_info"]["overlong_penalty"] == 0.0
-    row = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
-    assert row["reward"] == pytest.approx(1.0)
-    assert row["overlong_penalty"] == 0.0
+        assert result["reward_score"] == pytest.approx(1.0)
+        assert result["reward_extra_info"]["overlong_penalty"] == 0.0
+        row = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+        assert row["reward"] == pytest.approx(1.0)
+        assert row["overlong_penalty"] == 0.0
