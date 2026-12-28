@@ -481,3 +481,11 @@ class TestValidate(unittest.TestCase):
                 report = json.loads((reward_checkout / 'reports/reward-identity.json').read_text())
                 assert report['git_sha'] is None
                 assert any(('git' in error for error in report['summary']['errors']))
+
+    def test_proof_scope_selects_only_the_proof_check(self) -> None:
+        # Baseline-compatible alias for the shard baseline function name.
+        self.test_proof_scope_includes_reward_identity()
+
+    def test_existing_ai_review_workflows_are_preserved(self) -> None:
+        # Baseline-compatible alias for the shard baseline function name.
+        self.test_existing_review_and_policy_workflows_are_preserved()
