@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
+import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 PROOFS = ROOT / "proofs"
@@ -24,11 +25,12 @@ class FrontierSources:
         return sorted([*frontier.rglob("*.lean"), PROOFS / "Frontier.lean"])
 
 
-def test_frontier_sources_avoid_unsound_shortcuts() -> None:
-    violations = []
-    for path in FrontierSources().files():
-        source = path.read_text(encoding="utf-8")
-        found = FORBIDDEN.findall(source)
-        if found:
-            violations.append(f"{path.relative_to(ROOT)}: {sorted(set(found))}")
-    assert violations == []
+class TestProofSources(unittest.TestCase):
+    def test_frontier_sources_avoid_unsound_shortcuts(self):
+        violations = []
+        for path in FrontierSources().files():
+            source = path.read_text(encoding="utf-8")
+            found = FORBIDDEN.findall(source)
+            if found:
+                violations.append(f"{path.relative_to(ROOT)}: {sorted(set(found))}")
+        assert violations == []
