@@ -13,7 +13,7 @@ def test_reward_gate_distinguishes_implementation_drift(frontier_build, wrong_we
     frontier_build.require_success()
     root = wrong_weight_repo
     (root / "proofs").symlink_to(ROOT / "proofs", target_is_directory=True)
-    result, payload = FacadeHarness.run_json(
+    result, payload = FacadeHarness().run_json(
         root, "--scope", "proof", "--check", "reward-identity"
     )
     assert result.returncode == 1, payload

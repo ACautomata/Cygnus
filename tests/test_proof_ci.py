@@ -170,19 +170,6 @@ def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
     assert "elapsed" in summary
     assert summary_steps[0].get("if") == "always()"
 
-
-
-def test_proof_job_records_cold_and_warm_evidence_in_job_summary() -> None:
-    job = ProofWorkflow().job()
-    summary_steps = [
-        step for step in job["steps"] if "GITHUB_STEP_SUMMARY" in step.get("run", "")
-    ]
-    assert summary_steps
-    summary = "\n".join(step["run"] for step in summary_steps)
-    assert "cache-hit" in summary
-    assert "elapsed" in summary
-    assert summary_steps[-1].get("if") == "always()"
-
     document = WORKSPACE_PROTOCOL.read_text(encoding="utf-8").lower()
     assert "cold" in document
     assert "warm" in document

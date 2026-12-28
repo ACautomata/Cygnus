@@ -7,6 +7,7 @@ instance, personal worktree, or GitHub write access.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shutil
 import subprocess
@@ -454,6 +455,31 @@ def test_proof_check_fails_when_no_proof_tests_are_collected(tmp_path: Path) -> 
     assert payload["checks"][0]["name"] == "proof"
     assert payload["checks"][0]["status"] == "failed"
     assert "no proof" in payload["checks"][0]["reason"]
+
+
+def test_targeted_tests_map_linter_and_bootstrap_sources(tmp_path: Path, monkeypatch) -> None:
+    root = FacadeHarness().make_root(tmp_path)
+    for name in ("test_lint_python.py", "test_branch_lifecycle.py", "test_validate.py"):
+        (root / "tests" / name).write_text("def test_ok(): pass\n")
+
+    spec = importlib.util.spec_from_file_location(
+        "validate_targeting_under_test",
+        root / ".github" / "scripts" / "validate.py",
+    )
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(importlib.util.sys.modules, spec.name, module)
+    spec.loader.exec_module(module)
+    selected = module.ValidationFacade.targeted_tests(
+        root,
+        [
+            ".githooks/lib/lint_python.py",
+            ".githooks/lib/lint_git.py",
+            ".github/scripts/bootstrap_repo.py",
+        ],
+    )
+
+    assert "tests/test_lint_python.py" in selected
+    assert "tests/test_branch_lifecycle.py" in selected
 
 
 class TestMovedEntrypoints:

@@ -124,13 +124,21 @@ class SegmentPolicy:
         metrics["actor/pg_loss"] = Metric(value=pg_loss, aggregation=metric_aggregation)
         policy_loss = pg_loss
 
+        # agg_loss only accepts the standard aggregation keys; keep the private
+        # segment denominators out of its kwargs (as JointSegmentActorLoss does).
+        agg_loss_info = {
+            key: value
+            for key, value in config.global_batch_info.items()
+            if key != "segment_batch_num_tokens"
+        }
+
         # add entropy loss
         if entropy is not None:
             entropy_loss = agg_loss(
                 loss_mat=entropy,
                 loss_mask=response_mask,
                 loss_agg_mode=loss_agg_mode,
-                **config.global_batch_info,
+                **agg_loss_info,
             )
             entropy_coeff = config.entropy_coeff
             policy_loss -= entropy_coeff * entropy_loss
@@ -151,7 +159,7 @@ class SegmentPolicy:
                 loss_mat=kld,
                 loss_mask=response_mask,
                 loss_agg_mode=config.loss_agg_mode,
-                **config.global_batch_info,
+                **agg_loss_info,
             )
 
             policy_loss += kl_loss * config.kl_loss_coef
