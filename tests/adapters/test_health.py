@@ -1,5 +1,7 @@
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 from pathlib import Path
 import asyncio
 import json
@@ -281,7 +283,7 @@ class TestHealth2(unittest.TestCase):
         assert config.slice_size == 500
         assert config.rollouts_per_question == 4
         assert config.concurrency == 64
-        assert config.scoring_max_tokens == 512
+        assert config.scoring_max_tokens == 2048
         assert config.reask_max_tokens == 20
 
     def test_health_config_reader_preserves_launch_attempt_id(self):
@@ -327,6 +329,136 @@ class TestHealth2(unittest.TestCase):
         assert summary["slice"]["signature"] == "abc123"
         assert summary["schedule"]["interval"] == 10
         assert [check["step"] for check in summary["checks"]] == [0, 10]
+
+
+class BudgetFakeTokenizer:
+    """Minimal chat tokenizer routing solve, scoring, and re-ask prompts."""
+
+    def apply_chat_template(
+        self, messages, add_generation_prompt=True, tokenize=True, **kwargs
+    ):
+        if messages[-1]["content"] == ConfidenceParser.REASK_PROMPT:
+            return [3]
+        if len(messages) >= 3:
+            return [2]
+        return [1]
+
+    def decode(self, token_ids, skip_special_tokens=True):
+        texts = {
+            10: "<think>3 + 4</think><answer>2</answer>",
+            20: "<analysis>ok</analysis><confidence>0.8</confidence>",
+        }
+        return texts[int(token_ids[0])]
+
+
+class BudgetLlmClient:
+    """Rollout-server double recording sampling params per request."""
+
+    def __init__(self):
+        self.requests = []
+
+    async def generate(self, request_id, prompt_ids, sampling_params):
+        self.requests.append((list(prompt_ids), dict(sampling_params)))
+        await asyncio.sleep(0)
+        token = 10 if prompt_ids[0] == 1 else 20
+        return SimpleNamespace(
+            token_ids=(token,),
+            stop_reason="stop",
+            log_probs=None,
+            extra_fields={},
+        )
+
+
+class TestHealthScoringBudget(unittest.TestCase):
+    def _run_factory(self, environ):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        tmp_path = Path(tmp_dir.name)
+        slice_path = tmp_path / "slice.jsonl"
+        HealthSliceWriter().write(
+            [
+                HealthSliceEntry(
+                    slice_index=0,
+                    source_index=0,
+                    question="q0",
+                    gold_answer="2",
+                    prompt=(
+                        {"role": "system", "content": "s"},
+                        {"role": "user", "content": "u"},
+                    ),
+                )
+            ],
+            slice_path,
+        )
+        base_env = {
+            "CYGNUS_HEALTH_SLICE_PATH": str(slice_path),
+            "CYGNUS_HEALTH_OUTPUT_DIR": str(tmp_path / "out"),
+            "CYGNUS_HEALTH_SLICE_SIZE": "1",
+            "CYGNUS_HEALTH_ROLLOUTS_PER_QUESTION": "1",
+            "CYGNUS_HEALTH_ATTEMPT_ID": "budget-test",
+        }
+        config = HealthConfigReader().read({**base_env, **environ})
+        tokenizer = BudgetFakeTokenizer()
+        client = BudgetLlmClient()
+        factory = health.HealthCheckFactory()
+        with patch.object(
+            health.HealthCheckFactory, "_tokenizer", return_value=tokenizer
+        ):
+            hook = factory.create(config, SimpleNamespace(), client)
+        hook.run(step=0)
+        summary = json.loads(
+            (Path(config.output_dir) / "health_summary.json").read_text(
+                encoding="utf-8"
+            )
+        )
+        return config, summary, client.requests
+
+    def test_default_2048_budget_reaches_scoring_requests_and_summary(self):
+        config, summary, requests = self._run_factory({})
+
+        assert config.scoring_max_tokens == 2048
+        assert summary["decoding"]["scoring_max_tokens"] == 2048
+        scoring = [params for ids, params in requests if ids == [2]]
+        assert len(scoring) == 1
+        assert all(params["max_tokens"] == 2048 for params in scoring)
+        assert all(
+            params["max_tokens"] == config.solve_max_tokens
+            for ids, params in requests
+            if ids == [1]
+        )
+
+    def test_explicit_512_budget_reaches_scoring_requests_and_summary(self):
+        config, summary, requests = self._run_factory(
+            {"CYGNUS_HEALTH_SCORING_MAX_TOKENS": "512"}
+        )
+
+        assert config.scoring_max_tokens == 512
+        assert summary["decoding"]["scoring_max_tokens"] == 512
+        scoring = [params for ids, params in requests if ids == [2]]
+        assert len(scoring) == 1
+        assert all(params["max_tokens"] == 512 for params in scoring)
+
+    def test_explicit_custom_budget_and_non_positive_rejection(self):
+        config, summary, requests = self._run_factory(
+            {"CYGNUS_HEALTH_SCORING_MAX_TOKENS": "1024"}
+        )
+        assert config.scoring_max_tokens == 1024
+        assert summary["decoding"]["scoring_max_tokens"] == 1024
+        assert all(
+            params["max_tokens"] == 1024
+            for ids, params in requests
+            if ids == [2]
+        )
+
+        assert (
+            HealthConfig(enabled=True, slice_path="s", output_dir="o").scoring_max_tokens
+            == 2048
+        )
+        for bad in ("0", "-5"):
+            with pytest.raises(ValueError, match="CYGNUS_HEALTH_SCORING_MAX_TOKENS"):
+                HealthConfigReader().read(
+                    {"CYGNUS_HEALTH_SCORING_MAX_TOKENS": bad}
+                )
 
 
 class FakeHealthTemplate:
