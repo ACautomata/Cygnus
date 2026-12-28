@@ -1,3 +1,4 @@
+import unittest
 import pytest
 
 from cygnus.adapters.scoring_segment import (
@@ -10,6 +11,7 @@ from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric
 
 import asyncio
+
 
 SOLVE = "<think>3 + 4 = 7</think><answer>7</answer>"
 MESSAGES = (
@@ -94,202 +96,192 @@ class RunnerHarness:
         )
 
 
-@pytest.fixture
-def harness() -> RunnerHarness:
-    return RunnerHarness()
+class TestScoringSegment(unittest.TestCase):
+    def test_scoring_request_contains_the_four_checks_in_order_and_the_verbatim_solution(self):
+        harness = RunnerHarness()
+        runner, tokenizer, _ = harness.make(
+            ["<analysis>ok</analysis><confidence>0.8</confidence>"]
+        )
 
 
-def test_scoring_request_contains_the_four_checks_in_order_and_the_verbatim_solution(
-    harness,
-):
-    runner, tokenizer, _ = harness.make(
-        ["<analysis>ok</analysis><confidence>0.8</confidence>"]
-    )
+        asyncio.run(runner.score(MESSAGES, harness.record()))
+
+        messages = tokenizer.requests[0]
+        assert messages[0] == MESSAGES[0]
+        assert messages[1] == MESSAGES[1]
+        assert messages[2] == {"role": "assistant", "content": SOLVE}
+        scoring_prompt = messages[3]["content"]
+        markers = ["reasoning steps", "computation", "independent check", "final answer"]
+        positions = [scoring_prompt.lower().index(marker) for marker in markers]
+        assert positions == sorted(positions)
+        assert SOLVE in scoring_prompt
+        assert "<confidence>" in scoring_prompt
+
+    def test_first_scoring_generation_is_greedy_single_sample_with_the_configured_limit(self):
+        harness = RunnerHarness()
+        runner, _, generator = harness.make(
+            ["<analysis>ok</analysis><confidence>0.8</confidence>"]
+        )
 
 
-    asyncio.run(runner.score(MESSAGES, harness.record()))
+        asyncio.run(runner.score(MESSAGES, harness.record()))
 
-    messages = tokenizer.requests[0]
-    assert messages[0] == MESSAGES[0]
-    assert messages[1] == MESSAGES[1]
-    assert messages[2] == {"role": "assistant", "content": SOLVE}
-    scoring_prompt = messages[3]["content"]
-    markers = ["reasoning steps", "computation", "independent check", "final answer"]
-    positions = [scoring_prompt.lower().index(marker) for marker in markers]
-    assert positions == sorted(positions)
-    assert SOLVE in scoring_prompt
-    assert "<confidence>" in scoring_prompt
+        assert len(generator.requests) == 1
+        _, params = generator.requests[0]
+        assert params["temperature"] == 0.0
+        assert params["top_p"] == 1.0
+        assert params["top_k"] == -1
+        assert params["max_tokens"] == 512
 
-
-def test_first_scoring_generation_is_greedy_single_sample_with_the_configured_limit(
-    harness,
-):
-    runner, _, generator = harness.make(
-        ["<analysis>ok</analysis><confidence>0.8</confidence>"]
-    )
+    def test_parsed_confidence_is_reported_without_a_reask(self):
+        harness = RunnerHarness()
+        runner, _, generator = harness.make(
+            ["<analysis>ok</analysis><confidence>0.8</confidence>"]
+        )
 
 
-    asyncio.run(runner.score(MESSAGES, harness.record()))
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
-    assert len(generator.requests) == 1
-    _, params = generator.requests[0]
-    assert params["temperature"] == 0.0
-    assert params["top_p"] == 1.0
-    assert params["top_k"] == -1
-    assert params["max_tokens"] == 512
+        assert result.confidence == pytest.approx(0.8)
+        assert result.parse_status is ParseStatus.SUCCESS
+        assert result.score_text == "<analysis>ok</analysis><confidence>0.8</confidence>"
+        assert result.reask_text == ""
+        assert len(generator.requests) == 1
 
-
-def test_parsed_confidence_is_reported_without_a_reask(harness):
-    runner, _, generator = harness.make(
-        ["<analysis>ok</analysis><confidence>0.8</confidence>"]
-    )
-
-
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
-
-    assert result.confidence == pytest.approx(0.8)
-    assert result.parse_status is ParseStatus.SUCCESS
-    assert result.score_text == "<analysis>ok</analysis><confidence>0.8</confidence>"
-    assert result.reask_text == ""
-    assert len(generator.requests) == 1
+    def test_initial_numeric_confidence_is_kept_when_reask_replaces_it(self):
+        harness = RunnerHarness()
+        runner, _, _ = harness.make(
+            ["<confidence>200</confidence>", "60"]
+        )
 
 
-def test_initial_numeric_confidence_is_kept_when_reask_replaces_it(harness):
-    runner, _, _ = harness.make(
-        ["<confidence>200</confidence>", "60"]
-    )
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
+
+        assert result.confidence_initial is None
+        assert result.confidence == pytest.approx(0.6)
+        assert result.parse_status is ParseStatus.REASKED_SUCCESS
+
+    def test_parse_failure_reasks_exactly_once_with_the_paper_sentence(self):
+        harness = RunnerHarness()
+        runner, tokenizer, generator = harness.make(
+            [
+                "<analysis>no number</analysis>",
+                "80",
+            ]
+        )
 
 
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
-    assert result.confidence_initial is None
-    assert result.confidence == pytest.approx(0.6)
-    assert result.parse_status is ParseStatus.REASKED_SUCCESS
+        assert len(generator.requests) == 2
+        _, first_params = generator.requests[0]
+        _, reask_params = generator.requests[1]
+        assert first_params["max_tokens"] == 512
+        assert reask_params["max_tokens"] == 20
+        assert reask_params["temperature"] == 0.0
 
+        reask_messages = tokenizer.requests[1]
+        assert reask_messages[-2] == {
+            "role": "assistant",
+            "content": "<analysis>no number</analysis>",
+        }
+        assert reask_messages[-1] == {
+            "role": "user",
+            "content": ConfidenceParser.REASK_PROMPT,
+        }
+        assert result.parse_status is ParseStatus.REASKED_SUCCESS
+        assert result.confidence == pytest.approx(0.8)
+        assert result.reask_text == "80"
 
-def test_parse_failure_reasks_exactly_once_with_the_paper_sentence(harness):
-    runner, tokenizer, generator = harness.make(
-        [
-            "<analysis>no number</analysis>",
-            "80",
-        ]
-    )
-
-
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
-
-    assert len(generator.requests) == 2
-    _, first_params = generator.requests[0]
-    _, reask_params = generator.requests[1]
-    assert first_params["max_tokens"] == 512
-    assert reask_params["max_tokens"] == 20
-    assert reask_params["temperature"] == 0.0
-
-    reask_messages = tokenizer.requests[1]
-    assert reask_messages[-2] == {
-        "role": "assistant",
-        "content": "<analysis>no number</analysis>",
-    }
-    assert reask_messages[-1] == {
-        "role": "user",
-        "content": ConfidenceParser.REASK_PROMPT,
-    }
-    assert result.parse_status is ParseStatus.REASKED_SUCCESS
-    assert result.confidence == pytest.approx(0.8)
-    assert result.reask_text == "80"
+    def test_a_failed_reask_is_recorded_and_not_retried(self):
+        harness = RunnerHarness()
+        runner, _, generator = harness.make(
+            ["<analysis>no number</analysis>", "still no number"]
+        )
 
 
-def test_a_failed_reask_is_recorded_and_not_retried(harness):
-    runner, _, generator = harness.make(
-        ["<analysis>no number</analysis>", "still no number"]
-    )
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
+
+        assert len(generator.requests) == 2
+        assert result.parse_status is ParseStatus.FAILED
+        assert result.confidence is None
+        assert result.reask_text == "still no number"
+
+    def test_generation_time_is_measured_on_the_injected_clock(self):
+        harness = RunnerHarness()
+        runner, _, _ = harness.make(
+            ["<analysis>ok</analysis><confidence>0.8</confidence>"],
+            clock=Clock(step=0.5),
+        )
 
 
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
-    assert len(generator.requests) == 2
-    assert result.parse_status is ParseStatus.FAILED
-    assert result.confidence is None
-    assert result.reask_text == "still no number"
+        assert result.scoring_elapsed_s == pytest.approx(1.5)
+        assert result.scoring_generate_s == pytest.approx(0.5)
+        assert result.reask_generate_s == pytest.approx(0.0)
 
-
-def test_generation_time_is_measured_on_the_injected_clock(harness):
-    runner, _, _ = harness.make(
-        ["<analysis>ok</analysis><confidence>0.8</confidence>"],
-        clock=Clock(step=0.5),
-    )
+    def test_reask_generation_time_is_measured(self):
+        harness = RunnerHarness()
+        runner, _, _ = harness.make(
+            ["bad", "bad"], clock=Clock(step=1.0)
+        )
 
 
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
-    assert result.scoring_elapsed_s == pytest.approx(1.5)
-    assert result.scoring_generate_s == pytest.approx(0.5)
-    assert result.reask_generate_s == pytest.approx(0.0)
+        assert result.scoring_elapsed_s == pytest.approx(5.0)
+        assert result.scoring_generate_s == pytest.approx(2.0)
+        assert result.reask_generate_s == pytest.approx(1.0)
 
+    def test_scoring_configuration_is_a_value_object(self):
+        config = ScoringSegmentConfig()
 
-def test_reask_generation_time_is_measured(harness):
-    runner, _, _ = harness.make(
-        ["bad", "bad"], clock=Clock(step=1.0)
-    )
+        assert config.max_tokens == 512
+        assert config.reask_max_tokens == 20
+        assert config.temperature == 0.0
+        assert config.top_p == 1.0
+        assert config.top_k == -1
 
+    def test_scoring_result_reports_the_rollout_server_weight_step(self):
+        harness = RunnerHarness()
+        tokenizer = TokenizerDouble()
+        generator = GeneratorDouble(
+            ["<analysis>ok</analysis><confidence>0.8</confidence>"],
+            weight_steps=[7],
+        )
+        runner = ScoringSegmentRunner(
+            template=tokenizer,
+            generator=generator,
+            parser=ConfidenceParser(),
+            rubric=Rubric(),
+            config=ScoringSegmentConfig(),
+            clock=Clock(),
+        )
 
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
-    assert result.scoring_elapsed_s == pytest.approx(5.0)
-    assert result.scoring_generate_s == pytest.approx(2.0)
-    assert result.reask_generate_s == pytest.approx(1.0)
+        assert result.weight_step == 7
+        assert result.reask_weight_step is None
 
+    def test_reask_reports_both_scoring_weight_steps(self):
+        harness = RunnerHarness()
+        tokenizer = TokenizerDouble()
+        generator = GeneratorDouble(
+            ["no number here", "My confidence is 80"],
+            weight_steps=[7, 8],
+        )
+        runner = ScoringSegmentRunner(
+            template=tokenizer,
+            generator=generator,
+            parser=ConfidenceParser(),
+            rubric=Rubric(),
+            config=ScoringSegmentConfig(),
+            clock=Clock(),
+        )
 
-def test_scoring_configuration_is_a_value_object():
-    config = ScoringSegmentConfig()
+        result = asyncio.run(runner.score(MESSAGES, harness.record()))
 
-    assert config.max_tokens == 512
-    assert config.reask_max_tokens == 20
-    assert config.temperature == 0.0
-    assert config.top_p == 1.0
-    assert config.top_k == -1
-
-
-def test_scoring_result_reports_the_rollout_server_weight_step(harness):
-
-    tokenizer = TokenizerDouble()
-    generator = GeneratorDouble(
-        ["<analysis>ok</analysis><confidence>0.8</confidence>"],
-        weight_steps=[7],
-    )
-    runner = ScoringSegmentRunner(
-        template=tokenizer,
-        generator=generator,
-        parser=ConfidenceParser(),
-        rubric=Rubric(),
-        config=ScoringSegmentConfig(),
-        clock=Clock(),
-    )
-
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
-
-    assert result.weight_step == 7
-    assert result.reask_weight_step is None
-
-
-def test_reask_reports_both_scoring_weight_steps(harness):
-
-    tokenizer = TokenizerDouble()
-    generator = GeneratorDouble(
-        ["no number here", "My confidence is 80"],
-        weight_steps=[7, 8],
-    )
-    runner = ScoringSegmentRunner(
-        template=tokenizer,
-        generator=generator,
-        parser=ConfidenceParser(),
-        rubric=Rubric(),
-        config=ScoringSegmentConfig(),
-        clock=Clock(),
-    )
-
-    result = asyncio.run(runner.score(MESSAGES, harness.record()))
-
-    assert result.parse_status is ParseStatus.REASKED_SUCCESS
-    assert result.weight_step == 7
-    assert result.reask_weight_step == 8
+        assert result.parse_status is ParseStatus.REASKED_SUCCESS
+        assert result.weight_step == 7
+        assert result.reask_weight_step == 8
