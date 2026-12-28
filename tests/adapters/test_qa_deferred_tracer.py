@@ -1,5 +1,7 @@
 """End-to-end QA reward tracer through the deferred replay-buffer seam."""
 
+import tempfile
+import unittest
 import json
 import re
 import sys
@@ -810,274 +812,281 @@ class TracerAssertions:
         return f"[{message['role']}]\n{message['content']}" in prompt_text
 
 
-def test_qa_deferred_replay_buffer_writes_back_qa_rewards_and_audit_fields(
-    tmp_path, monkeypatch
-):
-    run = TracerAssertions().run(tmp_path, monkeypatch)
+class TestQaDeferredTracer(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self._tmp_path = Path(tmp_dir.name)
+        monkeypatch = pytest.MonkeyPatch()
+        self.addCleanup(monkeypatch.undo)
+        self._monkeypatch = monkeypatch
 
-    assert run.inner.requests == [(TRAINER_STEP, "train", 6)]
-    assert run.batch is run.inner.batch
-    assert run.metrics == {"sampled": 6}
-    assert [row["rollout_id"] for row in run.diagnostics] == EXPECTED_ROLLOUT_IDS
+    def test_qa_deferred_replay_buffer_writes_back_qa_rewards_and_audit_fields(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        run = TracerAssertions().run(tmp_path, monkeypatch)
 
-    assert len(run.queue.read_calls) == 1
-    keys, partition, fields_requested = run.queue.read_calls[0]
-    assert keys == run.batch.keys
-    assert partition == "train"
-    assert fields_requested == [
-        "prompts",
-        "responses",
-        "raw_prompt",
-        "reward_model",
-        "uid",
-        "session_id",
-        "global_steps",
-    ]
+        assert run.inner.requests == [(TRAINER_STEP, "train", 6)]
+        assert run.batch is run.inner.batch
+        assert run.metrics == {"sampled": 6}
+        assert [row["rollout_id"] for row in run.diagnostics] == EXPECTED_ROLLOUT_IDS
 
-    assert len(run.queue.write_calls) == 1
-    write = run.queue.write_calls[0]
-    assert write["keys"] == run.batch.keys
-    assert write["partition_id"] == "train"
-    fields = write["fields"]
-    assert set(fields) == TRANSPORT_FIELDS
-    assert "responses" not in fields
-    assert "attention_mask" not in fields
-    assert "response_mask" not in fields
-    assert "prompts" not in fields
-    assert run.queue.written_fields["rm_scores"] is fields["rm_scores"]
+        assert len(run.queue.read_calls) == 1
+        keys, partition, fields_requested = run.queue.read_calls[0]
+        assert keys == run.batch.keys
+        assert partition == "train"
+        assert fields_requested == [
+            "prompts",
+            "responses",
+            "raw_prompt",
+            "reward_model",
+            "uid",
+            "session_id",
+            "global_steps",
+        ]
 
-    rm_scores = fields["rm_scores"].tolist()
-    assert len(rm_scores) == 6
-    for index, expected_reward in enumerate(EXPECTED_REWARDS):
-        row = rm_scores[index]
-        assert len(row) == run.response_lengths[index]
-        assert row[-1] == pytest.approx(expected_reward)
-        assert all(value == 0.0 for value in row[:-1])
-        assert row != run.queue.columns["rm_scores"][index]
-    assert all(
-        0.25 not in row for row in rm_scores
-    ), "placeholder rewards must not survive the deferred write"
-    assert [float(v) for v in TracerAssertions().values(fields, "reward")] == pytest.approx(
-        EXPECTED_REWARDS
-    )
-    assert [int(v) for v in TracerAssertions().values(fields, "format")] == EXPECTED_FORMATS
-    assert [int(v) for v in TracerAssertions().values(fields, "outcome")] == EXPECTED_OUTCOMES
-    assert [int(v) for v in TracerAssertions().values(fields, "acc")] == EXPECTED_OUTCOMES
-    assert [float(v) for v in TracerAssertions().values(fields, "confidence")] == pytest.approx(
-        EXPECTED_CONFIDENCES
-    )
-    assert [float(v) for v in TracerAssertions().values(fields, "brier_term")] == pytest.approx(
-        EXPECTED_BRIER
-    )
-    assert [
-        float(v) for v in TracerAssertions().values(fields, "overlong_penalty")
-    ] == pytest.approx([0.0] * 6)
-    assert list(TracerAssertions().values(fields, "parse_status")) == EXPECTED_PARSE_STATUS
+        assert len(run.queue.write_calls) == 1
+        write = run.queue.write_calls[0]
+        assert write["keys"] == run.batch.keys
+        assert write["partition_id"] == "train"
+        fields = write["fields"]
+        assert set(fields) == TRANSPORT_FIELDS
+        assert "responses" not in fields
+        assert "attention_mask" not in fields
+        assert "response_mask" not in fields
+        assert "prompts" not in fields
+        assert run.queue.written_fields["rm_scores"] is fields["rm_scores"]
 
-    assert run.queue.columns["responses"] == [
-        run.tokenizer.encode(spec.solve_segment) for spec in run.specs
-    ]
-    assert run.queue.columns["rm_scores"][0] == [0.25] * run.response_lengths[0]
+        rm_scores = fields["rm_scores"].tolist()
+        assert len(rm_scores) == 6
+        for index, expected_reward in enumerate(EXPECTED_REWARDS):
+            row = rm_scores[index]
+            assert len(row) == run.response_lengths[index]
+            assert row[-1] == pytest.approx(expected_reward)
+            assert all(value == 0.0 for value in row[:-1])
+            assert row != run.queue.columns["rm_scores"][index]
+        assert all(
+            0.25 not in row for row in rm_scores
+        ), "placeholder rewards must not survive the deferred write"
+        assert [float(v) for v in TracerAssertions().values(fields, "reward")] == pytest.approx(
+            EXPECTED_REWARDS
+        )
+        assert [int(v) for v in TracerAssertions().values(fields, "format")] == EXPECTED_FORMATS
+        assert [int(v) for v in TracerAssertions().values(fields, "outcome")] == EXPECTED_OUTCOMES
+        assert [int(v) for v in TracerAssertions().values(fields, "acc")] == EXPECTED_OUTCOMES
+        assert [float(v) for v in TracerAssertions().values(fields, "confidence")] == pytest.approx(
+            EXPECTED_CONFIDENCES
+        )
+        assert [float(v) for v in TracerAssertions().values(fields, "brier_term")] == pytest.approx(
+            EXPECTED_BRIER
+        )
+        assert [
+            float(v) for v in TracerAssertions().values(fields, "overlong_penalty")
+        ] == pytest.approx([0.0] * 6)
+        assert list(TracerAssertions().values(fields, "parse_status")) == EXPECTED_PARSE_STATUS
 
+        assert run.queue.columns["responses"] == [
+            run.tokenizer.encode(spec.solve_segment) for spec in run.specs
+        ]
+        assert run.queue.columns["rm_scores"][0] == [0.25] * run.response_lengths[0]
 
-def test_qa_deferred_tracer_uses_the_qa_rubric_and_the_verbatim_solve_segment(
-    tmp_path, monkeypatch
-):
-    run = TracerAssertions().run(tmp_path, monkeypatch)
+    def test_qa_deferred_tracer_uses_the_qa_rubric_and_the_verbatim_solve_segment(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        run = TracerAssertions().run(tmp_path, monkeypatch)
 
-    for row in run.rows:
-        assert row["extra_info"]["task"] == "qa"
-        assert row["extra_info"]["correctness"] == "exact"
-        assert row["extra_info"]["judge"] == "normalized_exact_match"
+        for row in run.rows:
+            assert row["extra_info"]["task"] == "qa"
+            assert row["extra_info"]["correctness"] == "exact"
+            assert row["extra_info"]["judge"] == "normalized_exact_match"
 
-    requests_by_marker = {}
-    for request in run.client.requests:
-        requests_by_marker.setdefault(request["marker"], []).append(request)
+        requests_by_marker = {}
+        for request in run.client.requests:
+            requests_by_marker.setdefault(request["marker"], []).append(request)
 
-    assert {marker: len(requests) for marker, requests in requests_by_marker.items()} == {
-        "marker-a0": 1,
-        "marker-a1": 2,
-        "marker-a2": 2,
-        "marker-a3": 1,
-        "marker-b0": 2,
-        "marker-b1": 1,
-    }
-    for spec in run.specs:
-        row = run.rows[spec.sample_index]
-        prompt_messages = [dict(message) for message in row["prompt"]]
-        for request in requests_by_marker[spec.marker]:
-            prompt_text = request["prompt_text"]
-            assert TracerAssertions().contains(prompt_text, prompt_messages[0])
-            assert TracerAssertions().contains(prompt_text, prompt_messages[1])
-            assert f"[assistant]\n{spec.solve_segment}" in prompt_text
-            assert "evidence" in prompt_text.lower()
-            assert "entail" in prompt_text.lower()
-            assert "paragraph" in prompt_text.lower()
-            assert "entity" in prompt_text.lower()
-            assert "contradict" in prompt_text.lower()
-            assert "arithmetic" not in prompt_text.lower()
-            assert "signs" not in prompt_text.lower()
-            assert "units" not in prompt_text.lower()
-            assert "Do not modify or rewrite the solution" in prompt_text
-            assert "four checks above in order" in prompt_text
-        first = requests_by_marker[spec.marker][0]
-        assert first["sampling_params"]["temperature"] == 0.0
-        assert first["sampling_params"]["top_p"] == 1.0
-        assert first["sampling_params"]["top_k"] == -1
-        assert first["sampling_params"]["max_tokens"] == 512
-        assert first["sampling_params"]["logprobs"] is False
-        for reask in requests_by_marker[spec.marker][1:]:
-            assert reask["sampling_params"]["temperature"] == 0.0
-            assert reask["sampling_params"]["max_tokens"] == 20
-            assert reask["sampling_params"]["logprobs"] is False
+        assert {marker: len(requests) for marker, requests in requests_by_marker.items()} == {
+            "marker-a0": 1,
+            "marker-a1": 2,
+            "marker-a2": 2,
+            "marker-a3": 1,
+            "marker-b0": 2,
+            "marker-b1": 1,
+        }
+        for spec in run.specs:
+            row = run.rows[spec.sample_index]
+            prompt_messages = [dict(message) for message in row["prompt"]]
+            for request in requests_by_marker[spec.marker]:
+                prompt_text = request["prompt_text"]
+                assert TracerAssertions().contains(prompt_text, prompt_messages[0])
+                assert TracerAssertions().contains(prompt_text, prompt_messages[1])
+                assert f"[assistant]\n{spec.solve_segment}" in prompt_text
+                assert "evidence" in prompt_text.lower()
+                assert "entail" in prompt_text.lower()
+                assert "paragraph" in prompt_text.lower()
+                assert "entity" in prompt_text.lower()
+                assert "contradict" in prompt_text.lower()
+                assert "arithmetic" not in prompt_text.lower()
+                assert "signs" not in prompt_text.lower()
+                assert "units" not in prompt_text.lower()
+                assert "Do not modify or rewrite the solution" in prompt_text
+                assert "four checks above in order" in prompt_text
+            first = requests_by_marker[spec.marker][0]
+            assert first["sampling_params"]["temperature"] == 0.0
+            assert first["sampling_params"]["top_p"] == 1.0
+            assert first["sampling_params"]["top_k"] == -1
+            assert first["sampling_params"]["max_tokens"] == 512
+            assert first["sampling_params"]["logprobs"] is False
+            for reask in requests_by_marker[spec.marker][1:]:
+                assert reask["sampling_params"]["temperature"] == 0.0
+                assert reask["sampling_params"]["max_tokens"] == 20
+                assert reask["sampling_params"]["logprobs"] is False
 
-    pass_ = run.sampler.scoring_pass
-    assert pass_ is not None
-    assert pass_.entry_factory.domain() is RewardDomain.QA
-    assert isinstance(pass_.scoring_policy.rubric, QaRubric)
-    assert isinstance(
-        pass_.scoring_policy.outcome_judge, NormalizedExactMatchJudge
-    )
-    assert pass_.scoring_policy.rubric is pass_.runner.scoring.rubric
-    assert run.trainer.llm_server_manager.client_classes == [object]
-    assert run.forbidden_math.calls == 0
+        pass_ = run.sampler.scoring_pass
+        assert pass_ is not None
+        assert pass_.entry_factory.domain() is RewardDomain.QA
+        assert isinstance(pass_.scoring_policy.rubric, QaRubric)
+        assert isinstance(
+            pass_.scoring_policy.outcome_judge, NormalizedExactMatchJudge
+        )
+        assert pass_.scoring_policy.rubric is pass_.runner.scoring.rubric
+        assert run.trainer.llm_server_manager.client_classes == [object]
+        assert run.forbidden_math.calls == 0
 
+    def test_qa_deferred_evidence_records_steps_versions_and_recomputable_qa_diagnostics(self):
+        tmp_path = self._tmp_path
+        monkeypatch = self._monkeypatch
+        run = TracerAssertions().run(tmp_path, monkeypatch)
 
-def test_qa_deferred_evidence_records_steps_versions_and_recomputable_qa_diagnostics(
-    tmp_path, monkeypatch
-):
-    run = TracerAssertions().run(tmp_path, monkeypatch)
+        evidence = run.evidence
+        assert len(evidence) == 6
+        assert [row["rollout_id"] for row in evidence] == EXPECTED_ROLLOUT_IDS
+        assert [row["group_id"] for row in evidence] == [
+            "q0",
+            "q0",
+            "q0",
+            "q0",
+            "q1",
+            "q1",
+        ]
+        assert [row["session_id"] for row in evidence] == [0, 1, 2, 3, 0, 1]
+        assert [row["trainer_step"] for row in evidence] == [TRAINER_STEP] * 6
+        assert [row["dataloader_step"] for row in evidence] == [2, 3, 4, 2, 5, 1]
+        assert [row["solve_weight_step"] for row in evidence] == [3, 2, 4, 2, 5, 1]
+        assert [row["solve_weight_step_max"] for row in evidence] == [
+            3,
+            4,
+            4,
+            3,
+            5,
+            2,
+        ]
+        assert [row["scoring_weight_step"] for row in evidence] == [
+            5,
+            5,
+            5,
+            5,
+            5,
+            None,
+        ]
+        assert [row["reask_weight_step"] for row in evidence] == [
+            None,
+            5,
+            5,
+            None,
+            5,
+            None,
+        ]
+        assert [row["solve_staleness_versions"] for row in evidence] == [
+            2,
+            3,
+            1,
+            3,
+            0,
+            4,
+        ]
+        assert [row["solve_staleness_freshest_versions"] for row in evidence] == [
+            2,
+            1,
+            1,
+            2,
+            0,
+            3,
+        ]
+        assert [row["version_gap_generation_to_scoring"] for row in evidence] == [
+            2,
+            1,
+            1,
+            2,
+            0,
+            None,
+        ]
+        assert [row["kernel_parse_status"] for row in evidence] == EXPECTED_PARSE_STATUS
+        assert [row["scoring_parse_status"] for row in evidence] == EXPECTED_SCORING_STATUS
+        assert [row["scoring_error"] for row in evidence] == [
+            None,
+            None,
+            None,
+            None,
+            None,
+            "RuntimeError: server paused",
+        ]
+        assert [row["format"] for row in evidence] == EXPECTED_FORMATS
+        assert [row["outcome"] for row in evidence] == EXPECTED_OUTCOMES
+        assert [row["brier_term"] for row in evidence] == pytest.approx(EXPECTED_BRIER)
+        assert [row["reward"] for row in evidence] == pytest.approx(EXPECTED_REWARDS)
+        assert [row["confidence"] for row in evidence] == pytest.approx(
+            EXPECTED_CONFIDENCES
+        )
+        assert [row["reward_shape"] for row in evidence] == ["paper"] * 6
+        assert [row["gate"] for row in evidence] == [None] * 6
+        assert [row["shape_term"] for row in evidence] == [None] * 6
+        assert [row["reward_tau"] for row in evidence] == [None] * 6
 
-    evidence = run.evidence
-    assert len(evidence) == 6
-    assert [row["rollout_id"] for row in evidence] == EXPECTED_ROLLOUT_IDS
-    assert [row["group_id"] for row in evidence] == [
-        "q0",
-        "q0",
-        "q0",
-        "q0",
-        "q1",
-        "q1",
-    ]
-    assert [row["session_id"] for row in evidence] == [0, 1, 2, 3, 0, 1]
-    assert [row["trainer_step"] for row in evidence] == [TRAINER_STEP] * 6
-    assert [row["dataloader_step"] for row in evidence] == [2, 3, 4, 2, 5, 1]
-    assert [row["solve_weight_step"] for row in evidence] == [3, 2, 4, 2, 5, 1]
-    assert [row["solve_weight_step_max"] for row in evidence] == [
-        3,
-        4,
-        4,
-        3,
-        5,
-        2,
-    ]
-    assert [row["scoring_weight_step"] for row in evidence] == [
-        5,
-        5,
-        5,
-        5,
-        5,
-        None,
-    ]
-    assert [row["reask_weight_step"] for row in evidence] == [
-        None,
-        5,
-        5,
-        None,
-        5,
-        None,
-    ]
-    assert [row["solve_staleness_versions"] for row in evidence] == [
-        2,
-        3,
-        1,
-        3,
-        0,
-        4,
-    ]
-    assert [row["solve_staleness_freshest_versions"] for row in evidence] == [
-        2,
-        1,
-        1,
-        2,
-        0,
-        3,
-    ]
-    assert [row["version_gap_generation_to_scoring"] for row in evidence] == [
-        2,
-        1,
-        1,
-        2,
-        0,
-        None,
-    ]
-    assert [row["kernel_parse_status"] for row in evidence] == EXPECTED_PARSE_STATUS
-    assert [row["scoring_parse_status"] for row in evidence] == EXPECTED_SCORING_STATUS
-    assert [row["scoring_error"] for row in evidence] == [
-        None,
-        None,
-        None,
-        None,
-        None,
-        "RuntimeError: server paused",
-    ]
-    assert [row["format"] for row in evidence] == EXPECTED_FORMATS
-    assert [row["outcome"] for row in evidence] == EXPECTED_OUTCOMES
-    assert [row["brier_term"] for row in evidence] == pytest.approx(EXPECTED_BRIER)
-    assert [row["reward"] for row in evidence] == pytest.approx(EXPECTED_REWARDS)
-    assert [row["confidence"] for row in evidence] == pytest.approx(
-        EXPECTED_CONFIDENCES
-    )
-    assert [row["reward_shape"] for row in evidence] == ["paper"] * 6
-    assert [row["gate"] for row in evidence] == [None] * 6
-    assert [row["shape_term"] for row in evidence] == [None] * 6
-    assert [row["reward_tau"] for row in evidence] == [None] * 6
+        for row in evidence:
+            if row["scoring_weight_step"] is not None:
+                assert row["scoring_weight_step"] == TRAINER_STEP - 1
+                assert (
+                    row["version_gap_generation_to_scoring"]
+                    == row["scoring_weight_step"] - row["solve_weight_step_max"]
+                )
+            if row["format"] == 0:
+                assert row["reward"] == 0.0
+                assert row["brier_term"] == 0.0
+            else:
+                assert row["brier_term"] == pytest.approx(
+                    1.0 - (row["outcome"] - row["confidence"]) ** 2
+                )
+                assert row["reward"] == pytest.approx(
+                    0.5 + 0.5 * row["outcome"] + 0.5 * row["brier_term"]
+                )
 
-    for row in evidence:
-        if row["scoring_weight_step"] is not None:
-            assert row["scoring_weight_step"] == TRAINER_STEP - 1
-            assert (
-                row["version_gap_generation_to_scoring"]
-                == row["scoring_weight_step"] - row["solve_weight_step_max"]
-            )
-        if row["format"] == 0:
-            assert row["reward"] == 0.0
-            assert row["brier_term"] == 0.0
-        else:
-            assert row["brier_term"] == pytest.approx(
-                1.0 - (row["outcome"] - row["confidence"]) ** 2
-            )
-            assert row["reward"] == pytest.approx(
-                0.5 + 0.5 * row["outcome"] + 0.5 * row["brier_term"]
-            )
-
-    diagnostics = run.diagnostics
-    assert len(diagnostics) == 6
-    assert [row["rollout_id"] for row in diagnostics] == EXPECTED_ROLLOUT_IDS
-    assert [row["group_id"] for row in diagnostics] == [
-        "q0",
-        "q0",
-        "q0",
-        "q0",
-        "q1",
-        "q1",
-    ]
-    assert [row["session_id"] for row in diagnostics] == [0, 1, 2, 3, 0, 1]
-    assert [row["global_steps"] for row in diagnostics] == [TRAINER_STEP] * 6
-    assert [row["gold_answer"] for row in diagnostics] == [
-        "4",
-        "4",
-        "4",
-        "4",
-        "Eiffel Tower",
-        "Eiffel Tower",
-    ]
-    assert [row["format"] for row in diagnostics] == EXPECTED_FORMATS
-    assert [row["outcome"] for row in diagnostics] == EXPECTED_OUTCOMES
-    assert [row["confidence"] for row in diagnostics] == pytest.approx(
-        EXPECTED_CONFIDENCES
-    )
-    assert [row["parse_status"] for row in diagnostics] == EXPECTED_PARSE_STATUS
-    assert [row["scoring_parse_status"] for row in diagnostics] == EXPECTED_SCORING_STATUS
-    assert [row["brier_term"] for row in diagnostics] == pytest.approx(EXPECTED_BRIER)
-    assert [row["reward"] for row in diagnostics] == pytest.approx(EXPECTED_REWARDS)
+        diagnostics = run.diagnostics
+        assert len(diagnostics) == 6
+        assert [row["rollout_id"] for row in diagnostics] == EXPECTED_ROLLOUT_IDS
+        assert [row["group_id"] for row in diagnostics] == [
+            "q0",
+            "q0",
+            "q0",
+            "q0",
+            "q1",
+            "q1",
+        ]
+        assert [row["session_id"] for row in diagnostics] == [0, 1, 2, 3, 0, 1]
+        assert [row["global_steps"] for row in diagnostics] == [TRAINER_STEP] * 6
+        assert [row["gold_answer"] for row in diagnostics] == [
+            "4",
+            "4",
+            "4",
+            "4",
+            "Eiffel Tower",
+            "Eiffel Tower",
+        ]
+        assert [row["format"] for row in diagnostics] == EXPECTED_FORMATS
+        assert [row["outcome"] for row in diagnostics] == EXPECTED_OUTCOMES
+        assert [row["confidence"] for row in diagnostics] == pytest.approx(
+            EXPECTED_CONFIDENCES
+        )
+        assert [row["parse_status"] for row in diagnostics] == EXPECTED_PARSE_STATUS
+        assert [row["scoring_parse_status"] for row in diagnostics] == EXPECTED_SCORING_STATUS
+        assert [row["brier_term"] for row in diagnostics] == pytest.approx(EXPECTED_BRIER)
+        assert [row["reward"] for row in diagnostics] == pytest.approx(EXPECTED_REWARDS)

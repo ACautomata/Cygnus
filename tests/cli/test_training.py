@@ -1,5 +1,8 @@
 """Training utilities available without the training environment."""
 
+import contextlib
+import io
+import unittest
 import subprocess
 from pathlib import Path
 
@@ -9,26 +12,28 @@ import tomllib
 from cygnus.cli import main
 
 
-@pytest.mark.parametrize(
-    "command, option",
-    [
-        ("recipe", "--require-full-math"),
-        ("arm-symmetry", "record"),
-        ("provenance", "--help"),
-        ("precheck-hotpotqa", "--help"),
-        ("smoke-gate", "--smoke-run-dir"),
-        ("prepare-hotpotqa", "--help"),
-        ("sample-devices", "--max-samples"),
-        ("finalize-hotpotqa", "--training-exit-code"),
-        ("export-checkpoint", "--verify-only"),
-        ("hotpotqa-contract", "smoke"),
-    ],
-)
-def test_training_help(command, option, capsys):
-    with pytest.raises(SystemExit) as result:
-        main(["train", command, "--help"])
-    assert result.value.code == 0
-    assert option in capsys.readouterr().out
+class TestTraining(unittest.TestCase):
+
+    def test_training_help(self):
+        for command, option in [
+            ("recipe", "--require-full-math"),
+            ("arm-symmetry", "record"),
+            ("provenance", "--help"),
+            ("precheck-hotpotqa", "--help"),
+            ("smoke-gate", "--smoke-run-dir"),
+            ("prepare-hotpotqa", "--help"),
+            ("sample-devices", "--max-samples"),
+            ("finalize-hotpotqa", "--training-exit-code"),
+            ("export-checkpoint", "--verify-only"),
+            ("hotpotqa-contract", "smoke"),
+        ]:
+            with self.subTest(command=command, option=option):
+                out = io.StringIO()
+                with contextlib.redirect_stdout(out):
+                    with pytest.raises(SystemExit) as result:
+                        main(["train", command, "--help"])
+                assert result.value.code == 0
+                assert option in out.getvalue()
 
 
 class TestVerlCheckout:

@@ -1,3 +1,6 @@
+import tempfile
+import unittest
+from pathlib import Path
 import subprocess
 import sys
 
@@ -36,28 +39,35 @@ class TestDataCommands:
         assert option in capsys.readouterr().out
 
 
-def test_build_command_exports_the_requested_prompt_variant(tmp_path):
-    examples = ExampleDatasets()
-    loader = StaticDatasetLoader(
-        {"big-math-digits": [examples.make("q1", "What is 3 + 4?", "7")]}
-    )
-    writer = RecordingParquetWriter()
+class TestData(unittest.TestCase):
+    def setUp(self):
+        tmp_dir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp_dir.cleanup)
+        self._tmp_path = Path(tmp_dir.name)
 
-    exit_code = BigMathDigitsBuild(loader, writer).run(
-        [
-            "--output-dir",
-            str(tmp_path),
-            "--prompt-name",
-            "tabc",
-            "--limit-train",
-            "1",
-            "--limit-test",
-            "1",
-        ]
-    )
+    def test_build_command_exports_the_requested_prompt_variant(self):
+        tmp_path = self._tmp_path
+        examples = ExampleDatasets()
+        loader = StaticDatasetLoader(
+            {"big-math-digits": [examples.make("q1", "What is 3 + 4?", "7")]}
+        )
+        writer = RecordingParquetWriter()
 
-    assert exit_code == 0
-    train_rows, _ = writer.calls[0]
-    assert train_rows[0]["prompt"][0]["content"] == TABC_PROMPT
-    assert train_rows[0]["reward_model"]["ground_truth"] == "7"
-    assert train_rows[0]["extra_info"]["question"] == "What is 3 + 4?"
+        exit_code = BigMathDigitsBuild(loader, writer).run(
+            [
+                "--output-dir",
+                str(tmp_path),
+                "--prompt-name",
+                "tabc",
+                "--limit-train",
+                "1",
+                "--limit-test",
+                "1",
+            ]
+        )
+
+        assert exit_code == 0
+        train_rows, _ = writer.calls[0]
+        assert train_rows[0]["prompt"][0]["content"] == TABC_PROMPT
+        assert train_rows[0]["reward_model"]["ground_truth"] == "7"
+        assert train_rows[0]["extra_info"]["question"] == "What is 3 + 4?"
