@@ -67,6 +67,23 @@ class MathRunAcceptance:
     PILOT_TITLE = "pilot 判据：置信门与低置信分桶（只报告）"
     AUROC_REPORT_TITLE = "AUROC（双峰臂只报告；ADR-0007）"
 
+    def __init__(self, health_scoring_max_tokens: int | None = None) -> None:
+        """Keep the historical preset by default; allow an explicit budget."""
+        self.expected_environment = dict(self.EXPECTED_ENVIRONMENT)
+        if health_scoring_max_tokens is not None:
+            if (
+                isinstance(health_scoring_max_tokens, bool)
+                or not isinstance(health_scoring_max_tokens, int)
+                or health_scoring_max_tokens <= 0
+            ):
+                raise ValueError(
+                    "health_scoring_max_tokens must be a positive integer, "
+                    f"got {health_scoring_max_tokens!r}"
+                )
+            self.expected_environment["HEALTH_SCORING_MAX_TOKENS"] = str(
+                health_scoring_max_tokens
+            )
+
     @staticmethod
     def reward_shape(environment: Mapping[str, str]) -> str:
         """The reward shape the launcher froze for this run.
@@ -128,7 +145,7 @@ class MathRunAcceptance:
     ) -> list[str]:
         return [
             f"{key}={environment.get(key, '<missing>')}，应为 {expected}"
-            for key, expected in self.EXPECTED_ENVIRONMENT.items()
+            for key, expected in self.expected_environment.items()
             if environment.get(key) != expected
         ]
 

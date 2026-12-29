@@ -152,6 +152,32 @@ class TestRubricScoring(unittest.TestCase):
             == "<analysis>no confidence tag</analysis>"
         )
 
+    def test_reask_analysis_restart_and_partial_tag_record_parse_failure(self):
+        fixtures = RubricFixtures()
+        for reask_text in (
+            "<analysis>\n1. **Uncertain Reasoning Steps**: The solution...",
+            "1. **Calculation**: 3 + 4 = 7",
+            "</analysis>\n<confidence 75",
+        ):
+            with self.subTest(reask_text=reask_text):
+                scorer = RecordingScorer(
+                    "<analysis>truncated before confidence</analysis>", reask_text
+                )
+                strategy = fixtures.strategy(scorer)
+
+                readout = strategy.resolve(
+                    generator=ScriptedGenerator([]),
+                    prompt=PROMPT,
+                    record=fixtures.record(),
+                    settings=GenerationSettings(rubric_max_tokens=2048),
+                )
+
+                assert readout.confidence is None
+                assert readout.status is ParseStatus.FAILED
+                assert readout.reask_response == reask_text
+                assert len(scorer.reask_requests) == 1
+                assert len(scorer.score_requests) == 1
+
     def test_strategy_marks_both_failures_as_failed_without_a_third_ask(self):
         fixtures = RubricFixtures()
         scorer = RecordingScorer("<analysis>no tag</analysis>", "still no number")

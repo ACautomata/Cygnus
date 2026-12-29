@@ -18,6 +18,14 @@ class ConfidenceParser:
         r"<confidence>(.*?)</confidence>", re.DOTALL | re.MULTILINE
     )
     NUMBER_PATTERN = re.compile(r"-?\d+(?:\.\d+)?")
+    REASK_BARE_ANSWER_PATTERN = re.compile(
+        r"\s*([+-]?\d+(?:\.\d*)?)\s*(?:%|[.。])?\s*"
+    )
+    REASK_PHRASE_ANSWER_PATTERN = re.compile(
+        r"\s*(?:(?:my\s+)?confidence\s+is|i\s+(?:would|'d)\s+say)\s+"
+        r"([+-]?\d+(?:\.\d*)?)\s*(?:%|percent)?\s*[.!]?\s*",
+        re.IGNORECASE,
+    )
 
     def last_confidence_content(self, text: str) -> str | None:
         """Return the raw content of the last <confidence> tag, or None."""
@@ -43,9 +51,19 @@ class ConfidenceParser:
         return None
 
     def parse_reask(self, text: str) -> float | None:
-        """Extract the answer to the paper's after-the-fact 0-to-100 question."""
+        """Extract a 0-to-100 answer to the paper's after-the-fact question.
+
+        Explicit ``<confidence>`` tags follow the kernel tag rule. Without a
+        complete tag, accept only a bare number (with optional trailing
+        punctuation or ``%``) or a short explicit confidence phrase. Analysis
+        or thinking restarts, structure tags, truncated partial tags, and
+        reasoning prose return ``None`` instead of the first number in text.
+        """
         raw = self.last_confidence_content(text)
-        value = self._number_in_confidence(raw if raw is not None else text)
+        if raw is not None:
+            value = self._number_in_confidence(raw)
+        else:
+            value = self._reask_short_answer(text)
         if value is None or value < 0.0 or value > 100.0:
             return None
         return value / 100.0
@@ -62,6 +80,20 @@ class ConfidenceParser:
         valid = [value for value in confidences if value is not None]
         fill = sum(valid) / len(valid) if valid else default
         return [value if value is not None else fill for value in confidences]
+
+    def _reask_short_answer(self, text: str) -> float | None:
+        """Parse a tagless re-ask reply only when the whole reply is a value."""
+        if "<" in text or ">" in text:
+            return None
+        for pattern in (
+            self.REASK_BARE_ANSWER_PATTERN,
+            self.REASK_PHRASE_ANSWER_PATTERN,
+        ):
+            match = pattern.fullmatch(text)
+            if match is not None:
+                value = float(match.group(1))
+                return value if math.isfinite(value) else None
+        return None
 
     def _first_number(self, text: str) -> float | None:
         match = self.NUMBER_PATTERN.search(text)

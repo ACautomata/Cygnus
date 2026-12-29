@@ -8,6 +8,18 @@ request paths on the same saved solve segment and outcome:
 - ``user_followup``: a natural-language user follow-up conversation.
 
 Both paths use greedy decoding with a fixed seed and never re-ask or impute.
+Each confidence generation receives ``generation.rubric_max_tokens`` from the
+config (2048 in ``rubric-rlcr-st-paired.json``, aligned with the training-side
+scoring budget; legacy configs keep their own explicit budgets).
+
+Because neither paired path issues a re-ask turn, ``PairedEvaluationRun``
+parses one response per path (training gate for ``training_prompt``, strict
+terminal tag parser for ``user_followup``) and never calls
+``ConfidenceParser.parse_reask``. An analysis restart or partial tag is recorded
+as ``parse_status=failed`` with ``confidence=None`` (never a fabricated
+``0.01``) without aborting the batch. Re-ask-based scoring flows
+(``ScoringSegmentRunner`` and ``RubricScoringStrategy``) use the tightened
+``ConfidenceParser.parse_reask`` rules from #252.
 The command writes ``solve_segments.jsonl``, ``confidence_records.jsonl``, and
 ``summary.json`` into the output directory. Render the Markdown report with
 ``cygnus report paired-confidence``::
