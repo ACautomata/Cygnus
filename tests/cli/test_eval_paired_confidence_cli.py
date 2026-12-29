@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from cygnus.adapters.datasets import DatasetSpec, EvalExample
+from cygnus.adapters.generator import GenerationResponse
 from cygnus.adapters.eval import EvaluationConfigLoader
 from cygnus.adapters.judge import JudgeCatalog
 from cygnus.reward.reflective import ReflectiveRubric
@@ -230,6 +231,67 @@ class TestEvalPairedConfidenceCli(unittest.TestCase):
         tmp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(tmp_dir.cleanup)
         return Path(tmp_dir.name)
+
+    def test_default_paired_config_uses_2048_and_records_parse_failures(self):
+        tmp_path = self._make_tmp_path()
+        harness = CliHarness(tmp_path)
+        generator = ScriptedResponseGenerator(
+            [
+                GenerationResponse(
+                    text="3 + 4 = 7. <answer>7</answer>", finish_reason="stop"
+                ),
+                GenerationResponse(
+                    text="<analysis>\n1. Restarting analysis with 7",
+                    finish_reason="length",
+                ),
+                GenerationResponse(
+                    text="1. Analysis restart 72", finish_reason="stop"
+                ),
+            ]
+        )
+        command = PairedConfidenceEvalCommand(
+            environment={},
+            generator_factory=lambda urls, served, timeout: generator,
+            judge_catalog_factory=lambda config, args, needs: JudgeCatalog(
+                math_judge=AnswerJudge(),
+                exact_judge=AnswerJudge(),
+            ),
+            dataset_loader=harness.loader,
+        )
+        output_dir = tmp_path / "default-config-paired"
+
+        code = command.run(
+            [
+                "--model",
+                "rubric-rlcr-st",
+                "--datasets",
+                "MATH-500",
+                "--output",
+                str(output_dir),
+                "--limit",
+                "1",
+            ]
+        )
+
+        assert code == 0
+        assert len(generator.requests) == 3
+        assert [req.max_tokens for req in generator.requests] == [4096, 2048, 2048]
+        confidences = [
+            json.loads(line)
+            for line in (output_dir / "confidence_records.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert len(confidences) == 2
+        for row in confidences:
+            assert row["parse_status"] == "failed"
+            assert row["confidence"] is None
+            assert row["parse_failure"] is not None
+            assert row["max_tokens"] == 2048
+        summary = json.loads(
+            (output_dir / "summary.json").read_text(encoding="utf-8")
+        )
+        assert summary["metadata"]["generation"]["rubric_max_tokens"] == 2048
 
     def test_cli_writes_both_paths_artifacts_and_the_summary(self):
         tmp_path = self._make_tmp_path()

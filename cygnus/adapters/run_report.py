@@ -273,7 +273,17 @@ class EvaluationEvaluator:
         self,
         protocol: PaperEvaluationProtocol | None = None,
         protocol_evidence: Sequence[ProtocolEvidence] = (),
+        rubric_max_tokens: int = 512,
     ) -> None:
+        if (
+            isinstance(rubric_max_tokens, bool)
+            or not isinstance(rubric_max_tokens, int)
+            or rubric_max_tokens <= 0
+        ):
+            raise ValueError(
+                f"rubric_max_tokens must be a positive integer, got {rubric_max_tokens!r}"
+            )
+        self.rubric_max_tokens = rubric_max_tokens
         self.protocol = protocol or PaperEvaluationProtocol()
         self.DATASET_SIZES = self.protocol.expected_counts
         self.protocol_rules = EvaluationProtocol()
@@ -343,7 +353,7 @@ class EvaluationEvaluator:
         expected_generation = {
             "temperature": 0.0,
             "max_tokens": 4096,
-            "rubric_max_tokens": 512,
+            "rubric_max_tokens": self.rubric_max_tokens,
         }
         for key, expected in expected_generation.items():
             if generation.get(key) != expected:

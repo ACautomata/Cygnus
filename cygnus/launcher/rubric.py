@@ -210,7 +210,7 @@ class RubricLauncher:
         health = dict(
             HEALTH_INTERVAL="1" if pilot else "10",
             HEALTH_SLICE_SIZE="8" if pilot else "500",
-            HEALTH_SCORING_MAX_TOKENS="512",
+            HEALTH_SCORING_MAX_TOKENS="2048",
         )
         generation = dict(
             HEALTH_ROLLOUTS_PER_QUESTION="4", HEALTH_SOLVE_MAX_TOKENS="4096"

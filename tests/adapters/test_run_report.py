@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from cygnus.adapters.health_attempts import HealthAttemptSelectionService
+from cygnus.evaluation.acceptance import MathRunAcceptance
 from cygnus.adapters.run_report import (
     AcceptanceEvaluator,
     EvaluationEvaluator,
@@ -14,6 +15,8 @@ from cygnus.health.attempts import HealthAttemptSelection
 from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
 import unittest
 import tempfile
+
+import pytest
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -274,6 +277,77 @@ class TestRunReport(unittest.TestCase):
         assert "24" in evidence["auroc"]
         assert "0.6000" in evidence["auroc"]
         assert "1.00%" in evidence["parse"]
+
+    def test_historical_acceptance_defaults_keep_512_and_reject_2048(self):
+        assert AcceptanceEvaluator.EXPECTED_ENVIRONMENT["HEALTH_SCORING_MAX_TOKENS"] == "512"
+        tmp_path = self._tmp_path
+        fixture = RunFixture(tmp_path)
+        fixture.write_launch_env()
+        fixture.write_training()
+        fixture.write_health(auroc=0.6, parse_failure_after=0.01)
+        fixture.write_reward_summary(parse_failure_after=0.01)
+        fixture.write_evaluation()
+
+        launch_path = tmp_path / "launch_env.txt"
+        launch_path.write_text(
+            launch_path.read_text(encoding="utf-8").replace(
+                "HEALTH_SCORING_MAX_TOKENS=512", "HEALTH_SCORING_MAX_TOKENS=2048"
+            ),
+            encoding="utf-8",
+        )
+        summary_path = (
+            tmp_path / "evaluation" / "global_step_234" / "summary.json"
+        )
+        payload = json.loads(summary_path.read_text(encoding="utf-8"))
+        payload["metadata"]["generation"]["rubric_max_tokens"] = 2048
+        summary_path.write_text(json.dumps(payload), encoding="utf-8")
+
+        RunReportCommand().run([str(tmp_path)])
+        report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
+        assert report["overall_status"] != "PASS"
+        assert report["evaluation"]["complete"] is False
+        assert any(
+            "HEALTH_SCORING_MAX_TOKENS=2048，应为 512" in item["evidence"]
+            for item in report["criteria"]
+        )
+
+    def test_report_entrypoints_accept_explicit_2048_protocol_budget(self):
+        tmp_path = self._tmp_path
+        fixture = RunFixture(tmp_path)
+        fixture.write_launch_env()
+        fixture.write_training()
+        fixture.write_health(auroc=0.6, parse_failure_after=0.01)
+        fixture.write_reward_summary(parse_failure_after=0.01)
+        fixture.write_evaluation()
+
+        launch_path = tmp_path / "launch_env.txt"
+        launch_path.write_text(
+            launch_path.read_text(encoding="utf-8").replace(
+                "HEALTH_SCORING_MAX_TOKENS=512", "HEALTH_SCORING_MAX_TOKENS=2048"
+            ),
+            encoding="utf-8",
+        )
+        summary_path = (
+            tmp_path / "evaluation" / "global_step_234" / "summary.json"
+        )
+        payload = json.loads(summary_path.read_text(encoding="utf-8"))
+        payload["metadata"]["generation"]["rubric_max_tokens"] = 2048
+        summary_path.write_text(json.dumps(payload), encoding="utf-8")
+
+        builder = RunReportBuilder(
+            evaluator=MathRunAcceptance(health_scoring_max_tokens=2048),
+            evaluation_evaluator=EvaluationEvaluator(rubric_max_tokens=2048),
+        )
+        report = builder.build(tmp_path)
+
+        assert report.overall_status == "PASS"
+        assert report.evaluation.complete is True
+        assert {item.status.value for item in report.criteria} == {"PASS"}
+
+        with pytest.raises(ValueError):
+            MathRunAcceptance(health_scoring_max_tokens=0)
+        with pytest.raises(ValueError):
+            EvaluationEvaluator(rubric_max_tokens=-1)
 
     def test_threshold_breaches_fail_instead_of_being_hidden_by_training_progress(self):
         tmp_path = self._tmp_path

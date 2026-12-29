@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 import pytest
-from cygnus.adapters.eval import EvaluationConfigLoader
+from cygnus.adapters.eval import EvaluationConfigLoader, GenerationSettings
 from cygnus.adapters.eval import EvaluationConfigLoader as Loader
 import unittest
 import tempfile
@@ -140,6 +140,19 @@ class TestEvaluationConfig(unittest.TestCase):
         assert config.judge.temperature == 0.0
         assert config.judge.max_tokens == 20
         assert config.generation.rubric_max_tokens == 512
+
+    def test_rubric_rlcr_st_paired_config_uses_2048_and_keeps_legacy_configs(self):
+        paired = EvaluationConfigLoader().load(
+            ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
+        )
+        assert paired.generation.rubric_max_tokens == 2048
+        assert paired.generation.rubric_reask_max_tokens == 20
+
+        paper_all = EvaluationConfigLoader().load(
+            ROOT / "configs" / "eval" / "paper-all.json"
+        )
+        assert paper_all.generation.rubric_max_tokens == 512
+        assert GenerationSettings().rubric_max_tokens == 512
 
     def test_loader_rejects_rubric_confidence_with_a_response_confidence_prompt(self):
         tmp_path = self._tmp_path()

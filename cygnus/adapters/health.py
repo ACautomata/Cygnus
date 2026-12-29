@@ -77,7 +77,7 @@ class HealthConfig:
     rollouts_per_question: int = 4
     concurrency: int = 64
     solve_max_tokens: int = 1024
-    scoring_max_tokens: int = 512
+    scoring_max_tokens: int = 2048
     reask_max_tokens: int = 20
     temperature: float = 0.7
     seed: int = 43
@@ -105,7 +105,7 @@ class HealthConfigReader:
                 environ, "CYGNUS_HEALTH_SOLVE_MAX_TOKENS", 1024
             ),
             scoring_max_tokens=self._positive(
-                environ, "CYGNUS_HEALTH_SCORING_MAX_TOKENS", 512
+                environ, "CYGNUS_HEALTH_SCORING_MAX_TOKENS", 2048
             ),
             reask_max_tokens=self._positive(
                 environ, "CYGNUS_HEALTH_REASK_MAX_TOKENS", 20

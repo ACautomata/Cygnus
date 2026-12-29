@@ -235,6 +235,31 @@ class TestRubricLauncher(unittest.TestCase):
         assert result.returncode == 2 and "does not match this arm" in result.stderr
         assert cache.read_text() == "wrong\n"
 
+    def test_health_scoring_budget_contract_defaults_to_2048(self):
+        for mode, arm in [
+            ("full", ""),
+            ("full", "rubric-rlcr-st"),
+            ("st-pilot", "rubric-rlcr-st"),
+        ]:
+            with self.subTest(mode=mode, arm=arm):
+                deployment = self._deployment()
+                volume = Path(deployment["PROJECT_ROOT"])
+                host = TrainingHost(0)
+                env = dict(deployment, EXPERIMENT_MODE=mode, SCORING_ARM=arm)
+                with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                    assert RubricLauncher(host).run(env) == 0
+                run = volume / "ckpt/cygnus/trial/runs"
+                frozen = dict(
+                    line.split("=", 1)
+                    for line in (run / "launch_env.txt").read_text().splitlines()
+                    if "=" in line
+                )
+                assert frozen["HEALTH_SCORING_MAX_TOKENS"] == "2048"
+                launch_script = (run / "launch.sh").read_text()
+                assert "export HEALTH_SCORING_MAX_TOKENS=2048" in launch_script
+                env_summary = (run / "env.txt").read_text()
+                assert "health_scoring_max_tokens=2048" in env_summary
+
     def test_plan_rejects_changes_to_fixed_contract_before_io(self):
         for key, value in [
             ("EXPERIMENT_MODE", "smoke"),

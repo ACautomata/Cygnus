@@ -9,7 +9,13 @@ paths then reuse that saved solve segment and outcome:
   conversation.
 
 Both paths use greedy decoding with a fixed seed, issue exactly one generation
-per example, and never re-ask, impute, or re-judge. The journals are
+per example at ``settings.rubric_max_tokens``, and never re-ask, impute, or
+re-judge. Since there is no re-ask turn, ``ConfidenceParser.parse_reask`` is
+not invoked here: tightened re-ask parsing (#252) governs re-asking scoring
+flows (``ScoringSegmentRunner``, ``RubricScoringStrategy``). Both paired paths
+already record analysis restarts or partial tags as ``ParseStatus.FAILED``
+with ``confidence=None`` (never ``0.01``) and keep evaluating the batch.
+The journals are
 append-only with per-record flush, so an interrupted run resumes without
 regenerating completed solves or path records. Existing journal provenance is
 validated before reuse; a mismatch is refused instead of silently mixing runs.
@@ -92,7 +98,9 @@ class ConfidenceResponseInterpreter:
     uses: an ``<analysis>`` block with four numbered checks, one terminal
     confidence tag, and no truncation. The user-followup path carries no
     four-check rubric, so it uses the strict confidence parser only. Both
-    paths never re-ask and never impute.
+    paths never re-ask and never impute, so ``ConfidenceParser.parse_reask``
+    does not apply to this interpreter; failed parses always yield
+    ``confidence=None`` (never a number mined from prose or a partial tag).
     """
 
     def __init__(
