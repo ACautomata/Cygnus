@@ -7,12 +7,23 @@ dependencies = [
     "math-verify==0.7.0",
     "microscopium @ git+https://github.com/ACautomata/Microscopium.git@4f87791f7b77456bce7178c56ff791335b9949b9",
     "pyyaml>=6",
+    "wrapt>=2.5.2",
 ]
+
+[project.scripts]
+cygnus = "cygnus.cli:main"
+
+[project.entry-points."verl.plugins"]
+cygnus = "cygnus.verlplugin"
 
 [dependency-groups]
 dev = [
-    "markdown-it-py>=3",
+    "openbayes-cli==0.28.2",
+    "poethepoet>=0.32",
     "pytest>=8",
+    "ray==2.48.0 ; python_full_version < '3.14'",
+    "tensordict==0.14.3",
+    "torch==2.9.1",
 ]
 
 [build-system]
@@ -31,3 +42,14 @@ pythonpath = ["."]
 markers = [
     "proof: Lean proof audit tests; require a prepared Frontier build",
 ]
+
+[tool.poe.tasks]
+install-git-hooks = "bash .githooks/install.sh"
+check-experiment-release = "python -m cygnus.cli check release"
+check-verl = "python -m cygnus.cli check verl"
+train-grpo = "python -m cygnus.cli train grpo"
+train-rubric-rlcr-async = "python -m cygnus.cli train rubric-rlcr-async"
+train-rlcr = "python -m cygnus.cli train rlcr"
+train-hotpotqa = "python -m cygnus.cli train hotpotqa-async"
+serve-eval-replicas = "python -m cygnus.cli eval serve-replicas"
+train-rubric-rlcr = "python -m cygnus.cli train rubric-rlcr"

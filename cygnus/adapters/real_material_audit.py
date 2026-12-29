@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from cygnus.adapters.information_audit import SoftwareVersionReader
-from cygnus.audit.exact import ExactRational
+from cygnus.audit.exact import exact_rational
 from cygnus.audit.model import AuditDeclarationError
 from cygnus.audit.real_material import (
     FieldEvidence,
@@ -187,7 +187,7 @@ class TrajectoryInputReader:
             raise AuditDeclarationError(
                 f"{label}.{field} must be an exact rational string or integer, not a float"
             )
-        return ExactRational.parse(value, f"{label}.{field}")
+        return exact_rational.parse(value, f"{label}.{field}")
 
     @staticmethod
     def _optional_reward_components(
@@ -211,7 +211,7 @@ class TrajectoryInputReader:
                     f"{label}.reward_components.{name} must be an exact rational, not a float"
                 )
             components.append(
-                (name, ExactRational.parse(component, f"{label}.reward_components.{name}"))
+                (name, exact_rational.parse(component, f"{label}.reward_components.{name}"))
             )
         return tuple(sorted(components))
 
@@ -261,7 +261,7 @@ class TrajectoryInputReader:
                 raise AuditDeclarationError(
                     f"{label}.logprob[{index}] must be an exact rational, not a float"
                 )
-            values.append(ExactRational.parse(item, f"{label}.logprob[{index}]"))
+            values.append(exact_rational.parse(item, f"{label}.logprob[{index}]"))
         return tuple(values)
 
     @staticmethod

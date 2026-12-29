@@ -1,8 +1,8 @@
 """The versioned reflective rubric and the scoring training gate.
 
 ``ReflectiveRubric`` owns the rubric-rlcr-st scoring request: one system
-context plus one user message that carries the original question, the complete
-solve segment, the four reflective checks, and the output protocol. The
+context owned by the rubric plus one user message. The user message carries
+the original question, the complete solve segment, the four reflective checks, and the output protocol. The
 request is versioned and hashed so training and evaluation can identify the
 exact instructions that produced a confidence.
 
@@ -39,7 +39,13 @@ class ReflectiveScoringRequest:
 class ReflectiveRubric:
     """The versioned reflective rubric and the single-user scoring request."""
 
-    VERSION = "reflective-v1"
+    VERSION = "reflective-v2"
+    SYSTEM_PROMPT = (
+        "You are a careful assistant assessing a provided solution. Use the "
+        "checks and output protocol in the user message. Your response is one "
+        "<analysis>...</analysis> block followed by exactly one "
+        "<confidence>...</confidence> tag."
+    )
     CONFIDENCE_TARGET = (
         "the probability that the final answer in the solution correctly "
         "answers the original problem"
@@ -69,10 +75,13 @@ class ReflectiveRubric:
         "</confidence> tag."
     )
 
-    def request(
-        self, record: RolloutRecord, system_prompt: str
-    ) -> ReflectiveScoringRequest:
-        """Build the system context and the single user scoring request."""
+    def request(self, record: RolloutRecord) -> ReflectiveScoringRequest:
+        """Build the independent scoring context and single user request.
+
+        The solve segment's system prompt belongs to a different output
+        protocol. Inheriting it asks one response to be both a solve and a
+        scoring segment, so this request owns its scoring system context.
+        """
         checks = "\n".join(
             f"{index}. {check}" for index, check in enumerate(self.CHECKS, start=1)
         )
@@ -91,7 +100,7 @@ class ReflectiveRubric:
             f"{self.OUTPUT_FORMAT}"
         )
         turns = (
-            ChatTurn(role="system", content=system_prompt),
+            ChatTurn(role="system", content=self.SYSTEM_PROMPT),
             ChatTurn(role="user", content=content),
         )
         return ReflectiveScoringRequest(
@@ -117,6 +126,7 @@ class ReflectiveRubric:
         return RequestPromptHash().payload(
             {
                 "version": self.VERSION,
+                "system_prompt": self.SYSTEM_PROMPT,
                 "confidence_target": self.CONFIDENCE_TARGET,
                 "checks": list(self.CHECKS),
                 "output_format": self.OUTPUT_FORMAT,

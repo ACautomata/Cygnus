@@ -17,7 +17,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Protocol, Sequence
 
-DEFAULT_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "scripts"
 STATUS_FILE = "postprocess_status.json"
 LOG_FILE = "postprocess.log"
 EXIT_CODE_FILE = "exit_code"
@@ -62,10 +61,10 @@ class SubprocessHotpotQaCommandRunner:
 
 @dataclass(frozen=True)
 class HotpotQaPostprocessStep:
-    """One declared post-processing step and its script arguments."""
+    """One declared post-processing step and its CLI arguments."""
 
     name: str
-    script: str
+    command: tuple[str, str]
     arguments: tuple[str, ...]
 
 
@@ -76,14 +75,10 @@ class HotpotQaPostprocessor:
         self,
         run_dir: Path,
         python_executable: str,
-        scripts_dir: Path | None = None,
         runner: HotpotQaCommandRunner | None = None,
     ) -> None:
         self.run_dir = Path(run_dir)
         self.python_executable = python_executable
-        self.scripts_dir = (
-            Path(scripts_dir) if scripts_dir is not None else DEFAULT_SCRIPTS_DIR
-        )
         self.runner = runner or SubprocessHotpotQaCommandRunner()
 
     def steps(self) -> tuple[HotpotQaPostprocessStep, ...]:
@@ -91,7 +86,7 @@ class HotpotQaPostprocessor:
         return (
             HotpotQaPostprocessStep(
                 "summarize_reward_diagnostics",
-                "summarize_reward_diagnostics.py",
+                ("summarize", "reward-diagnostics"),
                 (
                     str(run_dir / "reward_diagnostics"),
                     str(run_dir / "reward_summary.json"),
@@ -99,7 +94,7 @@ class HotpotQaPostprocessor:
             ),
             HotpotQaPostprocessStep(
                 "summarize_scoring_costs",
-                "summarize_scoring_costs.py",
+                ("summarize", "scoring-costs"),
                 (
                     str(run_dir / "reward_summary.json"),
                     str(run_dir / "metrics.jsonl"),
@@ -108,7 +103,7 @@ class HotpotQaPostprocessor:
             ),
             HotpotQaPostprocessStep(
                 "summarize_deferred_scoring",
-                "summarize_deferred_scoring.py",
+                ("summarize", "deferred-scoring"),
                 (
                     str(run_dir / "deferred_scoring"),
                     str(run_dir / "deferred_scoring_summary.json"),
@@ -116,7 +111,7 @@ class HotpotQaPostprocessor:
             ),
             HotpotQaPostprocessStep(
                 REPORT_STEP,
-                "report_hotpotqa_run.py",
+                ("report", "hotpotqa"),
                 (str(run_dir),),
             ),
         )
@@ -132,7 +127,9 @@ class HotpotQaPostprocessor:
                 )
             argv = [
                 self.python_executable,
-                str(self.scripts_dir / step.script),
+                "-m",
+                "cygnus.cli",
+                *step.command,
                 *step.arguments,
             ]
             result = self._execute(argv)

@@ -17,7 +17,7 @@
 #
 # This file contains the paper recipe plus the async switches. Runtime values
 # (model path, data path, run directories, total steps, smoke-run batch
-# reductions) are appended by scripts/launch_rubric_rlcr_async_cygnus.sh and
+# reductions) are appended by uv run poe train-rubric-rlcr-async and
 # override these keys.
 
 trainer.total_epochs: 0.5

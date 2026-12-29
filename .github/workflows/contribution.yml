@@ -1,25 +1,15 @@
 name: Contribution Policy
 
-# Deterministic enforcement of the Git Flow branch model, Conventional Commits
-# pull-request titles, and issue-linked pull requests. This is the enforcement
-# layer: local Git hooks only give fast feedback and can be bypassed with
-# --no-verify. Mark the job as a required status check on main after it lands.
-#
-# Pull requests from forks run with a read-only token and no secrets; the
-# issue gateway performs read-only REST lookups.
+# Branch, target, commit-message and issue-link enforcement backed by the Ordo
+# git-flow linter (gitflow.toml), plus the Python OOP rule check. Job name keeps
+# the repository ruleset's `contribution-policy` required status context.
 
 on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review]
 
-env:
-  UV_PYTHON: "3.11"
-  UV_LOCKED: "true"
-
 permissions:
   contents: read
-  issues: read
-  pull-requests: read
 
 concurrency:
   group: contribution-policy-${{ github.event.pull_request.number }}
@@ -31,20 +21,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: Install dependencies
-        run: uv sync
-      - name: Check repository policy consistency
-        run: uv run python scripts/validate.py --scope full --check contribution-policy
-      - name: Enforce branch, title, and issue-link policy
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Check branch, target, commit messages and issue link
         env:
-          GH_TOKEN: ${{ github.token }}
-          GITHUB_STEP_SUMMARY: ${{ github.step_summary }}
+          HEAD_BRANCH: ${{ github.head_ref }}
+          BASE_BRANCH: ${{ github.base_ref }}
+          PR_BODY: ${{ github.event.pull_request.body }}
         run: |
-          uv run python scripts/github_issue_gateway.py \
-            --event "$GITHUB_EVENT_PATH" \
-            --repository "$GITHUB_REPOSITORY" \
-            --summary "$RUNNER_TEMP/contribution-summary.md"
-      - name: Publish the decision
-        if: always()
-        run: cat "$RUNNER_TEMP/contribution-summary.md" >> "$GITHUB_STEP_SUMMARY"
+          git fetch origin "$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
+          python3 .githooks/lib/lint_git.py pull-request "$HEAD_BRANCH" "$BASE_BRANCH" --body "$PR_BODY"
+      - name: Lint Python OOP rules
+        run: python3 .githooks/lib/lint_python.py

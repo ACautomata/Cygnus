@@ -11,7 +11,7 @@ Mark each state explicitly with its evidence; the definitions live in
 ## Actual check scope
 
 Which checks ran, with which command and scope (for example
-`uv run python scripts/validate.py --scope full`):
+`uv run python .github/scripts/validate.py --scope full`):
 
 <!-- write the commands and results; do not leave blank -->
 
@@ -22,6 +22,13 @@ Which checks ran, with which command and scope (for example
 ## Production paths not validated
 
 <!-- write `none` explicitly, or list each production path not validated; blank or omitted is not "none" -->
+
+## Experiment prerelease
+
+<!-- If no server run is involved, write "none". Feature PRs may plan experiments
+but cannot submit them. For a release PR, record the experiment issue, the
+release/<x.y.z> branch and full SHA from uv run poe check-experiment-release,
+then add the server run ID and evidence before merging into main. -->
 
 ## Pending experiments
 
@@ -39,6 +46,6 @@ Record the trace for each core functional definition-of-done requirement; see
 ## Linked issue
 
 Every pull request must reference a real GitHub issue; CI enforces the
-base-branch rules in `docs/agents/contribution-policy.md`.
+base-branch rules in `docs/agents/git-flow.md`.
 
 Linked issue: <!-- e.g. Closes #174 -->

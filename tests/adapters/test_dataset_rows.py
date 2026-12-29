@@ -1,3 +1,4 @@
+import unittest
 import pytest
 
 from cygnus.adapters.datasets import (
@@ -78,109 +79,105 @@ class RowExamples:
         }
 
 
-@pytest.fixture
-def rows() -> RowExamples:
-    return RowExamples()
+class TestDatasetRows(unittest.TestCase):
 
+    def test_gsm8k_keeps_the_question_and_reads_the_final_answer(self):
+        rows = RowExamples()
+        example = Gsm8kRowMapper().map(rows.gsm8k(), "GSM8K:0")
 
-def test_gsm8k_keeps_the_question_and_reads_the_final_answer(rows):
-    example = Gsm8kRowMapper().map(rows.gsm8k(), "GSM8K:0")
+        assert example is not None
+        assert example.example_id == "GSM8K:0"
+        assert example.question.startswith("Natalia sold clips")
+        assert example.gold_answer == "72"
 
-    assert example is not None
-    assert example.example_id == "GSM8K:0"
-    assert example.question.startswith("Natalia sold clips")
-    assert example.gold_answer == "72"
+    def test_gpqa_formats_the_four_options_and_the_correct_option(self):
+        rows = RowExamples()
+        mapper = GpqaRowMapper(seed=42)
+        example = mapper.map(rows.gpqa(), "GPQA:0")
 
+        assert example is not None
+        for text in ["gluon", "photon", "W boson", "graviton"]:
+            assert any(
+                f"{label}) {text}" in example.question for label in "ABCD"
+            )
+        assert example.gold_answer.startswith("Option ")
+        assert "[gluon]" in example.gold_answer
+        letter = example.gold_answer[len("Option ")]
+        assert f"{letter}) gluon" in example.question
 
-def test_gpqa_formats_the_four_options_and_the_correct_option(rows):
-    mapper = GpqaRowMapper(seed=42)
-    example = mapper.map(rows.gpqa(), "GPQA:0")
+    def test_gpqa_shuffle_is_stable_for_the_same_example_id(self):
+        rows = RowExamples()
+        mapper = GpqaRowMapper(seed=42)
 
-    assert example is not None
-    for text in ["gluon", "photon", "W boson", "graviton"]:
-        assert any(
-            f"{label}) {text}" in example.question for label in "ABCD"
-        )
-    assert example.gold_answer.startswith("Option ")
-    assert "[gluon]" in example.gold_answer
-    letter = example.gold_answer[len("Option ")]
-    assert f"{letter}) gluon" in example.question
+        first = mapper.map(rows.gpqa(), "GPQA:7")
+        second = mapper.map(rows.gpqa(), "GPQA:7")
 
+        assert first == second
 
-def test_gpqa_shuffle_is_stable_for_the_same_example_id(rows):
-    mapper = GpqaRowMapper(seed=42)
+    def test_commonsenseqa_formats_choices_and_maps_the_answer_key(self):
+        rows = RowExamples()
+        example = CommonsenseQaRowMapper().map(rows.commonsenseqa(), "CSQA:0")
 
-    first = mapper.map(rows.gpqa(), "GPQA:7")
-    second = mapper.map(rows.gpqa(), "GPQA:7")
+        assert example is not None
+        assert "Where would you put a book?" in example.question
+        for label, text in zip("ABCDE", ["shelf", "oven", "pool", "tree", "road"]):
+            assert f"{label}) {text}" in example.question
+        assert example.gold_answer == "pool"
 
-    assert first == second
+    def test_hotpotqa_keeps_supporting_context_and_removes_two_distractors(self):
+        rows = RowExamples()
+        mapper = HotpotQaRowMapper(seed=42)
+        example = mapper.map(rows.hotpotqa(), "HOTPOT:0")
 
-
-def test_commonsenseqa_formats_choices_and_maps_the_answer_key(rows):
-    example = CommonsenseQaRowMapper().map(rows.commonsenseqa(), "CSQA:0")
-
-    assert example is not None
-    assert "Where would you put a book?" in example.question
-    for label, text in zip("ABCDE", ["shelf", "oven", "pool", "tree", "road"]):
-        assert f"{label}) {text}" in example.question
-    assert example.gold_answer == "pool"
-
-
-def test_hotpotqa_keeps_supporting_context_and_removes_two_distractors(rows):
-    mapper = HotpotQaRowMapper(seed=42)
-    example = mapper.map(rows.hotpotqa(), "HOTPOT:0")
-
-    assert example is not None
-    assert "Supporting sentence one." in example.question
-    assert "Supporting sentence two." in example.question
-    assert "exact match" in example.question
-    removed = [
-        sentence
-        for sentence in [
-            "Distractor one.",
-            "Distractor two.",
-            "Distractor three.",
+        assert example is not None
+        assert "Supporting sentence one." in example.question
+        assert "Supporting sentence two." in example.question
+        assert "exact match" in example.question
+        removed = [
+            sentence
+            for sentence in [
+                "Distractor one.",
+                "Distractor two.",
+                "Distractor three.",
+            ]
+            if sentence in example.question
         ]
-        if sentence in example.question
-    ]
-    assert len(removed) == 1
-    assert example.gold_answer == "Film Y"
+        assert len(removed) == 1
+        assert example.gold_answer == "Film Y"
 
-
-def test_triviaqa_joins_aliases_for_the_judge(rows):
-    example = TriviaQaRowMapper().map(
-        rows.triviaqa(["Alias One", "Alias Two"]), "TRIVIA:0"
-    )
-
-    assert example is not None
-    assert example.gold_answer == "Alias One | Alias Two"
-
-
-def test_triviaqa_skips_rows_with_more_than_five_aliases(rows):
-    example = TriviaQaRowMapper().map(
-        rows.triviaqa([f"alias {index}" for index in range(6)]), "TRIVIA:0"
-    )
-
-    assert example is None
-
-
-def test_plain_mapper_reads_the_configured_fields():
-    mapper = PlainRowMapper(question_field="problem", answer_field="answer")
-
-    example = mapper.map(
-        {"problem": "What is 2 + 2?", "answer": "4"}, "SIMPLEQA:0"
-    )
-
-    assert example is not None
-    assert example.question == "What is 2 + 2?"
-    assert example.gold_answer == "4"
-
-
-def test_catalog_rejects_an_unknown_mapper():
-    with pytest.raises(ValueError, match="unknown row mapper"):
-        RowMapperCatalog().for_spec(
-            DatasetSpec(name="x", dataset_id="org/x", mapper="mystery")
+    def test_triviaqa_joins_aliases_for_the_judge(self):
+        rows = RowExamples()
+        example = TriviaQaRowMapper().map(
+            rows.triviaqa(["Alias One", "Alias Two"]), "TRIVIA:0"
         )
+
+        assert example is not None
+        assert example.gold_answer == "Alias One | Alias Two"
+
+    def test_triviaqa_skips_rows_with_more_than_five_aliases(self):
+        rows = RowExamples()
+        example = TriviaQaRowMapper().map(
+            rows.triviaqa([f"alias {index}" for index in range(6)]), "TRIVIA:0"
+        )
+
+        assert example is None
+
+    def test_plain_mapper_reads_the_configured_fields(self):
+        mapper = PlainRowMapper(question_field="problem", answer_field="answer")
+
+        example = mapper.map(
+            {"problem": "What is 2 + 2?", "answer": "4"}, "SIMPLEQA:0"
+        )
+
+        assert example is not None
+        assert example.question == "What is 2 + 2?"
+        assert example.gold_answer == "4"
+
+    def test_catalog_rejects_an_unknown_mapper(self):
+        with pytest.raises(ValueError, match="unknown row mapper"):
+            RowMapperCatalog().for_spec(
+                DatasetSpec(name="x", dataset_id="org/x", mapper="mystery")
+            )
 
 
 class FakeDataset:
@@ -221,34 +218,37 @@ class FakeDatasetLibrary:
         return self.dataset
 
 
-def test_loader_passes_config_split_and_filters_before_the_limit(rows):
-    dataset = FakeDataset(
-        [
-            rows.triviaqa([f"alias {index}" for index in range(6)]),
-            rows.triviaqa(["first"]),
-            rows.triviaqa(["second"]),
+class TestDatasetRows2(unittest.TestCase):
+
+    def test_loader_passes_config_split_and_filters_before_the_limit(self):
+        rows = RowExamples()
+        dataset = FakeDataset(
+            [
+                rows.triviaqa([f"alias {index}" for index in range(6)]),
+                rows.triviaqa(["first"]),
+                rows.triviaqa(["second"]),
+            ]
+        )
+        library = FakeDatasetLibrary(dataset)
+        loader = HuggingFaceDatasetLoader(library=library)
+        spec = DatasetSpec(
+            name="TriviaQA",
+            dataset_id="mandarjoshi/trivia_qa",
+            config_name="rc.nocontext",
+            split="validation",
+            question_field="question",
+            answer_field="answer",
+            mapper="triviaqa",
+            shuffle_seed=42,
+        )
+
+        examples = loader.load(spec, limit=2)
+
+        assert library.load_calls == [
+            ("mandarjoshi/trivia_qa", "rc.nocontext", "validation")
         ]
-    )
-    library = FakeDatasetLibrary(dataset)
-    loader = HuggingFaceDatasetLoader(library=library)
-    spec = DatasetSpec(
-        name="TriviaQA",
-        dataset_id="mandarjoshi/trivia_qa",
-        config_name="rc.nocontext",
-        split="validation",
-        question_field="question",
-        answer_field="answer",
-        mapper="triviaqa",
-        shuffle_seed=42,
-    )
-
-    examples = loader.load(spec, limit=2)
-
-    assert library.load_calls == [
-        ("mandarjoshi/trivia_qa", "rc.nocontext", "validation")
-    ]
-    assert [example.gold_answer for example in examples] == [
-        "first",
-        "second",
-    ]
-    assert dataset.shuffled_with == 42
+        assert [example.gold_answer for example in examples] == [
+            "first",
+            "second",
+        ]
+        assert dataset.shuffled_with == 42

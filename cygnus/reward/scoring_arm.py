@@ -109,7 +109,7 @@ class ScoringTrainingConfig:
                 self, "prompt_hash", ReflectiveRubric().template_hash()
             )
 
-    def scoring_sampling_params(self, max_tokens: int = 512) -> dict[str, Any]:
+    def scoring_sampling_params(self, max_tokens: int = 2048) -> dict[str, Any]:
         """The sampling parameters of the scoring segment generation."""
         return {
             "temperature": self.scoring_temperature,

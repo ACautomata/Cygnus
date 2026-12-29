@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+import unittest
+
 
 REWARD_DIR = Path(__file__).resolve().parents[2] / "cygnus" / "reward"
 FORBIDDEN_ROOTS = {"verl", "vllm", "torch", "datasets"}
@@ -26,19 +28,19 @@ class ImportScanner:
 SCANNER = ImportScanner()
 
 
-def test_reward_kernel_has_no_framework_imports():
-    offenders = []
-    for path in REWARD_DIR.glob("*.py"):
-        for module in SCANNER.imported_modules(path):
-            if module.split(".", 1)[0] in FORBIDDEN_ROOTS:
-                offenders.append((path.name, module))
-    assert offenders == []
+class TestRewardDependencyDirection(unittest.TestCase):
+    def test_reward_kernel_has_no_framework_imports(self):
+        offenders = []
+        for path in REWARD_DIR.glob("*.py"):
+            for module in SCANNER.imported_modules(path):
+                if module.split(".", 1)[0] in FORBIDDEN_ROOTS:
+                    offenders.append((path.name, module))
+        assert offenders == []
 
-
-def test_reward_kernel_does_not_import_adapters():
-    offenders = []
-    for path in REWARD_DIR.glob("*.py"):
-        for module in SCANNER.imported_modules(path):
-            if module == "cygnus.adapters" or module.startswith("cygnus.adapters."):
-                offenders.append((path.name, module))
-    assert offenders == []
+    def test_reward_kernel_does_not_import_adapters(self):
+        offenders = []
+        for path in REWARD_DIR.glob("*.py"):
+            for module in SCANNER.imported_modules(path):
+                if module == "cygnus.adapters" or module.startswith("cygnus.adapters."):
+                    offenders.append((path.name, module))
+        assert offenders == []

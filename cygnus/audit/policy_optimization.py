@@ -26,7 +26,7 @@ from cygnus.audit.estimator import (
     ConfidenceMode,
     OutcomeSampler,
 )
-from cygnus.audit.exact import ExactRational
+from cygnus.audit.exact import exact_rational
 from cygnus.audit.model import (
     AuditDeclarationError,
     EnvironmentKind,
@@ -921,7 +921,7 @@ class PolicyOptimizationRunner:
             "verifier_calls": self.sampler.verifier_calls,
             "stochastic_outcome_draws": self.sampler.stochastic_outcome_draws,
         }
-        report["recommendation"] = PolicyOptimizationRecommendation.build(arm_results)
+        report["recommendation"] = PolicyOptimizationRecommendation().build(arm_results)
         return report
 
     def _statistics_for(
@@ -1457,8 +1457,7 @@ class PolicyOptimizationRunner:
 class PolicyOptimizationRecommendation:
     """Turns observed exact/MC trajectories into one ticket-level T5 choice."""
 
-    @classmethod
-    def build(cls, arm_results: list[dict[str, Any]]) -> dict[str, Any]:
+    def build(self, arm_results: list[dict[str, Any]]) -> dict[str, Any]:
         by_spec = {result["arm"]["arm_id"]: result for result in arm_results}
         originals = [
             result for result in arm_results if result["arm"]["is_original_rlcr"]
@@ -1562,16 +1561,16 @@ class PolicyOptimizationRecommendation:
                     accuracy_delta = Fraction(exact["terminal_accuracy"]) - Fraction(
                         ref_exact["terminal_accuracy"]
                     )
-                    bias_candidate = ExactRational.parse(
+                    bias_candidate = exact_rational.parse(
                         exact["initial_gradient_bias_l2_squared"]
                     )
-                    bias_reference = ExactRational.parse(
+                    bias_reference = exact_rational.parse(
                         ref_exact["initial_gradient_bias_l2_squared"]
                     )
-                    variance_candidate = ExactRational.parse(
+                    variance_candidate = exact_rational.parse(
                         exact["initial_gradient_variance_trace"]
                     )
-                    variance_reference = ExactRational.parse(
+                    variance_reference = exact_rational.parse(
                         ref_exact["initial_gradient_variance_trace"]
                     )
                     candidate_signal_step = (
@@ -1772,8 +1771,8 @@ class PolicyOptimizationRecommendation:
 
         def rank_estimator_arm(arm_id: str) -> tuple[Any, ...]:
             analysis = by_spec[arm_id]["exact_reference"]["analysis"]
-            bias = ExactRational.parse(analysis["initial_gradient_bias_l2_squared"])
-            variance = ExactRational.parse(analysis["initial_gradient_variance_trace"])
+            bias = exact_rational.parse(analysis["initial_gradient_bias_l2_squared"])
+            variance = exact_rational.parse(analysis["initial_gradient_variance_trace"])
             mc_terminal = Fraction(
                 by_spec[arm_id]["monte_carlo"]["analysis"]["terminal_objective"]
             )
@@ -1857,10 +1856,10 @@ class PolicyOptimizationRecommendation:
         if estimator_benefit_arms:
             estimator_text = "；".join(
                 f"{item['arm_id']} 相对 {item['reference_arm_id']} "
-                f"精确终态目标差 {ExactRational.display(item['exact_terminal_objective_delta'])}、"
-                f"MC 终态目标差 {ExactRational.display(item['monte_carlo_terminal_objective_delta'])}、"
-                f"偏差 L2² {ExactRational.display(item['bias_l2_reference'])}→{ExactRational.display(item['bias_l2_candidate'])}、"
-                f"初始方差 {ExactRational.display(item['variance_trace_reference'])}→{ExactRational.display(item['variance_trace_candidate'])}"
+                f"精确终态目标差 {exact_rational.display(item['exact_terminal_objective_delta'])}、"
+                f"MC 终态目标差 {exact_rational.display(item['monte_carlo_terminal_objective_delta'])}、"
+                f"偏差 L2² {exact_rational.display(item['bias_l2_reference'])}→{exact_rational.display(item['bias_l2_candidate'])}、"
+                f"初始方差 {exact_rational.display(item['variance_trace_reference'])}→{exact_rational.display(item['variance_trace_candidate'])}"
                 for item in comparisons
                 if item.get("comparison_kind") == "estimator"
                 and item.get("arm_id") in estimator_benefit_arms
