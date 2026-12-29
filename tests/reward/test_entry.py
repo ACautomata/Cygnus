@@ -160,6 +160,7 @@ class TestRewardEntry(unittest.TestCase):
 
         assert result.entries[1].diagnostic.parse_status is ParseStatus.IMPUTED
         assert result.entries[1].diagnostic.confidence == pytest.approx(0.7)
+        assert result.entries[1].reward == pytest.approx(1.455)
         assert result.entries[0].diagnostic.confidence == pytest.approx(0.6)
         assert result.entries[2].diagnostic.confidence == pytest.approx(0.8)
 

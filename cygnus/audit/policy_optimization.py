@@ -20,6 +20,8 @@ from enum import Enum
 from fractions import Fraction
 from typing import Any
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.audit.estimator import (
     BaselineKind,
     ConfidenceLaw,
@@ -172,6 +174,69 @@ class PolicyDistribution:
             Fraction(0),
         )
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.PolicyOptimization",
+            theorem="Frontier.policy_update_sum_one",
+        ),
+        relation=Relation(
+            id="training.policy_optimization.updated.policy_update_sum_one",
+            property="Normalize clipped action masses to sum to one.",
+            conditions=(Condition("domain", "Nonnegative policy, positive normalizer and step, gradients equal exact target."),),
+            mapping={
+                "π": "self.values",
+                "r": "expected rewards defining gradients",
+                "η": "step_size",
+                "policyTarget": "gradients by action id",
+            },
+            tests=(
+                "tests/audit/test_policy_identities.py::TestPolicyIdentities::test_target_and_projected_step",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.PolicyOptimization",
+            theorem="Frontier.policy_update_nonnegative",
+        ),
+        relation=Relation(
+            id="training.policy_optimization.updated.policy_update_nonnegative",
+            property="Clipping preserves nonnegative weights.",
+            conditions=(Condition("domain", "Nonnegative policy, positive normalizer and step, gradients equal exact target."),),
+            mapping={
+                "π": "self.values",
+                "r": "expected rewards defining gradients",
+                "η": "step_size",
+                "policyTarget": "gradients by action id",
+            },
+            tests=(
+                "tests/audit/test_policy_identities.py::TestPolicyIdentities::test_target_and_projected_step",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.PolicyOptimization",
+            theorem="Frontier.policy_update_objective_gain",
+        ),
+        relation=Relation(
+            id="training.policy_optimization.updated.policy_update_objective_gain",
+            property="The new objective minus the old equals normalized weighted advantage.",
+            conditions=(Condition("domain", "Nonnegative policy, positive normalizer and step, gradients equal exact target."),),
+            mapping={
+                "π": "self.values",
+                "r": "expected rewards defining gradients",
+                "η": "step_size",
+                "policyTarget": "gradients by action id",
+            },
+            tests=(
+                "tests/audit/test_policy_identities.py::TestPolicyIdentities::test_target_and_projected_step",
+            ),
+        ),
+    )
     def updated(
         self, gradients: dict[str, Fraction], step_size: Fraction
     ) -> tuple["PolicyDistribution", tuple[str, ...]]:
@@ -373,6 +438,18 @@ class ActionStatisticsBuilder:
     def __init__(self, sampler: OutcomeSampler) -> None:
         self.sampler = sampler
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Bridge.RewardIdentity", theorem="Frontier.est_reward_expectation_bridge"),
+        relation=Relation(
+            id="confidence.action",
+            property="Paper expectation from accuracy and Brier risk.",
+            conditions=(Condition("domain", "Finite product law per action, unmodified paper reward"),),
+            mapping={"P": "outcome_weight times confidence_weight", "C": "outcome", "Q": "confidence"},
+            tests=(
+                "tests/audit/test_policy_optimization_cli.py::TestPolicyOptimizationCli::test_cli_exact_trace_static_vs_iterative_and_common_random_numbers",
+            ),
+        ),
+    )
     def build(
         self, space: PolicyActionSpace, reward: OptimizationReward
     ) -> tuple[ActionStatistics, ...]:
@@ -618,6 +695,72 @@ class FrozenGroupEnumerator:
         return tuple(rows)
 
     @staticmethod
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_loo_unbiased",
+        ),
+        relation=Relation(
+            id="training.policy_optimization.group_gradient.audit_loo_unbiased",
+            property="LEAVE_ONE_OUT recovers the action target.",
+            conditions=(Condition("domain", "K > 1 iid policy draws, equal diagonal moments, zero off-diagonal moments."),),
+            mapping={
+                "d": "product law from distribution",
+                "K": "length of action_indices",
+                "X": "rewards",
+                "D": "action indicator minus policy mass",
+                "g": "action target component",
+            },
+            tests=(
+                "tests/audit/test_policy_identities.py::TestPolicyIdentities::test_exact_group_expectations",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_self_inclusive_scaling",
+        ),
+        relation=Relation(
+            id="training.policy_optimization.group_gradient.audit_self_inclusive_scaling",
+            property="SELF_INCLUSIVE scales the target by (K-1)/K.",
+            conditions=(Condition("domain", "K > 1 iid policy draws, equal diagonal moments, zero off-diagonal moments."),),
+            mapping={
+                "d": "product law from distribution",
+                "K": "length of action_indices",
+                "X": "rewards",
+                "D": "action indicator minus policy mass",
+                "g": "action target component",
+            },
+            tests=(
+                "tests/audit/test_policy_identities.py::TestPolicyIdentities::test_exact_group_expectations",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_scale_compensated_bias",
+        ),
+        relation=Relation(
+            id="training.policy_optimization.group_gradient.audit_scale_compensated_bias",
+            property="SCALE_COMPENSATED scales the target by (K-2)/(K-1).",
+            conditions=(Condition("domain", "K > 1 iid policy draws, equal diagonal moments, zero off-diagonal moments."),),
+            mapping={
+                "d": "product law from distribution",
+                "K": "length of action_indices",
+                "X": "rewards",
+                "D": "action indicator minus policy mass",
+                "g": "action target component",
+            },
+            tests=(
+                "tests/audit/test_policy_identities.py::TestPolicyIdentities::test_exact_group_expectations",
+            ),
+        ),
+    )
     def group_gradient(
         distribution: PolicyDistribution,
         action_indices: tuple[int, ...],
@@ -746,6 +889,25 @@ class FrozenGroupEnumerator:
         }
 
     @staticmethod
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.PolicyOptimization",
+            theorem="Frontier.policy_sum_target_eq_zero",
+        ),
+        relation=Relation(
+            id="training.policy_optimization.policy_gradient_target.policy_sum_target_eq_zero",
+            property="Expected action-score components sum to zero.",
+            conditions=(Condition("domain", "Normalized policy, statistics aligned by action."),),
+            mapping={
+                "π": "distribution.values",
+                "r": "statistics expected rewards",
+            },
+            tests=(
+                "tests/audit/test_policy_identities.py::TestPolicyIdentities::test_target_and_projected_step",
+            ),
+        ),
+    )
     def policy_gradient_target(
         distribution: PolicyDistribution,
         statistics: tuple[ActionStatistics, ...],

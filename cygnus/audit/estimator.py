@@ -14,6 +14,8 @@ from fractions import Fraction
 from itertools import product
 from typing import Protocol
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.audit.evaluation import RewardSpec
 from cygnus.audit.model import (
     AuditDeclarationError,
@@ -334,6 +336,27 @@ class GroupRewardEvaluator:
             )
         return self.reward.evaluate(realisation.outcome, realisation.confidence)
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_rao_blackwell_variance_drop",
+        ),
+        relation=Relation(
+            id="training.estimator.reward_variance.audit_rao_blackwell_variance_drop",
+            property="Provide within-segment variance before multiplication by slice mass.",
+            conditions=(Condition("domain", "Positive segment mass, finite reward law. Specialize G to reward."),),
+            mapping={
+                "P": "policy with outcome and confidence draws",
+                "Y": "segment id",
+                "G": "reward",
+                "m": "segment reward mean",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_weighted_baselines_measure_their_unbiasedness_condition_exactly",
+            ),
+        ),
+    )
     def reward_variance(self, policy: FrozenRolloutPolicy, segment: SolveSegment) -> Fraction:
         """Exact variance of ``R`` within one solve-segment slice of the policy."""
 
@@ -376,6 +399,30 @@ class WeightedBaselineSpec:
     ) -> "WeightedBaselineSpec":
         return cls(tuple(rule.weight(item) for item in group.rollouts))
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_weighted_baseline_unbiased_iff",
+        ),
+        relation=Relation(
+            id="training.estimator.baseline.audit_weighted_baseline_unbiased_iff",
+            property="Form the weighted reward sum divided by W.",
+            conditions=(Condition("domain", "Exchangeable finite group, K > 0, common diagonal g, W nonzero."),),
+            mapping={
+                "d": "frozen group law",
+                "K": "group size",
+                "X": "realised rewards",
+                "D": "atom log_prob_score",
+                "g": "baseline-free expected reward times score",
+                "w": "per-rollout weights",
+                "W": "sum of weights",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_weighted_baselines_measure_their_unbiasedness_condition_exactly",
+            ),
+        ),
+    )
     def baseline(self, rewards: tuple[Fraction, ...]) -> Fraction:
         return sum(
             (weight * value for weight, value in zip(self.weights, rewards)), Fraction(0)
@@ -597,6 +644,26 @@ class GradientMomentAccumulator:
         return self.second_moment / self.weight_total
 
     @property
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Grid.EstimatorComparisonGrid",
+            theorem="Frontier.Grid.grid_t4_snr_identity",
+        ),
+        relation=Relation(
+            id="training.estimator.squared_signal_to_noise.grid_t4_snr_identity",
+            property="Integer cross-products witness SNR squared = 25/28.",
+            conditions=(Condition("domain", "T4 K=2 self-inclusive and LOO grid only, nonzero variance."),),
+            mapping={
+                "25/28": "mean squared divided by variance",
+                "700": "28 times 25",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_three_baselines_report_exact_bias_second_moment_and_signal_to_noise",
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_zero_variance_groups_have_no_gradient_and_are_not_called_improvements",
+            ),
+        ),
+    )
     def squared_signal_to_noise(self) -> Fraction | None:
         variance = self.moment - self.mean ** 2
         if variance == 0:
@@ -610,6 +677,95 @@ class GradientEstimator:
     def __init__(self, rewards: GroupRewardEvaluator) -> None:
         self.rewards = rewards
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_loo_unbiased",
+        ),
+        relation=Relation(
+            id="training.estimator.group_gradient.audit_loo_unbiased",
+            property="LEAVE_ONE_OUT recovers g.",
+            conditions=(Condition("domain", "K > 1, equal diagonal expectations g, zero off-diagonal reward-score moments."),),
+            mapping={
+                "d": "frozen group law",
+                "K": "group size",
+                "X": "realised rewards",
+                "D": "atom log_prob_score",
+                "g": "baseline-free expected reward times score",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_three_baselines_report_exact_bias_second_moment_and_signal_to_noise",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_self_inclusive_scaling",
+        ),
+        relation=Relation(
+            id="training.estimator.group_gradient.audit_self_inclusive_scaling",
+            property="SELF_INCLUSIVE gives (K-1)g/K.",
+            conditions=(Condition("domain", "K > 1, equal diagonal expectations g, zero off-diagonal reward-score moments."),),
+            mapping={
+                "d": "frozen group law",
+                "K": "group size",
+                "X": "realised rewards",
+                "D": "atom log_prob_score",
+                "g": "baseline-free expected reward times score",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_three_baselines_report_exact_bias_second_moment_and_signal_to_noise",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_scale_compensated_bias",
+        ),
+        relation=Relation(
+            id="training.estimator.group_gradient.audit_scale_compensated_bias",
+            property="SCALE_COMPENSATED gives (K-2)g/(K-1).",
+            conditions=(Condition("domain", "K > 1, equal diagonal expectations g, zero off-diagonal reward-score moments."),),
+            mapping={
+                "d": "frozen group law",
+                "K": "group size",
+                "X": "realised rewards",
+                "D": "atom log_prob_score",
+                "g": "baseline-free expected reward times score",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_three_baselines_report_exact_bias_second_moment_and_signal_to_noise",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_zero_variance_group_no_signal",
+        ),
+        relation=Relation(
+            id="training.estimator.group_gradient.audit_zero_variance_group_no_signal",
+            property="Self-inclusive and LOO coefficients vanish.",
+            conditions=(Condition("domain", "K > 1 and all realised rewards equal c."),),
+            mapping={
+                "d": "frozen group law",
+                "K": "group size",
+                "X": "realised rewards",
+                "D": "atom log_prob_score",
+                "g": "baseline-free expected reward times score",
+                "c": "common reward",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_zero_variance_groups_have_no_gradient_and_are_not_called_improvements",
+            ),
+        ),
+    )
     def group_gradient(
         self,
         group: GroupRealisation,
@@ -648,6 +804,28 @@ class PolicyGradientTarget:
     def __init__(self, rewards: GroupRewardEvaluator) -> None:
         self.rewards = rewards
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_loo_unbiased",
+        ),
+        relation=Relation(
+            id="training.estimator.evaluate.audit_loo_unbiased",
+            property="Compute the reference g for the LOO arm.",
+            conditions=(Condition("domain", "K > 1, equal diagonal expectations g, zero off-diagonal reward-score moments."),),
+            mapping={
+                "d": "product of policy atom laws",
+                "X": "reward averaged over outcome and confidence",
+                "D": "atom.log_prob_score",
+                "g": "evaluate(policy)",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_policy_gradient_target_is_the_exact_expected_score_weighted_reward",
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_three_baselines_report_exact_bias_second_moment_and_signal_to_noise",
+            ),
+        ),
+    )
     def evaluate(self, policy: FrozenRolloutPolicy) -> Fraction:
         return sum(
             (
@@ -749,6 +927,27 @@ class PolicyGradientComparator:
             verifier_calls=outcomes.verifier_calls,
         )
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_rao_blackwell_variance_drop",
+        ),
+        relation=Relation(
+            id="training.estimator.baseline_arm.audit_rao_blackwell_variance_drop",
+            property="Subtract conditional-mean variance from sampled gradient variance.",
+            conditions=(Condition("domain", "Exact confidence integration computes the conditional mean for the selected baseline."),),
+            mapping={
+                "P": "sampled group law",
+                "Y": "group before confidence draws",
+                "G": "sampled gradient",
+                "m": "conditional gradient mean",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_rao_blackwellisation_removes_a_measured_share_of_gradient_variance",
+            ),
+        ),
+    )
     def _baseline_arm(
         self,
         kind: BaselineKind,
@@ -800,6 +999,30 @@ class PolicyGradientComparator:
             ),
         )
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.EstimatorComparison",
+            theorem="Frontier.audit_weighted_baseline_unbiased_iff",
+        ),
+        relation=Relation(
+            id="training.estimator.weighted_arm.audit_weighted_baseline_unbiased_iff",
+            property="Measure the baseline-score cross moment controlling bias.",
+            conditions=(Condition("domain", "Exchangeable finite group, K > 0, common diagonal g, W nonzero."),),
+            mapping={
+                "d": "frozen group law",
+                "K": "group size",
+                "X": "realised rewards",
+                "D": "atom log_prob_score",
+                "g": "baseline-free expected reward times score",
+                "w": "per-rollout weights",
+                "W": "sum of weights",
+            },
+            tests=(
+                "tests/audit/test_estimator_comparison.py::TestEstimatorComparison::test_weighted_baselines_measure_their_unbiasedness_condition_exactly",
+            ),
+        ),
+    )
     def _weighted_arm(
         self,
         label: str,

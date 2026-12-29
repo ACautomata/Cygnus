@@ -25,6 +25,7 @@ import os
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Mapping, Sequence
 
+from cygnus.reward.formula import RewardFormula
 from cygnus.reward.scoring_arm import (
     ARM_NAME,
     ScoringTrainingConfig,
@@ -469,6 +470,7 @@ class ActorBatchMaterialRecorder:
             if self.bypass_recomputing_logprobs
             else "actor_recomputed_same_initial_checkpoint"
         )
+        formula = RewardFormula()
         rows = []
         for index, key in enumerate(batch_keys):
             extra = getattr(extra_fields[index], "data", extra_fields[index])
@@ -540,7 +542,7 @@ class ActorBatchMaterialRecorder:
                     raise ValueError(
                         "ST pilot accepted scoring rows require outcome and confidence"
                     )
-                brier_term = 1.0 - (float(outcome) - float(confidence)) ** 2
+                brier_term = formula.brier_term(outcome, confidence)
             elif str(segment["segment_type"]) == "scoring":
                 brier_term = 0.0
             rows.append(

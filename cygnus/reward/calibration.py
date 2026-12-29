@@ -7,6 +7,8 @@ import math
 from dataclasses import dataclass
 from typing import Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 
 @dataclass(frozen=True)
 class CalibrationReport:
@@ -51,6 +53,18 @@ class Calibrator:
             rank_sum_positives - positives * (positives + 1) / 2.0
         ) / (positives * negatives)
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.InformationState", theorem="Frontier.audit_cond_brier_risk_decomp"),
+        relation=Relation(
+            id="confidence.calibration",
+            property="Empirical Brier risk on the valid subset.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], nonempty uniform sample grouped by forecast"),),
+            mapping={"C": "outcomes", "q": "confidences"},
+            tests=(
+                "tests/adapters/test_eval.py::TestEval::test_result_row_reuses_the_calibration_metrics",
+            ),
+        ),
+    )
     def brier_score(
         self, confidences: Sequence[float], outcomes: Sequence[int]
     ) -> float | None:

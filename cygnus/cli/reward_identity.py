@@ -1,20 +1,20 @@
-"""Isolated reward pilot process for the validation facade."""
+"""Isolated proof and consistency evidence process for the validation facade."""
 
 from __future__ import annotations
 
+import importlib
 import json
 import re
 import subprocess
 import sys
-from importlib import import_module
 from pathlib import Path
 
-import pytest
-from microscopium import CheckRunner, Manifest, SpecRegistry, SuiteResult, Verdict
+from microscopium import CheckRunner, Manifest, SuiteResult, Verdict
+
+from cygnus.cli.proof_bindings import ProofBindings
+from cygnus.cli.proof_inventory import ProofInventory
 
 ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
 REPORT = ROOT / "reports/reward-identity.json"
 PROJECTS = {"cygnus": ROOT / "proofs"}
 METHODS = ("brier_term", "compose")
@@ -28,7 +28,7 @@ class RewardEvidence:
     def __init__(self) -> None:
         self.records: dict[str, dict[str, str]] = {}
 
-    def pytest_runtest_logreport(self, report: pytest.TestReport) -> None:
+    def pytest_runtest_logreport(self, report) -> None:
         if report.when == "call" or not report.passed:
             self.records[report.nodeid] = {
                 "status": report.outcome,
@@ -37,6 +37,8 @@ class RewardEvidence:
 
 
 def main() -> int:
+    # Archived manifests also import this module in a production-only environment.
+    pytest = importlib.import_module("pytest")
     errors = []
     try:
         git = subprocess.run(
@@ -54,23 +56,20 @@ def main() -> int:
     bindings = []
     suite = SuiteResult([])
     try:
-        formula = import_module("cygnus.reward.formula").RewardFormula
-        registry = SpecRegistry()
-        for method in METHODS:
-            registry.collect(getattr(formula, method))
-        bindings = registry.bindings
+        bindings = ProofBindings(ROOT).collect()
     except Exception as error:
         errors.append(f"collection: {error}")
 
+    nodes = {test for binding in bindings if binding.relation for test in binding.relation.tests}
+    pilot_nodes = {f"{TEST_FILE}::{TEST_CLASS}::test_reward_binding_{name}" for name in METHODS}
     tests = pytest.main(
-        [
-            "-q",
-            f"{TEST_FILE}::{TEST_CLASS}::test_reward_binding_brier_term",
-            f"{TEST_FILE}::{TEST_CLASS}::test_reward_binding_compose",
-            f"{TEST_FILE}::{TEST_CLASS}::test_valid_reward_identity",
-        ],
+        ["-q", *sorted(pilot_nodes | nodes)],
         plugins=[evidence],
     )
+    # Match the strict manifest's exact node IDs, including parameter IDs.
+    for node in sorted(nodes - evidence.records.keys()):
+        evidence.records[node] = {"status": "missing", "reason": "No pytest result for declared test"}
+        errors.append(f"missing test evidence: {node}")
     manifest = Manifest.build(
         bindings,
         strict=True,
@@ -86,17 +85,24 @@ def main() -> int:
         errors.append(f"proof: {error}")
 
     proofs = [result.verdict for _, result in suite.entries]
-    # Two binding cases and one joint numeric comparison must actually run.
-    if len(evidence.records) != len(METHODS) + 1:
-        errors.append("expected two binding cases and one reward comparison")
+    inventory = {"passed": False}
+    try:
+        inventory = ProofInventory(ROOT).report(manifest.relations)
+    except Exception as error:
+        errors.append(f"inventory: {error}")
+    if not pilot_nodes.issubset(evidence.records):
+        errors.append("expected both pilot contract checks")
+    if len(manifest.relations) != len(bindings):
+        errors.append("bindings require logical Lean modules and relation IDs")
     if any(not row["tests"] for row in manifest.relations):
-        errors.append("reward relation declares no test evidence")
+        errors.append("relation declares no test evidence")
     passed = (
         not errors
+        and inventory["passed"]
         and manifest.passed
         and tests == 0
         and all(row["status"] == "passed" for row in evidence.records.values())
-        and len(proofs) == len(METHODS)
+        and len(proofs) == len(bindings)
         and all(verdict == Verdict.PASSED for verdict in proofs)
     )
     summary = {
@@ -114,6 +120,7 @@ def main() -> int:
         "summary": summary,
         "tests": evidence.records,
         "manifest": manifest.to_dict(),
+        "inventory": inventory,
         "suite": json.loads(suite.to_json()),
     }
     REPORT.parent.mkdir(exist_ok=True)

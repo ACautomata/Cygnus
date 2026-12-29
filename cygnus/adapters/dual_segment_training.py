@@ -21,6 +21,8 @@ import os
 from dataclasses import dataclass
 from typing import Any, Mapping, Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.health import HealthAgentLoopManager, HealthAwaitableRunner
 from cygnus.adapters.rubric_agent_loop import AgentLoopRolloutRecordFactory
 from cygnus.adapters.segment_loss_update import SegmentLossUpdateSeam
@@ -578,6 +580,19 @@ class DualSegmentRewardRouter:
             advantage=diagnostics.advantage,
         )
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Layers.Protocol", theorem="Frontier.rewardOf_true"),
+        relation=Relation(
+            id="confidence.router_brier",
+            property="Supplies the unweighted Brier term of the valid reward.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], accepted and present"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/adapters/test_dual_segment_training.py::TestDualSegmentTraining::test_reward_manager_routes_solve_and_scoring_rows_to_their_rewards",
+                "tests/adapters/test_dual_segment_training.py::TestDualSegmentTraining::test_invalid_scoring_row_routes_to_zero_reward_and_zero_loss_mask",
+            ),
+        ),
+    )
     def _brier_term(
         self, outcome: int, confidence: float | None, accepted: bool
     ) -> float:

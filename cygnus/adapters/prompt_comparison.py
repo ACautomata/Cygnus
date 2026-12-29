@@ -8,6 +8,8 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Mapping, Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.datasets import DatasetLoader, DatasetSpec, EvalExample
 from cygnus.adapters.eval import GenerationSettings, ModelSpec
 from cygnus.adapters.generator import (
@@ -184,6 +186,18 @@ class RubricPromptComparisonRun:
             seed=settings.seed,
         )
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.PromptComparison", theorem="Frontier.prompt_pair_shared_outcome"),
+        relation=Relation(
+            id="confidence.shared_outcome",
+            property="Both prompt variants reuse the saved solve target.",
+            conditions=(Condition("domain", "Paired requests for one solve"),),
+            mapping={"pair.outcome": "solve.outcome"},
+            tests=(
+                "tests/cli/test_rubric_prompt_comparison_cli.py::TestRubricPromptComparisonCli::test_one_saved_solve_feeds_old_and_new_single_user_requests",
+            ),
+        ),
+    )
     def _response_record(self, model, dataset, example, solve, request, response, settings):
         truncated = response.finish_reason == "length"
         judgement = self.training_gate.judge(response.text, truncated=truncated)

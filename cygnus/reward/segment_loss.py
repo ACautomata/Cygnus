@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.reward.model import ParseStatus
 from cygnus.reward.scoring_arm import (
     ScoringTrainingConfig,
@@ -197,6 +199,25 @@ class SegmentTokenMeanPolicyLoss:
     def __init__(self, clip: PpoClipConfig | None = None) -> None:
         self.clip = clip or PpoClipConfig()
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_invalid_group_zero_loss",
+        ),
+        relation=Relation(
+            id="training.segment_loss.compute.segment_invalid_group_zero_loss",
+            property="The masked numerator and token count are zero. Python tests check the zero-loss fallback.",
+            conditions=(Condition("domain", "Every loss mask is zero."),),
+            mapping={
+                "rows": "samples with PPO surrogate token values",
+            },
+            tests=(
+                "tests/reward/test_segment_loss.py::TestSegmentLoss::test_empty_effective_tokens_give_zero_loss_without_nan",
+                "tests/reward/test_segment_loss.py::TestSegmentLoss::test_segment_token_mean_divides_by_its_own_effective_tokens",
+            ),
+        ),
+    )
     def compute(
         self,
         samples: Sequence[SegmentPolicySample],
@@ -312,6 +333,25 @@ class JointSegmentLossCombiner:
         """The scoring loss weight lambda recorded in the arm provenance."""
         return self.config.scoring_loss_weight
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_joint_main_arm",
+        ),
+        relation=Relation(
+            id="training.segment_loss.combine.segment_joint_main_arm",
+            property="Add the two independently normalized losses.",
+            conditions=(Condition("domain", "Main arm with scoring_loss_weight = 1."),),
+            mapping={
+                "solve": "solve token mean",
+                "scoring": "scoring token mean",
+            },
+            tests=(
+                "tests/reward/test_segment_loss.py::TestSegmentLoss::test_joint_loss_is_solve_plus_lambda_scoring_from_config_provenance",
+            ),
+        ),
+    )
     def combine(
         self, solve: SegmentLossResult, scoring: SegmentLossResult
     ) -> JointSegmentLoss:
@@ -578,6 +618,26 @@ class SegmentUpdateAssembler:
             scoring_weight=weight,
         )
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_zero_mask_no_token_contribution",
+        ),
+        relation=Relation(
+            id="training.segment_loss.weights.segment_zero_mask_no_token_contribution",
+            property="Masked tokens have zero weight in the shared update.",
+            conditions=(Condition("domain", "Zero mask entries for any finite segment scale."),),
+            mapping={
+                "reward": "sample.reward",
+                "tokens": "surrogates before sample.loss_mask",
+            },
+            tests=(
+                "tests/reward/test_segment_loss.py::TestSegmentLoss::test_token_weights_reproduce_the_joint_loss_over_a_shared_update",
+                "tests/reward/test_segment_loss.py::TestSegmentLoss::test_empty_scoring_segment_contributes_zero_loss_and_is_visible",
+            ),
+        ),
+    )
     def _weights(
         self,
         samples: Sequence[SegmentPolicySample],

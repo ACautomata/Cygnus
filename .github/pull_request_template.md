@@ -49,3 +49,19 @@ Every pull request must reference a real GitHub issue; CI enforces the
 base-branch rules in `docs/agents/git-flow.md`.
 
 Linked issue: <!-- e.g. Closes #174 -->
+
+## Proof coverage and review
+
+<!-- State domain, assumptions, mapping and stable relation IDs, or explain why unchanged.
+For each changed ID from proof-review.md include a line outside this comment.
+Proof-review: id1,id2 | rationale | https://github.com/owner/repo/actions/runs/123
+Link blocked and passing runs and both artifacts (reward-identity and proof-review).
+For reported changes, check proof-review after each push for human or CI approval of the current head.
+CI requires verified PR Agent input for this repository, PR and commit. It requires an empty
+key_issues_to_review array, security_concerns=No, relevant_tests=Yes and risk_level=low or medium.
+The proceed flag only controls automatic deep review, which still requires low risk.
+Human approvals and change requests count only from a non-author GitHub User whose
+review lists OWNER, MEMBER or COLLABORATOR as the author_association.
+Job success and comments cannot establish approval. Changes to the PR Agent workflow or
+configuration need human approval. Resolve outstanding change requests. All other checks still apply.
+See docs/agents/workspace-protocol.md. Record outstanding runtime or experimental evidence above. -->

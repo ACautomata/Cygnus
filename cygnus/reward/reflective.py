@@ -19,6 +19,8 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.reward.model import RolloutRecord
 from cygnus.reward.prompt_hash import RequestPromptHash
 from cygnus.reward.rubric import ChatTurn
@@ -223,6 +225,19 @@ class ScoringTrainingGate:
             stripped_leading_think=stripped_leading_think,
         )
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Layers.Protocol", theorem="Frontier.rewardOf_true"),
+        relation=Relation(
+            id="confidence.scoring_term",
+            property="Only the unweighted Brier component is used for accepted scoring.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], accepted and not truncated"),),
+            mapping={"c": "outcome", "q": "judgement.confidence"},
+            tests=(
+                "tests/reward/test_reflective.py::TestScoringTrainingGate::test_accepted_scoring_segment_reward_matches_brier_formula_for_low_confidence",
+                "tests/reward/test_reflective.py::TestScoringTrainingGate::test_truncated_scoring_segment_is_rejected_even_when_content_parses",
+            ),
+        ),
+    )
     def evaluate(
         self, response_text: str, *, outcome: int, truncated: bool
     ) -> ScoringGateVerdict:

@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.health_audit import (
     HealthAuditFactory,
     HealthAuditRecorder,
@@ -429,6 +431,18 @@ class HealthReportBuilder:
             [row.outcome for row in rows],
         )
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.health_mean",
+            property="Arithmetic mean of present confidences per outcome.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "present confidences per outcome"},
+            tests=(
+                "tests/adapters/test_health.py::TestHealth::test_report_matches_worked_example_with_auroc_ties_and_ece_bins",
+            ),
+        ),
+    )
     def _confidence_mean(self, rows: Sequence[HealthObservation]) -> float | None:
         return self._mean(
             [float(row.confidence) for row in rows if row.confidence is not None]
