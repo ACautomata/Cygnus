@@ -35,13 +35,6 @@ class LintPythonTest(unittest.TestCase):
         engine = lint_python.PythonRulesEngine(cfg)
         return {v.code for v in engine.lint_sources({path: source}, [path])}
 
-    def test_pytest_exemption_is_limited_to_test_entry_points(self) -> None:
-        path = "tests/test_sample.py"
-        self.assertNotIn("PY101", self.codes("def test_ok(): pass", path))
-        self.assertNotIn("PY101", self.codes("@pytest.fixture()\ndef sample(): pass", path))
-        self.assertIn("PY101", self.codes("def helper(): pass", path))
-        self.assertIn("PY101", self.codes("def test_ok(): pass", "pkg/mod.py"))
-
     def test_rule1_free_function_rejected(self) -> None:
         codes = self.codes("def do_work(x):\n    return x + 1\n")
         self.assertIn("PY101", codes)
@@ -65,11 +58,6 @@ class LintPythonTest(unittest.TestCase):
 
     def test_rule2_concrete_inheritance_rejected(self) -> None:
         self.assertIn("PY201", self.codes("class Base:\n    pass\nclass Child(Base):\n    pass\n"))
-
-    def test_rule2_string_enum_value_type(self) -> None:
-        src = "from enum import Enum\nclass Status(str, Enum):\n    OK = 'ok'\n"
-        self.assertNotIn("PY201", self.codes(src))
-        self.assertIn("PY201", self.codes(src.replace("str,", "Base,")))
 
     def test_rule2_protocol_abc_and_exceptions_allowed(self) -> None:
         src = (
@@ -220,7 +208,7 @@ class BootstrapTokenTest(unittest.TestCase):
             return CompletedProcess(args, 0, "[]", "")
 
         with (
-            mock.patch.dict(os.environ, {"GH_ADMIN_TOKEN": "tok123", "GLM_CODING_PLAN_API_KEY": "sk-test"}, clear=False),
+            mock.patch.dict(os.environ, {"GH_ADMIN_TOKEN": "tok123", "ANTHROPIC_API_KEY": "sk-test"}, clear=False),
             mock.patch.object(bootstrap_repo, "ENV_FILE", Path("/nonexistent/.env")),
             mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}),
         ):

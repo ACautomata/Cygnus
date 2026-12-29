@@ -206,6 +206,9 @@ class Review:
                     entry.update(status="resolved", proof=check["proof"])
         self.both_clear = len(reports) == 2 and all(r.verdict == "clear" for r in reports)
 
+    def history(self) -> dict[str, dict]:
+        return {fid: entry for fid, entry in self.findings.items() if entry["status"] != "dismissed"}
+
     @staticmethod
     def plain(value: str) -> str:
         # Keep generated text on one line, without mentions or issue-closing references.

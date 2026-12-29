@@ -18,19 +18,19 @@ hint = "feature/<kebab-case-name> (e.g. feature/add-result-cache)"
 
 [[branches.types]]
 name = "release"
-pattern = '^release/\d+\.\d+\.\d+$'
+pattern = '^release/(?:\d+\.\d+\.\d+|[a-z0-9]+(?:[-_][a-z0-9]+)*)$'
 from = "develop"
 target = "main"
 short_lived = true
-hint = "release/<major>.<minor>.<patch> (e.g. release/0.2.0)"
+hint = "release/<issue>-<experiment> or release/<x.y.z> (e.g. release/125-bimodal-reward)"
 
 [[branches.types]]
 name = "hotfix"
-pattern = '^hotfix/\d+\.\d+\.\d+$'
+pattern = '^hotfix/(?:\d+\.\d+\.\d+|[a-z0-9]+(?:[-_][a-z0-9]+)*)$'
 from = "main"
 target = "main"
 short_lived = true
-hint = "hotfix/<major>.<minor>.<patch> (e.g. hotfix/0.2.1)"
+hint = "hotfix/<issue>-<slug> (e.g. hotfix/173-ci-gate)"
 
 [[branches.types]]
 name = "support"

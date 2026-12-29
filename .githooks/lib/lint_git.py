@@ -14,6 +14,7 @@ Subcommands:
     check [--branch NAME] [--range R]   branch + base + commits for the current branch
     pull-request HEAD BASE [--body TEXT | --body-file FILE]
                                         everything CI checks for a pull request
+    pre-push                            check pushed refs read from stdin (pre-push hook)
 """
 
 from __future__ import annotations
@@ -283,16 +284,43 @@ class Linter:
                 return self.report([f'cannot infer a commit range for branch "{branch}"; pass a range explicitly'])
         return self.report(self.commits.check_range(self.git, rev_range))
 
-    def check(self, args: argparse.Namespace) -> int:
-        branch = args.branch or self.git.current_branch()
+    def check_errors(self, branch: str, rev_range: str | None = None) -> list[str]:
         errors = self.branches.check_branch(branch)
         if self.branches.branch_type(branch) is not None:
             errors += self.branches.check_base(self.git, branch)
-        rev_range = args.range or self.branches.default_range(self.git, branch)
+        rev_range = rev_range or self.branches.default_range(self.git, branch)
         if rev_range is None:
             errors.append(f'cannot infer a commit range for branch "{branch}"; pass --range')
         else:
             errors += self.commits.check_range(self.git, rev_range)
+        return errors
+
+    def check(self, args: argparse.Namespace) -> int:
+        branch = args.branch or self.git.current_branch()
+        return self.report(self.check_errors(branch, args.range))
+
+    def pre_push(self, args: argparse.Namespace) -> int:
+        del args
+        try:
+            current = self.git.current_branch()
+        except LintError:
+            current = None
+        errors: list[str] = []
+        for line in sys.stdin:
+            parts = line.split()
+            if len(parts) != 4:
+                continue
+            _local_ref, local_sha, remote_ref, _remote_sha = parts
+            if not remote_ref.startswith("refs/heads/"):
+                continue
+            branch = remote_ref.removeprefix("refs/heads/")
+            if set(local_sha) == {"0"}:
+                errors += self.branches.check_deletion(branch)
+                continue
+            branch_errors = self.branches.check_branch(branch, allow_protected=True)
+            if not branch_errors and not self.branches.is_protected(branch) and branch == current:
+                branch_errors = self.check_errors(branch)
+            errors += branch_errors
         return self.report(errors)
 
     def pull_request(self, args: argparse.Namespace) -> int:
@@ -352,6 +380,9 @@ class Cli:
         p.add_argument("--branch")
         p.add_argument("--range")
         p.set_defaults(method="check")
+
+        p = sub.add_parser("pre-push", help="check pushed refs read from stdin")
+        p.set_defaults(method="pre_push")
 
         p = sub.add_parser("pull-request", help="checks CI runs on a pull request")
         p.add_argument("head")

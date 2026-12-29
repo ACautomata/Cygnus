@@ -25,6 +25,10 @@ jobs:
           PR_BODY: ${{ github.event.pull_request.body }}
         run: |
           git fetch origin "$BASE_BRANCH:refs/remotes/origin/$BASE_BRANCH"
-          python3 .githooks/lib/lint_git.py pull-request "$HEAD_BRANCH" "$BASE_BRANCH" --body "$PR_BODY"
+          make lint-pull-request
       - name: Lint Python OOP rules
-        run: python3 .githooks/lib/lint_python.py
+        run: make lint-python
+      - name: Run unit tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make test

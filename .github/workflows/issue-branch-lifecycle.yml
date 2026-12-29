@@ -47,17 +47,17 @@ jobs:
           set -eu
           case "$EVENT_NAME" in
             pull_request)
-              python3 .github/scripts/branch_lifecycle.py --pr "$PR_NUMBER"
+              PR="$PR_NUMBER" make lifecycle-pr
               ;;
             issues)
-              python3 .github/scripts/branch_lifecycle.py --issue "$ISSUE_NUMBER"
+              ISSUE="$ISSUE_NUMBER" make lifecycle-issue
               ;;
             delete)
               if [ "$DELETED_REF_TYPE" = "branch" ]; then
-                python3 .github/scripts/branch_lifecycle.py --deleted-ref "$DELETED_REF"
+                REF="$DELETED_REF" make lifecycle-deleted-ref
               fi
               ;;
             *)
-              python3 .github/scripts/branch_lifecycle.py --sweep
+              make lifecycle-sweep
               ;;
           esac

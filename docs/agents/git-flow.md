@@ -1,6 +1,19 @@
-# Git Flow 开发流程
+# Git Flow、任务入口与审查工作流
 
-分支模型、提交规范与 PR 规则以 `gitflow.toml` 为准，由 `.githooks/lib/lint_git.py` 执行（`--help` 列出全部子命令）。
+分支模型、提交规范与 PR 规则以 `gitflow.toml` 为准，由 `.githooks/lib/lint_git.py` 执行（`--help` 列出全部子命令）。Python OOP/组合规则以 `python-rules.toml` 为准，由 `.githooks/lib/lint_python.py` 执行（`exclude = []`，全仓统一约束，无目录豁免）。
+
+## 任务入口（Makefile）
+
+治理任务统一通过根目录 `Makefile` 运行（`make help` 列出全部任务）：
+
+- `make hooks`：启用本地 `core.hooksPath = .githooks`（也可执行 `bash .githooks/install.sh` 或 `uv run poe install-git-hooks`）。
+- `make lint-git` / `make lint-python` / `make lint-python-staged`：本地分支/提交 lint 与 Python 规则 lint。
+- `make lint-pull-request`：CI 使用的 PR 分支、目标、issue 链接与提交区间检查（读取环境变量 `HEAD_BRANCH`、`BASE_BRANCH`、`PR_BODY`）。
+- `make test`（或 `make test-unit`）：用标准库 `unittest` 运行 Ordo 治理自测（`tests/test_ai_review.py`、`test_auto_mode.py`、`test_branch_lifecycle.py`、`test_lint_python.py`、`test_repo_layout.py`、`test_review_autofix.py`）。Cygnus 业务与仓库测试通过 `.github/scripts/validate.py`（CI `validate.yml` 的 `python-tests` 等检查）运行。
+- `make bootstrap-dry-run` / `make bootstrap`：预览 / 执行 GitHub 远端与标签/rulesets 自举（Cygnus 默认只手动运行，详见下文）。
+
+`.githooks/` 下的 `commit-msg`、`pre-commit`、`pre-push` 钩子均调用对应的 `make hook-*` 目标；`issue-branch-lifecycle.yml` 调用 `make lifecycle-pr`、`lifecycle-issue`、`lifecycle-deleted-ref`、`lifecycle-sweep`（实现位于 `.github/scripts/branch_lifecycle.py`）。
+
 
 ## 合并流程
 
@@ -88,27 +101,28 @@ Issue 本身只做**关闭**（保留可追溯记录，不做物理删除）；�
 
 与 Release 相同：`hotfix/<x.y.z>` 从 `main` 拉出 → PR 到 `main`（`Closes #N`）→ squash merge → 在 `main` 打 tag → 开 `main` → `develop` 同步 PR（merge commit 合并）。`hotfix/<x.y.z>` 在 `#N` 关闭后自动删除。
 
-## AI 检查
+## AI 检查与 review autofix
 
-仓库需配置 Actions secret `GLM_CODING_PLAN_API_KEY`（BigModel / 智谱 API key）。[工作流](../../.github/workflows/ai-review.yml) 使用默认分支上的脚本与 [审查策略](../../REVIEW.md)。更新这些文件后，需随发布进入默认分支才会生效。只处理本仓库、非草稿、由用户触发的开放 PR。审查任务从 Git 对象读取变更，不检出或运行 PR 代码。
+Cygnus 当前 CI 审查由以下既有工作流执行（均产出可成功运行的检查）：
 
-| 阶段 | 范围与行为 |
-| --- | --- |
-| 第 1、2 轮 | 从目标分支与 PR 的共同祖先审到当前 head |
-| 第 3 轮起 | 从上次发布审查的 head 审到当前 head。若强推后历史不连续，回退到完整 PR 并在摘要标明原因 |
-| 第 3 轮或之后仍有阻塞问题 | 添加 `review:rethink`，请作者重新考虑方案。暂停期间推送不触发模型，仅有建议不会暂停 |
-| 新周期 | 在暂停的 PR 下单独评论 `/review restart`，由作者或有写权限的维护者发起。对最新 head 重新执行第 1 轮，保留发现历史 |
+1. `.github/workflows/pr-agent.yml`：PR-Agent 快审（`GLM_CODING_PLAN_API_KEY` 主链与 `KIMI_CODING_PLAN_API_KEY` 兜底）并产出结构化 gate 结果（检查名 `PR Agent (GLM, Kimi fallback)` 等）。
+2. `.github/workflows/claude-review.yml`：在快审 clean 时运行 Claude Code 深审并发布结构化结果（`Validate clean structured review`）。
+3. `.github/workflows/claude-code.yml`：处理 PR/issue 评论中的 `@claude` 提及。
 
-每轮先运行 PR-Agent。它通过固定镜像里的模型接口读取指定 patch，生成审查结果和 PR 描述中的独立段落。快审无阻塞时，同一份 patch 再交给只读的 Claude Code Action。两者均返回结构化结果，只有发布步骤会写审查反馈。即使上一轮通过，新 head 也会按此顺序复审。
+Ordo 的两阶段审查编排模块（`.github/scripts/ai_review.py`、`.github/scripts/review/`、`REVIEW.md`）与审查后 autofix 模块（`.github/scripts/review_autofix.py`、`.github/scripts/review/autofix.py`）已完整入库并通过自测；独立的 `ai-review.yml` 工作流暂未启用（它依赖默认分支 `main` 上已有的脚本与额外 secret），CI 审查切换留待后续单独变更。
 
-- 同一根因合并到一个编号，作者应排查并修复 PR 中的所有实例。遗漏的旧问题保持开放，明确验证全部修复后才能解决。已解决的问题有新回归证据时沿用原编号。
-- 有写权限的维护者可以单独评论 `/review dismiss F001` 驳回误报（替换为实际编号）。驳回不会伪造审查通过的结论。
-- 两次审查都明确通过且没有遗留阻塞时，当前 head 才会获得 `pr-agent:clean`。以机器人摘要中的提交范围为准。不要编辑或删除这条评论，其中保存了轮次和发现记录。
-- 每个周期内，同一 head 成功发布一次只计一轮。取消、结果不完整或发布前失败时可重跑。摘要已写入但标签更新失败时，重跑只同步标签。遇到损坏的状态会停止，避免错误标记通过。
+维护者与本地会话可用以下 Makefile 任务处理审查发现与监听（需要本机 `gh` 已登录）：
+
+- `make review-dismiss FINDING=F001 REASON='误报原因'`：驳回误报；也可在 PR 摘要下评论单行 `/review dismiss F001: 原因`（原因最长 500 字符，由 Ordo `ai_review.py` 协议消费）。
+- `make review-threads`：列出 PR 上未解决的 review 线程。
+- `make review-resolve THREAD=<thread-id> REPLY='回复说明'`：回复并 resolve 指定线程。
+- `make review-watch` / `make review-unwatch` / `make review-wait` / `make review-restart`：手动控制当前分支 PR 的审查监听与重审。
+
+`.claude/hooks/review-autofix-*.sh` 与对应 `make review-autofix-*` 目标已入库。Cygnus 默认 `.claude/settings.json` 只声明插件市场与启用项，未默认挂载这些会话 hooks（也未挂载 `bootstrap.sh`），因此打开会话不会自动修改 `~/.claude/settings.json` 或远端仓库设置。
 
 ## 初始化新仓库
 
-Cygnus 仅手动运行自举。先执行 `python3 .github/scripts/bootstrap_repo.py --dry-run` 查看将要修改的远端设置。自举包括以下操作。
+Cygnus 仅手动运行自举。先执行 `make bootstrap-dry-run` 查看将要修改的远端设置。自举包括以下操作。
 
 - 启用本地 hooks（`core.hooksPath = .githooks`）；
 - 创建并推送 `develop` 分支（若远端不存在）；
@@ -121,8 +135,8 @@ Cygnus 仅手动运行自举。先执行 `python3 .github/scripts/bootstrap_repo
 也可以手动执行：
 
 ```sh
-python3 .github/scripts/bootstrap_repo.py            # 立即执行
-python3 .github/scripts/bootstrap_repo.py --dry-run  # 预览
+make bootstrap            # 立即执行
+make bootstrap-dry-run    # 预览
 ```
 
 凭证与套餐要求：
@@ -134,8 +148,8 @@ python3 .github/scripts/bootstrap_repo.py --dry-run  # 预览
 
 ## 修改规则
 
-改 `gitflow.toml` 即可，linter、hooks 与 CI 都读取同一份文件。ruleset 改动编辑 `.github/rulesets/*.json` 后重跑 `bootstrap_repo.py`。
+改 `gitflow.toml` 即可，linter、hooks 与 CI 都读取同一份文件。ruleset 改动编辑 `.github/rulesets/*.json` 后预览并重跑 `make bootstrap-dry-run` / `make bootstrap`。
 
 ## Python 提交前检查
 
-`pre-commit` 除分支名外，还会运行 `python3 .githooks/lib/lint_python.py --staged` 检查暂存区 `.py` 文件的 Python OOP/组合规则（参数与覆盖范围说明见 `python-rules.toml` 头部注释，规则码见 `lint_python.py` docstring）。CI 的 `git-flow` 检查全量代码。所有违规均阻断检查。pytest 入口和 fixture 允许使用函数。单元测试由 Validate 运行。
+`pre-commit` 通过 `make hook-pre-commit` 除分支名外，还会用 `lint_python.py --staged` 检查暂存区 `.py` 文件的 Python OOP/组合规则（参数与覆盖范围说明见 `python-rules.toml` 头部注释，规则码见 `lint_python.py` docstring）。CI 的 `git-flow` 与 `contribution-policy` 通过 `make lint-python`（或同一 `lint_python.py`）检查全量 `.py` 文件，`exclude = []` 下所有违规均阻断检查。测试入口同样要求 `unittest.TestCase` 方法（模块级 `def` 除 `main` 外均不允许），业务单元测试由 Validate 的 `python-tests` 运行。

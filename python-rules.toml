@@ -28,9 +28,12 @@ max_instance_attributes = 10
 # Rule 2: framework / schema base classes allowed for inheritance (glob patterns on
 # dotted names, e.g. "torch.nn.*"). typing.Protocol, abc.ABC, builtin Exception
 # subclasses, and local Protocol/ABC interface classes are always allowed.
-# "str" allows `class X(str, Enum)` value-enumeration mixins (canonical base name `str`).
+# "str" allows value enums of the form `class X(str, Enum)` (lint_python.py resolves
+# an unaliased builtin `str` base to canonical name "str"); runtime enum semantics
+# are unchanged and the parallel cleanup uses these value enums for string codes.
 allowed_bases = [
   "str",
+  "builtins.str",
   "torch.nn.Module",
   "monai.transforms.Transform",
   "diffusers.ModelMixin",
@@ -49,5 +52,6 @@ excluded_dirs = [
   "build", "dist", ".tox", ".nox", ".mypy_cache", ".pytest_cache",
 ]
 
-# Repo-relative glob patterns excluded from all Python rule checks (default: none).
+# Repo-relative glob patterns excluded from all Python rule checks.
+# Kept empty intentionally on Cygnus: no scope exemptions.
 exclude = []

@@ -14,6 +14,40 @@ from review.model import SHA, Review
 CLEAN = "pr-agent:clean"
 PAUSE = "review:rethink"
 DESCRIPTION = "<!-- ordo-ai-description -->"
+AI_REVIEW_WORKFLOW = "AI review"
+THREADS_QUERY = """
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      reviewThreads(first: 100) {
+        nodes {
+          id
+          isResolved
+          isOutdated
+          path
+          line
+          originalLine
+          comments(first: 50) {
+            nodes { databaseId author { login } body }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+REPLY_MUTATION = """
+mutation($thread: ID!, $body: String!) {
+  addPullRequestReviewThreadReply(
+    input: {pullRequestReviewThreadId: $thread, body: $body}
+  ) { comment { id } }
+}
+"""
+RESOLVE_MUTATION = """
+mutation($thread: ID!) {
+  resolveReviewThread(input: {threadId: $thread}) { thread { id isResolved } }
+}
+"""
 
 
 @dataclass
@@ -165,3 +199,79 @@ class GitHub:
             self.api(f"issues/comments/{comment['id']}", "PATCH", body=body)
         else:
             self.api(f"issues/{self.number}/comments", "POST", body=body)
+
+    @classmethod
+    def current(cls) -> GitHub | None:
+        result = subprocess.run(
+            ["gh", "pr", "view", "--json", "number,url"],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=90,
+        )
+        if result.returncode != 0:
+            return None
+        data = json.loads(result.stdout)
+        match = re.match(r"https?://github\.com/([^/]+/[^/]+)/pull/(\d+)", data.get("url", ""))
+        if not match:
+            return None
+        return cls(match.group(1), int(match.group(2)))
+
+    def graphql(self, query: str, **variables):
+        result = subprocess.run(
+            ["gh", "api", "graphql", "--input", "-"],
+            input=json.dumps({"query": query, "variables": variables}),
+            check=True,
+            text=True,
+            stdout=subprocess.PIPE,
+            timeout=90,
+        )
+        payload = json.loads(result.stdout)
+        if payload.get("errors"):
+            messages = [str(error.get("message", error)) for error in payload["errors"]]
+            raise ValueError("; ".join(messages))
+        return payload["data"]
+
+    def threads(self) -> list[dict]:
+        owner, name = self.repo.split("/", 1)
+        data = self.graphql(THREADS_QUERY, owner=owner, name=name, number=self.number)
+        nodes = data["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+        threads = []
+        for node in nodes:
+            if node["isResolved"]:
+                continue
+            line = node["line"] if node.get("line") is not None else node.get("originalLine")
+            threads.append(
+                {
+                    "id": node["id"],
+                    "path": node["path"],
+                    "line": line,
+                    "outdated": bool(node.get("isOutdated")),
+                    "comments": [
+                        {
+                            "author": (comment.get("author") or {}).get("login") or "unknown",
+                            "body": comment.get("body") or "",
+                        }
+                        for comment in node["comments"]["nodes"]
+                    ],
+                }
+            )
+        return sorted(threads, key=lambda thread: thread["id"])
+
+    def reply_thread(self, thread: str, body: str) -> None:
+        self.graphql(REPLY_MUTATION, thread=thread, body=body)
+
+    def resolve_thread(self, thread: str) -> None:
+        self.graphql(RESOLVE_MUTATION, thread=thread)
+
+    def comment(self, body: str) -> dict:
+        return self.api(f"issues/{self.number}/comments", "POST", body=body)
+
+    def runs(self, head: str) -> list[dict]:
+        data = self.api(f"actions/runs?head_sha={head}&per_page=50")
+        return [
+            run
+            for run in data.get("workflow_runs", [])
+            if run.get("name") == AI_REVIEW_WORKFLOW
+            and run.get("event") == "pull_request"
+        ]

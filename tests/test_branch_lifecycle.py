@@ -1,11 +1,16 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import json as jsonlib
+import os
+import re
+import shutil
 import sys
 import tempfile
 import tomllib
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from subprocess import CompletedProcess, run
@@ -32,6 +37,206 @@ class ModuleLoader:
 lint_git = ModuleLoader().load("lint_git", LINT_GIT_PATH)
 branch_lifecycle = ModuleLoader().load("branch_lifecycle", LIFECYCLE_PATH)
 bootstrap_repo = ModuleLoader().load("bootstrap_repo", BOOTSTRAP_PATH)
+
+
+class TemporaryRepository:
+    """A throwaway repository carrying the checked-in task scripts, hooks and Makefile."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+        self.git("config", "user.email", "test@example.org")
+        self.git("config", "user.name", "Test")
+        for name in ("Makefile", "gitflow.toml", "python-rules.toml"):
+            shutil.copy2(ROOT / name, root / name)
+        shutil.copytree(
+            ROOT / ".githooks", root / ".githooks", ignore=shutil.ignore_patterns("__pycache__")
+        )
+        (root / ".github" / "scripts").mkdir(parents=True)
+        for script in ("bootstrap_repo.py", "branch_lifecycle.py"):
+            shutil.copy2(ROOT / ".github" / "scripts" / script, root / ".github" / "scripts" / script)
+
+    def git(self, *args: str) -> str:
+        return run(["git", *args], cwd=self.root, check=True, text=True, capture_output=True).stdout
+
+    def commit(self, message: str, files: dict[str, str]) -> None:
+        for name, content in files.items():
+            (self.root / name).write_text(content, encoding="utf-8")
+        self.git("add", "-A")
+        self.git("commit", "--no-verify", "-qm", message)
+
+    def hook(self, name: str, *args: str, input_text: str | None = None) -> CompletedProcess[str]:
+        return run(
+            ["sh", str(self.root / ".githooks" / name), *args],
+            cwd=self.root,
+            input=input_text,
+            text=True,
+            capture_output=True,
+        )
+
+    def make(self, target: str, env: dict[str, str] | None = None) -> CompletedProcess[str]:
+        merged = dict(os.environ)
+        if env:
+            merged.update(env)
+        return run(["make", "-s", target], cwd=self.root, env=merged, text=True, capture_output=True)
+
+
+class StubGitClient:
+    def __init__(self, current: str | None = "feature/good", message: str = "feat: ok") -> None:
+        self.current = current
+        self.message = message
+
+    def current_branch(self) -> str:
+        if self.current is None:
+            raise lint_git.LintError("HEAD is detached; pass an explicit branch name")
+        return self.current
+
+    def resolve_ref(self, ref: str) -> str | None:
+        return ref if ref == "develop" else None
+
+    def run(self, *args: str) -> str:
+        if args[0] == "merge-base":
+            return "abc123\n"
+        if args[0] == "rev-list":
+            return "1\n"
+        if args[0] == "log":
+            return "\x1e" + "a" * 40 + "\x00" + self.message + "\n"
+        raise AssertionError(args)
+
+
+class HookEnforcementTest(unittest.TestCase):
+    def test_make_help_lists_every_phony_target(self) -> None:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        block = re.search(r"(?m)^\.PHONY:(.*?)(?=^\S)", makefile, re.S)
+        self.assertIsNotNone(block)
+        targets = [
+            token
+            for token in block.group(0).replace("\\", " ").split()
+            if token != ".PHONY:"
+        ]
+        output = run(["make", "help"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        listed = {line.split()[0] for line in output.splitlines() if line.strip()}
+        for target in targets:
+            self.assertIn(target, listed, f"make help does not list {target}")
+
+    def test_make_targets_pass_free_form_values_as_literal_arguments(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TemporaryRepository(Path(tmp))
+            message = repo.root / 'msg$(shell touch PWNED_MSG)";.txt'
+            message.write_text("feat(test): add thing\n", encoding="utf-8")
+            result = repo.hook("commit-msg", str(message))
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertFalse((repo.root / "PWNED_MSG").exists())
+
+            ref = 'feature/x";$(shell touch PWNED_REF)'
+            result = repo.make("lifecycle-deleted-ref", env={"REF": ref})
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertFalse((repo.root / "PWNED_REF").exists())
+            self.assertIn(ref, result.stdout)
+
+    def test_make_hooks_delegates_to_bootstrap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TemporaryRepository(Path(tmp))
+            result = repo.make("hooks")
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual(".githooks\n", repo.git("config", "--get", "core.hooksPath"))
+
+    def test_commit_msg_hook_enforces_conventional_commits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TemporaryRepository(Path(tmp))
+            bad = repo.root / "bad.txt"
+            bad.write_text("bad message\n", encoding="utf-8")
+            result = repo.hook("commit-msg", str(bad))
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("Conventional Commits", result.stderr)
+
+            good = repo.root / "good.txt"
+            good.write_text("feat(test): add thing\n", encoding="utf-8")
+            result = repo.hook("commit-msg", str(good))
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_pre_commit_hook_enforces_branch_and_python_rules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TemporaryRepository(Path(tmp))
+            repo.commit("chore: init", {"base.txt": "base\n"})
+            repo.git("checkout", "-q", "-b", "feature/hook-test")
+            (repo.root / "clean.py").write_text("class Clean:\n    pass\n", encoding="utf-8")
+            repo.git("add", "clean.py")
+            result = repo.hook("pre-commit")
+            self.assertEqual(0, result.returncode, result.stderr)
+
+            (repo.root / "bad.py").write_text("def bad():\n    pass\n", encoding="utf-8")
+            repo.git("add", "bad.py")
+            result = repo.hook("pre-commit")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("PY101", result.stderr)
+
+            repo.git("reset", "-q", "--", "bad.py")
+            (repo.root / "bad.py").unlink()
+            repo.git("checkout", "-q", "-b", "not-a-gitflow-branch")
+            result = repo.hook("pre-commit")
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("not a Git Flow branch name", result.stderr)
+
+    def test_pre_push_hook_gates_current_branch_and_protected_refs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = TemporaryRepository(Path(tmp))
+            repo.commit("chore: init", {"base.txt": "base\n"})
+            repo.git("branch", "develop")
+            repo.git("checkout", "-q", "-b", "feature/good")
+            repo.commit("feat: good", {"good.txt": "good\n"})
+            push = "refs/heads/feature/good {sha} refs/heads/feature/good {zero}\n"
+            line = push.format(sha="a" * 40, zero="0" * 40)
+            result = repo.hook("pre-push", input_text=line)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+            repo.commit("bad message", {"bad.txt": "bad\n"})
+            result = repo.hook("pre-push", input_text=line)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn("Conventional Commits", result.stderr)
+
+            repo.git("checkout", "-q", "-b", "feature/other", "develop")
+            result = repo.hook("pre-push", input_text=line)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+            protected = "refs/heads/main {sha} refs/heads/main {zero}\n".format(
+                sha="b" * 40, zero="0" * 40
+            )
+            result = repo.hook("pre-push", input_text=protected)
+            self.assertEqual(0, result.returncode, result.stderr)
+
+    def test_pre_push_unit_covers_deletion_and_non_deletion(self) -> None:
+        with (ROOT / "gitflow.toml").open("rb") as fh:
+            rules = tomllib.load(fh)
+        zero = "0" * 40
+        one = "1" * 40
+        deletion = f"delete {zero} refs/heads/{{branch}} {one}\n"
+        branch_push = (
+            f"refs/heads/feature/good {one} refs/heads/feature/good {zero}\n"
+        )
+        cases = [
+            (deletion.format(branch="release/0.1.0"), "feature/good", "feat: ok", 1),
+            (deletion.format(branch="support/1.x"), "feature/good", "feat: ok", 0),
+            (branch_push, "feature/good", "feat: ok", 0),
+            (branch_push, "feature/good", "bad message", 1),
+            (branch_push, "feature/other", "bad message", 0),
+            (branch_push, None, "bad message", 0),
+            (
+                f"refs/heads/main {one} refs/heads/main {zero}\n",
+                "feature/good",
+                "bad message",
+                0,
+            ),
+        ]
+        for stdin_text, current, message, expected in cases:
+            linter = lint_git.Linter(rules, StubGitClient(current, message))
+            with (
+                mock.patch.object(sys, "stdin", io.StringIO(stdin_text)),
+                redirect_stdout(io.StringIO()),
+                redirect_stderr(io.StringIO()),
+            ):
+                rc = linter.pre_push(lint_git.argparse.Namespace())
+            self.assertEqual(expected, rc, (stdin_text, current, message))
 
 
 class InMemoryGitHubGateway:
@@ -119,6 +324,7 @@ class BranchRulesTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             run(["git", "init", "-q", "-b", "main"], cwd=root, check=True)
+            (root / "Makefile").write_text((ROOT / "Makefile").read_text(encoding="utf-8"), encoding="utf-8")
             lib_dir = root / ".githooks" / "lib"
             lib_dir.mkdir(parents=True)
             (lib_dir / "lint_git.py").write_text(LINT_GIT_PATH.read_text(encoding="utf-8"), encoding="utf-8")

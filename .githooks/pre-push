@@ -1,33 +1,6 @@
 #!/bin/sh
-# Check pushed branch names; check commits/base for the current topic branch.
-# Protected branches are enforced by GitHub rulesets.
-set -eu
+# Gate pushed branches and commit messages against gitflow.toml rules.
+set -u
 repo_root=$(git rev-parse --show-toplevel)
-current_branch=$(git branch --show-current 2>/dev/null || true)
-linter="$repo_root/.githooks/lib/lint_git.py"
-
-while read -r _local_ref _local_sha remote_ref _remote_sha; do
-    branch=${remote_ref#refs/heads/}
-    # local sha of all zeros means a branch deletion: short-lived and protected
-    # branches are lifecycle-managed, never deleted manually.
-    case "$_local_sha" in *[!0]*)
-        case "$remote_ref" in
-            refs/heads/*)
-                python3 "$linter" branch "$branch" --allow-protected || exit 1
-                if ! python3 "$linter" branch "$branch" --protected-only >/dev/null 2>&1; then
-                    if [ "$branch" = "$current_branch" ]; then
-                        python3 "$linter" check --branch "$branch" || exit 1
-                    fi
-                fi
-                ;;
-        esac
-        ;;
-    *)
-        case "$remote_ref" in
-            refs/heads/*)
-                python3 "$linter" deletion "$branch" || exit 1
-                ;;
-        esac
-        ;;
-    esac
-done
+make -s --no-print-directory -C "$repo_root" hook-pre-push || exit 1
+exit 0

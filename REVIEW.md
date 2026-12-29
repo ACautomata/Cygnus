@@ -25,13 +25,14 @@ Copy the receipt at the end of the patch only after reading the entire patch.
   all instances. Include fresh evidence for a recurrence. Omit dismissed issues.
 - Do not repeat outstanding findings unless there is new evidence. Only mark an
   open ID verified when the patch proves ALL affected instances fixed. Explain
-  that proof. Omission or a partial fix is never proof. Never dismiss a finding.
+  that proof. Omission or a partial fix is never proof. Never dismiss a finding
+  on your own; dismissal is a maintainer `/review dismiss` decision.
 - Set verdict to blocked exactly when reporting at least one blocker in this
   response. Otherwise use clear. Historical blockers are tracked separately.
 
 ## Cygnus
 
-- Flag training-server submissions from any branch outside `release/<x.y.z>`. Match the release SHA to the run evidence before approving an experimental release.
+- Flag training-server submissions from any branch outside `release/<x.y.z>` (or `release/<issue>-<slug>`). Match the release SHA to the run evidence before approving an experimental release.
 - Follow changed training behavior through driver and worker processes. Distinguish CPU checks from accelerator evidence.
 - Use `docs/agents/gradient-policy-formalization.md` when a change adds or revises a gradient-policy claim.
-- Exercise behavior in tests. Do not add checks of documentation content or layout.
+- Exercise behavior in tests.

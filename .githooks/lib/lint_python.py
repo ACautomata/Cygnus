@@ -16,9 +16,9 @@ Checks Python OOP/composition rules with Python's AST (pure structural analysis,
     PY603  Rule 6: imports inside functions, methods or class bodies
 
 Usage:
-    lint_python.py                        # check repo .py files (working tree)
-    lint_python.py --staged               # check staged .py blobs from the git index
-    lint_python.py path/to/file.py ...    # check specific working-tree files
+    .githooks/lib/lint_python.py                        # check repo .py files (working tree)
+    .githooks/lib/lint_python.py --staged               # check staged .py blobs from the git index
+    .githooks/lib/lint_python.py path/to/file.py ...    # check specific working-tree files
 """
 
 from __future__ import annotations
@@ -313,11 +313,6 @@ class ModuleChecker:
         for node in ast.walk(self.module.tree):
             if not isinstance(node, DEF_NODES):
                 continue
-            if self.module.path.startswith("tests/") and (
-                node.name.startswith(("test_", "pytest_"))
-                or any(ast.unparse(d).split("(")[0] == "pytest.fixture" for d in node.decorator_list)
-            ):
-                continue
             if node.name == "main":
                 continue
             if not self.has_ancestor(node, (ast.ClassDef,)) and not self.has_ancestor(node, FUNCTION_NODES):
@@ -390,9 +385,6 @@ class ModuleChecker:
         return self.config.matches_base(canonical, self.config.allowed_bases)
 
     def check_inheritance(self, cls: ast.ClassDef) -> None:
-        # Before StrEnum (Python 3.11), string enums use str as their value type.
-        if len(cls.bases) == 2 and tuple(map(self.module.resolve, cls.bases)) == ("str", "enum.Enum"):
-            return
         for base_node in cls.bases:
             canonical = self.module.resolve(base_node)
             raw = ast.unparse(base_node)
