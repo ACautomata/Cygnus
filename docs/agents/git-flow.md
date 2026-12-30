@@ -11,21 +11,11 @@ Git Flow 分支模型、分支命名正则与长度（≤72）、Conventional Co
   - `python3 <plugin-cache>/cli.py gitflow check`（另支持 `branch`、`target`、`message`、`pull-request`、`push` 子命令；退出码 0 通过、1 规则违规、2 环境错误）。
 - 本地 Git 强制改由两层执行，仓库不再维护本地 git hooks 或自研 Git linter：本地会话由 Sagittarius 插件 PreToolUse hook 拦截（分支名、保护分支禁直提、Conventional Commits、禁删短期分支、推送 refspec 与提交 Python AST 检查）；CI 由 `.github/workflows/git-flow-lint.yml`（job `git-flow`，调用 `.github/sagittarius/pr_lint.py`）执行。
 
-## 分支与合并速查
+## 分支与合并规则
 
-| 分支 | 起点 | PR 目标与方式 | 命名 |
-| --- | --- | --- | --- |
-| `feature/*`（推荐 `feature/issue-<N>-<slug>`） | `develop` | PR 到 `develop`，squash | `feature/<kebab-case>` |
-| `release/<x.y.z>`（仅三段数字 semver，不带 `v`） | `develop` | PR 到 `main`，squash；合入后打 `v<x.y.z>` tag | 严格 semver |
-| `hotfix/<x.y.z>`（仅三段数字 semver） | `main` | PR 到 `main`，squash；合入后打 `v<x.y.z>` tag | 严格 semver |
-| `support/<major>.x` | `main` | 长期维护分支，不并入 `develop`、不自动删除 | `<major>.x` |
+通用分支命名正则与长度、分支起点与 PR 流向、合并方式（squash / merge commit）、issue 链接格式、短期分支自动回收、保护分支与 worktree 远端映射均**不在本文复制**，一律以 `/sagittarius:gitflow` skill 与插件 `gitflow check` / `pr_lint.py` 为准。
 
-Cygnus 补充约束（与插件一致或为本仓特有）：
-
-- PR 正文必须在 **HTML 注释之外的可见文本** 中包含 issue 引用：普通 PR 用 `Closes #N` 或完整 issue URL；`main` → `develop` 同步 PR 与尚未完成验收的实验 PR 用 `Refs <完整 issue URL>`（同步 PR 正文引用 issue URL 满足链接规则且不误关 issue）。
-- `main` → `develop` 同步 PR（head 恰为 `main`、base 恰为 `develop`）必须 **merge commit** 合并；feature/release/hotfix PR 用 **squash**（不带 `--delete-branch`）。
-- 短期分支只由 `issue-branch-lifecycle.yml`（runner `.github/sagittarius/lifecycle.py`）在所有关联 issue 关闭且无 open PR 后自动删除；误删看门狗按插件规则恢复仍绑定 OPEN issue 的分支。禁止手动删远端短期分支；本地引用可用 `git branch -D` 清理。仓库 `delete_branch_on_merge` 由 `/sagittarius:init` 保持 `false`。
-- `main` 与 `develop` 是受保护分支：不直提、不直推、不手动删除。原生隔离 worktree 的本地 `worktree-*` 分支可按插件约定提交，但推远端必须用 `git push origin HEAD:refs/heads/feature/issue-<N>-<slug>`，PR `--head` 指向该合规远端分支。
+Cygnus 特有约束（仅实验相关）：见下节「Cygnus 实验预发布」。其中实验相关的 issue 关闭时机（验收前用 `Refs <完整 issue URL>` 关联、不提前关闭实验票据）与训练来源分支要求（必须 semver `release/<x.y.z>`）为本仓特有规则。
 
 ## Cygnus 实验预发布（仓库特有）
 
@@ -34,7 +24,7 @@ Cygnus 补充约束（与插件一致或为本仓特有）：
 1. 在 `feature/*` 完成开发、测试、计划生成和只读预检，通过 PR 合入 `develop`。禁止从 feature 分支直接提交实验。
 2. 从 `develop` 切出 `release/<x.y.z>` 并推送，建立面向 `main` 的发布 PR 并关联实验 issue。实验验收前用 `Refs <完整 issue URL>`，不要提前关闭实验票据。
 3. 提交服务器前在干净的 release 工作树执行 `uv run poe check-experiment-release`，将输出的分支与完整 SHA 记入发布 PR，只提交该版本。服务器使用同一 release 分支或按该 SHA 固定检出（本地需已 fetch 对应远端引用）。训练启动器会在创建运行目录前复查。
-4. 在发布 PR 中记录运行 ID、证据及验收结论。代码变化后更新 release 提交并重新验证受影响的实验。验收后按上表合入 `main`、打 `v<x.y.z>` tag，并开 `main` → `develop` 同步 PR（merge commit，`Refs <issue URL>`）。
+4. 在发布 PR 中记录运行 ID、证据及验收结论。代码变化后更新 release 提交并重新验证受影响的实验。验收后按 `/sagittarius:gitflow` 的 release 流程合入 `main`、打 `v<x.y.z>` tag，并开 `main` → `develop` 同步 PR（merge commit，正文用 `Refs <完整 issue URL>`）。
 
 ## CI 审查与 `@claude` 入口
 
