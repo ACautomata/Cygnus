@@ -125,13 +125,18 @@ class BootstrapRepoTest(unittest.TestCase):
                 self.assertNotIn("secret", cmd)
 
     def test_execute_calls_labels_and_plugins_only(self) -> None:
-        b = self.make_bootstrapper()
-        with (
-            mock.patch.object(bootstrap_repo.Bootstrapper, "step_labels") as labels,
-            mock.patch.object(bootstrap_repo.Bootstrapper, "step_plugins") as plugins,
-            mock.patch("builtins.print"),
-        ):
-            self.assertEqual(0, b.execute())
+        with tempfile.TemporaryDirectory() as tmp:
+            state_file = Path(tmp) / "cygnus-bootstrap-state.json"
+            b = self.make_bootstrapper()
+            with (
+                mock.patch.object(bootstrap_repo.Bootstrapper, "state_path", return_value=state_file),
+                mock.patch.object(bootstrap_repo.Bootstrapper, "step_labels") as labels,
+                mock.patch.object(bootstrap_repo.Bootstrapper, "step_plugins") as plugins,
+                mock.patch("builtins.print"),
+            ):
+                self.assertEqual(0, b.execute())
+            self.assertTrue(state_file.is_file())
+            self.assertEqual({}, json.loads(state_file.read_text(encoding="utf-8")))
         labels.assert_called_once_with()
         plugins.assert_called_once_with()
 
