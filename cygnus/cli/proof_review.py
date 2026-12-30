@@ -31,6 +31,7 @@ class ProofReview:
         "proofs/lean-toolchain", "proofs/lake-manifest.json", "proofs/lakefile.toml",
         "proofs/lakefile.lean", "proofs/Frontier.lean", "tests/test_proof_sources.py",
         "tests/test_validate.py",
+        "__init__.py",  # pytest imports parent packages during collection.
     }
     GATES = {
         f"cygnus/cli/{name}.py": f"gate.{name}"
@@ -164,6 +165,8 @@ class ProofReview:
             result.append({"id": self.GATES[path], "kinds": ["gate_source"], "path": path})
         for path in sorted(paths):
             if (Path(path).name in self.TEST_INFRA or path in self.PROOF_INPUTS
+                    or (path.startswith(("cygnus/", "proofs/", "tests/"))
+                        and path.endswith("/__init__.py"))
                     or re.fullmatch(r"tests/audit/test_frontier_[^/]+\.py", path)):
                 result.append({"id": "gate." + path.replace("/", "."),
                                "kinds": ["test_infra"], "path": path})

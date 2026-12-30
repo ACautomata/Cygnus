@@ -366,6 +366,42 @@ class TestProofReview(unittest.TestCase):
         pr.data["reviews"] = [pr.approval()]
         assert pr.report(0)["passed"]
 
+    def test_package_initializer_alone_needs_its_own_explanation_and_current_approval(self):
+        for filename, change_id in (
+            ("cygnus/__init__.py", "gate.cygnus.__init__.py"),
+            ("cygnus/cli/__init__.py", "gate.cygnus.cli.__init__.py"),
+        ):
+            with self.subTest(filename=filename):
+                root = self._reward_repo()
+                pr = PullRequest(root)
+                with (root / filename).open("a") as stream:
+                    stream.write("\nPACKAGE_MARKER = True\n")
+                pr.commit()
+                pr.data["reviews"] = [pr.approval()]
+                pr.data["body"] = "Proof-review: gate.unknown | marker only | https://example.org/check"
+                report = pr.report()
+                assert report["unexplained"] == [change_id]
+                assert report["errors"] == ["missing rationale or evidence"]
+                pr.data["body"] = f"Proof-review: {change_id} | marker only | https://example.org/check"
+                pr.data["reviews"] = []
+                assert pr.report()["errors"] == ["missing independent approval for current head"]
+                pr.data["reviews"] = [pr.approval()]
+                assert pr.report(0)["passed"]
+
+    def test_added_and_removed_package_initializers_in_proof_inputs_require_review(self):
+        root = self._reward_repo()
+        pr = PullRequest(root)
+        (root / "cygnus/reward/__init__.py").unlink()
+        for package in (".", "proofs", "proofs/tools", "tests", "tests/reward", "tests/audit", "examples"):
+            (root / package).mkdir(exist_ok=True)
+            (root / package / "__init__.py").touch()
+        pr.commit()
+        assert set(pr.report()["unexplained"]) == {
+            "gate.__init__.py", "gate.cygnus.reward.__init__.py", "gate.proofs.__init__.py",
+            "gate.proofs.tools.__init__.py", "gate.tests.__init__.py",
+            "gate.tests.reward.__init__.py", "gate.tests.audit.__init__.py",
+        }
+
     def test_new_validation_workflow_requires_review(self):
         reward_repo = self._reward_repo()
         pr = PullRequest(reward_repo)

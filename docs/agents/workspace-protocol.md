@@ -202,6 +202,10 @@ slashes with dots, as in `gate.uv.lock` or `gate.tests.conftest.py`.
 
 - Any `conftest.py`, pytest configuration, `uv.lock`, `uv.toml` or
   `.python-version` (`gate..python-version` at the repository root)
+- Any addition, edit or removal of `__init__.py` at the repository root or
+  under `cygnus/`, `proofs/` or `tests/` (for example, `gate.cygnus.cli.__init__.py`).
+  Python can run these files while loading the CLI, bindings, proof tools
+  or tests.
 - The Lean toolchain and build inputs in `proofs/` including `lean-toolchain`,
   `lake-manifest.json`, `lakefile.toml`, `lakefile.lean` and `Frontier.lean`
 - The shared proof fixture in `tests/test_validate.py`, the source audit in
