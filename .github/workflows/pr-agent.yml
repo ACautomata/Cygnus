@@ -4,9 +4,8 @@ name: PR Agent
 # `synchronize` reviews the complete PR diff after each push, rather than spending one
 # model call per individual commit in that push. Draft PRs are skipped.
 #
-# The structured review and its one-day gate artifact are read directly by proof
-# approval in validate.yml (cygnus.cli.proof_approval / proof_review) via the Actions
-# API. It deliberately does not publish a GitHub PR approval or merge the PR.
+# The structured review output is the machine-readable gate for claude-review.yml.
+# It deliberately does not publish a merge approval or merge the PR.
 
 on:
   pull_request:
@@ -90,8 +89,7 @@ jobs:
           pr_reviewer.enable_large_pr_chunking: "true"
           pr_reviewer.max_number_of_calls: "3"
 
-  # Publish the review-gate artifact read directly by proof approval in validate.yml
-  # via the Actions API (not a follow-on event trigger). No executable content,
+  # Publish only data for the following workflow_run. No executable content,
   # credentials, model logs, or arbitrary PR files are included in this artifact.
   clean-review-gate:
     name: Validate clean structured review
