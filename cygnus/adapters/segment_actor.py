@@ -14,6 +14,8 @@ import math
 import os
 from typing import Any, Mapping, Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.segment_loss_update import SegmentUpdateTelemetryLog
 
 SEGMENT_TYPES = ("solve", "scoring")
@@ -21,10 +23,48 @@ SEGMENT_LOSS_MODE = "joint_token_mean"
 SEGMENT_LOSS_MODE_ENV = "CYGNUS_SEGMENT_LOSS_MODE"
 SCORING_LOSS_WEIGHT_ENV = "CYGNUS_SCORING_LOSS_WEIGHT"
 
+_DISJOINT_GRADIENT_CONDITIONS = (
+    Condition("domain", "Single replica (dp_size = 1), plain tensors only. Excludes averaged FSDP shards."),
+    Condition("support", "Equal-length solve and scoring gradients in the same coordinate order with disjoint supports."),
+    Condition("joint", "Unit scoring weight with no other gradient terms, so the joint gradient is solve + scoring."),
+    Condition("precision", "Finite witnesses with exactly representable float32 coordinates, squares and sums."),
+)
+_SINGLE_REPLICA_NORM_CONDITIONS = (
+    *_DISJOINT_GRADIENT_CONDITIONS,
+    Condition("norm", "All three square roots are exact on the disjoint witnesses."),
+    Condition("hjoint", "Disjoint supports give jointSquare = (localSolveSquare + localScoringSquare) / 1."),
+)
+_GRADIENT_NORM_TESTS = (
+    "tests/adapters/test_segment_actor.py::TestSegmentActor::test_disjoint_segment_gradient_squares",
+    "tests/adapters/test_segment_actor.py::TestSegmentActor::test_chunked_disjoint_segment_gradient_squares",
+    "tests/adapters/test_segment_actor.py::TestSegmentActor::test_direct_segment_gradient_norms_measure_real_shared_parameters",
+)
+
 
 class SegmentMiniBatchNormalizer:
     """Compute the two global mini-batch token denominators before splitting."""
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_microbatch_token_mean_invariant",
+        ),
+        relation=Relation(
+            id="training.segment_actor.prepare.segment_microbatch_token_mean_invariant",
+            property="Supply a common per-segment denominator before splitting.",
+            conditions=(Condition("domain", "joint_token_mean mode, fixed global effective counts."),),
+            mapping={
+                "left": "first microbatch",
+                "right": "remaining microbatch",
+                "denominator": "global loss_mask count per segment",
+            },
+            tests=(
+                "tests/adapters/test_segment_actor.py::TestSegmentActor::test_minibatch_preparation_counts_segment_masks_before_microbatch_split",
+                "tests/adapters/test_segment_actor.py::TestSegmentActor::test_nontensor_denominators_survive_preparation_and_dp_averaging",
+            ),
+        ),
+    )
     def prepare(self, data: Any, dp_group: Any) -> None:
         if os.environ.get(SEGMENT_LOSS_MODE_ENV) != SEGMENT_LOSS_MODE:
             return
@@ -161,6 +201,25 @@ class DirectSegmentGradientEvidence:
         self._parameters = []
         self._original = []
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_gradient_dp_square_scale",
+        ),
+        relation=Relation(
+            id="training.segment_actor.measure.segment_gradient_dp_square_scale",
+            property="The recorded joint norm squared equals the sum of the two recorded segment norms squared.",
+            conditions=_SINGLE_REPLICA_NORM_CONDITIONS,
+            mapping={
+                "dp": "recorded dp_size = 1",
+                "localSolveSquare": "metrics['segment/solve/gradient_norm'] ** 2",
+                "localScoringSquare": "metrics['segment/scoring/gradient_norm'] ** 2",
+                "jointSquare": "metrics['segment/joint/gradient_norm'] ** 2 after joint backward",
+            },
+            tests=_GRADIENT_NORM_TESTS,
+        ),
+    )
     def record(
         self,
         parameters: Sequence[Any],
@@ -233,6 +292,26 @@ class DirectSegmentGradientEvidence:
     CHUNK_ELEMENTS = 16 * 1024 * 1024
 
     @staticmethod
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_disjoint_gradient_square_sum",
+        ),
+        relation=Relation(
+            id="training.segment_actor.square_sum.segment_disjoint_gradient_square_sum",
+            property="The chunked sum of squares of the joint tensor equals the two segment sums of squares added together.",
+            conditions=_DISJOINT_GRADIENT_CONDITIONS,
+            mapping={
+                "solve": "flattened solve tensor passed to _square_sum",
+                "scoring": "flattened scoring tensor passed to _square_sum",
+                "solve.zip scoring": "coordinate pairs whose sums form the joint tensor passed to _square_sum",
+            },
+            tests=(
+                "tests/adapters/test_segment_actor.py::TestSegmentActor::test_chunked_disjoint_segment_gradient_squares",
+            ),
+        ),
+    )
     def _square_sum(torch: Any, tensor: Any) -> Any:
         tensor = tensor.detach()
         if tensor.numel() == 0:
@@ -250,6 +329,25 @@ class DirectSegmentGradientEvidence:
         return total
 
     @staticmethod
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_gradient_dp_square_scale",
+        ),
+        relation=Relation(
+            id="training.segment_actor.norm.segment_gradient_dp_square_scale",
+            property="Squaring the joint gradient norm gives the sum of the two squared segment norms.",
+            conditions=_SINGLE_REPLICA_NORM_CONDITIONS,
+            mapping={
+                "dp": "dp_size = 1 in all three calls",
+                "localSolveSquare": "_norm on accumulated solve gradients, squared",
+                "localScoringSquare": "_norm on accumulated scoring gradients, squared",
+                "jointSquare": "_norm on parameter.grad after joint backward, squared",
+            },
+            tests=_GRADIENT_NORM_TESTS,
+        ),
+    )
     def _norm(
         torch: Any,
         gradients: Sequence[Any],
@@ -333,6 +431,26 @@ class JointSegmentActorLoss:
         self.metric_module = metric_module
         self.trace = trace or SegmentLossTrace()
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_microbatch_numerator_concat",
+        ),
+        relation=Relation(
+            id="training.segment_actor.compute.segment_microbatch_numerator_concat",
+            property="Masked token sums add across microbatches before normalization.",
+            conditions=(Condition("domain", "Same segment and PPO surrogate, common global normalization."),),
+            mapping={
+                "left": "first microbatch",
+                "right": "remaining microbatch",
+            },
+            tests=(
+                "tests/adapters/test_segment_actor.py::TestSegmentActor::test_unequal_micro_batches_accumulate_one_global_token_mean",
+                "tests/adapters/test_segment_actor.py::TestSegmentActor::test_invalid_scoring_rows_add_no_tokens_or_gradient",
+            ),
+        ),
+    )
     def compute(
         self,
         *,

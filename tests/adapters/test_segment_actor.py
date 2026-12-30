@@ -579,6 +579,46 @@ class TestSegmentActor(unittest.TestCase):
 
         assert "segment_gradient_terms" not in metrics
 
+    def test_disjoint_segment_gradient_squares(self):
+        parameter = torch.nn.Parameter(torch.tensor([1.0, 1.0]))
+        solve = 3 * parameter[0]
+        scoring = -4 * parameter[1]
+        evidence = DirectSegmentGradientEvidenceFixture().measure(
+            parameter, solve, scoring, self._tmp_path()
+        )
+        assert evidence["dp_size"] == 1
+        assert parameter.grad.tolist() == [3.0, -4.0]
+        metrics = evidence["metrics"]
+        assert metrics["segment/solve/gradient_norm"] ** 2 == 9
+        assert metrics["segment/scoring/gradient_norm"] ** 2 == 16
+        assert metrics["segment/joint/gradient_norm"] ** 2 == 25
+
+    def test_chunked_disjoint_segment_gradient_squares(self):
+        # Two rows per chunk and a one-row tail. Moving 12 onto 9 adds
+        # the cross term 2 * 9 * 12 without changing either segment norm.
+        solve = torch.zeros(5, 2)
+        solve[1, 1], solve[2, 0] = 9, -12
+        for position, expected_joint in [((0, 0), 625), ((1, 1), 841)]:
+            scoring = torch.zeros_like(solve)
+            scoring[position], scoring[4, 1] = 12, -16
+            parameter = torch.nn.Parameter(torch.ones_like(solve))
+            with patch.object(DirectSegmentGradientEvidence, "CHUNK_ELEMENTS", 4):
+                evidence = DirectSegmentGradientEvidenceFixture().measure(
+                    parameter,
+                    (parameter * solve).sum(),
+                    (parameter * scoring).sum(),
+                    self._tmp_path(),
+                )
+            metrics = evidence["metrics"]
+            solve_square = metrics["segment/solve/gradient_norm"] ** 2
+            scoring_square = metrics["segment/scoring/gradient_norm"] ** 2
+            joint_square = metrics["segment/joint/gradient_norm"] ** 2
+            assert (solve_square, scoring_square, joint_square) == (225, 400, expected_joint)
+            if position == (0, 0):
+                assert joint_square == solve_square + scoring_square
+            else:
+                assert joint_square != solve_square + scoring_square
+
     def test_direct_segment_gradient_norms_measure_real_shared_parameters(self):
         tmp_path = self._tmp_path()
         parameter = torch.nn.Parameter(torch.tensor([3.0, 4.0]))

@@ -6,6 +6,7 @@ instance, personal worktree, or GitHub write access.
 """
 
 from __future__ import annotations
+import ast
 import unittest
 import tempfile
 import importlib.util
@@ -16,6 +17,9 @@ import sys
 from pathlib import Path
 import pytest
 import yaml
+
+from cygnus.cli.proof_inventory import PythonTargets
+
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / '.github' / 'scripts' / 'validate.py'
 WORKFLOW = ROOT / '.github' / 'workflows' / 'validate.yml'
@@ -35,8 +39,63 @@ class FacadeHarness:
             shutil.copy(ROOT / '.github' / 'scripts' / name, root / '.github' / 'scripts' / name)
         (root / 'cygnus' / 'cli').mkdir(parents=True)
         shutil.copy(ROOT / 'cygnus' / '__init__.py', root / 'cygnus' / '__init__.py')
-        for name in ('__init__.py', 'reward_identity.py'):
+        for name in (
+            "__init__.py", "reward_identity.py", "proof_bindings.py", "proof_inventory.py",
+            "proof_review.py", "proof_approval.py", "proof_policy.py",
+        ):
             shutil.copy(ROOT / 'cygnus' / 'cli' / name, root / 'cygnus' / 'cli' / name)
+        return root
+
+    def make_reward_repo(self, tmp_path: Path) -> Path:
+        root = self.make_root(tmp_path)
+        for relative in (
+            "proofs/lakefile.toml",
+            "proofs/Frontier/Bridge/RewardIdentity.lean",
+            "cygnus/__init__.py",
+            "cygnus/reward/__init__.py",
+            "cygnus/reward/formula.py",
+            "cygnus/reward/model.py",
+            "cygnus/reward/shape.py",
+            "tests/reward/test_reward_identity.py",
+        ):
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / relative, target)
+        # Keep the pilot fixture limited to the reward identity. The shape methods
+        # also carry confidence checks whose tests and Lean modules live elsewhere.
+        shape = root / "cygnus/reward/shape.py"
+        lines = shape.read_text().splitlines(keepends=True)
+        for node in ast.walk(ast.parse(shape.read_text())):
+            for decorator in getattr(node, "decorator_list", ()):
+                if isinstance(decorator, ast.Call) and ast.unparse(decorator.func) == "check":
+                    for index in range(decorator.lineno - 1, decorator.end_lineno):
+                        lines[index] = ""
+        shape.write_text("".join(lines))
+        helpers = [
+            name
+            for source in (root / "cygnus").rglob("*.py")
+            if source != root / "cygnus/reward/formula.py"
+            for name in PythonTargets(
+                ".".join(source.relative_to(root).with_suffix("").parts).removesuffix(".__init__")
+            ).collect(ast.parse(source.read_text()))
+        ]
+        policy = {
+            "python": [
+                {"owner": "#239", "reason": "Pilot reward formula", "targets": [
+                    "cygnus.reward.formula.RewardFormula.brier_term",
+                    "cygnus.reward.formula.RewardFormula.compose",
+                ]},
+                {"owner": None, "reason": "Supporting fixture types", "targets": helpers},
+            ],
+            "lean": [
+                {"owner": "#239", "reason": "Pilot identity",
+                 "targets": ["Frontier.est_reward_simplify_of_valid"]},
+                {"owner": None, "reason": "Expectation bridge outside pilot",
+                 "targets": ["Frontier.est_reward_expectation_bridge"]},
+            ],
+        }
+        (root / "cygnus/cli/proof_policy.json").write_text(json.dumps(policy))
+        self.init_git_repo(root)
         return root
 
     def run_facade(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -68,35 +127,6 @@ class TestMovedEntrypoints(unittest.TestCase):
         self.addCleanup(tmp_dir.cleanup)
         return Path(tmp_dir.name).resolve()
 
-    def _make_reward_repo(self) -> Path:
-        root = FacadeHarness().make_root(self._make_tmp_path())
-        for relative in ('cygnus/__init__.py', 'cygnus/cli/__init__.py', 'cygnus/cli/reward_identity.py', 'cygnus/reward/__init__.py', 'cygnus/reward/formula.py', 'cygnus/reward/model.py', 'cygnus/reward/shape.py', 'tests/reward/test_reward_identity.py'):
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, target)
-        FacadeHarness().init_git_repo(root)
-        return root
-
-    def _make_wrong_weight_repo(self) -> Path:
-        root = self._make_reward_repo()
-        source = root / 'cygnus/reward/shape.py'
-        original = source.read_text()
-        mutant = original.replace('self.brier_coefficient,', '0.25,', 1)
-        assert mutant != original
-        source.write_text(mutant)
-        return root
-
-    def _make_reward_checkout(self) -> Path:
-        root = self._make_reward_repo()
-        for path in ('proofs/lakefile.toml', 'proofs/Frontier/Bridge/RewardIdentity.lean'):
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / path, root / path)
-        (root / 'git').symlink_to(shutil.which('git'))
-        monkeypatch = pytest.MonkeyPatch()
-        self.addCleanup(monkeypatch.undo)
-        monkeypatch.setenv('PATH', str(root))
-        return root
-
     def test_ticket_selects_governance_and_proof_suites(self) -> None:
         tmp_path = self._make_tmp_path()
         harness = FacadeHarness()
@@ -124,29 +154,8 @@ class TestValidate(unittest.TestCase):
         self.addCleanup(tmp_dir.cleanup)
         return Path(tmp_dir.name).resolve()
 
-    def _make_reward_repo(self) -> Path:
-        root = FacadeHarness().make_root(self._make_tmp_path())
-        for relative in ('cygnus/__init__.py', 'cygnus/cli/__init__.py', 'cygnus/cli/reward_identity.py', 'cygnus/reward/__init__.py', 'cygnus/reward/formula.py', 'cygnus/reward/model.py', 'cygnus/reward/shape.py', 'tests/reward/test_reward_identity.py'):
-            target = root / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(ROOT / relative, target)
-        FacadeHarness().init_git_repo(root)
-        return root
-
-    def _make_wrong_weight_repo(self) -> Path:
-        root = self._make_reward_repo()
-        source = root / 'cygnus/reward/shape.py'
-        original = source.read_text()
-        mutant = original.replace('self.brier_coefficient,', '0.25,', 1)
-        assert mutant != original
-        source.write_text(mutant)
-        return root
-
     def _make_reward_checkout(self) -> Path:
-        root = self._make_reward_repo()
-        for path in ('proofs/lakefile.toml', 'proofs/Frontier/Bridge/RewardIdentity.lean'):
-            (root / path).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(ROOT / path, root / path)
+        root = FacadeHarness().make_reward_repo(self._make_tmp_path())
         (root / 'git').symlink_to(shutil.which('git'))
         monkeypatch = pytest.MonkeyPatch()
         self.addCleanup(monkeypatch.undo)
@@ -315,22 +324,35 @@ class TestValidate(unittest.TestCase):
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding='utf-8'))
         triggers = workflow.get('on', workflow.get(True))
         assert 'pull_request' in triggers
-        jobs = workflow['jobs']
-        assert {job.get('name', key) for key, job in jobs.items()} == full_checks - {'reward-identity'}
-        proof_steps = jobs['proof']['steps']
-        assert proof_steps[0]['with']['ref'] == '${{ github.event.pull_request.head.sha }}'
-        assert any(('--scope full --check reward-identity' in step.get('run', '') and step['if'] == '${{ !cancelled() }}' for step in proof_steps))
-        assert any((step.get('uses', '').startswith('actions/upload-artifact@') and step['if'] == 'always()' and (step['with']['path'] == 'reports/reward-identity.json') for step in proof_steps))
+        jobs = workflow["jobs"]
+        # The required proof job aggregates review with both checks run in proof-build.
+        expected_jobs = (full_checks - {"reward-identity"}) | {"proof-build"}
+        assert {job.get("name", key) for key, job in jobs.items()} == expected_jobs
+        proof_steps = jobs["proof-build"]["steps"]
+        assert proof_steps[0]["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
+        assert any(
+            "--scope full --check reward-identity" in step.get("run", "")
+            and step["if"] == "${{ !cancelled() }}"
+            for step in proof_steps
+        )
         for key, job in jobs.items():
-            name = job.get('name', key)
-            assert name in STABLE_CHECKS
-            steps = job['steps']
-            runs = [step.get('run', '') for step in steps]
-            assert any(('uv sync' in command for command in runs)), name
-            assert any(('uv run python .github/scripts/validate.py' in command and '--scope full' in command and (f'--check {name}' in command) for command in runs)), name
+            name = job.get("name", key)
+            steps = job["steps"]
+            runs = [step.get("run", "") for step in steps]
+            assert any("uv sync" in command for command in runs), name
+            if name == "proof":
+                assert any("uv run python -m cygnus.cli.proof_review --pr" in command for command in runs)
+            else:
+                check = "proof" if name == "proof-build" else name
+                assert check in STABLE_CHECKS
+                assert any(
+                    f"uv run python .github/scripts/validate.py --scope full --check {check}" in command
+                    for command in runs
+                ), name
             joined = yaml.safe_dump(job)
-            for forbidden in ('claude', 'pr-agent', 'secrets.', 'api_key', 'openai', 'anthropic'):
+            for forbidden in ("claude", "pr-agent", "secrets.", "api_key", "openai", "anthropic"):
                 assert forbidden not in joined.lower(), (name, forbidden)
+
 
     def test_existing_review_and_policy_workflows_are_preserved(self) -> None:
         for name in ('claude-code.yml', 'pr-agent.yml', 'claude-review.yml', 'contribution.yml', 'git-flow-lint.yml'):
@@ -416,6 +438,7 @@ class TestValidate(unittest.TestCase):
         assert result.returncode == 1, payload
         report = json.loads((reward_checkout / 'reports/reward-identity.json').read_text())
         assert report['git_sha'] and report['suite']['microscopium_version']
+        assert report['inventory']['passed'], report['inventory']
         assert report['manifest']['coverage']['passed']
         assert len(report['suite']['entries']) == 2
         for entry in report['suite']['entries']:
@@ -489,3 +512,45 @@ class TestValidate(unittest.TestCase):
     def test_existing_ai_review_workflows_are_preserved(self) -> None:
         # Baseline-compatible alias for the shard baseline function name.
         self.test_existing_review_and_policy_workflows_are_preserved()
+
+    def test_deselected_relation_test_blocks_successful_pytest_run(self):
+        reward_checkout = self._make_reward_checkout()
+        node = "tests/reward/test_reward_identity.py::TestRewardIdentity::test_valid_reward_identity"
+        (reward_checkout / "pytest.ini").write_text("[pytest]\naddopts = --deselect=" + node + "\n")
+        result, _ = FacadeHarness().run_json(
+            reward_checkout, "--scope", "proof", "--check", "reward-identity"
+        )
+        assert result.returncode == 1
+        report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+        assert report["summary"]["pytest_exit"] == 0
+        assert report["inventory"]["passed"]
+        assert not report["manifest"]["coverage"]["passed"]
+        assert report["summary"]["gaps"] == [
+            {"reason": "test_missing", "id": relation, "test": node}
+            for relation in ("reward.brier_term", "reward.compose")
+        ]
+        assert report["tests"][node]["status"] == "missing"
+
+    def test_expanded_gate_reports_pending_classifications_and_executes_new_tests(self):
+        reward_checkout = self._make_reward_checkout()
+        source = reward_checkout / "cygnus/reward/formula.py"
+        source.write_text(source.read_text().replace(
+            "class RewardFormula:", """class RewardFormula:
+    @property
+    @check(_REWARD_IDENTITY, relation=Relation(
+        id="reward.extra", property="sample", mapping={"q": "value"},
+        conditions=(_BINARY_OUTCOME,),
+        tests=("tests/reward/test_reward_identity.py::test_extra",),
+    ))
+    def value(self):
+        return 0
+"""))
+        with (reward_checkout / "tests/reward/test_reward_identity.py").open("a") as stream:
+            stream.write("\n\ndef test_extra():\n    assert False\n")
+        result, _ = FacadeHarness().run_json(
+            reward_checkout, "--scope", "proof", "--check", "reward-identity"
+        )
+        assert result.returncode == 1
+        report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
+        assert report["tests"]["tests/reward/test_reward_identity.py::test_extra"]["status"] == "failed"
+        assert report["inventory"]["passed"] is False

@@ -7,6 +7,8 @@ from enum import Enum
 from fractions import Fraction
 from typing import Callable
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.audit.model import (
     AuditDeclarationError,
     EnvironmentKind,
@@ -32,6 +34,18 @@ class RewardSpec:
         if self.brier_coefficient < 0:
             raise AuditDeclarationError("brier_coefficient must be nonnegative")
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Layers.Protocol", theorem="Frontier.rewardOf_true"),
+        relation=Relation(
+            id="confidence.audit_paper",
+            property="Evaluate valid paper reward.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], valid PAPER_CODE and coefficient 1/2"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/audit/test_information_audit_cli.py::TestInformationAuditCli::test_cli_runs_stochastic_latent_witness_and_preserves_brier_properness",
+            ),
+        ),
+    )
     def evaluate(self, outcome: int, confidence: Fraction) -> Fraction:
         if not self.format_valid:
             return Fraction(0)
@@ -117,6 +131,30 @@ class AuditSummary:
 class JointExpectationEvaluator:
     """Enumerates the finite joint law exactly with rational arithmetic."""
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.InformationState", theorem="Frontier.audit_cond_brier_risk_decomp"),
+        relation=Relation(
+            id="confidence.conditional_risk",
+            property="Separate conditional variance and squared calibration error.",
+            conditions=(Condition("domain", "Finite normalized law and reports fixed within segment"),),
+            mapping={"Y": "segment_id", "C": "binary outcome", "q": "atom.confidence.value"},
+            tests=(
+                "tests/audit/test_information_audit_cli.py::TestInformationAuditCli::test_cli_runs_stochastic_latent_witness_and_preserves_brier_properness",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.InformationState", theorem="Frontier.audit_paper_reward_cond_decomp"),
+        relation=Relation(
+            id="confidence.conditional_reward",
+            property="Conditional paper reward uses the same risk decomposition.",
+            conditions=(Condition("domain", "Finite segment law, valid paper branch with coefficient 1/2"),),
+            mapping={"Y": "segment_id", "C": "binary outcome", "q": "atom.confidence.value"},
+            tests=(
+                "tests/audit/test_information_audit_cli.py::TestInformationAuditCli::test_cli_runs_stochastic_latent_witness_and_preserves_brier_properness",
+            ),
+        ),
+    )
     def evaluate(
         self, witness: JointWitness, reward: RewardSpec
     ) -> AuditSummary:

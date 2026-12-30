@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from cygnus.adapters.metrics import MetricAverage
 from cygnus.evaluation.formatting import metric_format
 
 RUBRIC_RLCR_MODEL = "rubric-rlcr"
@@ -142,14 +143,7 @@ class EvaluationAverage:
                 f"{len(rows)} datasets, found {self.datasets}"
             )
         for metric in METRIC_NAMES:
-            present = [
-                row.metrics.value(metric)
-                for row in rows
-                if row.metrics.value(metric) is not None
-            ]
-            expected = (
-                sum(present) / len(present) if present else None
-            )
+            expected = MetricAverage.mean(row.metrics.value(metric) for row in rows)
             actual = self.metrics.value(metric)
             if expected is None or actual is None:
                 if expected is not actual:

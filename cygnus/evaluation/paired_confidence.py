@@ -23,6 +23,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Iterable, Mapping, Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.health.bootstrap import (
     BootstrapConfig,
     BootstrapMetric,
@@ -135,6 +137,18 @@ class PathPartitionAverage:
         )
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.partition_mean",
+            property="Arithmetic mean of present partition values.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "present partition values"},
+            tests=(
+                "tests/evaluation/test_paired_confidence.py::TestPairedConfidence::test_partition_averages_keep_id_and_ood_and_never_merge_paths",
+            ),
+        ),
+    )
     def mean(values: Iterable[float | None]) -> float | None:
         present = [value for value in values if value is not None]
         return sum(present) / len(present) if present else None
@@ -219,6 +233,18 @@ class PairedExampleDifference:
             "delta_brier": self.delta_brier,
         }
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.InformationState", theorem="Frontier.audit_cond_brier_risk_decomp"),
+        relation=Relation(
+            id="confidence.paired_loss",
+            property="One squared-error summand before averaging.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], paired observation present"),),
+            mapping={"C": "identity.outcome", "q": "observation.confidence"},
+            tests=(
+                "tests/evaluation/test_paired_confidence.py::TestPairedConfidence::test_paired_differences_use_stable_identity_and_keep_missing_pairs",
+            ),
+        ),
+    )
     def _brier(self, observation: PathObservation | None) -> float | None:
         if observation is None or observation.confidence is None:
             return None
@@ -690,6 +716,18 @@ class PairedConfidenceReporter:
         ]
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.paired_mean",
+            property="Arithmetic mean of path values.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "path values"},
+            tests=(
+                "tests/evaluation/test_paired_confidence.py::TestPairedConfidence::test_each_path_reports_calibration_counts_and_failure_totals",
+            ),
+        ),
+    )
     def _mean(values: Iterable[float | int]) -> float | None:
         present = list(values)
         return sum(present) / len(present) if present else None

@@ -6,6 +6,8 @@ import math
 import re
 from typing import Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 
 class ConfidenceParser:
     """Reads confidence values from scoring segments and re-ask responses."""
@@ -68,6 +70,54 @@ class ConfidenceParser:
             return None
         return value / 100.0
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.mean",
+            property="Use the arithmetic mean.",
+            conditions=(Condition("domain", "Nonempty valid subset"),),
+            mapping={"valid list": "confidences excluding None"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_missing_replacements_and_paper_bounds",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_nil"),
+        relation=Relation(
+            id="confidence.fallback",
+            property="Use one half for a missing entry.",
+            conditions=(Condition("domain", "No valid entries, default=0.5"),),
+            mapping={"valid list": "confidences excluding None"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_missing_replacements_and_paper_bounds",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_pair"),
+        relation=Relation(
+            id="confidence.pair",
+            property="Average the two valid reports.",
+            conditions=(Condition("domain", "Exactly two valid entries"),),
+            mapping={"valid list": "confidences excluding None"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_missing_replacements_and_paper_bounds",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.mech_impute_mem_unit"),
+        relation=Relation(
+            id="confidence.range",
+            property="Replacement stays in the unit interval.",
+            conditions=(Condition("domain", "Valid entries in [0,1], default=0.5"),),
+            mapping={"valid list": "confidences excluding None"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_missing_replacements_and_paper_bounds",
+            ),
+        ),
+    )
     def impute(
         self,
         confidences: Sequence[float | None],

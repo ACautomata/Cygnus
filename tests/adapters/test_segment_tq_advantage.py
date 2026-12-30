@@ -155,6 +155,8 @@ class TestSegmentTqAdvantage(unittest.TestCase):
         assert scoring['gold_answer'] == '2'
         assert scoring['question'] == 'What is 1 + 1?'
         assert scoring['brier_term'] == pytest.approx(0.36)
+        assert rows[0]['brier_term'] is None
+        assert rows[3]['brier_term'] == 0.0
         assert rows[3]['response_mask'] == [0, 0]
         assert rows[3]['advantages'] == pytest.approx([0.0, 0.0])
         assert material['path'].endswith('actor-batch-material-step-000001.jsonl')
@@ -197,6 +199,7 @@ class TestSegmentTqAdvantage(unittest.TestCase):
         assert [row['gold_answer'] for row in rows] == ['gold-1', 'gold-2', 'gold-4', 'gold-5']
         assert [row['prompt_messages'] for row in rows] == [[{'role': 'user', 'content': 'raw-1'}], [{'role': 'user', 'content': 'raw-2'}], [{'role': 'user', 'content': 'raw-4'}], [{'role': 'user', 'content': 'raw-5'}]]
         assert [row['segment_type'] for row in rows] == ['solve', 'scoring', 'solve', 'scoring']
+        assert [row['brier_term'] for row in rows] == [None, 0.75, None, 0.75]
         assert [row['reward'] for row in rows] == pytest.approx([1.5, 1.5, 1.5, 1.5])
 
     def test_pilot_material_trims_padded_prompts_by_tag_prompt_len(self):

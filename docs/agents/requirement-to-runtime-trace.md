@@ -8,6 +8,28 @@ For ST, follow `cygnus.verlplugin` from the launcher into Ray, TransferQueue and
 FSDP. Direct gradient evidence requires a real first-step pilot. The finite proof
 boundary is recorded in `docs/research/rubric-rlcr-st-segment-algebra.md`.
 
+## Proof evidence for runtime requirements
+
+Look up stable IDs in the matching commit's reward-identity artifact. Join
+each manifest relation's test IDs to the top-level tests map and check
+inventory and suite outcomes. The decorator owns the theorem mapping.
+
+| Runtime behavior | Example relation IDs |
+| --- | --- |
+| Paper reward and invalid protocol output | `reward.brier_term`, `reward.compose`, `confidence.paper_invalid` |
+| Confidence imputation and reporting | `confidence.group_fill`, `confidence.evaluation_mean` |
+| Partition means of present Brier scores | `confidence.metric_mean`, `confidence.partition_mean` |
+| Bimodal gate range and correct minus incorrect reward | `confidence.reference_gate`, `confidence.correct_premium` |
+| ST centering and loss | `training.segment_training.centered_rewards.segment_centered_sum`, `training.segment_loss.compute.segment_invalid_group_zero_loss` |
+| Estimator audit | `training.estimator.group_gradient.audit_loo_unbiased`, `training.estimator.group_gradient.audit_self_inclusive_scaling` |
+
+The gate theorem bounds the real value in [0, 1]. Independent decimal samples
+check the rational enclosure at interior reports. Enclosure accuracy and the
+filtering of missing scores remain Python test obligations.
+
+A passing relation establishes neither execution of the launcher nor a measured
+training effect. Report production observations and experiment results separately.
+
 ## Production paths
 
 The standalone commands `cygnus train hotpotqa-contract` and `cygnus train provenance` are auxiliary checks. The launchers call the Python methods traced below directly.

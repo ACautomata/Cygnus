@@ -9,6 +9,8 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.information_audit import SoftwareVersionReader
 from cygnus.audit.exact import exact_rational
 from cygnus.audit.joint_policy import (
@@ -340,6 +342,18 @@ class JointPolicyReport:
         return rates
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BayesAct", theorem="Frontier.Mechanism.expectedReward_closed_form"),
+        relation=Relation(
+            id="confidence.atom",
+            property="Serialize the conditional paper reward.",
+            conditions=(Condition("domain", "Finite atom with unit rate and report"),),
+            mapping={"p": "row.rate", "q": "optimal_confidence"},
+            tests=(
+                "tests/audit/test_joint_policy_cli.py::TestJointPolicyCli::test_stochastic_latent_joint_optimum_strictly_reverses_accuracy",
+            ),
+        ),
+    )
     def _atom(
         row: TrajectoryAtom,
         evaluator: JointPolicyEvaluator,
