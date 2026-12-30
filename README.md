@@ -119,16 +119,17 @@ uv run --with datasets \
 ## 贡献
 
 先建 GitHub issue，再按 [Git Flow 贡献指南](docs/agents/git-flow.md)
-从 `develop` 切出 `feature/<issue>-<slug>` 分支。
-每次克隆仓库后安装一次 Git hooks，提交前运行[工单检查](docs/agents/workspace-protocol.md)。
+从 `develop` 切出 `feature/issue-<N>-<slug>` 分支。
+分支、提交信息与 PR 规则由 Sagittarius 插件统一约束，本地无需安装 Git hooks。
 
 ```bash
-uv run poe install-git-hooks
+make lint-python
 uv run python .github/scripts/validate.py \
   --scope ticket
 ```
 
-提交信息和 PR 标题遵循 Conventional Commits。向 `develop` 提交 PR，在正文关联 issue。
+向 `develop` 提交 PR，在正文可见位置（HTML 注释之外）写明 `Closes #N`。
+本地 Git 规则预检可用 Sagittarius 插件的 `/sagittarius:lint`。
 更多协作规则见 [AGENTS.md](AGENTS.md)。
 
 ## 引用与许可证

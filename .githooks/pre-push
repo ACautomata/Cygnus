@@ -1,6 +1,0 @@
-#!/bin/sh
-# Gate pushed branches and commit messages against gitflow.toml rules.
-set -u
-repo_root=$(git rev-parse --show-toplevel)
-make -s --no-print-directory -C "$repo_root" hook-pre-push || exit 1
-exit 0

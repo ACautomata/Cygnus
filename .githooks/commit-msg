@@ -1,5 +1,0 @@
-#!/bin/sh
-# Enforce Conventional Commits on every commit message via gitflow.toml rules.
-set -eu
-repo_root=$(git rev-parse --show-toplevel)
-MSG="$1" make -s --no-print-directory -C "$repo_root" hook-commit-msg

@@ -1,5 +1,5 @@
-# Deterministic checks for python.md rules, enforced by .githooks/lib/lint_python.py
-# in the git pre-commit hook and in CI.
+# Deterministic checks for python.md rules, enforced by .github/scripts/lint_python.py
+# in CI (.github/workflows/python-lint.yml) and via `make lint-python`.
 #
 # Deterministic AST coverage:
 #   PY101 Rule 1: module-level `def` other than `main`, or module-level `lambda` assignment.

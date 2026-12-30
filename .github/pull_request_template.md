@@ -45,10 +45,13 @@ Record the trace for each core functional definition-of-done requirement; see
 
 ## Linked issue
 
-Every pull request must reference a real GitHub issue; CI enforces the
-base-branch rules in `docs/agents/git-flow.md`.
+Every pull request must link a real GitHub issue; `git-flow` CI enforces the
+issue link and Sagittarius base-branch rules (`docs/agents/git-flow.md`).
+Write `Closes #N` (or the full issue URL) on a visible line **outside HTML
+comments**. Use `Refs <full issue URL>` for `main` → `develop` sync PRs and
+for experiment tickets that must stay open.
 
-Linked issue: <!-- e.g. Closes #174 -->
+<!-- Put the issue reference below this line, outside any HTML comment. -->
 
 ## Proof coverage and review
 

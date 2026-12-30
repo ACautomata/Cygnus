@@ -7,6 +7,8 @@ instance, personal worktree, or GitHub write access.
 
 from __future__ import annotations
 import ast
+import json
+import re
 import unittest
 import tempfile
 import importlib.util
@@ -33,7 +35,6 @@ class FacadeHarness:
         """A minimal repository root carrying the real facade script."""
         root = tmp_path / 'repo'
         (root / '.github' / 'scripts').mkdir(parents=True)
-        (root / '.githooks').mkdir(parents=True)
         (root / 'tests').mkdir(parents=True)
         for name in ('validate.py', 'check_support.py'):
             shutil.copy(ROOT / '.github' / 'scripts' / name, root / '.github' / 'scripts' / name)
@@ -131,13 +132,13 @@ class TestMovedEntrypoints(unittest.TestCase):
         tmp_path = self._make_tmp_path()
         harness = FacadeHarness()
         root = harness.make_root(tmp_path)
-        suites = ('test_validate.py', 'test_proof_preparation.py', 'audit/test_audit.py', 'cli/test_cli.py', 'launcher/test_launcher.py', 'test_install_hooks.py')
+        suites = ('test_validate.py', 'test_lint_python.py', 'test_bootstrap_repo.py', 'test_proof_preparation.py', 'audit/test_audit.py', 'cli/test_cli.py', 'launcher/test_launcher.py')
         for suite in suites:
             target = root / 'tests' / suite
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('def test_ok(): pass\n')
         harness.init_git_repo(root)
-        for source in ('.github/scripts/check_support.py', 'proofs/tools/prepare_proofs.py', 'proofs/verifiers/recompute.py', 'cygnus/cli/main.py', 'cygnus/launcher/run.py', '.githooks/install.sh'):
+        for source in ('.github/scripts/check_support.py', '.github/scripts/lint_python.py', '.github/scripts/bootstrap_repo.py', 'proofs/tools/prepare_proofs.py', 'proofs/verifiers/recompute.py', 'cygnus/cli/main.py', 'cygnus/launcher/run.py'):
             target = root / source
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open('a') as output:
@@ -146,6 +147,48 @@ class TestMovedEntrypoints(unittest.TestCase):
         assert result.returncode == 0, result.stdout + result.stderr
         command = harness.checks_by_name(payload)['python-tests']['command']
         assert all((f'tests/{suite}' in command for suite in suites))
+
+class EventView:
+    def __init__(self, data: dict[str, object]) -> None:
+        self.data = data
+
+    def __getattr__(self, name: str) -> object:
+        value = self.data[name]
+        return EventView(value) if isinstance(value, dict) else value
+
+
+class MentionConditionEvaluator:
+    def contains(self, value: str, needle: str) -> bool:
+        return needle in (value or '')
+
+    def starts_with(self, value: str, prefix: str) -> bool:
+        return (value or '').startswith(prefix)
+
+    def format(self, template: str, arg: str) -> str:
+        return template.format(arg)
+
+    def evaluate(self, condition: str, event_name: str, body: str) -> bool:
+        expr = re.sub(r"fromJSON\('([^']*)'\)", lambda m: repr(json.loads(m.group(1))), condition)
+        expr = expr.replace('&&', ' and ').replace('||', ' or ')
+        expr = re.sub(r'!(?!=)', ' not ', expr)
+        github = EventView({
+            'event_name': event_name,
+            'event': {
+                'comment': {'body': body},
+                'review': {'body': body},
+                'issue': {'body': body, 'title': body},
+                'pull_request': {'body': body},
+            },
+        })
+        env = {
+            'github': github,
+            'contains': self.contains,
+            'startsWith': self.starts_with,
+            'format': self.format,
+        }
+        result = eval(compile(ast.parse(expr, mode='eval'), '<gha-if>', 'eval'), {'__builtins__': {}}, env)
+        return bool(result)
+
 
 class TestValidate(unittest.TestCase):
 
@@ -269,7 +312,7 @@ class TestValidate(unittest.TestCase):
     def test_malformed_shell_script_is_rejected_by_shell_syntax_check(self) -> None:
         tmp_path = self._make_tmp_path()
         root = FacadeHarness().make_root(tmp_path)
-        (root / '.githooks' / 'broken.sh').write_text('#!/usr/bin/env bash\nif true; then\n  echo hi\n')
+        (root / 'broken.sh').write_text('#!/usr/bin/env bash\nif true; then\n  echo hi\n')
         result, payload = FacadeHarness().run_json(root, '--scope', 'full', '--check', 'shell-syntax')
         assert result.returncode != 0
         assert payload['checks'][0]['name'] == 'shell-syntax'
@@ -279,7 +322,7 @@ class TestValidate(unittest.TestCase):
     def test_valid_shell_script_passes_shell_syntax_check(self) -> None:
         tmp_path = self._make_tmp_path()
         root = FacadeHarness().make_root(tmp_path)
-        (root / '.githooks' / 'good.sh').write_text('#!/usr/bin/env bash\nif true; then\n  echo hi\nfi\n')
+        (root / 'good.sh').write_text('#!/usr/bin/env bash\nif true; then\n  echo hi\nfi\n')
         result, payload = FacadeHarness().run_json(root, '--scope', 'full', '--check', 'shell-syntax')
         assert result.returncode == 0, result.stdout + result.stderr
         assert payload['checks'][0]['status'] == 'passed'
@@ -288,8 +331,8 @@ class TestValidate(unittest.TestCase):
         tmp_path = self._make_tmp_path()
         root = FacadeHarness().make_root(tmp_path)
         (root / 'tests' / 'test_broken.py').write_text('def test_broken():\n    assert False\n')
-        (root / '.githooks' / 'broken.sh').write_text('#!/usr/bin/env bash\nif true; then\n')
-        (root / '.githooks' / 'good.sh').write_text('#!/usr/bin/env bash\necho ok\n')
+        (root / 'broken.sh').write_text('#!/usr/bin/env bash\nif true; then\n')
+        (root / 'good.sh').write_text('#!/usr/bin/env bash\necho ok\n')
         result, payload = FacadeHarness().run_json(root, '--scope', 'full', '--check', 'python-tests', '--check', 'shell-syntax')
         assert result.returncode == 1
         by_name = FacadeHarness().checks_by_name(payload)
@@ -301,7 +344,7 @@ class TestValidate(unittest.TestCase):
         tmp_path = self._make_tmp_path()
         root = FacadeHarness().make_root(tmp_path)
         (root / 'tests' / 'test_broken.py').write_text('def test_broken():\n    assert False\n')
-        (root / '.githooks' / 'good.sh').write_text('#!/usr/bin/env bash\necho ok\n')
+        (root / 'good.sh').write_text('#!/usr/bin/env bash\necho ok\n')
         result, payload = FacadeHarness().run_json(root, '--scope', 'full', '--check', 'python-tests', '--check', 'shell-syntax')
         assert result.returncode == 1
         by_name = FacadeHarness().checks_by_name(payload)
@@ -314,7 +357,7 @@ class TestValidate(unittest.TestCase):
         result, payload = FacadeHarness().run_json(ROOT, '--scope', 'full', '--check', 'shell-syntax')
         assert result.returncode == 0, result.stdout + result.stderr
         assert payload['checks'][0]['status'] == 'passed'
-        assert 'install.sh' in payload['checks'][0]['output']
+        assert 'make-fixtures.sh' in payload['checks'][0]['output']
 
     def test_ci_workflow_runs_the_same_facade_for_every_check(self) -> None:
         tmp_path = self._make_tmp_path()
@@ -355,8 +398,39 @@ class TestValidate(unittest.TestCase):
 
 
     def test_existing_review_and_policy_workflows_are_preserved(self) -> None:
-        for name in ('claude-code.yml', 'pr-agent.yml', 'claude-review.yml', 'contribution.yml', 'git-flow-lint.yml'):
-            assert (ROOT / '.github' / 'workflows' / name).is_file()
+        for name in ('claude-code.yml', 'pr-agent.yml', 'claude-review.yml', 'git-flow-lint.yml', 'issue-branch-lifecycle.yml', 'python-lint.yml', 'validate.yml'):
+            assert (ROOT / '.github' / 'workflows' / name).is_file(), name
+        for removed in ('contribution.yml',):
+            assert not (ROOT / '.github' / 'workflows' / removed).exists(), removed
+
+    def test_python_lint_workflow_is_python_only_and_git_flow_is_sagittarius(self) -> None:
+        python_wf = yaml.safe_load((ROOT / '.github' / 'workflows' / 'python-lint.yml').read_text(encoding='utf-8'))
+        jobs = python_wf['jobs']
+        assert set(jobs) == {'python-lint'}
+        runs = '\n'.join(step.get('run', '') for step in jobs['python-lint']['steps'])
+        assert 'python3 .github/scripts/lint_python.py' in runs
+        for forbidden in ('lint_git', 'gitflow.toml', 'make ', 'pr_lint.py'):
+            assert forbidden not in runs, forbidden
+
+        git_wf = yaml.safe_load((ROOT / '.github' / 'workflows' / 'git-flow-lint.yml').read_text(encoding='utf-8'))
+        assert set(git_wf['jobs']) == {'git-flow'}
+        git_runs = '\n'.join(step.get('run', '') for step in git_wf['jobs']['git-flow']['steps'])
+        assert '.github/sagittarius/pr_lint.py' in git_runs
+        for forbidden in ('lint_git.py', 'lint_python.py', 'make '):
+            assert forbidden not in git_runs, forbidden
+
+    def test_mention_workflow_excludes_exact_review_commands(self) -> None:
+        workflow = yaml.safe_load((ROOT / '.github' / 'workflows' / 'claude-code.yml').read_text(encoding='utf-8'))
+        condition = workflow['jobs']['mention']['if']
+        evaluator = MentionConditionEvaluator()
+        for command in ('@claude review', '@claude review always', '@claude review stop'):
+            for suffix in ('', '\n', '\nplease keep looping', '\r\nfollow-up'):
+                assert evaluator.evaluate(condition, 'issue_comment', command + suffix) is False
+            assert evaluator.evaluate(condition, 'pull_request_review', command) is True
+        for body in ('@claude review this PR', '@claude review always run tests', 'please @claude review', '@claude check code'):
+            assert evaluator.evaluate(condition, 'issue_comment', body) is True
+        assert evaluator.evaluate(condition, 'issue_comment', 'please review\n@claude review stop') is True
+        assert evaluator.evaluate(condition, 'issue_comment', '@claude review\n@claude review stop') is False
 
     def test_facade_does_not_reference_remote_or_personal_paths(self) -> None:
         source = VALIDATE.read_text(encoding='utf-8')
@@ -422,15 +496,17 @@ class TestValidate(unittest.TestCase):
         monkeypatch = pytest.MonkeyPatch()
         self.addCleanup(monkeypatch.undo)
         root = FacadeHarness().make_root(tmp_path)
-        for name in ('test_lint_python.py', 'test_branch_lifecycle.py', 'test_validate.py'):
+        for name in ('test_lint_python.py', 'test_bootstrap_repo.py', 'test_validate.py', 'test_branch_lifecycle.py'):
             (root / 'tests' / name).write_text('def test_ok(): pass\n')
         spec = importlib.util.spec_from_file_location('validate_targeting_under_test', root / '.github' / 'scripts' / 'validate.py')
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(importlib.util.sys.modules, spec.name, module)
         spec.loader.exec_module(module)
-        selected = module.ValidationFacade.targeted_tests(root, ['.githooks/lib/lint_python.py', '.githooks/lib/lint_git.py', '.github/scripts/bootstrap_repo.py'])
+        selected = module.ValidationFacade.targeted_tests(root, ['.github/scripts/lint_python.py', '.github/scripts/bootstrap_repo.py', '.github/scripts/validate.py', '.githooks/lib/lint_git.py'])
         assert 'tests/test_lint_python.py' in selected
-        assert 'tests/test_branch_lifecycle.py' in selected
+        assert 'tests/test_bootstrap_repo.py' in selected
+        assert 'tests/test_validate.py' in selected
+        assert 'tests/test_branch_lifecycle.py' not in selected
 
     def test_missing_toolchain_preserves_passed_evidence(self):
         reward_checkout = self._make_reward_checkout()

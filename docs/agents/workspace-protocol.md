@@ -16,8 +16,8 @@ switch worktrees itself.
 ## Coordinator
 
 - Before dispatch, the coordinator creates or assigns an isolated ticket worktree
-  at a fixed absolute path, on branch `feature/<issue>-<slug>` based on
-  `develop`.
+  at a fixed absolute path, on branch `feature/issue-<N>-<slug>` based on
+  `develop` (or another `feature/<kebab-case>` branch accepted by Sagittarius).
 - Ordinary merges are performed serially by the coordinator in the `develop`
   worktree. Only one writer touches the `develop` worktree at a time.
 - A separate merger agent is used only when conflict resolution needs
@@ -59,7 +59,11 @@ Use `uv run cygnus --help` and `uv run poe --help` to inspect the installed CLI 
 
 Do not test documentation content, headings, links, counts or layout. Exercise runtime behavior and keep machine inputs in configuration files.
 
-`.github/scripts/validate.py` runs tests, shell checks and proof checks. Ordo handles Git and Python lint separately. The facade docstring defines the scopes (`ticket`, `merge`, `full`,
+`.github/scripts/validate.py` runs tests, shell checks and proof checks.
+Sagittarius CI (`git-flow-lint.yml`, job `git-flow`) and plugin hooks own Git Flow,
+commit and PR issue-link checks; Python AST lint runs via
+`.github/scripts/lint_python.py` (`make lint-python`, CI job `python-lint`).
+The facade docstring defines the scopes (`ticket`, `merge`, `full`,
 `proof`). A skipped check is evidence of a limited run and is never reported as
 passed.
 
