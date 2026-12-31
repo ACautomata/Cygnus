@@ -550,11 +550,10 @@ class TestValidate(unittest.TestCase):
                 assert report['git_sha'] is None
                 assert any(('git' in error for error in report['summary']['errors']))
 
-    def test_proof_scope_selects_only_the_proof_check(self) -> None:
-        # Baseline-compatible alias for the shard baseline function name.
+    def test_proof_scope_includes_proof_and_reward_identity(self) -> None:
         self.test_proof_scope_includes_reward_identity()
 
-    def test_existing_ai_review_workflows_are_preserved(self) -> None:
+    def test_sagittarius_workflows_kept_and_duplicate_workflows_removed(self) -> None:
         for name in ('claude-review.yml', 'git-flow-lint.yml', 'issue-branch-lifecycle.yml', 'validate.yml'):
             assert (ROOT / '.github' / 'workflows' / name).is_file(), name
         for removed in ('contribution.yml', 'pr-agent.yml', 'claude-code.yml', 'python-lint.yml'):
