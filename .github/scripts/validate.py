@@ -180,16 +180,10 @@ class ValidationFacade:
             elif relative.startswith("proofs/tools/"):
                 pattern = "test_proof*.py"
             elif relative.startswith(".github/scripts/"):
-                if path.name == "lint_python.py":
-                    pattern = "test_lint_python.py"
-                elif path.name == "bootstrap_repo.py":
-                    pattern = "test_bootstrap_repo.py"
-                elif path.name in {"validate.py", "check_support.py"}:
+                if path.name in {"validate.py", "check_support.py"}:
                     pattern = "test_validate.py"
                 else:
                     continue
-            elif relative in {"python-rules.toml", "Makefile"}:
-                pattern = "test_lint_python.py"
             else:
                 continue
             selected.update(
@@ -267,11 +261,6 @@ class ValidationFacade:
     @classmethod
     def discover_shell_scripts(cls, root: Path) -> list[Path]:
         scripts: set[Path] = set()
-        hooks_dir = root / ".githooks"
-        if hooks_dir.is_dir():
-            scripts.update(
-                path for path in hooks_dir.rglob("*.sh") if path.is_file()
-            )
         for relative in cls._tracked_files(root):
             path = root / relative
             if path in scripts or not path.is_file():

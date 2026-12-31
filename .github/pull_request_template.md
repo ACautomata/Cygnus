@@ -1,14 +1,4 @@
-## Completion states
-
-Mark each state explicitly with its evidence; the definitions live in
-`docs/agents/completion-protocol.md`.
-
-- [ ] **Local implementation complete** — branch, commit SHA, targeted checks run and results, unresolved failures.
-- [ ] **Integration complete** — merged into the integration branch; `merge` scope results.
-- [ ] **Runtime validation complete** — production entry point executed and runtime effect observed (state the evidence, or state that it was not run).
-- [ ] **Spec complete** — every acceptance criterion has its required evidence, including any specified experiment evidence.
-
-## Actual check scope
+## Actual checks
 
 Which checks ran, with which command and scope (for example
 `uv run python .github/scripts/validate.py --scope full`):
@@ -25,10 +15,10 @@ Which checks ran, with which command and scope (for example
 
 ## Experiment prerelease
 
-<!-- If no server run is involved, write "none". Feature PRs may plan experiments
-but cannot submit them. For a release PR, record the experiment issue, the
-release/<x.y.z> branch and full SHA from uv run poe check-experiment-release,
-then add the server run ID and evidence before merging into main. -->
+<!-- If no server run is involved, write "none". Server runs are submitted only
+from a clean semver release/<x.y.z> branch. Record the output of
+`uv run poe check-experiment-release` (branch and full SHA), the experiment issue,
+and the server run ID and evidence. -->
 
 ## Pending experiments
 
@@ -40,31 +30,25 @@ then add the server run ID and evidence before merging into main. -->
 
 ## Requirement-to-runtime trace
 
-Record the trace for each core functional definition-of-done requirement; see
-`docs/agents/requirement-to-runtime-trace.md`.
+Record the production entry point, call chain and observable effect for each core
+functional requirement; see `docs/agents/requirement-to-runtime-trace.md`.
 
 ## Linked issue
 
-Every pull request must link a real GitHub issue; `git-flow` CI enforces the
-issue link and Sagittarius base-branch rules (`docs/agents/git-flow.md`).
-Write `Closes #N` (or the full issue URL) on a visible line **outside HTML
-comments**. Use `Refs <full issue URL>` for `main` → `develop` sync PRs and
-for experiment tickets that must stay open.
+Every pull request must link a real GitHub issue on a visible line **outside HTML
+comments** (`Closes #N` for completed code tickets; use `Refs <full issue URL>` to
+keep an experiment ticket open until its evidence exists). Branch, commit-message
+and issue-link rules are checked by CI.
 
 <!-- Put the issue reference below this line, outside any HTML comment. -->
 
-## Proof coverage and review
+## Claim, relation, and reward identity evidence
 
-<!-- State domain, assumptions, mapping and stable relation IDs, or explain why unchanged.
-For each changed ID from proof-review.md include a line outside this comment.
-Proof-review: id1,id2 | rationale | https://github.com/owner/repo/actions/runs/123
-Link blocked and passing runs and both artifacts (reward-identity and proof-review).
-For reported changes, check proof-review after each push for human or CI approval of the current head.
-CI requires verified PR Agent input for this repository, PR and commit. It requires an empty
-key_issues_to_review array, security_concerns=No, relevant_tests=Yes and risk_level=low or medium.
-The proceed flag only controls automatic deep review, which still requires low risk.
-Human approvals and change requests count only from a non-author GitHub User whose
-review lists OWNER, MEMBER or COLLABORATOR as the author_association.
-Job success and comments cannot establish approval. Changes to the PR Agent workflow or
-configuration need human approval. Resolve outstanding change requests. All other checks still apply.
-See docs/agents/workspace-protocol.md. Record outstanding runtime or experimental evidence above. -->
+<!-- For gradient-policy claims, state claim IDs, mathematical domain and
+assumptions, Lean theorem or counterexample names, and status (proved / refuted /
+hypothesis / empirical) per docs/agents/gradient-policy-formalization.md.
+For proof bindings, inventory or relation changes, list the stable relation IDs,
+parameter mapping and changed cygnus/cli/proof_policy.json entries, plus the exact
+consistency test node IDs. Link or cite the `proof` check result and the
+`reward-identity` artifact (reports/reward-identity.json and .md summary), or write
+"unchanged" when unaffected. Skipped or missing tests are not passing evidence. -->

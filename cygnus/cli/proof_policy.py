@@ -1,4 +1,4 @@
-"""Independent target classifications shared by inventory and change review."""
+"""Independent target classifications for proof inventory coverage."""
 
 import json
 from pathlib import Path
