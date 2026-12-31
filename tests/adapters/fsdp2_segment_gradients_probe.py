@@ -5,7 +5,14 @@ fixed source checkout and its pinned verl tree explicitly::
 
     PYTHONPATH=/openbayes/home/cygnus/python-packages:"$REPO":"$VERL" \
         /usr/bin/python3 -m torch.distributed.run --standalone --nproc_per_node=2 \
-        "$REPO/diagnostics/probe_fsdp2_segment_gradients.py"
+        "$REPO/tests/adapters/fsdp2_segment_gradients_probe.py"
+
+The manual command writes telemetry under ``--output`` (default
+``/tmp/cygnus-fsdp2-segment-probe``). The pytest regression in
+``tests/adapters/test_fsdp2_segment_gradients.py`` launches this probe with a
+temporary output directory and skips when fewer than two CUDA devices exist::
+
+    uv run pytest tests/adapters/test_fsdp2_segment_gradients.py
 """
 
 import argparse
