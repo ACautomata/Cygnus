@@ -8,11 +8,9 @@ instance, personal worktree, or GitHub write access.
 from __future__ import annotations
 import ast
 import json
-import re
 import unittest
 import tempfile
 import importlib.util
-import json
 import shutil
 import subprocess
 import sys
@@ -42,7 +40,7 @@ class FacadeHarness:
         shutil.copy(ROOT / 'cygnus' / '__init__.py', root / 'cygnus' / '__init__.py')
         for name in (
             "__init__.py", "reward_identity.py", "proof_bindings.py", "proof_inventory.py",
-            "proof_review.py", "proof_approval.py", "proof_policy.py",
+            "proof_policy.py",
         ):
             shutil.copy(ROOT / 'cygnus' / 'cli' / name, root / 'cygnus' / 'cli' / name)
         return root
@@ -128,17 +126,17 @@ class TestMovedEntrypoints(unittest.TestCase):
         self.addCleanup(tmp_dir.cleanup)
         return Path(tmp_dir.name).resolve()
 
-    def test_ticket_selects_governance_and_proof_suites(self) -> None:
+    def test_ticket_selects_targeted_suites(self) -> None:
         tmp_path = self._make_tmp_path()
         harness = FacadeHarness()
         root = harness.make_root(tmp_path)
-        suites = ('test_validate.py', 'test_lint_python.py', 'test_bootstrap_repo.py', 'test_proof_preparation.py', 'audit/test_audit.py', 'cli/test_cli.py', 'launcher/test_launcher.py')
+        suites = ('test_validate.py', 'test_proof_preparation.py', 'audit/test_audit.py', 'cli/test_cli.py', 'launcher/test_launcher.py')
         for suite in suites:
             target = root / 'tests' / suite
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('def test_ok(): pass\n')
         harness.init_git_repo(root)
-        for source in ('.github/scripts/check_support.py', '.github/scripts/lint_python.py', '.github/scripts/bootstrap_repo.py', 'proofs/tools/prepare_proofs.py', 'proofs/verifiers/recompute.py', 'cygnus/cli/main.py', 'cygnus/launcher/run.py'):
+        for source in ('.github/scripts/check_support.py', '.github/scripts/validate.py', 'proofs/tools/prepare_proofs.py', 'proofs/verifiers/recompute.py', 'cygnus/cli/main.py', 'cygnus/launcher/run.py'):
             target = root / source
             target.parent.mkdir(parents=True, exist_ok=True)
             with target.open('a') as output:
@@ -147,48 +145,6 @@ class TestMovedEntrypoints(unittest.TestCase):
         assert result.returncode == 0, result.stdout + result.stderr
         command = harness.checks_by_name(payload)['python-tests']['command']
         assert all((f'tests/{suite}' in command for suite in suites))
-
-class EventView:
-    def __init__(self, data: dict[str, object]) -> None:
-        self.data = data
-
-    def __getattr__(self, name: str) -> object:
-        value = self.data[name]
-        return EventView(value) if isinstance(value, dict) else value
-
-
-class MentionConditionEvaluator:
-    def contains(self, value: str, needle: str) -> bool:
-        return needle in (value or '')
-
-    def starts_with(self, value: str, prefix: str) -> bool:
-        return (value or '').startswith(prefix)
-
-    def format(self, template: str, arg: str) -> str:
-        return template.format(arg)
-
-    def evaluate(self, condition: str, event_name: str, body: str) -> bool:
-        expr = re.sub(r"fromJSON\('([^']*)'\)", lambda m: repr(json.loads(m.group(1))), condition)
-        expr = expr.replace('&&', ' and ').replace('||', ' or ')
-        expr = re.sub(r'!(?!=)', ' not ', expr)
-        github = EventView({
-            'event_name': event_name,
-            'event': {
-                'comment': {'body': body},
-                'review': {'body': body},
-                'issue': {'body': body, 'title': body},
-                'pull_request': {'body': body},
-            },
-        })
-        env = {
-            'github': github,
-            'contains': self.contains,
-            'startsWith': self.starts_with,
-            'format': self.format,
-        }
-        result = eval(compile(ast.parse(expr, mode='eval'), '<gha-if>', 'eval'), {'__builtins__': {}}, env)
-        return bool(result)
-
 
 class TestValidate(unittest.TestCase):
 
@@ -364,73 +320,82 @@ class TestValidate(unittest.TestCase):
         root = FacadeHarness().make_root(tmp_path)
         _, payload = FacadeHarness().run_json(root, '--scope', 'full')
         full_checks = {check['name'] for check in payload['checks']}
+        assert full_checks == STABLE_CHECKS
         workflow = yaml.safe_load(WORKFLOW.read_text(encoding='utf-8'))
         triggers = workflow.get('on', workflow.get(True))
-        assert 'pull_request' in triggers
-        jobs = workflow["jobs"]
-        # The required proof job aggregates review with both checks run in proof-build.
-        expected_jobs = (full_checks - {"reward-identity"}) | {"proof-build"}
-        assert {job.get("name", key) for key, job in jobs.items()} == expected_jobs
-        proof_steps = jobs["proof-build"]["steps"]
-        assert proof_steps[0]["with"]["ref"] == "${{ github.event.pull_request.head.sha }}"
-        assert any(
-            "--scope full --check reward-identity" in step.get("run", "")
-            and step["if"] == "${{ !cancelled() }}"
-            for step in proof_steps
-        )
+        assert set(triggers) == {'pull_request'}
+        assert 'edited' not in triggers['pull_request']['types']
+        assert {'opened', 'reopened', 'synchronize'} <= set(triggers['pull_request']['types'])
+        assert workflow['permissions'] == {'contents': 'read'}
+        jobs = workflow['jobs']
+        assert set(jobs) == {'python-tests', 'installed-example', 'shell-syntax', 'proof'}
+        expected_jobs = full_checks - {'reward-identity'}
+        assert {job.get('name', key) for key, job in jobs.items()} == expected_jobs
+
+        proof = jobs['proof']
+        assert proof.get('name') == 'proof'
+        assert 'needs' not in proof
+        assert proof.get('permissions', workflow['permissions']) == {'contents': 'read'}
+        proof_steps = proof['steps']
+        assert proof_steps[0]['uses'].startswith('actions/checkout@')
+        assert proof_steps[0]['with']['ref'] == '${{ github.event.pull_request.head.sha }}'
+        assert proof_steps[0]['with']['persist-credentials'] is False
+        upload, = [
+            step for step in proof_steps
+            if str(step.get('uses', '')).startswith('actions/upload-artifact@')
+        ]
+        assert upload['if'] == 'always()'
+        assert upload['with']['name'] == 'reward-identity'
+        assert upload['with']['if-no-files-found'] == 'error'
+        assert set(upload['with']['path'].splitlines()) == {
+            'reports/reward-identity.json', 'reports/reward-identity.md'
+        }
+
         for key, job in jobs.items():
-            name = job.get("name", key)
-            steps = job["steps"]
-            runs = [step.get("run", "") for step in steps]
-            assert any("uv sync" in command for command in runs), name
-            if name == "proof":
-                assert any("uv run python -m cygnus.cli.proof_review --pr" in command for command in runs)
-            else:
-                check = "proof" if name == "proof-build" else name
-                assert check in STABLE_CHECKS
+            name = job.get('name', key)
+            steps = job['steps']
+            runs = [step.get('run', '') for step in steps]
+            assert any('uv sync' in command for command in runs), name
+            assert not job.get('continue-on-error'), name
+            assert not any(step.get('continue-on-error') for step in steps), name
+            check = name
+            assert check in STABLE_CHECKS, check
+            matching = [
+                step for step in steps
+                if f'uv run python .github/scripts/validate.py --scope full --check {check}' in step.get('run', '')
+            ]
+            assert matching, (name, check)
+            if name == 'proof':
                 assert any(
-                    f"uv run python .github/scripts/validate.py --scope full --check {check}" in command
-                    for command in runs
-                ), name
-            joined = yaml.safe_dump(job)
-            for forbidden in ("claude", "pr-agent", "secrets.", "api_key", "openai", "anthropic"):
-                assert forbidden not in joined.lower(), (name, forbidden)
+                    '--check reward-identity' in step.get('run', '')
+                    and step.get('if') == '${{ !cancelled() }}'
+                    for step in steps
+                )
+                assert any(
+                    '--check proof' in step.get('run', '')
+                    and step.get('if') == '${{ !cancelled() }}'
+                    for step in steps
+                )
+                summary = [step for step in steps if 'GITHUB_STEP_SUMMARY' in step.get('run', '')]
+                assert summary and all(step.get('if') == 'always()' for step in summary)
+                assert 'cache-hit' in '\n'.join(step['run'] for step in summary)
+            joined = yaml.safe_dump(job).lower()
+            for forbidden in (
+                'claude', 'pr-agent', 'pr_agent', 'proof_review', 'proof_approval',
+                'proof-review', 'proof-build', 'secrets.', 'api_key', 'openai',
+                'anthropic', 'gh_token', 'github.token', 'gh api', 'pull-requests',
+                'sagittarius', 'ledger',
+            ):
+                assert forbidden not in joined, (name, forbidden)
+        assert 'pull_request_review' not in triggers
 
-
-    def test_existing_review_and_policy_workflows_are_preserved(self) -> None:
-        for name in ('claude-code.yml', 'pr-agent.yml', 'claude-review.yml', 'git-flow-lint.yml', 'issue-branch-lifecycle.yml', 'python-lint.yml', 'validate.yml'):
-            assert (ROOT / '.github' / 'workflows' / name).is_file(), name
-        for removed in ('contribution.yml',):
-            assert not (ROOT / '.github' / 'workflows' / removed).exists(), removed
-
-    def test_python_lint_workflow_is_python_only_and_git_flow_is_sagittarius(self) -> None:
-        python_wf = yaml.safe_load((ROOT / '.github' / 'workflows' / 'python-lint.yml').read_text(encoding='utf-8'))
-        jobs = python_wf['jobs']
-        assert set(jobs) == {'python-lint'}
-        runs = '\n'.join(step.get('run', '') for step in jobs['python-lint']['steps'])
-        assert 'python3 .github/scripts/lint_python.py' in runs
-        for forbidden in ('lint_git', 'gitflow.toml', 'make ', 'pr_lint.py'):
-            assert forbidden not in runs, forbidden
-
+    def test_git_flow_workflow_is_sagittarius_only(self) -> None:
         git_wf = yaml.safe_load((ROOT / '.github' / 'workflows' / 'git-flow-lint.yml').read_text(encoding='utf-8'))
         assert set(git_wf['jobs']) == {'git-flow'}
         git_runs = '\n'.join(step.get('run', '') for step in git_wf['jobs']['git-flow']['steps'])
         assert '.github/sagittarius/pr_lint.py' in git_runs
         for forbidden in ('lint_git.py', 'lint_python.py', 'make '):
             assert forbidden not in git_runs, forbidden
-
-    def test_mention_workflow_excludes_exact_review_commands(self) -> None:
-        workflow = yaml.safe_load((ROOT / '.github' / 'workflows' / 'claude-code.yml').read_text(encoding='utf-8'))
-        condition = workflow['jobs']['mention']['if']
-        evaluator = MentionConditionEvaluator()
-        for command in ('@claude review', '@claude review always', '@claude review stop'):
-            for suffix in ('', '\n', '\nplease keep looping', '\r\nfollow-up'):
-                assert evaluator.evaluate(condition, 'issue_comment', command + suffix) is False
-            assert evaluator.evaluate(condition, 'pull_request_review', command) is True
-        for body in ('@claude review this PR', '@claude review always run tests', 'please @claude review', '@claude check code'):
-            assert evaluator.evaluate(condition, 'issue_comment', body) is True
-        assert evaluator.evaluate(condition, 'issue_comment', 'please review\n@claude review stop') is True
-        assert evaluator.evaluate(condition, 'issue_comment', '@claude review\n@claude review stop') is False
 
     def test_facade_does_not_reference_remote_or_personal_paths(self) -> None:
         source = VALIDATE.read_text(encoding='utf-8')
@@ -491,22 +456,26 @@ class TestValidate(unittest.TestCase):
         assert payload['checks'][0]['status'] == 'failed'
         assert 'no proof' in payload['checks'][0]['reason']
 
-    def test_targeted_tests_map_linter_and_bootstrap_sources(self) -> None:
+    def test_targeted_tests_map_facade_sources_only(self) -> None:
         tmp_path = self._make_tmp_path()
         monkeypatch = pytest.MonkeyPatch()
         self.addCleanup(monkeypatch.undo)
         root = FacadeHarness().make_root(tmp_path)
-        for name in ('test_lint_python.py', 'test_bootstrap_repo.py', 'test_validate.py', 'test_branch_lifecycle.py'):
-            (root / 'tests' / name).write_text('def test_ok(): pass\n')
+        (root / 'tests' / 'test_validate.py').write_text('def test_ok(): pass\n')
         spec = importlib.util.spec_from_file_location('validate_targeting_under_test', root / '.github' / 'scripts' / 'validate.py')
         module = importlib.util.module_from_spec(spec)
         monkeypatch.setitem(importlib.util.sys.modules, spec.name, module)
         spec.loader.exec_module(module)
-        selected = module.ValidationFacade.targeted_tests(root, ['.github/scripts/lint_python.py', '.github/scripts/bootstrap_repo.py', '.github/scripts/validate.py', '.githooks/lib/lint_git.py'])
-        assert 'tests/test_lint_python.py' in selected
-        assert 'tests/test_bootstrap_repo.py' in selected
-        assert 'tests/test_validate.py' in selected
-        assert 'tests/test_branch_lifecycle.py' not in selected
+        selected = module.ValidationFacade.targeted_tests(root, [
+            '.github/scripts/validate.py',
+            '.github/scripts/check_support.py',
+            '.github/scripts/lint_python.py',
+            '.github/scripts/bootstrap_repo.py',
+            'python-rules.toml',
+            'Makefile',
+            '.githooks/lib/lint_git.sh',
+        ])
+        assert selected == ['tests/test_validate.py']
 
     def test_missing_toolchain_preserves_passed_evidence(self):
         reward_checkout = self._make_reward_checkout()
@@ -581,13 +550,20 @@ class TestValidate(unittest.TestCase):
                 assert report['git_sha'] is None
                 assert any(('git' in error for error in report['summary']['errors']))
 
-    def test_proof_scope_selects_only_the_proof_check(self) -> None:
-        # Baseline-compatible alias for the shard baseline function name.
+    def test_proof_scope_includes_proof_and_reward_identity(self) -> None:
         self.test_proof_scope_includes_reward_identity()
 
-    def test_existing_ai_review_workflows_are_preserved(self) -> None:
-        # Baseline-compatible alias for the shard baseline function name.
-        self.test_existing_review_and_policy_workflows_are_preserved()
+    def test_sagittarius_workflows_kept_and_duplicate_workflows_removed(self) -> None:
+        for name in ('claude-review.yml', 'git-flow-lint.yml', 'issue-branch-lifecycle.yml', 'validate.yml'):
+            assert (ROOT / '.github' / 'workflows' / name).is_file(), name
+        for removed in ('contribution.yml', 'pr-agent.yml', 'claude-code.yml', 'python-lint.yml'):
+            assert not (ROOT / '.github' / 'workflows' / removed).exists(), removed
+        for removed in (
+            'Makefile', 'python-rules.toml', '.github/scripts/lint_python.py',
+            '.github/scripts/bootstrap_repo.py', 'cygnus/cli/proof_approval.py',
+            'cygnus/cli/proof_review.py',
+        ):
+            assert not (ROOT / removed).exists(), removed
 
     def test_deselected_relation_test_blocks_successful_pytest_run(self):
         reward_checkout = self._make_reward_checkout()

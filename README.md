@@ -103,7 +103,7 @@ uv run --with datasets \
 - 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/two-arm-recipes.md)分别启动。
 - 训练打分段时，设置 `SCORING_ARM=rubric-rlcr-st` 以选用[分段训练配置](configs/verl/rubric-rlcr-st.yaml)，
   不要同时设置 `REWARD_ARM`。
-- 预发布与训练提交只从 `release/<x.y.z>` 分支发起，提交前运行 `uv run poe check-experiment-release`；
+- 预发布与训练提交只从干净的 `release/<x.y.z>` 分支发起，提交前运行 `uv run poe check-experiment-release` 并把分支与完整 SHA 记入发布 PR（服务器按该 release 分支或固定 SHA 检出）；实验 issue 在实验证据齐全前用 `Refs <完整 issue URL>` 保持 open。
   本地预览可用 `uv run cygnus train recipe configs/verl/rubric-rlcr.yaml --arm b` 或查看 `uv run poe --help`。
 
 仓库不附带训练产物。checkpoint、样本和数据集保存在持久卷。
@@ -118,19 +118,20 @@ uv run --with datasets \
 
 ## 贡献
 
-先建 GitHub issue，再按 [Git Flow 贡献指南](docs/agents/git-flow.md)
-从 `develop` 切出 `feature/issue-<N>-<slug>` 分支。
-分支、提交信息与 PR 规则由 Sagittarius 插件统一约束，本地无需安装 Git hooks。
+先建 GitHub issue，从 `develop` 切出 `feature/issue-<N>-<slug>` 分支，向 `develop` 提交 PR。
+分支命名、Conventional Commits、PR 流向与 issue 链接规则由 Sagittarius 插件统一约束，本地无需安装 Git hooks。
+向 `develop` 的 PR 在正文可见位置（HTML 注释之外）写明 `Closes #N`；实验票据需保持 open 时改用 `Refs <完整 issue URL>`。
+
+本地验证统一走共享入口 `.github/scripts/validate.py`：
 
 ```bash
-make lint-python
-uv run python .github/scripts/validate.py \
-  --scope ticket
+uv run python .github/scripts/validate.py --scope ticket
+uv run python .github/scripts/validate.py --scope full
 ```
 
-向 `develop` 提交 PR，在正文可见位置（HTML 注释之外）写明 `Closes #N`。
-本地 Git 规则预检可用 Sagittarius 插件的 `/sagittarius:lint`。
-更多协作规则见 [AGENTS.md](AGENTS.md)。
+`full` 运行非 proof Python 回归、隔离环境安装示例（`installed-example`）、`shell-syntax`、Lean 证明审计（`proof`）与 `reward-identity`。
+CI 的必需 `proof` check 直接对应确定性的 `--check proof` 与 `--check reward-identity` 结果（Lean 工具链与依赖由 `proofs/lean-toolchain` 和 `proofs/lake-manifest.json` 固定并缓存），不依赖外部 AI 审批。
+各 scope 映射、proof 缓存与 cold/warm 计时规则见 [AGENTS.md](AGENTS.md)，评审准则见 [REVIEW.md](REVIEW.md)，文档与产物边界见 [document-policy.md](docs/agents/document-policy.md)。
 
 ## 引用与许可证
 
