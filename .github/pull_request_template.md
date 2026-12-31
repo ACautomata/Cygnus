@@ -1,17 +1,7 @@
-## Completion states
-
-Mark each state explicitly with its evidence; the definitions live in
-`docs/agents/completion-protocol.md`.
-
-- [ ] **Local implementation complete** — branch, commit SHA, targeted checks run and results, unresolved failures.
-- [ ] **Integration complete** — merged into the integration branch; `merge` scope results.
-- [ ] **Runtime validation complete** — production entry point executed and runtime effect observed (state the evidence, or state that it was not run).
-- [ ] **Spec complete** — every acceptance criterion has its required evidence, including any specified experiment evidence.
-
-## Actual check scope
+## Actual checks
 
 Which checks ran, with which command and scope (for example
-`uv run python scripts/validate.py --scope full`):
+`uv run python .github/scripts/validate.py --scope full`):
 
 <!-- write the commands and results; do not leave blank -->
 
@@ -23,6 +13,13 @@ Which checks ran, with which command and scope (for example
 
 <!-- write `none` explicitly, or list each production path not validated; blank or omitted is not "none" -->
 
+## Experiment prerelease
+
+<!-- If no server run is involved, write "none". Server runs are submitted only
+from a clean semver release/<x.y.z> branch. Record the output of
+`uv run poe check-experiment-release` (branch and full SHA), the experiment issue,
+and the server run ID and evidence. -->
+
 ## Pending experiments
 
 <!-- write `none` explicitly, or list pending experiments; blank or omitted is not "none" -->
@@ -33,12 +30,25 @@ Which checks ran, with which command and scope (for example
 
 ## Requirement-to-runtime trace
 
-Record the trace for each core functional definition-of-done requirement; see
-`docs/agents/requirement-to-runtime-trace.md`.
+Record the production entry point, call chain and observable effect for each core
+functional requirement; see `docs/agents/requirement-to-runtime-trace.md`.
 
 ## Linked issue
 
-Every pull request must reference a real GitHub issue; CI enforces the
-base-branch rules in `docs/agents/contribution-policy.md`.
+Every pull request must link a real GitHub issue on a visible line **outside HTML
+comments** (`Closes #N` for completed code tickets; use `Refs <full issue URL>` to
+keep an experiment ticket open until its evidence exists). Branch, commit-message
+and issue-link rules are checked by CI.
 
-Linked issue: <!-- e.g. Closes #174 -->
+<!-- Put the issue reference below this line, outside any HTML comment. -->
+
+## Claim, relation, and reward identity evidence
+
+<!-- For gradient-policy claims, state claim IDs, mathematical domain and
+assumptions, Lean theorem or counterexample names, and status (proved / refuted /
+hypothesis / empirical) per docs/agents/gradient-policy-formalization.md.
+For proof bindings, inventory or relation changes, list the stable relation IDs,
+parameter mapping and changed cygnus/cli/proof_policy.json entries, plus the exact
+consistency test node IDs. Link or cite the `proof` check result and the
+`reward-identity` artifact (reports/reward-identity.json and .md summary), or write
+"unchanged" when unaffected. Skipped or missing tests are not passing evidence. -->

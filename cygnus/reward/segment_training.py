@@ -20,6 +20,8 @@ import math
 from dataclasses import dataclass, replace
 from typing import Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.reward.model import ParseStatus
 from cygnus.reward.reflective import (
     ScoringGateFailure,
@@ -314,6 +316,44 @@ class GrpoAdvantageEstimator:
     or question groups is rejected.
     """
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_advantage_sum_zero",
+        ),
+        relation=Relation(
+            id="training.segment_training.compute.segment_advantage_sum_zero",
+            property="Advantages sum to zero per uid in exact arithmetic.",
+            conditions=(Condition("domain", "Each nonempty uid has one question and one segment type."),),
+            mapping={
+                "rows": "rows grouped by uid, including masked rows",
+            },
+            tests=(
+                "tests/reward/test_segment_training.py::TestSegmentTraining::test_invalid_scoring_rows_stay_in_group_statistics_and_diagnostics",
+                "tests/reward/test_segment_training.py::TestSegmentTraining::test_solve_and_scoring_rows_of_one_question_get_independent_advantages",
+            ),
+        ),
+    )
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_zero_mask_retains_reward",
+        ),
+        relation=Relation(
+            id="training.segment_training.compute.segment_zero_mask_retains_reward",
+            property="The constructed zero-mask row retains its reward. Python tests check group statistics.",
+            conditions=(Condition("domain", "All tokens in the row are masked."),),
+            mapping={
+                "reward": "row.reward",
+                "tokens": "response positions",
+            },
+            tests=(
+                "tests/reward/test_segment_training.py::TestSegmentTraining::test_invalid_scoring_rows_stay_in_group_statistics_and_diagnostics",
+            ),
+        ),
+    )
     def compute(
         self, rows: Sequence[SegmentTrainingRow]
     ) -> SegmentAdvantageResult:
@@ -367,6 +407,26 @@ class GrpoAdvantageEstimator:
                 "GRPO group must belong to one question"
             )
 
+    @check(
+        Lean(
+            project="cygnus",
+            module="Frontier.Audit.SegmentTraining",
+            theorem="Frontier.segment_centered_sum",
+        ),
+        relation=Relation(
+            id="training.segment_training.centered_rewards.segment_centered_sum",
+            property="Subtract the same mean from each reward.",
+            conditions=(Condition("domain", "Nonempty homogeneous uid group, including ties."),),
+            mapping={
+                "rewards": "group row rewards",
+                "constant": "group mean",
+            },
+            tests=(
+                "tests/reward/test_segment_training.py::TestSegmentTraining::test_solve_and_scoring_rows_of_one_question_get_independent_advantages",
+                "tests/reward/test_segment_training.py::TestSegmentTraining::test_identical_rewards_give_zero_advantage_not_nan",
+            ),
+        ),
+    )
     def _centered_rewards(
         self, group: Sequence[SegmentTrainingRow]
     ) -> list[float]:

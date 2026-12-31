@@ -1,5 +1,8 @@
 """Tests for the resumable evaluation journal."""
 
+import unittest
+import tempfile
+from pathlib import Path
 import json
 
 import pytest
@@ -63,29 +66,49 @@ class FailOnCallGenerator:
         return GenerationResponse(text=self.responses.pop(0))
 
 
-def build_evaluator(generator):
-    confidence_parser = ConfidenceParser()
-    return PaperEvaluation(
-        generator=generator,
-        judge_catalog=JudgeCatalog(
-            math_judge=MathCorrectnessJudge(
-                AnswerExtractor(), OutcomeJudge()
+class ResumeScenario:
+    def build_evaluator(self, generator):
+        confidence_parser = ConfidenceParser()
+        return PaperEvaluation(
+            generator=generator,
+            judge_catalog=JudgeCatalog(
+                math_judge=MathCorrectnessJudge(
+                    AnswerExtractor(), OutcomeJudge()
+                ),
+                exact_judge=ExactMatchJudge(AnswerExtractor()),
             ),
-            exact_judge=ExactMatchJudge(AnswerExtractor()),
-        ),
-        confidence_strategies=ConfidenceStrategyCatalog(
-            paper_strategy=PaperConfidenceStrategy(
-                PaperConfidenceReader(confidence_parser)
+            confidence_strategies=ConfidenceStrategyCatalog(
+                paper_strategy=PaperConfidenceStrategy(
+                    PaperConfidenceReader(confidence_parser)
+                ),
+                rubric_strategy=RubricScoringStrategy(
+                    scorer=ScriptedScorer({}),
+                    confidence_parser=confidence_parser,
+                    rubric=Rubric(),
+                ),
             ),
-            rubric_strategy=RubricScoringStrategy(
-                scorer=ScriptedScorer({}),
-                confidence_parser=confidence_parser,
-                rubric=Rubric(),
-            ),
-        ),
-        calibrator=Calibrator(),
-        prompt_catalog=PaperPromptCatalog(),
-    )
+            calibrator=Calibrator(),
+            prompt_catalog=PaperPromptCatalog(),
+        )
+
+    def completed_record(self, example_id="m0", confidence=0.9):
+        return ExampleEvaluation(
+            model="RLCR-math",
+            dataset="MATH-500",
+            example_id=example_id,
+            question=f"q{example_id[-1]}",
+            response=TABC_RESPONSE,
+            gold_answer="7",
+            outcome=1,
+            confidence=confidence,
+            parse_status=ParseStatus.SUCCESS,
+            reask_response=None,
+            judge_status=JudgeStatus.SUCCESS,
+            candidate_answer="7",
+        )
+
+
+scenario = ResumeScenario()
 
 
 class ResumeHarness:
@@ -100,7 +123,7 @@ class ResumeHarness:
         self.generator = generator
         self.log = JsonlEvaluationLog(tmp_path / "generations.jsonl")
         self.run = EvaluationRun(
-            evaluator=build_evaluator(generator),
+            evaluator=scenario.build_evaluator(generator),
             dataset_loader=StaticDatasetLoader({"MATH-500": self.examples}),
             example_log=self.log,
             result_writer=JsonResultWriter(tmp_path / "summary.json"),
@@ -115,113 +138,99 @@ class ResumeHarness:
         )
 
 
-def completed_record(example_id="m0", confidence=0.9):
-    return ExampleEvaluation(
-        model="RLCR-math",
-        dataset="MATH-500",
-        example_id=example_id,
-        question=f"q{example_id[-1]}",
-        response=TABC_RESPONSE,
-        gold_answer="7",
-        outcome=1,
-        confidence=confidence,
-        parse_status=ParseStatus.SUCCESS,
-        reask_response=None,
-        judge_status=JudgeStatus.SUCCESS,
-        candidate_answer="7",
-    )
+class TestResume(unittest.TestCase):
+    def _tmp_path(self):
+        return Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
 
+    def test_run_only_generates_records_missing_from_the_journal(self):
+        tmp_path = self._tmp_path()
+        harness = ResumeHarness(
+            tmp_path, ScriptedGenerator([TABC_RESPONSE, TABC_RESPONSE])
+        )
+        harness.log.append(scenario.completed_record("m0"))
 
-def test_run_only_generates_records_missing_from_the_journal(tmp_path):
-    harness = ResumeHarness(
-        tmp_path, ScriptedGenerator([TABC_RESPONSE, TABC_RESPONSE])
-    )
-    harness.log.append(completed_record("m0"))
+        rows = harness.run_pair()
 
-    rows = harness.run_pair()
+        assert len(harness.generator.requests) == 2
+        assert rows[0].n == 3
+        assert rows[0].accuracy == pytest.approx(1.0)
+        assert [record.example_id for record in harness.log.load()] == [
+            "m0",
+            "m1",
+            "m2",
+        ]
 
-    assert len(harness.generator.requests) == 2
-    assert rows[0].n == 3
-    assert rows[0].accuracy == pytest.approx(1.0)
-    assert [record.example_id for record in harness.log.load()] == [
-        "m0",
-        "m1",
-        "m2",
-    ]
+    def test_run_keeps_completed_records_when_a_later_example_fails(self):
+        tmp_path = self._tmp_path()
+        failing = FailOnCallGenerator([TABC_RESPONSE], fail_at=2)
+        harness = ResumeHarness(tmp_path, failing)
 
+        with pytest.raises(RuntimeError, match="endpoint failed"):
+            harness.run_pair()
 
-def test_run_keeps_completed_records_when_a_later_example_fails(tmp_path):
-    failing = FailOnCallGenerator([TABC_RESPONSE], fail_at=2)
-    harness = ResumeHarness(tmp_path, failing)
+        assert [record.example_id for record in harness.log.load()] == ["m0"]
 
-    with pytest.raises(RuntimeError, match="endpoint failed"):
-        harness.run_pair()
+        resumed = ResumeHarness(
+            tmp_path, ScriptedGenerator([TABC_RESPONSE, TABC_RESPONSE])
+        )
+        rows = resumed.run_pair()
 
-    assert [record.example_id for record in harness.log.load()] == ["m0"]
+        assert rows[0].n == 3
+        assert [record.example_id for record in resumed.log.load()] == [
+            "m0",
+            "m1",
+            "m2",
+        ]
 
-    resumed = ResumeHarness(
-        tmp_path, ScriptedGenerator([TABC_RESPONSE, TABC_RESPONSE])
-    )
-    rows = resumed.run_pair()
-
-    assert rows[0].n == 3
-    assert [record.example_id for record in resumed.log.load()] == [
-        "m0",
-        "m1",
-        "m2",
-    ]
-
-
-def test_run_keeps_the_summary_of_completed_pairs_when_a_pair_fails(
-    tmp_path,
-):
-    example_datasets = ExampleDatasets()
-    math_examples = [
-        example_datasets.make(f"m{index}", f"q{index}", "7")
-        for index in range(2)
-    ]
-    gsm_examples = [
-        example_datasets.make(f"g{index}", f"q{index}", "7")
-        for index in range(2)
-    ]
-    failing = FailOnCallGenerator([TABC_RESPONSE, TABC_RESPONSE], fail_at=3)
-    run = EvaluationRun(
-        evaluator=build_evaluator(failing),
-        dataset_loader=StaticDatasetLoader(
-            {
-                "MATH-500": math_examples,
-                "GSM8K": gsm_examples,
-            }
-        ),
-        example_log=JsonlEvaluationLog(tmp_path / "generations.jsonl"),
-        result_writer=JsonResultWriter(tmp_path / "summary.json"),
-    )
-
-    with pytest.raises(RuntimeError, match="endpoint failed"):
-        run.run(
-            [MODEL],
-            [MATH_500, DatasetSpec("GSM8K", "openai/gsm8k")],
-            GenerationSettings(),
+    def test_run_keeps_the_summary_of_completed_pairs_when_a_pair_fails(self):
+        tmp_path = self._tmp_path()
+        example_datasets = ExampleDatasets()
+        math_examples = [
+            example_datasets.make(f"m{index}", f"q{index}", "7")
+            for index in range(2)
+        ]
+        gsm_examples = [
+            example_datasets.make(f"g{index}", f"q{index}", "7")
+            for index in range(2)
+        ]
+        failing = FailOnCallGenerator([TABC_RESPONSE, TABC_RESPONSE], fail_at=3)
+        run = EvaluationRun(
+            evaluator=scenario.build_evaluator(failing),
+            dataset_loader=StaticDatasetLoader(
+                {
+                    "MATH-500": math_examples,
+                    "GSM8K": gsm_examples,
+                }
+            ),
+            example_log=JsonlEvaluationLog(tmp_path / "generations.jsonl"),
+            result_writer=JsonResultWriter(tmp_path / "summary.json"),
         )
 
-    summary = json.loads(
-        (tmp_path / "summary.json").read_text(encoding="utf-8")
-    )
-    assert [row["dataset"] for row in summary["results"]] == ["MATH-500"]
-    assert summary["results"][0]["n"] == 2
+        with pytest.raises(RuntimeError, match="endpoint failed"):
+            run.run(
+                [MODEL],
+                [MATH_500, DatasetSpec("GSM8K", "openai/gsm8k")],
+                GenerationSettings(),
+            )
 
+        summary = json.loads(
+            (tmp_path / "summary.json").read_text(encoding="utf-8")
+        )
+        assert [row["dataset"] for row in summary["results"]] == ["MATH-500"]
+        assert summary["results"][0]["n"] == 2
 
-def test_run_without_resume_rewrites_the_journal(tmp_path):
-    harness = ResumeHarness(
-        tmp_path,
-        ScriptedGenerator([TABC_RESPONSE, TABC_RESPONSE, TABC_RESPONSE]),
-    )
-    harness.log.append(completed_record("m0", confidence=0.1))
+    def test_run_without_resume_rewrites_the_journal(self):
+        tmp_path = self._tmp_path()
+        harness = ResumeHarness(
+            tmp_path,
+            ScriptedGenerator([TABC_RESPONSE, TABC_RESPONSE, TABC_RESPONSE]),
+        )
+        harness.log.append(scenario.completed_record("m0", confidence=0.1))
 
-    rows = harness.run_pair(resume=False)
+        rows = harness.run_pair(resume=False)
 
-    assert rows[0].n == 3
-    assert rows[0].mean_confidence == pytest.approx(0.9)
-    records = harness.log.load()
-    assert [record.example_id for record in records] == ["m0", "m1", "m2"]
-    assert all(record.confidence == pytest.approx(0.9) for record in records)
+        assert rows[0].n == 3
+        assert rows[0].mean_confidence == pytest.approx(0.9)
+        records = harness.log.load()
+        assert [record.example_id for record in records] == ["m0", "m1", "m2"]
+        assert all(record.confidence == pytest.approx(0.9) for record in records)

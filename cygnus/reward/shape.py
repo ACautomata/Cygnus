@@ -6,6 +6,8 @@ import math
 from dataclasses import dataclass
 from typing import Protocol
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.reward.model import MAX_REWARD_TAU, RewardConfig, RewardShapeKind
 from cygnus.reward.formula import RewardFormula
 
@@ -83,6 +85,30 @@ class PaperRewardShape:
         self.brier_coefficient = brier_coefficient
         self.formula = formula
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Layers.Protocol", theorem="Frontier.rewardOf_false"),
+        relation=Relation(
+            id="confidence.paper_invalid",
+            property="Invalid paper reward is zero.",
+            conditions=(Condition("domain", "format_valid=False"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_missing_replacements_and_paper_bounds",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.mech_reward_ge_half_of_format_valid"),
+        relation=Relation(
+            id="confidence.paper_floor",
+            property="Valid reward is at least one half.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], valid format and coefficient 1/2"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_missing_replacements_and_paper_bounds",
+            ),
+        ),
+    )
     def compose(
         self,
         format_valid: bool,
@@ -176,6 +202,42 @@ class ConfidenceGate:
             (1.0 - self.midpoint) / self.tau
         )
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.gate_mem_unit"),
+        relation=Relation(
+            id="confidence.gate_range",
+            property="Normalized gate lies in [0,1].",
+            conditions=(Condition("domain", "0 < midpoint < 1, positive tau, finite nonzero normalization, confidence in [0,1]"),),
+            mapping={"\u03b8": "midpoint", "\u03c4": "tau", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.gate_one"),
+        relation=Relation(
+            id="confidence.gate_high",
+            property="Upper endpoint is one.",
+            conditions=(Condition("domain", "0 < midpoint < 1, positive tau, finite nonzero normalization, confidence=1"),),
+            mapping={"\u03b8": "midpoint", "\u03c4": "tau", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.gate_zero"),
+        relation=Relation(
+            id="confidence.gate_low",
+            property="Lower endpoint is zero.",
+            conditions=(Condition("domain", "0 < midpoint < 1, positive tau, finite nonzero normalization, confidence=0"),),
+            mapping={"\u03b8": "midpoint", "\u03c4": "tau", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
     def evaluate(self, confidence: float) -> float:
         """Map a confidence in [0, 1] to its gate value in [0, 1]."""
         # The two endpoints are exact by construction. The arithmetic below
@@ -238,6 +300,54 @@ class BimodalRewardShape:
         # the paper arm actually in use rather than a fixed internal constant.
         self.paper_brier_coefficient = paper_brier_coefficient
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.bimodalRewardOf_one_one"),
+        relation=Relation(
+            id="confidence.corner_11",
+            property="Reproduce the default bimodal corner.",
+            conditions=(Condition("domain", "Valid format, ADR-0007 corners, positive tau, outcome=1, confidence=1"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.bimodalRewardOf_one_zero"),
+        relation=Relation(
+            id="confidence.corner_10",
+            property="Reproduce the default bimodal corner.",
+            conditions=(Condition("domain", "Valid format, ADR-0007 corners, positive tau, outcome=1, confidence=0"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.bimodalRewardOf_zero_one"),
+        relation=Relation(
+            id="confidence.corner_01",
+            property="Reproduce the default bimodal corner.",
+            conditions=(Condition("domain", "Valid format, ADR-0007 corners, positive tau, outcome=0, confidence=1"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.bimodalRewardOf_zero_zero"),
+        relation=Relation(
+            id="confidence.corner_00",
+            property="Reproduce the default bimodal corner.",
+            conditions=(Condition("domain", "Valid format, ADR-0007 corners, positive tau, outcome=0, confidence=0"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
     def compose(
         self,
         format_valid: bool,

@@ -22,6 +22,8 @@ from pathlib import Path
 from string import Template
 from typing import Iterator, Mapping, Protocol, Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.datasets import (
     DatasetLoader,
     DatasetSpec,
@@ -692,6 +694,18 @@ class PaperEvaluation:
         )
         return fallback.text
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.evaluation_mean",
+            property="Arithmetic mean of present record confidences.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "present record confidences"},
+            tests=(
+                "tests/adapters/test_eval.py::TestEval::test_result_row_reuses_the_calibration_metrics",
+            ),
+        ),
+    )
     def aggregate(
         self,
         model_name: str,

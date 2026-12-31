@@ -1,12 +1,20 @@
 name: Validate
 
-# Deterministic repository validation. Every job invokes the same facade that
-# maintainers run locally (scripts/validate.py) with the full scope and one
-# stable check name. No AI model is called here, and this workflow is
-# independent of the Claude Code and PR Agent review workflows.
+# Run the same full-scope checks as .github/scripts/validate.py. The required
+# `proof` check directly reflects the deterministic Lean proof and reward identity
+# results. This workflow never calls a model or grants write access.
 
 on:
   pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+
+concurrency:
+  group: validate-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  UV_PYTHON: "3.11"
+  UV_LOCKED: "true"
 
 permissions:
   contents: read
@@ -21,7 +29,18 @@ jobs:
       - name: Install dependencies
         run: uv sync
       - name: Run python-tests
-        run: uv run python scripts/validate.py --scope full --check python-tests
+        run: uv run python .github/scripts/validate.py --scope full --check python-tests
+
+  installed-example:
+    name: installed-example
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Install dependencies
+        run: uv sync
+      - name: Run installed-example
+        run: uv run python .github/scripts/validate.py --scope full --check installed-example
 
   shell-syntax:
     name: shell-syntax
@@ -32,7 +51,7 @@ jobs:
       - name: Install dependencies
         run: uv sync
       - name: Run shell-syntax
-        run: uv run python scripts/validate.py --scope full --check shell-syntax
+        run: uv run python .github/scripts/validate.py --scope full --check shell-syntax
 
   proof:
     name: proof
@@ -40,10 +59,16 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v5
+        if: ${{ !cancelled() }}
       - name: Install dependencies
+        if: ${{ !cancelled() }}
         run: uv sync
       - name: Install pinned Lean toolchain
+        if: ${{ !cancelled() }}
         working-directory: proofs
         run: |
           curl -sSfL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -o "$RUNNER_TEMP/elan-init.sh"
@@ -63,8 +88,33 @@ jobs:
       - name: Record proof start time
         run: echo "PROOF_START_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
       - name: Run proof
+        if: ${{ !cancelled() }}
         id: proof
-        run: uv run python scripts/validate.py --scope full --check proof
+        run: uv run python .github/scripts/validate.py --scope full --check proof
+      - name: Run reward identity
+        if: ${{ !cancelled() }}
+        run: uv run python .github/scripts/validate.py --scope full --check reward-identity
+      - name: Summarize binding and coverage results
+        if: always()
+        run: |
+          jq -r '
+            "# Binding and coverage evidence",
+            "Commit \(.git_sha) — passed: \(.summary.passed)",
+            "Inventory passed: \(.inventory.passed)",
+            "Relations: \(.manifest.relations | length)",
+            "Gaps: \(.summary.gaps)",
+            (.summary.errors[] | "- " + .),
+            (.tests | to_entries[] | "- \(.value.status) \(.key)")
+          ' reports/reward-identity.json > reports/reward-identity.md
+      - name: Upload reward identity evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reward-identity
+          path: |
+            reports/reward-identity.json
+            reports/reward-identity.md
+          if-no-files-found: error
       - name: Save Lean dependency cache
         if: success() && steps.lean-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
@@ -86,60 +136,3 @@ jobs:
             echo "- toolchain: $(cat proofs/lean-toolchain)"
             echo "- manifest sha256: $(sha256sum proofs/lake-manifest.json | cut -d' ' -f1)"
           } >> "$GITHUB_STEP_SUMMARY"
-
-  doc-layout:
-    name: doc-layout
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: Install dependencies
-        run: uv sync
-      - name: Run doc-layout
-        run: uv run python scripts/validate.py --scope full --check doc-layout
-
-  proof-docs:
-    name: proof-docs
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: Install dependencies
-        run: uv sync
-      - name: Run proof-docs
-        run: uv run python scripts/validate.py --scope full --check proof-docs
-
-  python-standards:
-    name: python-standards
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: astral-sh/setup-uv@v5
-      - name: Install dependencies
-        run: uv sync
-      - name: Run python-standards
-        run: uv run python scripts/validate.py --scope full --check python-standards --base "${{ github.event.pull_request.base.sha }}"
-
-  contribution-policy:
-    name: contribution-policy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: Install dependencies
-        run: uv sync
-      - name: Run contribution-policy
-        run: uv run python scripts/validate.py --scope full --check contribution-policy
-
-  requirement-trace:
-    name: requirement-trace
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-      - name: Install dependencies
-        run: uv sync
-      - name: Run requirement-trace
-        run: uv run python scripts/validate.py --scope full --check requirement-trace

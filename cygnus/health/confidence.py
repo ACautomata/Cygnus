@@ -35,6 +35,8 @@ from collections.abc import Sequence
 from dataclasses import asdict, dataclass, replace
 from typing import Protocol
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.reward.calibration import Calibrator
 
 
@@ -317,6 +319,18 @@ class QuestionConfidenceAnalysis:
     def __init__(self, calibrator: Calibrator | None = None) -> None:
         self.calibrator = calibrator or Calibrator()
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.question_mean",
+            property="Arithmetic mean of valid final confidences per question.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "valid final confidences per question"},
+            tests=(
+                "tests/adapters/test_health_confidence.py::TestHealthConfidence::test_question_level_statistics_are_explicitly_supplementary",
+            ),
+        ),
+    )
     def analyze(
         self, records: Sequence[HealthAuditRecord]
     ) -> QuestionConfidenceSupplement:

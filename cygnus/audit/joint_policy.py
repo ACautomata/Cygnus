@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fractions import Fraction
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.audit.model import AuditDeclarationError, EnvironmentKind
 
 
@@ -219,6 +221,18 @@ class JointPolicyEvaluator:
             max(evaluated, key=lambda row: row[1].accuracy)[0],
         )
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Bridge.RewardIdentity", theorem="Frontier.est_reward_expectation_bridge"),
+        relation=Relation(
+            id="confidence.joint_score",
+            property="Sum conditional paper rewards with trajectory weights.",
+            conditions=(Condition("domain", "Finite normalized law and binary outcome per realization"),),
+            mapping={"P": "trajectory and outcome law", "Q": "reports", "C": "realized outcome"},
+            tests=(
+                "tests/audit/test_joint_policy_cli.py::TestJointPolicyCli::test_stochastic_latent_joint_optimum_strictly_reverses_accuracy",
+            ),
+        ),
+    )
     def _score(
         self,
         environment: JointPolicyEnvironment,
@@ -261,6 +275,18 @@ class JointPolicyEvaluator:
         return row.prompt_id if level == "prompt" else row.solve_segment
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BayesAct", theorem="Frontier.Mechanism.expectedReward_closed_form"),
+        relation=Relation(
+            id="confidence.joint_expectation",
+            property="Bernoulli paper expectation equals 1 + p*q - q²/2.",
+            conditions=(Condition("domain", "Rate and report in [0,1]"),),
+            mapping={"p": "rate", "q": "confidence"},
+            tests=(
+                "tests/audit/test_joint_policy_cli.py::TestJointPolicyCli::test_stochastic_latent_joint_optimum_strictly_reverses_accuracy",
+            ),
+        ),
+    )
     def expected_reward(rate: Fraction, confidence: Fraction) -> Fraction:
         return (
             1 + (rate * (1 - (1 - confidence) ** 2)

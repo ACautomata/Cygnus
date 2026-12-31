@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.reward.calibration import CalibrationReport, Calibrator
 from cygnus.reward.model import (
     ConfidenceSource,
@@ -162,6 +164,18 @@ class RewardEntry:
             return None, ParseStatus.FAILED
         return confidence, ParseStatus.SUCCESS
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.group_fill",
+            property="Fill only failed positions from the same group.",
+            conditions=(Condition("domain", "At least one valid confidence in the group"),),
+            mapping={"x :: xs": "valid confidences for group_id"},
+            tests=(
+                "tests/reward/test_entry.py::TestRewardEntry::test_imputation_uses_the_group_mean_of_valid_confidences",
+            ),
+        ),
+    )
     def _impute_failed_groups(
         self,
         records: Sequence[RolloutRecord],
@@ -185,6 +199,30 @@ class RewardEntry:
                 if confidences[index] is None:
                     confidences[index] = value
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.mech_imputed_reward_ge_half"),
+        relation=Relation(
+            id="confidence.imputed_floor",
+            property="Imputed paper reward is at least one half.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], valid format, paper weight 1/2, default 1/2"),),
+            mapping={"vals": "valid group confidences", "c": "verified outcome"},
+            tests=(
+                "tests/reward/test_entry.py::TestRewardEntry::test_imputation_uses_the_group_mean_of_valid_confidences",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.mech_reward_eq_zero_of_format_invalid"),
+        relation=Relation(
+            id="confidence.format_zero",
+            property="Invalid format zeroes paper reward.",
+            conditions=(Condition("domain", "Paper arm and failed format rule"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/reward/test_entry.py::TestRewardEntry::test_format_failure_zeroes_the_whole_reward",
+            ),
+        ),
+    )
     def _reward_for(
         self,
         record: RolloutRecord,

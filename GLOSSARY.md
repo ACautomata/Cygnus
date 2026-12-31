@@ -4,6 +4,11 @@ Cygnus 研究一种训练推理模型的方法：模型先答题，再用 rubric
 
 ## Language
 
+### 实验入口
+
+**训练启动器**：
+`cygnus train` 下负责校验环境、记录运行配置和启动训练的命令。例如，`uv run poe train-rubric-rlcr` 调用 `python -m cygnus.cli train rubric-rlcr`。
+
 ### 方法
 
 **rubric-rlcr**:
@@ -322,7 +327,10 @@ _Avoid_: 收敛, 稳定
 ### 研究审计术语与证据边界
 
 **统一研究审计命令 (Unified Research Audit Command)**:
-`scripts/audit_information_state.py`，按输入声明分派 T1 信息状态声明、T2 联合策略桥梁、T3 奖励形状对照、T4 估计器对照、T5 有限策略优化与 T6 真实材料审计。退出码 `0` 表示未反驳或证据门报告，`1` 表示声明被反驳（含 T2/T3），`2` 表示非法或不相容声明。
+`cygnus audit information`，按输入声明分派 T1 信息状态声明、T2 联合策略桥梁、T3 奖励形状对照、T4 估计器对照、T5 有限策略优化与 T6 真实材料审计。退出码 `0` 表示未反驳或证据门报告，`1` 表示声明被反驳（含 T2/T3），`2` 表示非法或不相容声明。
+
+**独立精确复算 (Independent Exact Recalculation)**:
+`proofs/verifiers/recompute_*.py` 不导入 `cygnus`，从输入声明独立计算精确有理数结果，核对审计报告。复算一致不等于 Lean 已证明该实例。
 
 **确定性精确枚举 (Deterministic Exact Enumeration)**:
 T3 候选奖励对照在冻结有限原子上逐项精确计算，不使用随机抽样、重采样或共同随机数。
@@ -350,3 +358,14 @@ T5 中同时改变基线与置信度处理（如 LOO 与 Rao–Blackwell 精确�
 
 **单组件对照臂 (Single-component Estimator Arm)**:
 T5 中相对论文原始估计器只改动一个组件（基线或置信度处理）的臂；它们与捆绑臂在同一排名池中比较，但单列展示。
+
+### 证明覆盖
+
+**证明绑定 (Proof binding)**：
+具有稳定 ID 的实现与 Lean 定理之间的一条关系。适用条件、参数映射和一致性测试按关系记录，同一实现或定理可参与多条关系。
+
+**覆盖缺口 (Coverage gap)**：
+独立覆盖策略要求对应、但尚无绑定的目标。无直接运行时对应物且已说明理由的独立定理仍参加 Lean 构建。
+
+**一致性测试 (Consistency test)**：
+在指定输入上比较实现行为和数学定义的可执行检查。通过结果只覆盖实际检查的输入。

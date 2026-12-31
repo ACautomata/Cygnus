@@ -12,17 +12,17 @@ Builds the offline evidence document for a health comparison: a JSON row plus a 
 ## How to get to it (user POV)
 
 ```sh
-uv run python scripts/report_health_evidence.py --history-aggregate <health_metrics.jsonl> \
+uv run cygnus report health-evidence --history-aggregate <health_metrics.jsonl> \
     --output-json <evidence.json> --output-report <evidence.txt>
 ```
 
 Every input is a saved artifact path. The command never starts generation, loads a checkpoint, or contacts training.
 
-## Driving it with `uv run python`
+## Driving it with `uv run cygnus`
 
 ```sh
 sh .claude/skills/verify-cygnus/make-fixtures.sh <scratch>
-uv run python scripts/report_health_evidence.py --history-aggregate <scratch>/health_metrics.jsonl \
+uv run cygnus report health-evidence --history-aggregate <scratch>/health_metrics.jsonl \
     --output-json <scratch>/evidence.json --output-report <scratch>/evidence.txt
 ```
 
@@ -31,7 +31,7 @@ Expected end state: exit code 0; `evidence.json` has `"status": "insufficient_ev
 Strict gate (stdout only):
 
 ```sh
-uv run python scripts/report_health_evidence.py --history-aggregate <scratch>/health_metrics.jsonl --strict-evidence
+uv run cygnus report health-evidence --history-aggregate <scratch>/health_metrics.jsonl --strict-evidence
 ```
 
 Expected: exit code 3, and the full `insufficient_evidence` row still printed on stdout. Exit 3 means "report written, evidence not complete" — capture both the code and the row.
@@ -39,7 +39,7 @@ Expected: exit code 3, and the full `insufficient_evidence` row still printed on
 Seeded reproducibility of the bootstrap settings echo:
 
 ```sh
-uv run python scripts/report_health_evidence.py --history-aggregate <scratch>/health_metrics.jsonl \
+uv run cygnus report health-evidence --history-aggregate <scratch>/health_metrics.jsonl \
     --seed 7 --resamples 200 --output-json <scratch>/evidence-seed7.json
 ```
 
@@ -47,7 +47,7 @@ Expected: `configuration.bootstrap` echoes `{"confidence_level": 0.95, "resample
 
 ## Gotchas
 
-- This command's strict exit code is 3; `scripts/audit_health.py`'s is 2. Both are correct. Do not align them "for consistency" — check the intent before changing either.
+- This command's strict exit code is 3; `cygnus audit health`'s is 2. Both are correct. Do not align them "for consistency" — check the intent before changing either.
 - The complete paired-bootstrap path needs per-sample audit JSONL for two checkpoints plus the train-questions file. No offline fixture in this skill produces those; a journey for it must report the missing precondition instead of passing on aggregate-only data.
 - `--history-aggregate` rows only need `{"step": ..., "data": {...}}`; the AUROC value shown is the saved one, never recomputed, so it proves the renderer, not the metric.
 - Written output files are plain text/JSON in the path you gave; if the path's parent directory does not exist the command exits 2 with a `status: error` envelope on stderr.

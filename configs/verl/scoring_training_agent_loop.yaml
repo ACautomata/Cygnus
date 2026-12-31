@@ -8,4 +8,4 @@
 # are returned as separate trajectories in extra_fields.
 - name: scoring_training_agent
   _target_: cygnus.adapters.scoring_training_loop.ScoringTrainingAgentLoop
-  scoring_max_tokens: 512
+  scoring_max_tokens: 2048

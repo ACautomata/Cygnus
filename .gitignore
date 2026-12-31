@@ -235,3 +235,8 @@ proofs/.lake/
 
 # Local transient research corpus and probes (never committed)
 .analysis/
+/reports/reward-identity.json
+/reports/reward-identity.md
+
+# Claude Code local settings
+**/.claude/settings.local.json

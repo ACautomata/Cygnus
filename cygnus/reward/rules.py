@@ -12,6 +12,8 @@ from concurrent.futures.process import BrokenProcessPool
 
 from math_verify import parse, verify
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.reward.formula import RewardFormula
 from cygnus.reward.parse import ConfidenceParser
 
@@ -33,6 +35,19 @@ class FormatRule:
     def __init__(self, confidence_parser: ConfidenceParser | None = None) -> None:
         self.confidence_parser = confidence_parser or ConfidenceParser()
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.mech_rlcr_missing_label_reward_zero"),
+        relation=Relation(
+            id="confidence.missing_label",
+            property="A missing confidence tag fails the RLCR format predicate.",
+            conditions=(Condition("domain", "tabc variant with absent label"),),
+            mapping={"label present": "confidence tag exists"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_missing_replacements_and_paper_bounds",
+                "tests/reward/test_rules.py::TestRewardRules::test_tabc_format_requires_parseable_confidence_in_unit_interval",
+            ),
+        ),
+    )
     def accepts(self, content: str, variant: str) -> bool:
         """Return whether ``content`` follows the paper's format pattern.
 

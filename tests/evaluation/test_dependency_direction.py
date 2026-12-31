@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import unittest
 import ast
 from pathlib import Path
 
@@ -26,19 +27,19 @@ class ImportScanner:
 SCANNER = ImportScanner()
 
 
-def test_evaluation_kernel_has_no_framework_or_script_imports():
-    offenders = []
-    for path in EVALUATION_DIR.glob("*.py"):
-        for module in SCANNER.imported_modules(path):
-            if module.split(".", 1)[0] in FORBIDDEN_ROOTS:
-                offenders.append((path.name, module))
-    assert offenders == []
+class TestDependencyDirection(unittest.TestCase):
+    def test_evaluation_kernel_has_no_framework_or_script_imports(self):
+        offenders = []
+        for path in EVALUATION_DIR.glob("*.py"):
+            for module in SCANNER.imported_modules(path):
+                if module.split(".", 1)[0] in FORBIDDEN_ROOTS:
+                    offenders.append((path.name, module))
+        assert offenders == []
 
-
-def test_evaluation_kernel_does_not_import_adapters():
-    offenders = []
-    for path in EVALUATION_DIR.glob("*.py"):
-        for module in SCANNER.imported_modules(path):
-            if module == "cygnus.adapters" or module.startswith("cygnus.adapters."):
-                offenders.append((path.name, module))
-    assert offenders == []
+    def test_evaluation_kernel_does_not_import_adapters(self):
+        offenders = []
+        for path in EVALUATION_DIR.glob("*.py"):
+            for module in SCANNER.imported_modules(path):
+                if module == "cygnus.adapters" or module.startswith("cygnus.adapters."):
+                    offenders.append((path.name, module))
+        assert offenders == []

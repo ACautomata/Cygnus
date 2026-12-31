@@ -117,6 +117,15 @@ class ProtocolEvidence:
         )
 
 
+    def as_dict(self) -> dict[str, object]:
+        return {
+            "max_model_len": self.max_model_len,
+            "summary_sha256": self.summary_sha256,
+            "source": str(self.source),
+            "source_sha256": self.source_sha256,
+        }
+
+
 class ProtocolEvidenceCatalog:
     """Protocol evidence records available for legacy summary validation."""
 
@@ -140,12 +149,7 @@ class ProtocolEvidenceCatalog:
 
     def describe(self, records: Sequence[ProtocolEvidence]) -> list[dict[str, object]]:
         return [
-            {
-                "max_model_len": record.max_model_len,
-                "summary_sha256": record.summary_sha256,
-                "source": str(record.source),
-                "source_sha256": record.source_sha256,
-            }
+            record.as_dict()
             for record in records
         ]
 
