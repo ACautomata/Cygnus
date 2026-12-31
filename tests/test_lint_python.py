@@ -1,18 +1,15 @@
 from __future__ import annotations
 
 import importlib.util
-import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess, run
 from types import ModuleType
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-LINTER_PATH = ROOT / ".githooks" / "lib" / "lint_python.py"
-BOOTSTRAP_PATH = ROOT / ".github" / "scripts" / "bootstrap_repo.py"
+LINTER_PATH = ROOT / ".github" / "scripts" / "lint_python.py"
 
 
 class LinterLoader:
@@ -26,7 +23,6 @@ class LinterLoader:
 
 
 lint_python = LinterLoader().load("lint_python", LINTER_PATH)
-bootstrap_repo = LinterLoader().load("bootstrap_repo", BOOTSTRAP_PATH)
 
 
 class LintPythonTest(unittest.TestCase):
@@ -192,34 +188,6 @@ class LintPythonTest(unittest.TestCase):
 
             engine.git = broken_git  # type: ignore[method-assign]
             self.assertEqual(2, engine.run_cli(["a.py"], True))
-
-
-class BootstrapTokenTest(unittest.TestCase):
-    def test_admin_token_passed_to_labels_and_secrets_calls(self) -> None:
-        token_env = {"GH_TOKEN": "tok123", "GITHUB_TOKEN": "tok123"}
-        calls: list[tuple[tuple[str, ...], dict[str, str] | None]] = []
-
-        def fake_gh(*args: str, env: dict[str, str] | None = None, input_text: str | None = None) -> CompletedProcess[str]:
-            calls.append((args, env))
-            if args[:2] == ("secret", "list"):
-                return CompletedProcess(args, 0, "[]", "")
-            if args[:2] == ("secret", "set"):
-                return CompletedProcess(args, 0, "", "")
-            return CompletedProcess(args, 0, "[]", "")
-
-        with (
-            mock.patch.dict(os.environ, {"GH_ADMIN_TOKEN": "tok123", "ANTHROPIC_API_KEY": "sk-test"}, clear=False),
-            mock.patch.object(bootstrap_repo, "ENV_FILE", Path("/nonexistent/.env")),
-            mock.patch.object(bootstrap_repo.Bootstrapper, "load_state", return_value={}),
-        ):
-            b = bootstrap_repo.Bootstrapper(auto=True, dry_run=False)
-            b.gh = fake_gh  # type: ignore[method-assign]
-            b.step_labels()
-            b.step_secrets()
-
-        self.assertTrue(calls)
-        for args, env in calls:
-            self.assertEqual(token_env, env, f"call {args} did not use admin_env")
 
 
 if __name__ == "__main__":

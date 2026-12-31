@@ -9,7 +9,10 @@ name: Claude Code
 # provider succeeds. A GLM outage therefore does not leave a red cross on the PR.
 #
 #   @claude in a comment, a review, or an issue -> the standard mention flow.
-#   Automatic gated reviews live in ai-review.yml.
+#   Sagittarius read-only AI review runs in claude-review.yml. The Action consumes
+#   top-level issue comments whose first line is exactly `@claude review`,
+#   `@claude review always` or `@claude review stop`; exclude only those exact
+#   commands here so both workflows never run on the same comment.
 
 on:
   issue_comment:
@@ -33,10 +36,26 @@ jobs:
   mention:
     name: Claude Code (@claude)
     if: >-
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      (
+        (
+          github.event_name == 'issue_comment' &&
+          contains(github.event.comment.body, '@claude') &&
+          !(
+            github.event.comment.body == '@claude review' ||
+            startsWith(github.event.comment.body, format('@claude review{0}', fromJSON('"\n"'))) ||
+            startsWith(github.event.comment.body, format('@claude review{0}', fromJSON('"\r\n"'))) ||
+            github.event.comment.body == '@claude review always' ||
+            startsWith(github.event.comment.body, format('@claude review always{0}', fromJSON('"\n"'))) ||
+            startsWith(github.event.comment.body, format('@claude review always{0}', fromJSON('"\r\n"'))) ||
+            github.event.comment.body == '@claude review stop' ||
+            startsWith(github.event.comment.body, format('@claude review stop{0}', fromJSON('"\n"'))) ||
+            startsWith(github.event.comment.body, format('@claude review stop{0}', fromJSON('"\r\n"')))
+          )
+        ) ||
+        (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
+        (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
+        (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+      )
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

@@ -16,10 +16,6 @@ permissions:
   issues: write
   pull-requests: read
 
-# Runs share one serial queue per branch/watchdog group so runs never execute
-# concurrently. Note: GitHub keeps only one pending run per group, so a displaced
-# pull_request run is recovered by the next sweep closing issues of merged PRs
-# whose head branch still exists.
 concurrency:
   group: ${{ github.event_name == 'delete' && format('issue-branch-watchdog-{0}', github.event.ref) || 'issue-branch-lifecycle' }}
   cancel-in-progress: false
@@ -43,21 +39,4 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           DELETED_REF: ${{ github.event.ref }}
           DELETED_REF_TYPE: ${{ github.event.ref_type }}
-        run: |
-          set -eu
-          case "$EVENT_NAME" in
-            pull_request)
-              PR="$PR_NUMBER" make lifecycle-pr
-              ;;
-            issues)
-              ISSUE="$ISSUE_NUMBER" make lifecycle-issue
-              ;;
-            delete)
-              if [ "$DELETED_REF_TYPE" = "branch" ]; then
-                REF="$DELETED_REF" make lifecycle-deleted-ref
-              fi
-              ;;
-            *)
-              make lifecycle-sweep
-              ;;
-          esac
+        run: python3 .github/sagittarius/lifecycle.py

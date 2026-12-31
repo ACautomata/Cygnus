@@ -180,23 +180,16 @@ class ValidationFacade:
             elif relative.startswith("proofs/tools/"):
                 pattern = "test_proof*.py"
             elif relative.startswith(".github/scripts/"):
-                if parts[2] in {"review", "ai_review.py"}:
-                    pattern = "test_ai_review.py"
-                elif parts[2] in {"branch_lifecycle.py", "bootstrap_repo.py"}:
-                    pattern = "test_branch_lifecycle.py"
-                else:
+                if path.name == "lint_python.py":
+                    pattern = "test_lint_python.py"
+                elif path.name == "bootstrap_repo.py":
+                    pattern = "test_bootstrap_repo.py"
+                elif path.name in {"validate.py", "check_support.py"}:
                     pattern = "test_validate.py"
-            elif relative == ".githooks/lib/lint_python.py":
+                else:
+                    continue
+            elif relative in {"python-rules.toml", "Makefile"}:
                 pattern = "test_lint_python.py"
-            elif relative == ".githooks/lib/lint_git.py":
-                pattern = "test_branch_lifecycle.py"
-            elif relative.startswith(".githooks/lib/"):
-                for name in ("test_lint_python.py", "test_branch_lifecycle.py"):
-                    if (root / "tests" / name).is_file():
-                        selected.add(f"tests/{name}")
-                continue
-            elif relative == ".githooks/install.sh":
-                pattern = "test_install_hooks.py"
             else:
                 continue
             selected.update(

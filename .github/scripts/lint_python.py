@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic pre-commit checker for Python OOP/composition rules (standard library only).
+"""Deterministic AST checker for Python OOP/composition rules (standard library only).
 
 Checks Python OOP/composition rules with Python's AST (pure structural analysis, no LLM):
 
@@ -15,10 +15,12 @@ Checks Python OOP/composition rules with Python's AST (pure structural analysis,
     PY602  Rule 6: imports wrapped in try/except blocks
     PY603  Rule 6: imports inside functions, methods or class bodies
 
+Run from CI (.github/workflows/python-lint.yml) or via `make lint-python`.
+
 Usage:
-    .githooks/lib/lint_python.py                        # check repo .py files (working tree)
-    .githooks/lib/lint_python.py --staged               # check staged .py blobs from the git index
-    .githooks/lib/lint_python.py path/to/file.py ...    # check specific working-tree files
+    .github/scripts/lint_python.py                        # check repo .py files (working tree)
+    .github/scripts/lint_python.py --staged               # check staged .py blobs from the git index
+    .github/scripts/lint_python.py path/to/file.py ...    # check specific working-tree files
 """
 
 from __future__ import annotations
