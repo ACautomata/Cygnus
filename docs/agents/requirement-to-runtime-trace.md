@@ -6,7 +6,7 @@ runtime boundary in the PR. Test-only callers do not establish production use.
 
 For ST, follow `cygnus.verlplugin` from the launcher into Ray, TransferQueue and
 FSDP. Direct gradient evidence requires a real first-step pilot. The finite proof
-boundary is recorded in `docs/research/rubric-rlcr-st-segment-algebra.md`.
+boundary is recorded in `docs/wiki/research/rubric-rlcr-st-segment-algebra.md`.
 
 ## Proof evidence for runtime requirements
 

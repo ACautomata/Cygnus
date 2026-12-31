@@ -8,7 +8,7 @@
 - `docs/advance/v1_async_trainer.md`
 - `docs/blog/v0.7.md`（One-step-off-policy）
 
-已核对（2026-12-07，服务器源码）：见 `docs/research/verl-server-facts.md`。v0.9.0 里有 `algorithm.rollout_correction.*`、`actor_rollout_ref.rollout.calculate_log_probs` 和 `trainer.v1.trainer_mode`（默认 `sync`）。差异：v0.9.0 没有 `score_centering`；`rollout_is` 的 YAML 默认值是 `null`（dataclass 默认 `sequence`）。
+已核对（2026-12-07，服务器源码）：见 `docs/wiki/research/verl-server-facts.md`。v0.9.0 里有 `algorithm.rollout_correction.*`、`actor_rollout_ref.rollout.calculate_log_probs` 和 `trainer.v1.trainer_mode`（默认 `sync`）。差异：v0.9.0 没有 `score_centering`；`rollout_is` 的 YAML 默认值是 `null`（dataclass 默认 `sequence`）。
 
 ## 三个 policy
 

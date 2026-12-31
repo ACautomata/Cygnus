@@ -143,8 +143,8 @@ P29 表明同 policy 投票能提高最终答案准确率，但一致率不是�
 - ADR-0005 保持按需置信度和常规答案协议。I01、I02 和 I09 不改变两条请求路径的分离。
 - ADR-0007 的双峰目标是判定型置信度。Brier/ECE 仍是报告量，不能因 P01 的 properness 研究改写该目标。
 - ADR-0008 的独立打分组与双段损失是实现前提。P09、P10、P22 和 P23 是相近方法，不是它的验证证据。
-- `docs/research/spec-125-final-report.md` 的项目证明优先于外部论文的泛化描述。两者范围不同，不互相替代。
-- `docs/research/t10-health-diagnosis-20261211.md` 的 AUROC、ties 和逐样本证据要求继续适用于所有新臂。
+- `docs/wiki/research/spec-125-final-report.md` 的项目证明优先于外部论文的泛化描述。两者范围不同，不互相替代。
+- `docs/wiki/research/ticket-10-health-diagnosis-2026-12-11.md` 的 AUROC、ties 和逐样本证据要求继续适用于所有新臂。
 
 ## 执行前检查
 

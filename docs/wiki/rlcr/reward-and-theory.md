@@ -7,7 +7,7 @@ tags: [reward-function, proper-scoring-rule, theorem]
 
 # 奖励公式与 Theorem 1（机制）
 
-出处：论文 §2（tex L236–301）、§3 Method（tex L302–499）、附录 Proof of Theorem 1（tex L1215–1584）。数值校验见 `docs/wiki/rlcr/data/prototype_results.json`（17 项检查全部通过）。
+出处：论文 §2（tex L236–301）、§3 Method（tex L302–499）、附录 Proof of Theorem 1（tex L1215–1584）。数值校验见 `docs/wiki/rlcr/data/prototype-results.json`（17 项检查全部通过）。
 
 ## 1. 奖励定义
 
@@ -58,13 +58,13 @@ reward = 0.5·format + 0.5·accuracy + 0.5·brier_reward
 ### 证明中的注意点（本 wiki 审读记录）
 
 1. Lemma 2 证明的中间一行把 `W'(p)` 收尾写成 `= S(p,1) − S(p,0)`，漏掉了 `λ`；上一行 `λ − S(p,1) + S(p,0)` 才是正确形式，结论「`W` 非降 iff `S(p,1)−S(p,0) ≤ λ`」不受影响。
-2. 证明使用了可微与 Savage–Dawid 表示，论文未显式列出 `S` 的正则性条件；对一般严格的 proper scoring rule 需要补足条件（见 11 页空白登记 G4）。
+2. 证明使用了可微与 Savage–Dawid 表示，论文未显式列出 `S` 的正则性条件；对一般严格的 proper scoring rule 需要补足条件（见 [gaps-and-hypotheses.md](gaps-and-hypotheses.md) 空白登记 G4）。
 3. 模型是非平稳学习过程（参数 `θ` 更新），Theorem 1 是给定 `y` 和固定分布的**静态**结论，不涉及 GRPO 组内标准化、KL、采样方差等训练动力学。
 
 ## 4. 数值原型校验
 
-`scripts/wiki/rlcr/prototype_numbers.py`（结果写入 `docs/wiki/rlcr/data/prototype_results.json`）验证了：
+`scripts/wiki/rlcr/prototype_numbers.py`（结果写入 `docs/wiki/rlcr/data/prototype-results.json`）验证了：
 
 - `reward_code = 1 + ½·Eq8` 在全部 101×2 个网格点上成立（最大误差 `1.1e-16`）。
 - 校准置信度下的 Brier 期望奖励：`E_brier(p) = p²`，在 `p∈[0,1]` 严格递增（0.01 网格上最小增量 `1e-4`，对应 `p=0→0.01`）。
-- 校准置信度下的 log 期望奖励 `E_log(p) = p(1+log p) + (1−p) log(1−p)` 的导数 `log(p/(1−p)) + 1` 在 `p = 1/(e+1) ≈ 0.26894` 为零；`p` 低于该点时 `E_log` 递减（例如 `p=0.2` 时 −0.3004，`p=0.3` 时 −0.3109，见 `brier_vs_log_at_p`）。这解释了 log-loss 下的退化解（见 04 页）。
+- 校准置信度下的 log 期望奖励 `E_log(p) = p(1+log p) + (1−p) log(1−p)` 的导数 `log(p/(1−p)) + 1` 在 `p = 1/(e+1) ≈ 0.26894` 为零；`p` 低于该点时 `E_log` 递减（例如 `p=0.2` 时 −0.3004，`p=0.3` 时 −0.3109，见 `brier_vs_log_at_p`）。这解释了 log-loss 下的退化解（见 [log-vs-brier-and-toy.md](log-vs-brier-and-toy.md)）。

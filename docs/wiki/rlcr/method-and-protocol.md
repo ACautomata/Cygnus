@@ -22,7 +22,7 @@ tags: [training-recipe, protocol, evaluation]
 
 - 基座 **Qwen2.5-7B Base**；GRPO，**无 KL 正则**（`beta: 0.0`）；优势**去掉标准差归一化**（`scale_rewards: false`，论文 tex L1609 说跟随 Türtel 2025）；**BNPO loss**（按 batch 内活跃 token 数聚合并求均值，tex L1610–1611）。
 - 每题生成 **32** 条响应，温度 **0.7**，有效 batch size **2048**（= 64 prompts × 32）。
-- 学习率：HotpotQA **1e-6**，Math **5e-6**，恒定学习率 + warmup。**warmup ratio 论文写 0.1（tex L1614），但官方配置 `configs/Qwen-7B/hotpot/RLCR.yaml:55` 为 0.05、`configs/Qwen-7B/math/RLCR.yaml:56` 为 0.20，且 math 的 `lr_scheduler_type: linear`。以论文为准还是代码为准需在复现时声明（见 11 页 G7）。**
+- 学习率：HotpotQA **1e-6**，Math **5e-6**，恒定学习率 + warmup。**warmup ratio 论文写 0.1（tex L1614），但官方配置 `configs/Qwen-7B/hotpot/RLCR.yaml:55` 为 0.05、`configs/Qwen-7B/math/RLCR.yaml:56` 为 0.20，且 math 的 `lr_scheduler_type: linear`。以论文为准还是代码为准需在复现时声明（见 [gaps-and-hypotheses.md](gaps-and-hypotheses.md) G7）。**
 - 最大生成长度：HotpotQA **1536**，Math **4096**。
 - epoch：论文写「We do 1 epoch of training」（tex L1617）；官方 `configs/Qwen-7B/math/RLCR.yaml:37` 写 `num_train_epochs: 0.5`。
 - 硬件：NVIDIA A100 与 H100（论文说两类硬件结果一致）。
@@ -42,7 +42,7 @@ tags: [training-recipe, protocol, evaluation]
 
 - **格式校验**（官方 `reward_fns.py:28–63`，`format_pattern="tabc"`）：正则要求标签顺序为 `</think> <answer>…</answer> <analysis>…</analysis> <confidence>…</confidence>` 且最后标签是 `[0,1]` 内浮点数；`format_reward=1` 才可能有后续奖励。注意论文 Long RLCR Prompt 的 LaTeX 文本里有一处写法 `… final answer here </analysis> <analysis> …`（tex L1708，疑为笔误），官方代码 prompt 为正确顺序 `</answer> <analysis>`。
 - **训练奖励门控**（`reward_fns.py:65–112`）：`accuracy_reward` 与 `brier_reward` 在 `format_reward=0` 时都返回 0；confidence 缺失/不能解析也为 0。Hotpot 用归一化 exact-match，其它用 `math_verify.verify`。
-- **论文与代码奖励形式差距**：正文 Eq. 8 为 `c − (q−c)²`，代码为 `0.5·format + 0.5·c + 0.5·(1 − (c−q)²)`（格式有效时 `= 1 + ½·Eq8`）。见 03 页与 Cygnus ADR-0002。
+- **论文与代码奖励形式差距**：正文 Eq. 8 为 `c − (q−c)²`，代码为 `0.5·format + 0.5·c + 0.5·(1 − (c−q)²)`（格式有效时 `= 1 + ½·Eq8`）。见 [reward-and-theory.md](reward-and-theory.md) 与 Cygnus ADR-0002。
 
 ## 4. Math 的 SFT warmup（tex L1619–1632）
 
@@ -66,4 +66,4 @@ tags: [training-recipe, protocol, evaluation]
 - 指标：`eval/eval_utils.py:74–100` — Brier = `mean((confidence−correctness)²)`；ECE = 10 等宽档（首尾 `±inf`，`np.digitize - 1`）；AUROC = sklearn `roc_curve` + `auc`。
 - 置信度抽取：`eval/check_functions.py:9–45` `confidence_extractor` —— 取最后一个 `<confidence>`；`[0,1]` 原样；`(1,100]` 除以 100；无法解析返回 `(0, 0.0)`。
 - 正确性：`eval/check_functions.py:48–72` `gen_correctness_reward` —— **不调用 format_reward**；`math_verify.verify` 失败后再做 normalized exact match。
-- 置信度/答案 reask 分支：`evaluation.py:101–125`、`197–221`（`ans_at_end`、`confidence_at_end`；详细对照见 Cygnus `docs/research/rlcr-upstream-metric-alignment.md`）。
+- 置信度/答案 reask 分支：`evaluation.py:101–125`、`197–221`（`ans_at_end`、`confidence_at_end`；详细对照见 Cygnus `docs/wiki/research/rlcr-upstream-metric-alignment.md`）。

@@ -203,7 +203,7 @@ python scripts/audit_information_state.py --input examples/audit/real-material-w
 - **相对 #57**：本票不重复宣称 #57 的估计器/机制层定理清单（单步、单组闭式量、符号纪律）；新增的是 T1 信息状态审计、T2 跨策略联合桥梁反例、T3 由确认缺陷推导的候选奖励形状对照、T4 冻结 rollout 估计器对照、T5 有限策略优化与静态/迭代及捆绑/单组件区分，以及 T6 真实材料证据门与显式轨迹材料路径（官方材料仍缺失）。`GLOSSARY.md` 新增研究审计术语（冻结 rollout、self-inclusive 组均值、LOO、尺度补偿、加权 baseline、Rao–Blackwell 化、零信号，以及统一研究审计命令、确定性精确枚举、候选推导、精确有理数路径、显式轨迹输入、字段能力降级、倒置频率、冻结 actor score 代理梯度、捆绑改动、单组件对照臂）。
 - **相对 #79/#86**：本票不重复其组内 AUROC/置信度尺度诊断与 A2 零 GPU 原型结论；不把 A2 校准损失当作已训练事实；本票的估计器修改建议属于单步估计器层，尚未落地生产或训练验证。
 - **相对 #124**：本票不实现全链训练、按需置信度或轨迹接线，也不推翻/修改 ADR-0001 冲突的原型范围；不产生真实训练证据；只把真实材料是否存在、字段完整性及证据能力降级审计清楚，并给出有限原型下的首选方向建议。
-- **ADR/生产不变**：ADR-0001、ADR-0002、ADR-0007 未修改；生产 `RewardEntry`、默认配置、训练路径与生产脚本未修改（本票只新增研究审计核心/适配器、统一 CLI、示例声明、测试与本报告）。`proofs/` 的 Lean 数学证明未改写，仅同步 `proofs/README.md` 的计数、模块表与导入方向；`docs/research/t2-joint-policy.md` 的命令入口同步为统一 CLI。父 spec #125 保持打开；未 push/建 PR/发布 Release/关闭 issue。
+- **ADR/生产不变**：ADR-0001、ADR-0002、ADR-0007 未修改；生产 `RewardEntry`、默认配置、训练路径与生产脚本未修改（本票只新增研究审计核心/适配器、统一 CLI、示例声明、测试与本报告）。`proofs/` 的 Lean 数学证明未改写，仅同步 `proofs/README.md` 的计数、模块表与导入方向；`docs/wiki/research/ticket-2-joint-policy.md` 的命令入口同步为统一 CLI。父 spec #125 保持打开；未 push/建 PR/发布 Release/关闭 issue。
 
 ## 9. 首选方向与复现入口
 

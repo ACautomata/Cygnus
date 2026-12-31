@@ -75,5 +75,5 @@ RLCR 原文提供三类相容的观察，但没有单独证明上述因果：
 ## 来源
 
 - RLCR, *Beyond Binary Rewards: Training LMs to Reason About Their Uncertainty*, arXiv:2507.16806v2：§4.1 Eq. 9–10、表 1、附录 G、附录 H.1。原文入口：<https://arxiv.org/html/2507.16806v2>。
-- 本仓库的原文核查索引：`docs/wiki/rlcr/05-method-and-protocol.md`、`docs/wiki/rlcr/09-ablations-and-baselines.md`、`docs/wiki/rlcr/10-generalization-and-distributions.md`。
+- 本仓库的原文核查索引：`docs/wiki/rlcr/method-and-protocol.md`、`docs/wiki/rlcr/ablations-and-baselines.md`、`docs/wiki/rlcr/generalization-and-distributions.md`。
 - 训练机制：`#142` 与 `docs/adr/0008-train-scoring-segments-as-separate-grpo-groups.md`；本次术语决策：`#185`。

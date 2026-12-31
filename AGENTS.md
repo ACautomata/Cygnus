@@ -5,8 +5,8 @@
 ## 研究入口
 
 - 命令与任务用 `uv run cygnus --help` 和 `uv run poe --help` 发现；快速开始、方法对照、健康审计、数学评测与训练说明见 `README.md`。
-- 领域词汇以根目录 `GLOSSARY.md` 为准；架构与科研取舍见 `docs/adr/`，研究结论见 `docs/research/` 和 `docs/two-arm-recipes.md`。术语使用 `GLOSSARY.md` 的定义，不与既有 ADR 静默冲突。
-- Lean 证明包、定理与 TeX 推导位于 `proofs/`（说明见 `proofs/README.md`）；研究 wiki 见 `docs/wiki/rlcr/README.md` 与 `docs/wiki/related/README.md`。
+- 领域词汇以根目录 `GLOSSARY.md` 为准；架构与科研取舍见 `docs/adr/`，研究结论与实验配方统一见研究 wiki `docs/wiki/`（总索引 `docs/wiki/index.md`，含 `docs/wiki/research/` 与 `docs/wiki/two-arm-recipes.md`）。术语使用 `GLOSSARY.md` 的定义，不与既有 ADR 静默冲突。
+- Lean 证明包、定理与 TeX 推导位于 `proofs/`（说明见 `proofs/README.md`）；研究 wiki 总索引见 `docs/wiki/index.md`，下设 `docs/wiki/rlcr/index.md`（RLCR 原论文）与 `docs/wiki/related/index.md`（相关工作）。
 
 ## 实验预发布约束（semver release + 固定 SHA）
 
@@ -34,9 +34,9 @@
 - CI `proof` job（`.github/workflows/validate.yml`，job key 与 check name 均为 `proof`）直接表示确定性的 `proof` 与 `reward-identity` 结果：以 PR head SHA 检出（`persist-credentials: false`）、`uv sync`、安装固定 elan toolchain、恢复/保存 `cygnus-lean` 缓存（仅成功时保存），运行 `--check proof` 与 `--check reward-identity`，生成 `reports/reward-identity.json` 与 `.md` 摘要，`if: always()` 上传 `reward-identity` artifact，并把 `cache-hit`、耗时秒数、proof outcome、toolchain 与 manifest sha256 写入 `GITHUB_STEP_SUMMARY`。该 job 无外部依赖 job（无 `needs`），不读取 token、reviews 或外部 artifact，不接 AI 评审或外部 proof 审批。
 - **cold/warm 计时**：Lean 构建与缓存比较必须分别记录 cold（冷缓存、无复用依赖）与 warm（热缓存）两次实测耗时和 `cache-hit` 标志；没有成对实测数据不得声称加速。CI 冷/热数据取自 job 的 `Proof build evidence` summary。
 - 独立目标盘点与绑定：装饰器中的 `@check` 是 Python—Lean 关系唯一来源（稳定 relation ID、适用条件、精确 pytest node ID）；`cygnus/cli/proof_policy.json` 独立声明必需目标（owner）或带理由的排除项（owner 为 null），与 `cygnus/cli/proof_inventory.py`、`cygnus/cli/proof_bindings.py` 共同检查覆盖，不允许 stale、unclassified 或缺失绑定的目标混入完成结论。inventory 只用 namespace 限定定理名：具名 `section`/`namespace` 用匹配的 `end Name`（或点分后缀）闭合，匿名 `section` 与 `mutual` 块用裸 `end` 闭合，不匹配会报具体文件与行号。
-- 运行时追溯与评审：核心功能完成定义见 `docs/agents/requirement-to-runtime-trace.md`，从生产入口沿调用链追到可观察效果（测试专用调用方不算生产使用），并用对应 commit 的 `reward-identity` artifact 核对 relation 测试证据；评审准则见 `REVIEW.md`。`proofs/README.md` 与 `docs/research/` 记录各主张的数学边界。
+- 运行时追溯与评审：核心功能完成定义见 `docs/agents/requirement-to-runtime-trace.md`，从生产入口沿调用链追到可观察效果（测试专用调用方不算生产使用），并用对应 commit 的 `reward-identity` artifact 核对 relation 测试证据；评审准则见 `REVIEW.md`。`proofs/README.md` 与 `docs/wiki/research/` 记录各主张的数学边界。
 
 ## 研究 wiki 与产物边界
 
-- 研究 wiki：`docs/wiki/rlcr/README.md`（RLCR 原论文）和 `docs/wiki/related/README.md`（相关工作）。
+- 研究 wiki：统一库位于 `docs/wiki/`，总索引 `docs/wiki/index.md`；收录研究结论与实验配方（`docs/wiki/research/`、`docs/wiki/two-arm-recipes.md`）、RLCR 原论文（`docs/wiki/rlcr/index.md`）与相关工作（`docs/wiki/related/index.md`）；原 `proofs/` 下的研究文档也已归入 `docs/wiki/research/`。
 - 产物与文档边界遵循 `docs/agents/document-policy.md`：协调记录、交接与实现报告留在 GitHub issues/PR；实验日志与最终运行记录发布到 GitHub Releases；checkpoint、样本、数据集放持久卷，绝不提交 Git；生成的 `reports/reward-identity.json`、`.md` 以及 `.lake/` 构建产物、临时公理探针不入库。`docs/agents/` 只保留形式化准则、requirement-to-runtime trace 与文档边界三份 Cygnus 文档，不维护与外部插件或工具重复的通用流程散文。

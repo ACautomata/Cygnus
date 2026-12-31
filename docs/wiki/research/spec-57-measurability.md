@@ -136,7 +136,7 @@ step 20 没有初次解析失败，恢复率无定义，摘要记为 `—`。
 
 ## 6. 二手记录（不进入任何结论句）
 
-`docs/research/t10-health-diagnosis-20261211.md` 记录了固定运行的**训练 batch**诊断：
+`docs/wiki/research/ticket-10-health-diagnosis-2026-12-11.md` 记录了固定运行的**训练 batch**诊断：
 step 10 有 11 个不同 confidence 值，约 62% 为 0.9，跨 outcome 同分对占比 45.17%。
 该报告使用的 revision 与本表相同（`d035c9cd…`），运行名相同
 （`rubric-rlcr-20261209-051727-d035c9c`），但它记录的是 T10 时点的训练 batch 诊断，

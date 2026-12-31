@@ -57,6 +57,6 @@ tags: [ablation, baselines, reward-hacking, classifiers]
 
 ## 对改进与对比试验的含义
 
-1. **仅校准奖励的退化解**是设计新奖励形状（如 Cygnus 双峰）必须设防的失败模式：双峰奖励有非零的正确性溢价和谷底，理论上避免退化，但需要在 pilot 中实测（见 11 页中止线）。
+1. **仅校准奖励的退化解**是设计新奖励形状（如 Cygnus 双峰）必须设防的失败模式：双峰奖励有非零的正确性溢价和谷底，理论上避免退化，但需要在 pilot 中实测（见 [gaps-and-hypotheses.md](gaps-and-hypotheses.md) 中止线）。
 2. `Analysis+Confidence Only` 与 RLCR 的差距（ECE 0.08 vs 0.03）说明「只把校准梯度加在打分段/analysis 段」会失去联合训练效应；Cygnus 的按需置信度（ADR-0005）打分段独立生成，与此有可比性问题，需要在实验设计中明确列为差异。
 3. 任何新方法至少要对比 Full Seq 校准奖励（退化对照）、RLVR+BCE 分类器（高容量事后校准对照）与 RLCR（联合训练基线）。

@@ -97,7 +97,7 @@ Brier-1 对应 `f(c)=1-(1-c)^2`、`g(c)=-c^2`。它与 RLCR 的正确性加 Brie
 
 **边界.** 原实验是图像分类，不是 LLM 置信度。其二分类实现常用最大类别概率，值不低于 0.5，与 Cygnus 的答案正确概率 `[0,1]` 不同。class-conditional 建议不能直接照搬到单条二值 outcome 流。
 
-**对 Cygnus.** 保留当前 `Calibrator` 的 10 个等宽 bin 作为 RLCR 对齐指标，再增加 bin 数敏感性、每 bin 样本数、signed calibration bias 和 reliability 数据。新增指标不能替换旧口径后回头宣称改善。`docs/research/t10-health-diagnosis-20261211.md` 已要求同时看 AUROC 和 ties。
+**对 Cygnus.** 保留当前 `Calibrator` 的 10 个等宽 bin 作为 RLCR 对齐指标，再增加 bin 数敏感性、每 bin 样本数、signed calibration bias 和 reliability 数据。新增指标不能替换旧口径后回头宣称改善。`docs/wiki/research/ticket-10-health-diagnosis-2026-12-11.md` 已要求同时看 AUROC 和 ties。
 
 ### P08. 能否减少手工分箱对结论的影响 {#p08}
 

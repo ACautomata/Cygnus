@@ -22,7 +22,7 @@ tags: [terminology, glossary, mapping]
 | accuracy | **目标值** 的正确率（词表未单列 Accuracy 词条） | 评测指标，论文用 Acc. |
 | Brier score（评测指标） | **Brier score** | 都是 \(\frac{1}{N}\sum(q_i-c_i)^2\) |
 | ECE / AUROC | **校准指标 (Calibration Metric)** | Cygnus 列出 AUROC、Brier score、ECE，与论文评测指标一致 |
-| reward hacking（纯校准奖励崩塌） | 无对应词条，概念接近词表提到的「奖励形状」机制 | 见 04/09 页 |
+| reward hacking（纯校准奖励崩塌） | 无对应词条，概念接近词表提到的「奖励形状」机制 | 见 [log-vs-brier-and-toy.md](log-vs-brier-and-toy.md)、[ablations-and-baselines.md](ablations-and-baselines.md) |
 
 ## 部分重叠但含义不同（冲突/需限定）
 
@@ -43,12 +43,12 @@ tags: [terminology, glossary, mapping]
 | proper scoring rule | 期望损失在 `q=p` 时最小的评分规则（Brier、log、spherical） | 中文「恰当评分规则」，保留英文 |
 | calibration / overconfidence / hallucination | 校准/过自信/幻觉 | 只做描述，不映射词条 |
 | calibration bug | — | 无 |
-| max-confidence / confidence-weighted majority vote / best-of-N / majority vote | test-time scaling 算法 | 见 08 页 |
-| intra-solution coherence / inter-solution consistency | analysis 采样间置信度稳定性、不同答案置信度之和 ≤1 | 见 08 页 |
-| classifier / probe / answer probability | 事后置信度基线 | 见 06/09 页 |
-| abstention reward / Abstention-RL | 三值奖励（正确 +1、错误 0、弃答 λ） | 见 09 页 |
-| SFT warmup | 用 Deepseek-R1 生成的 analysis 对 500 题做 SFT | 见 07 页 |
-| token budget / max completion length | 生成长度上限 | 见 05 页 |
+| max-confidence / confidence-weighted majority vote / best-of-N / majority vote | test-time scaling 算法 | 见 [test-time-and-consistency.md](test-time-and-consistency.md) |
+| intra-solution coherence / inter-solution consistency | analysis 采样间置信度稳定性、不同答案置信度之和 ≤1 | 见 [test-time-and-consistency.md](test-time-and-consistency.md) |
+| classifier / probe / answer probability | 事后置信度基线 | 见 [experiments-hotpotqa.md](experiments-hotpotqa.md)、[ablations-and-baselines.md](ablations-and-baselines.md) |
+| abstention reward / Abstention-RL | 三值奖励（正确 +1、错误 0、弃答 λ） | 见 [ablations-and-baselines.md](ablations-and-baselines.md) |
+| SFT warmup | 用 Deepseek-R1 生成的 analysis 对 500 题做 SFT | 见 [experiments-math.md](experiments-math.md) |
+| token budget / max completion length | 生成长度上限 | 见 [method-and-protocol.md](method-and-protocol.md) |
 | 与论文不一致的 Cygnus 专有词条 | **rubric-rlcr、rubric、检查项、按需置信度、协议兼容、双峰奖励、置信门、判定中心、过渡带宽度、做对溢价、判定型置信度、置信度双峰、灾难性遗忘、指标回退、health check、逐样本审计、复算、证据不足、ties、填补** | 论文没有这些概念或名称不同；引用时以 Cygnus 词条为准 |
 
 ## 对照结论（用于讨论改进时的措辞）
