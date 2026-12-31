@@ -220,7 +220,7 @@ flipRate = #{ p ∈ Pairs : q_prev(p) ≠ q_next(p) } / #Pairs
 
 **它不是 Lean 定理**：包内没有任何命题把该比例与网格差商
 `grid_direct_term_difference_quotient` 或真实 `dq/dθ` 等同。对应测量行见
-[`docs/research/spec57-measurability.md`](docs/research/spec57-measurability.md) 的
+[`docs/wiki/research/spec-57-measurability.md`](../docs/wiki/research/spec-57-measurability.md) 的
 「贪心翻牌率代理」行——该行给出精确定义引用与取证命令，当前状态为**证据不足**
 （缺少逐样本配对产物），不进入任何结论句。
 
@@ -465,13 +465,13 @@ toolchain 只带 `leanchecker`/`leanchecker-paranoid`），且无法在本票内
   导入、`main.tex` 合编与 README 定稿，未改动叶子模块的数学内容。两轴评审修复轮
   （本文件所在的提交）按评审清单修改了 layer 标注、E4 前提、网格命题、命名与文档；
   逐条清单见本次提交的 message 与 `git show`；不引用仓库外笔记。
-- #64 的可测性表在 `proofs/docs/research/`（见下块）；本票不修改其内容。
+- #64 的可测性表原位于 `proofs/docs/research/`（2026-12-31 迁入统一 wiki `docs/wiki/research/`，见下块）；本票不修改其内容。
 
 <!-- ticket-64 -->
 
 ### 可测性表与证据边界（ticket #64）
 
-完整表见 [`docs/research/spec57-measurability.md`](docs/research/spec57-measurability.md)。
+完整表见 [`docs/wiki/research/spec-57-measurability.md`](../docs/wiki/research/spec-57-measurability.md)。
 固定 revision `d035c9cd46eee7af111c52914510a95e386aa104`、运行
 `rubric-rlcr-20261209-051727-d035c9c`：共 10 行，有值 4 行（解析失败率、重问成功率、
 平均置信度、置信度分桶直方图），证据不足 5 行（`Var(q|y)`、贪心翻牌率代理、

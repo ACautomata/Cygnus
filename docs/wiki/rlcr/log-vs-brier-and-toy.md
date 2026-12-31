@@ -7,7 +7,7 @@ tags: [scoring-rule, toy-experiment, log-score, brier]
 
 # Log Score vs Brier Score 与 Toy Arm 实验
 
-出处：附录 *Comparing Log Score and Brier Score*（tex L1780–1962），表 `tab:bandit-tasks`（tex L1882）、`tab:hotpot-log`（tex L1939）。数值校验见 `docs/wiki/rlcr/data/prototype_results.json`。
+出处：附录 *Comparing Log Score and Brier Score*（tex L1780–1962），表 `tab:bandit-tasks`（tex L1882）、`tab:hotpot-log`（tex L1939）。数值校验见 `docs/wiki/rlcr/data/prototype-results.json`。
 
 ## 直觉（tex L1792–1808）
 
@@ -54,6 +54,6 @@ RLCR-Log 收敛到退化解：几乎总输出 `-1` 与 confidence 0，校准指�
 
 ## 对后续改进的启示（非论文结论）
 
-1. 若改进奖励形状或换 scoring rule，必须检查「正确性—校准」权衡的**单调性条件**：`S(p,1)−S(p,0) ≤ λ`（03 页 Lemma 2）；它比「proper」更强。
+1. 若改进奖励形状或换 scoring rule，必须检查「正确性—校准」权衡的**单调性条件**：`S(p,1)−S(p,0) ≤ λ`（[reward-and-theory.md](reward-and-theory.md) Lemma 2）；它比「proper」更强。
 2. Toy arm 是检验新奖励形状是否发生退化的廉价最小代理环境（K=5、N≤5、10,000 样本），可作为新形状准入测试的一部分。
 3. log score 在 HotpotQA 上未见 hacking，说明 toy 环境与真实 QA 分布差异显著；任何以「不会 hacking」为前提的假设都应同时在两类环境测试。

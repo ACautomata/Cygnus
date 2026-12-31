@@ -7,12 +7,12 @@ tags: [experiment, math, sft, ood, calibration]
 
 # 实验二：Big-Math 主结果与 SFT+RLCR
 
-出处：§4.3 Math（tex L817–876）、表 1(b) `tab:stacked_tables_joint_caption` 下半区（tex L738–816）、系统 prompt（tex L1685–1773）、Analyzing SFT+RLCR（tex L2268–2318，表 `tab:app-forgetting`）。所有数字来自 `docs/wiki/rlcr/data/paper_tables.json`。
+出处：§4.3 Math（tex L817–876）、表 1(b) `tab:stacked_tables_joint_caption` 下半区（tex L738–816）、系统 prompt（tex L1685–1773）、Analyzing SFT+RLCR（tex L2268–2318，表 `tab:app-forgetting`）。所有数字来自 `docs/wiki/rlcr/data/paper-tables.json`。
 
 ## 训练配方
 
 - 数据：Big-Math-Digits 15,000 题，`math-verify` 判分。
-- 学习率 5e-6，最大长度 4096，SFT+RLCR 变体先做 500 题 Deepseek-R1 analysis 的 SFT warmup（注意 warmup 数据不含 confidence，见 05 页）。
+- 学习率 5e-6，最大长度 4096，SFT+RLCR 变体先做 500 题 Deepseek-R1 analysis 的 SFT warmup（注意 warmup 数据不含 confidence，见 [method-and-protocol.md](method-and-protocol.md)）。
 - `configs/Qwen-7B/math/RLCR-SFT.yaml` 对应 SFT 变体。
 - RLCR 在 Math 上使用 *Simple RLCR Prompt*（`tabc`），论文说 Long prompt 在 Math 没有额外收益（tex L1618）。
 
@@ -68,10 +68,10 @@ OOD 平均 = TriviaQA、SimpleQA、CommonsenseQA、GPQA、HotPotQA。
 | Big-Math Digits | 48.1 / 0.47 | 68.8 / 0.30 | 68.7 / 0.05 | 70.5 / **0.03** | `tab:math_hotpot_results` |
 | HotPotQA | 39.7 / 0.53 | 49.7 / 0.55 | 48.3 / 0.18 | 41.6 / 0.09 | `tab:math_hotpot_results` |
 
-（表中为 Acc% / ECE；完整 AUROC、Brier 见 `data/paper_tables.json` 对应表。）
+（表中为 Acc% / ECE；完整 AUROC、Brier 见 `data/paper-tables.json` 对应表。）
 
 ## 对改进与对比试验的含义
 
 1. **SFT warmup 是双刃剑**：OOD 准确率从 50.9 掉到 43.8，但 prompt 一句话就恢复到 49.8——说明评估 SFT+RLCR 的 OOD 准确率时必须固定 prompt，否则会把格式偏差误读成灾难性遗忘。Cygnus 词表对「灾难性遗忘」与「指标回退」的区分正好适用。
-2. RLCR 在 Math OOD 上 ECE 0.25（相对 RLVR 0.49），但仍明显高于分布内 0.10；OOD 校准提升空间是改进假设的候选方向（见 11 页 H1）。
+2. RLCR 在 Math OOD 上 ECE 0.25（相对 RLVR 0.49），但仍明显高于分布内 0.10；OOD 校准提升空间是改进假设的候选方向（见 [gaps-and-hypotheses.md](gaps-and-hypotheses.md) H1）。
 3. GSM8K 上 RLVR ECE 0.05 优于 RLCR 0.12，与 Hotpot 的 CommonsenseQA 反差类似：高准确率数据上 Brier 形状下 RLCR 置信度过分散。

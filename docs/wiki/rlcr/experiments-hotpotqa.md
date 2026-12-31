@@ -7,11 +7,11 @@ tags: [experiment, hotpotqa, ood, calibration]
 
 # 实验一：HotPotQA 训练模型的主结果与 OOD 泛化
 
-出处：§4.2 HotPotQA（tex L659–816）、表 1(a) `tab:stacked_tables_joint_caption`（tex L738–816）、分数据集完整结果 `tab:simpleqa_trivia_results` / `tab:commonsense_gpqa_results` / `tab:ap_dual_dataset_results` / `tab:ap_dual_dataset_results#10`（tex L2356–2507）。所有数字由 `data/paper_tables.json` 提取并经 `prototype_numbers.py` 复核。
+出处：§4.2 HotPotQA（tex L659–816）、表 1(a) `tab:stacked_tables_joint_caption`（tex L738–816）、分数据集完整结果 `tab:simpleqa_trivia_results` / `tab:commonsense_gpqa_results` / `tab:ap_dual_dataset_results` / `tab:ap_dual_dataset_results#10`（tex L2356–2507）。所有数字由 `data/paper-tables.json` 提取并经 `prototype_numbers.py` 复核。
 
 ## 训练设置回顾
 
-HotPotQA-Modified 20,000 题训练，Qwen2.5-7B Base，训练配方见 05 页。
+HotPotQA-Modified 20,000 题训练，Qwen2.5-7B Base，训练配方见 [method-and-protocol.md](method-and-protocol.md)。
 
 ## 表 1(a)：HotPotQA 与 6 个 OOD 数据集平均
 
@@ -79,4 +79,4 @@ OOD 平均 = TriviaQA、SimpleQA、MATH-500、GSM8K、CommonsenseQA、GPQA 的�
 
 1. 论文主结论「RLCR 校准更好」在 OOD 平均、Trivia、SimpleQA、GPQA、HotPotQA-Modified 上成立；**CommonsenseQA 的 ECE 不占优，GSM8K 的 ECE 与 RLVR 持平（0.20）**，说明高准确率区间里 Brier 形状的最优置信度可能靠近 1，RLCR 把置信度分散了。改进方向应按数据集分层报告，不应只看 OOD 平均。
 2. 置信度分类器（BCE/Brier Classifier）在部分数据集上校准指标优于 RLCR（SimpleQA Brier 0.11 vs 0.24，CSQA Brier 0.08 vs 0.17），但代价是需要训练/部署两个模型；表 1 的平均显示 RLCR 更均衡。
-3. 复现对比试验时必须在相同评测协议（format gate、reask、imputation）下比较——Cygnus 的 `docs/research/rlcr-upstream-metric-alignment.md` 已列出这些协议差异。
+3. 复现对比试验时必须在相同评测协议（format gate、reask、imputation）下比较——Cygnus 的 `docs/wiki/research/rlcr-upstream-metric-alignment.md` 已列出这些协议差异。

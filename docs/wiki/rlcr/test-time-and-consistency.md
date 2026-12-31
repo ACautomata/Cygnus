@@ -50,10 +50,10 @@ q̄_k = Σ_i 1{y_i ≡ a_k} · q_i / Σ_i 1{y_i ≡ a_k}
 - **分布内 HotpotQA**：RLCR 的置信度之和紧密聚在 1 附近；
 - **OOD**：RLCR 与 RLVR 都过自信（和超过 1），但 RLCR 显著更接近理想值；论文承认 OOD 仍有明显改进空间。
 
-另见附录 *Confidence Distributions* 的 per-input 分析（10 页）。
+另见附录 *Confidence Distributions* 的 per-input 分析（见 [generalization-and-distributions.md](generalization-and-distributions.md)）。
 
 ## 对改进与对比试验的含义
 
-1. TTS 精度增益是用**单个 Hotpot 训练模型**在 7 个数据集上测的；本地复现需同模型同协议，或作为新的对比臂重新测（11 页 H5）。
+1. TTS 精度增益是用**单个 Hotpot 训练模型**在 7 个数据集上测的；本地复现需同模型同协议，或作为新的对比臂重新测（见 [gaps-and-hypotheses.md](gaps-and-hypotheses.md) H5）。
 2. 置信度集成增益小意味着「采样多条 analysis 取平均」不是高收益改进方向；相对更有希望通过改变奖励形状/训练信号提升单条置信度质量。
 3. 自洽性之和 `Σq̄_k` 在 OOD > 1 是**可量化的残余过自信指标**，可以作为新方法（如双峰/判定型置信度不适用此指标，注意区分概率型校准）之外的评估量；但需先确认与 Cygnus 的 `置信度双峰` 区别。

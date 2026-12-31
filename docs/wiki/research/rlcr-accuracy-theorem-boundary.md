@@ -17,9 +17,9 @@ tags: [rlcr, rlvr, accuracy, theorem, lean4]
 
 - 论文：*Beyond Binary Rewards: Training LMs to Reason About Their Uncertainty*，arXiv:2507.16806v2，`iclr2026_conference.tex` SHA-256 `816662875d30d2157998d10cb647f4deae5ec1a89eac2934a82ca5cecde3ff15`。
 - Theorem 1：tex L387–413；附录证明 L1215–1584；主结果 Table 1 L738–815；训练协议 L1606–1624；analysis 消融 L1011–1082；OlMo-2/Qwen3 L1963–2048。
-- 表格的程序化副本：`docs/wiki/rlcr/data/paper_tables.json`；奖励、协议和分数据集解释见 `docs/wiki/rlcr/03-reward-and-theory.md`、06、07、09 页。
+- 表格的程序化副本：`docs/wiki/rlcr/data/paper-tables.json`；奖励、协议和分数据集解释见 `docs/wiki/rlcr/reward-and-theory.md`、`docs/wiki/rlcr/experiments-hotpotqa.md`、`docs/wiki/rlcr/experiments-math.md`、`docs/wiki/rlcr/ablations-and-baselines.md`。
 - 新 Lean 模块：`proofs/Frontier/Audit/PaperAccuracy.lean`；公理探针：`tests/audit/test_frontier_paper_accuracy.py`。
-- 不同信息状态下的既有联合策略边界：`docs/research/t2-joint-policy.md` 与 `proofs/Frontier/Audit/JointPolicy.lean`。
+- 不同信息状态下的既有联合策略边界：`docs/wiki/research/ticket-2-joint-policy.md` 与 `proofs/Frontier/Audit/JointPolicy.lean`。
 
 ## 主张—定理记录
 

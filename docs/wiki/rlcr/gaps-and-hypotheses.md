@@ -7,7 +7,7 @@ tags: [gaps, hypotheses, experiment-design, comparison]
 
 # 空白登记、可检验假设与对比试验草案
 
-本页把论文的**空白 / 缺陷**转成可执行的改进假设与对比试验草案。优先级由 `scripts/wiki/rlcr/prototype_numbers.py` 的 `GapPriorityProbe` 从提取的论文表格计算（输出见 `docs/wiki/rlcr/data/prototype_results.json` 的 `priority_probe`），是「可观察差距大小」的度量，不是偏好判断。
+本页把论文的**空白 / 缺陷**转成可执行的改进假设与对比试验草案。优先级由 `scripts/wiki/rlcr/prototype_numbers.py` 的 `GapPriorityProbe` 从提取的论文表格计算（输出见 `docs/wiki/rlcr/data/prototype-results.json` 的 `priority_probe`），是「可观察差距大小」的度量，不是偏好判断。
 
 ## A. 空白登记
 
@@ -22,7 +22,7 @@ tags: [gaps, hypotheses, experiment-design, comparison]
 | G7 | 论文与代码不一致 | warmup ratio 论文 0.1，官方 Hotpot 配置 0.05、Math 配置 0.20（且数学 `lr_scheduler_type: linear`）；epoch 论文写 1，官方 math 配置 0.5 | tex L1614–1617 vs `configs/Qwen-7B/*/RLCR.yaml` | 按配置重跑即可对齐 |
 | G8 | 文本笔误 | Long RLCR Prompt 的 LaTeX 文本中格式串为 `</analysis> <analysis>`，与正确顺序不符；官方 `system_prompts.py` 为 `</answer> <analysis>` | tex L1708 与 `system_prompts.py` | 对照代码确认 |
 | G9 | 未说明 | 论文只在一个 Hotpot 训练的 RLCR 模型上看 TTS 和自洽性；未测试跨模型、跨数据集的鲁棒性 | §4.4、§4.5 | 扩展模型集合复现 |
-| G10 | 工程约束 | Cygnus 评测协议与论文上游协议在 format gate、reask、imputation、confidence 默认值上不同，不能直接对比数值 | `docs/research/rlcr-upstream-metric-alignment.md` | 同输入复算即可分离协议差异 |
+| G10 | 工程约束 | Cygnus 评测协议与论文上游协议在 format gate、reask、imputation、confidence 默认值上不同，不能直接对比数值 | `docs/wiki/research/rlcr-upstream-metric-alignment.md` | 同输入复算即可分离协议差异 |
 
 ## B. 可检验假设与对比试验草案
 

@@ -100,7 +100,7 @@ uv run --with datasets \
 启动器通过 `VERL_USE_EXTERNAL_MODULES=cygnus.verlplugin` 加载[verl 插件](cygnus/verlplugin.py)，不再给 verl 打源码补丁。
 挂载模型、数据集与健康切片，为 checkpoint 准备可写的持久卷目录。
 
-- 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/two-arm-recipes.md)分别启动。
+- 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/wiki/two-arm-recipes.md)分别启动。
 - 训练打分段时，设置 `SCORING_ARM=rubric-rlcr-st` 以选用[分段训练配置](configs/verl/rubric-rlcr-st.yaml)，
   不要同时设置 `REWARD_ARM`。
 - 预发布与训练提交只从干净的 `release/<x.y.z>` 分支发起，提交前运行 `uv run poe check-experiment-release` 并把分支与完整 SHA 记入发布 PR（服务器按该 release 分支或固定 SHA 检出）；实验 issue 在实验证据齐全前用 `Refs <完整 issue URL>` 保持 open。
@@ -111,7 +111,7 @@ uv run --with datasets \
 
 ## 仓库导航
 
-- 查概念与出处，见[术语表](GLOSSARY.md)、[RLCR 论文解读](docs/wiki/rlcr/README.md)和[相关工作](docs/wiki/related/README.md)。
+- 查概念与出处，见[术语表](GLOSSARY.md)、[研究 Wiki 总索引](docs/wiki/index.md)、[RLCR 论文解读](docs/wiki/rlcr/index.md)和[相关工作](docs/wiki/related/index.md)。
 - 核对实现，见[设计决策](docs/adr/)与[奖励计算](cygnus/reward/)。
 - 核对证明，见[分段训练的主张与定理][research]和 [Lean 证明包](proofs/README.md)。
   分段训练的证明只覆盖给定假设下的有限代数，训练效果和分布式实现的正确性仍需另行验证。
@@ -146,4 +146,4 @@ CI 的必需 `proof` check 直接对应确定性的 `--check proof` 与 `--check
 [reward]: docs/adr/0002-reward-follows-paper-code.md
 [on-demand]: docs/adr/0005-confidence-on-demand.md
 [segments]: docs/adr/0008-train-scoring-segments-as-separate-grpo-groups.md
-[research]: docs/research/rubric-rlcr-st-segment-algebra.md
+[research]: docs/wiki/research/rubric-rlcr-st-segment-algebra.md

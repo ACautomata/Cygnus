@@ -61,7 +61,7 @@ tags: [rlcr, paper-overview, calibration, uncertainty]
 | 附录：HotPot Training Results / Full Results | 训练曲线；按数据集完整结果表 | 2320–2772 |
 | 附录：Examples | SimpleQA、HotPotQA-Modified、Math 示例 | 2773–3127 |
 
-## 关键数字速查（均来自提取表 `data/paper_tables.json`）
+## 关键数字速查（均来自提取表 `data/paper-tables.json`）
 
 | 数字 | 值 | 来源 |
 | --- | --- | --- |
