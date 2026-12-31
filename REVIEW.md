@@ -1,9 +1,8 @@
 # Cygnus pull request review
 
-Review policy for Cygnus pull requests, read by human reviewers and the
-repository's review workflows. Branch, commit-message and PR-format rules are
-owned by the Sagittarius plugin and CI checks; do not repeat them as code findings
-when CI already enforces them.
+Review policy for Cygnus pull requests. Branch, commit-message and PR-format
+rules are enforced by CI checks; do not repeat them as code findings when CI
+already enforces them.
 
 ## Ground rules
 
@@ -16,30 +15,34 @@ when CI already enforces them.
 - Report concrete defects introduced by the pull request (or direct regressions
   from the delta in an incremental review), anchored to the changed path and
   line that caused them. Give the cause, a realistic trigger and the observable
-  consequence. For findings that feed proof review, distinguish blocking defects
-  from non-blocking suggestions.
-- Omit pure style nits, speculative refactors, and rules already enforced by CI
-  (`git-flow` for Git Flow/commits/issue links, `python-lint` for Python AST
-  rules). Pre-existing issues unrelated to the diff are informational only and
-  must not block a review round.
+  consequence. Distinguish blocking defects from non-blocking suggestions.
+- Omit pure style nits, speculative refactors, and rules already enforced by CI.
+  Pre-existing issues unrelated to the diff are informational only and must not
+  block a review round.
 - Do not repeat open findings unless there is new evidence. Only treat a finding
   as resolved when the current head proves all reported instances fixed.
 
 ## Cygnus criteria
 
 - Flag training-server submissions from any branch outside semver
-  `release/<x.y.z>` (`release/<issue>-<slug>` is retired). Match the release
-  commit SHA to the run evidence before approving an experimental release, and
-  keep the experiment issue open (`Refs #N`) until its experiment evidence exists.
-- PR-Agent (`.github/workflows/pr-agent.yml`) correctness, security and issue
-  acceptance review plus its clean-review gate feed proof approval and review
-  (`cygnus.cli.proof_review`); changes to proof/gate files (`gate.*` IDs) require
-  a `Proof-review:` explanation and current-head approval per
-  `docs/agents/workspace-protocol.md`.
+  `release/<x.y.z>`. Match the release commit SHA from `uv run poe check-experiment-release`
+  to the run evidence before treating an experiment as validated, and keep the
+  experiment issue open (`Refs <full issue URL>`) until its experiment evidence
+  exists.
 - Follow changed training behavior through driver and worker processes.
   Distinguish CPU checks from accelerator evidence, and never present a CPU
   result as GPU/accelerator validation.
 - Use `docs/agents/gradient-policy-formalization.md` when a change adds or revises
   a gradient-policy claim. Lean proofs do not substitute for experiment evidence,
-  and experiments do not substitute for required Lean proofs.
-- Exercise changed runtime behavior in tests.
+  and experiments do not substitute for required Lean proofs. Flag `sorry`,
+  `admit`, `native_decide` or new `axiom` declarations and disallowed axiom
+  closures (`#print axioms` beyond `propext`, `Classical.choice`, `Quot.sound`).
+- For proof bindings and inventory, check that relation IDs, parameter mapping,
+  conditions and exact pytest node IDs in decorators match the
+  `docs/agents/requirement-to-runtime-trace.md` evidence, and that
+  `cygnus/cli/proof_policy.json` classifications stay consistent with source
+  targets. Skipped, deselected or missing consistency tests are never passing
+  proof evidence; the `proof` check and reward-identity evidence must come from
+  actual execution, not external review outcomes.
+- Exercise changed runtime behavior in tests and trace core runtime requirements
+  from production entry points to observable effects.

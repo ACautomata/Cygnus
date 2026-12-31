@@ -2191,31 +2191,6 @@
         "cygnus.cli.proof_policy.ProofPolicy.classifications",
         "cygnus.cli.proof_policy.ProofPolicy.load"
       ]
-    },
-    {
-      "owner": null,
-      "reason": "Compares review snapshots, verifies approval evidence and reports changes to the proof obligations.",
-      "targets": [
-        "cygnus.cli.proof_approval.ProofApproval.evaluate",
-        "cygnus.cli.proof_approval.ProofApproval.invalid_constant",
-        "cygnus.cli.proof_approval.ProofApproval.proof_approved",
-        "cygnus.cli.proof_approval.ProofApproval.read_gate",
-        "cygnus.cli.proof_approval.ProofApproval.read_review",
-        "cygnus.cli.proof_approval.ProofApproval.review_criteria",
-        "cygnus.cli.proof_approval.ProofApproval.review_job",
-        "cygnus.cli.proof_approval.ProofApproval.runner_lines",
-        "cygnus.cli.proof_approval.ProofApproval.unique_keys",
-        "cygnus.cli.proof_approval.ProofApproval.validate_artifact",
-        "cygnus.cli.proof_approval.ProofApproval.validate_run",
-        "cygnus.cli.proof_review.ProofReview.approval",
-        "cygnus.cli.proof_review.ProofReview.check",
-        "cygnus.cli.proof_review.ProofReview.explanations",
-        "cygnus.cli.proof_review.ProofReview.human_reviews",
-        "cygnus.cli.proof_review.ProofReview.policy_changes",
-        "cygnus.cli.proof_review.ProofReview.snapshot",
-        "cygnus.cli.proof_review.ProofReview.source_changes",
-        "cygnus.cli.proof_review.main"
-      ]
     }
   ],
   "lean": [

@@ -4,8 +4,8 @@
 Lean 4 工具链形式化其核心数学机制；每条可形式化的科研主张，只有取得对应的 Lean
 定理或形式化反例后，才能作为已证明或被反驳的结论交付。
 
-证明构建与缓存遵循 `workspace-protocol.md`，完成状态遵循 `completion-protocol.md`，
-文档存放遵循 `document-policy.md`。本文件只规定梯度策略科研额外的证明义务。
+证明构建、缓存与验证入口遵循仓库根目录 `AGENTS.md` 与 `README.md`，文档存放遵循 `document-policy.md`。
+本文件只规定梯度策略科研额外的证明义务。
 
 ## 适用范围
 
@@ -82,8 +82,9 @@ Lean 4 工具链形式化其核心数学机制；每条可形式化的科研主�
 3. **审计**：检查禁止项、公理闭包、前提可满足性和结论外推边界。完成条件是公开主张定理
    均有可复现探针，且没有超出定理类型的文字结论。
 4. **验证**：通过共享入口 `.github/scripts/validate.py` 运行 `proof`，再按改动范围
-   运行 `ticket`、`merge` 或 `full` 中的其他检查。命令、构建准备和缓存规则见
-   `workspace-protocol.md`。完成条件是所报告的检查实际执行并通过；跳过或失败单独列出。
+   运行 `ticket`、`merge` 或 `full` 中的其他检查。命令、构建准备、固定工具链与依赖
+   缓存及 cold/warm 计时规则见根目录 `AGENTS.md`。完成条件是所报告的检查实际执行并通过；
+   跳过或失败单独列出。
 5. **交付**：在 issue/PR 或持久研究文档中给出主张—定理—证据对应、未解决项和经验边界。
    证明日志按 `document-policy.md` 发布到 GitHub Release，不写入文档树。
 
@@ -107,5 +108,8 @@ Lean 声明。在 `cygnus/cli/proof_policy.json` 独立声明必需目标及排�
 
 只在装饰器中用逻辑模块和定理名维护对应关系。每条关系分配稳定 ID、适用条件及可执行的
 一致性测试。逐条核对实际执行结果，跳过、未执行及失败均不算通过。有限网格只支持采样点
-的比较，不能把证明推广到声明域之外。依照 workspace-protocol.md 复核变更并保留证据。
-运行时生效需要执行生产入口并观察效果，训练收益另需对照实验。
+的比较，不能把证明推广到声明域之外。变更必须同步维护 `cygnus/cli/proof_policy.json` 的独立
+分类并保留 inventory 与 `reward-identity` 证据（命令与规则见根目录 `AGENTS.md`）。inventory
+只用 namespace 限定定理名：具名 `section`/`namespace` 用同名或点分后缀 `end` 闭合，匿名
+`section` 与 `mutual` 块用裸 `end` 闭合。证明通过由确定性的 Lean 构建、公理审计与一致性测试
+决定，不以任何外部 AI 审批为条件。运行时生效需要执行生产入口并观察效果，训练收益另需对照实验。
