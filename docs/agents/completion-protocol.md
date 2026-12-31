@@ -38,8 +38,7 @@ what is missing; a blank field is treated as unknown, not as complete.
 ## Requirement-to-runtime trace
 
 Integration review records the requirement-to-runtime trace defined in
-`docs/agents/requirement-to-runtime-trace.md`, enforced by the
-`requirement-trace` check in `scripts/validate.py`.
+`docs/agents/requirement-to-runtime-trace.md`.
 
 ## Closing conditions
 
@@ -48,15 +47,18 @@ Closing conditions differ by ticket type:
 - **Code ticket**: may be closed when its definition of done is satisfied:
   implementation complete, integration complete, required checks passing, and
   the requirement-to-runtime trace recorded for core functional requirements.
-  Use a closing keyword such as `Closes #N` or `Fixes #N` only for a code
-  ticket whose definition of done is fully satisfied.
+  Use a closing keyword such as `Closes #N` or `Fixes #N` in visible PR body text
+  (outside HTML comments) only for a code ticket whose definition of done is fully
+  satisfied; PRs merged into `develop` are also closed by Sagittarius's branch
+  lifecycle workflow when its `Closes #N` rule fires.
 - **Real experiment ticket**: remains open until its specified experiment
   evidence exists. A code-only pull request must not auto-close it, even when
-  all code and tests pass. Reference it with `Refs #N` or `Part of #N` and do
-  not use an auto-closing keyword.
+  all code and tests pass. Reference it with `Refs #N`, `Part of #N` or
+  `Refs <full issue URL>` and do not use an auto-closing keyword.
 
 ## Related protocols
 
 - Pull-request template: `.github/pull_request_template.md`.
 - Requirement-to-runtime trace: `docs/agents/requirement-to-runtime-trace.md`.
 - Workspace, merge, and validation protocol: `docs/agents/workspace-protocol.md`.
+- Git Flow, commit and merge rules (owned by Sagittarius): `docs/agents/git-flow.md`.

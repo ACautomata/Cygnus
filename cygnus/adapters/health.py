@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.health_audit import (
     HealthAuditFactory,
     HealthAuditRecorder,
@@ -77,7 +79,7 @@ class HealthConfig:
     rollouts_per_question: int = 4
     concurrency: int = 64
     solve_max_tokens: int = 1024
-    scoring_max_tokens: int = 512
+    scoring_max_tokens: int = 2048
     reask_max_tokens: int = 20
     temperature: float = 0.7
     seed: int = 43
@@ -105,7 +107,7 @@ class HealthConfigReader:
                 environ, "CYGNUS_HEALTH_SOLVE_MAX_TOKENS", 1024
             ),
             scoring_max_tokens=self._positive(
-                environ, "CYGNUS_HEALTH_SCORING_MAX_TOKENS", 512
+                environ, "CYGNUS_HEALTH_SCORING_MAX_TOKENS", 2048
             ),
             reask_max_tokens=self._positive(
                 environ, "CYGNUS_HEALTH_REASK_MAX_TOKENS", 20
@@ -429,6 +431,18 @@ class HealthReportBuilder:
             [row.outcome for row in rows],
         )
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.health_mean",
+            property="Arithmetic mean of present confidences per outcome.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "present confidences per outcome"},
+            tests=(
+                "tests/adapters/test_health.py::TestHealth::test_report_matches_worked_example_with_auroc_ties_and_ece_bins",
+            ),
+        ),
+    )
     def _confidence_mean(self, rows: Sequence[HealthObservation]) -> float | None:
         return self._mean(
             [float(row.confidence) for row in rows if row.confidence is not None]
@@ -622,6 +636,12 @@ class HealthCheckRecord:
     audit_errors: tuple[dict[str, str], ...] = ()
 
 
+@dataclass(frozen=True)
+class HealthAuditOutput:
+    factory: HealthAuditFactory
+    writer: HealthAuditSink | None
+
+
 class HealthCheckRunner:
     """Generate solve segments and score them with the T5 scoring flow."""
 
@@ -643,8 +663,9 @@ class HealthCheckRunner:
         self.generator = generator
         self.scoring_runner = scoring_runner
         self.report_builder = report_builder or HealthReportBuilder()
-        self.audit_factory = audit_factory or HealthAuditFactory()
-        self.audit_writer = audit_writer
+        self.audit_output = HealthAuditOutput(
+            audit_factory or HealthAuditFactory(), audit_writer
+        )
         self.clock = clock
         self.audit_errors: list[dict[str, str]] = []
         self.audit_context: ContextVar[HealthAuditRecorder | None] = ContextVar(
@@ -662,10 +683,10 @@ class HealthCheckRunner:
                 run_name=self.config.run_name,
                 source_revision=self.config.source_revision,
                 attempt_id=self.config.attempt_id,
-                sink=self.audit_writer,
-                factory=self.audit_factory,
+                sink=self.audit_output.writer,
+                factory=self.audit_output.factory,
             )
-            if self.audit_writer is not None
+            if self.audit_output.writer is not None
             else None
         )
         start = self.clock()
@@ -903,7 +924,7 @@ class HealthCheckRunner:
         ]
         if recorder is None:
             audits = tuple(
-                self.audit_factory.build(
+                self.audit_output.factory.build(
                     step,
                     entry,
                     rollout_index,

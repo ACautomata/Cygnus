@@ -25,6 +25,8 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.dual_segment_training import (
     DualSegmentRewardRouter,
     RoutedSegmentReward,
@@ -858,6 +860,18 @@ class RewardDiagnosticsSummary:
             }
         return summaries
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.optional_mean",
+            property="Arithmetic mean of present numeric row values for key.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "present numeric row values for key"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_reporting_omits_missing_values_instead_of_imputing",
+            ),
+        ),
+    )
     def _optional_mean(
         self, rows: Sequence[Mapping[str, Any]], key: str
     ) -> float | None:
@@ -956,6 +970,18 @@ class RewardDiagnosticsSummary:
             ),
         }
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.diagnostics_mean",
+            property="Arithmetic mean of present row confidences.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "present row confidences"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_reporting_omits_missing_values_instead_of_imputing",
+            ),
+        ),
+    )
     def _confidence_stats(
         self, rows: Sequence[Mapping[str, Any]]
     ) -> dict[str, object]:

@@ -150,7 +150,7 @@ class ScoringTrainingAgentLoop:
         processor: Any = None,
         dataset_cls: Any = None,
         data_config: Any = None,
-        scoring_max_tokens: int = 512,
+        scoring_max_tokens: int = 2048,
         solve_loop: Any = None,
         scoring_generator: Any = None,
         config: ScoringTrainingConfig | None = None,
@@ -199,7 +199,7 @@ class ScoringTrainingAgentLoop:
         )
         record = self.records.create(kwargs, solve_text)
         solve = self.trajectories.solve(kwargs=kwargs, solve_output=output)
-        request = self.rubric.request(record, self._system_prompt(kwargs))
+        request = self.rubric.request(record)
         scoring_prompt_ids = self.template.tokenize(
             [
                 {"role": turn.role, "content": turn.content}
@@ -299,16 +299,6 @@ class ScoringTrainingAgentLoop:
             "solve_trajectory": sample.solve.to_dict(),
             "scoring_trajectory": sample.scoring.to_dict(),
         }
-
-    @staticmethod
-    def _system_prompt(kwargs: Mapping[str, Any]) -> str:
-        for message in kwargs.get("raw_prompt") or ():
-            if (
-                isinstance(message, Mapping)
-                and message.get("role") == "system"
-            ):
-                return str(message.get("content", ""))
-        return ""
 
     def _create_solve_loop(
         self,

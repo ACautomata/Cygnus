@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.datasets import DatasetSpec
 from cygnus.adapters.judge import JudgeStatus
 from cygnus.reward.model import ParseStatus
@@ -108,6 +110,18 @@ class MetricAverage:
         )
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.metric_mean",
+            property="Arithmetic mean of present partition values.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "present partition values"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_metric_average_filters_missing_brier_scores",
+            ),
+        ),
+    )
     def mean(values: Iterable[float | None]) -> float | None:
         present = [value for value in values if value is not None]
         return sum(present) / len(present) if present else None

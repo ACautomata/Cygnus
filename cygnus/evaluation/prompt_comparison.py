@@ -9,7 +9,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
+from fractions import Fraction
 from typing import Iterable, Mapping, Sequence
+
+from microscopium import Condition, Lean, Relation, check
 
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.rules import AnswerExtractor, NormalizedExactMatch
@@ -100,6 +103,18 @@ class PromptComparisonSummary:
         self.calibrator = calibrator or Calibrator()
         self.quality = quality or ScoringResponseQuality()
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.PromptComparison", theorem="Frontier.prompt_parse_partition"),
+        relation=Relation(
+            id="confidence.parse_partition",
+            property="Count valid reports separately from failures.",
+            conditions=(Condition("domain", "Finite records with missing confidence for rejected responses"),),
+            mapping={"reports": "record confidences"},
+            tests=(
+                "tests/cli/test_rubric_prompt_comparison_cli.py::TestRubricPromptComparisonCli::test_invalid_and_truncated_responses_stay_out_of_calibration",
+            ),
+        ),
+    )
     def build(self, records: Sequence[Mapping[str, object]]) -> dict[str, object]:
         confidences = [record["confidence"] for record in records]
         outcomes = [int(record["outcome"]) for record in records]
@@ -136,6 +151,18 @@ class PromptComparisonSummary:
         }
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.PromptComparison", theorem="Frontier.prompt_quantile_index_lt"),
+        relation=Relation(
+            id="confidence.quantile",
+            property="Select in-range empirical p50 and p90 indices.",
+            conditions=(Condition("domain", "Nonempty sample, quantiles 1/2 and 9/10"),),
+            mapping={"count": "len(values)"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_finite_prompt_thresholds_and_quantiles",
+            ),
+        ),
+    )
     def length_summary(values: Sequence[int]) -> dict[str, float | int | None]:
         if not values:
             return {"n": 0, "min": None, "p50": None, "p90": None, "max": None, "mean": None}
@@ -150,6 +177,18 @@ class PromptComparisonSummary:
         }
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Reward", theorem="Frontier.Mechanism.impute_cons"),
+        relation=Relation(
+            id="confidence.prompt_mean",
+            property="Arithmetic mean of metric values.",
+            conditions=(Condition("domain", "Nonempty finite subset only, no empty-list imputation"),),
+            mapping={"x :: xs": "metric values"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_reporting_omits_missing_values_instead_of_imputing",
+            ),
+        ),
+    )
     def mean(values: Iterable[float | int]) -> float | None:
         present = list(values)
         return sum(present) / len(present) if present else None
@@ -159,7 +198,12 @@ class RubricPromptComparisonReporter:
     """Builds per-version summaries and a predeclared review decision."""
 
     LEGACY = "legacy-single-user-v1"
-    REFLECTIVE = "reflective-v1"
+    REFLECTIVE = "reflective-v2"
+    _REVIEW_PAIR = Condition(
+        "domain",
+        "Legacy and reflective-v2 (or the sole non-legacy fallback) both have "
+        "observations, valid calibration samples and defined metrics.",
+    )
 
     def __init__(self, summary: PromptComparisonSummary | None = None) -> None:
         self.summary = summary or PromptComparisonSummary()
@@ -168,9 +212,13 @@ class RubricPromptComparisonReporter:
         grouped: dict[str, list[Mapping[str, object]]] = {}
         for record in records:
             grouped.setdefault(str(record["prompt_version"]), []).append(record)
+        names = [self.LEGACY]
+        names.extend(sorted(
+            version for version in grouped if version != self.LEGACY
+        ))
         versions = {
             version: self.summary.build(grouped.get(version, []))
-            for version in (self.LEGACY, self.REFLECTIVE)
+            for version in names
         }
         return {
             "quality_proxy_version": ScoringResponseQuality.VERSION,
@@ -196,9 +244,70 @@ class RubricPromptComparisonReporter:
         }
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.PromptComparison", theorem="Frontier.prompt_auroc_regression_triggers"),
+        relation=Relation(
+            id="confidence.review_auroc",
+            property="Trigger human review.",
+            conditions=(_REVIEW_PAIR, Condition("threshold", "AUROC regression > 0.10, other deltas zero.")),
+            mapping={"regression": "legacy auroc minus selected reflective auroc as exact decimals"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_finite_prompt_thresholds_and_quantiles",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.PromptComparison", theorem="Frontier.prompt_brier_regression_triggers"),
+        relation=Relation(
+            id="confidence.review_brier",
+            property="Trigger human review.",
+            conditions=(_REVIEW_PAIR, Condition("threshold", "Brier regression > 0.05, other deltas zero.")),
+            mapping={"regression": "selected reflective brier_score minus legacy brier_score as exact decimals"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_finite_prompt_thresholds_and_quantiles",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.PromptComparison", theorem="Frontier.prompt_no_regression_does_not_trigger"),
+        relation=Relation(
+            id="confidence.review_none",
+            property="Retain reflective.",
+            conditions=(_REVIEW_PAIR, Condition("threshold", "All three regressions equal zero.")),
+            mapping={"promptReviewTriggered 0 0 0": "equal reported parse_rate, brier_score and auroc in both summaries"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_finite_prompt_thresholds_and_quantiles",
+            ),
+        ),
+    )
+    @check(
+        Lean(project="cygnus", module="Frontier.Audit.PromptComparison", theorem="Frontier.prompt_parse_regression_triggers"),
+        relation=Relation(
+            id="confidence.review_parse",
+            property="Trigger human review.",
+            conditions=(_REVIEW_PAIR, Condition("threshold", "Parse rate regression > 0.10, other deltas zero.")),
+            mapping={"regression": "legacy parse_rate minus selected reflective parse_rate as exact decimals"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_finite_prompt_thresholds_and_quantiles",
+            ),
+        ),
+    )
     def decision(versions: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
-        legacy = versions["legacy-single-user-v1"]
-        reflective = versions["reflective-v1"]
+        empty = PromptComparisonSummary().build([])
+        legacy = versions.get(RubricPromptComparisonReporter.LEGACY, empty)
+        reflective = versions.get(RubricPromptComparisonReporter.REFLECTIVE)
+        if reflective is None:
+            candidates = [
+                row for version, row in versions.items()
+                if version != RubricPromptComparisonReporter.LEGACY
+            ]
+            if len(candidates) != 1:
+                return {
+                    "status": "human_review",
+                    "reasons": ["incomplete_prompt_pairs"],
+                    "prompt_search_performed": False,
+                }
+            reflective = candidates[0]
         reasons = []
         if not reflective["n"] or not legacy["n"]:
             reasons.append("incomplete_prompt_pairs")
@@ -209,18 +318,19 @@ class RubricPromptComparisonReporter:
                 reasons.append("undefined_auroc")
             if reflective["brier_score"] is None or legacy["brier_score"] is None:
                 reasons.append("undefined_brier")
-            if reflective["parse_rate"] < legacy["parse_rate"] - 0.10:
+            # Compare the reported decimals exactly at strict review thresholds.
+            if Fraction(str(reflective["parse_rate"])) < Fraction(str(legacy["parse_rate"])) - Fraction(1, 10):
                 reasons.append("parse_rate_regression_over_0_10")
             if (
                 reflective["brier_score"] is not None
                 and legacy["brier_score"] is not None
-                and reflective["brier_score"] > legacy["brier_score"] + 0.05
+                and Fraction(str(reflective["brier_score"])) > Fraction(str(legacy["brier_score"])) + Fraction(1, 20)
             ):
                 reasons.append("brier_regression_over_0_05")
             if (
                 reflective["auroc"] is not None
                 and legacy["auroc"] is not None
-                and reflective["auroc"] < legacy["auroc"] - 0.10
+                and Fraction(str(reflective["auroc"])) < Fraction(str(legacy["auroc"])) - Fraction(1, 10)
             ):
                 reasons.append("auroc_regression_over_0_10")
         evidence_reasons = {

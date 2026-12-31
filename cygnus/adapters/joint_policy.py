@@ -9,8 +9,10 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
+from microscopium import Condition, Lean, Relation, check
+
 from cygnus.adapters.information_audit import SoftwareVersionReader
-from cygnus.audit.exact import ExactRational
+from cygnus.audit.exact import exact_rational
 from cygnus.audit.joint_policy import (
     JointPolicyEnvironment,
     JointPolicyEvaluator,
@@ -73,11 +75,11 @@ class JointPolicyDocumentReader:
                 atom_id=item["atom_id"],
                 prompt_id=item["prompt"],
                 solve_segment=item["solve_segment"],
-                confidence=ExactRational.parse(item.get("confidence", "0"), "confidence"),
-                weight=ExactRational.parse(item["weight"], "weight"),
+                confidence=exact_rational.parse(item.get("confidence", "0"), "confidence"),
+                weight=exact_rational.parse(item["weight"], "weight"),
                 outcome=item.get("outcome"),
                 conditional_rate=(
-                    ExactRational.parse(item["conditional_rate"], "conditional_rate")
+                    exact_rational.parse(item["conditional_rate"], "conditional_rate")
                     if "conditional_rate" in item
                     else None
                 ),
@@ -92,7 +94,7 @@ class JointPolicyDocumentReader:
             reporting_information=states["reporting"],
             trajectories=rows,
             reporting_actions=tuple(
-                ExactRational.parse(q, "reporting_actions")
+                exact_rational.parse(q, "reporting_actions")
                 for q in payload["reporting_actions"]
             ),
             candidate_answers=tuple(payload.get("candidate_answers", ())),
@@ -340,6 +342,18 @@ class JointPolicyReport:
         return rates
 
     @staticmethod
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BayesAct", theorem="Frontier.Mechanism.expectedReward_closed_form"),
+        relation=Relation(
+            id="confidence.atom",
+            property="Serialize the conditional paper reward.",
+            conditions=(Condition("domain", "Finite atom with unit rate and report"),),
+            mapping={"p": "row.rate", "q": "optimal_confidence"},
+            tests=(
+                "tests/audit/test_joint_policy_cli.py::TestJointPolicyCli::test_stochastic_latent_joint_optimum_strictly_reverses_accuracy",
+            ),
+        ),
+    )
     def _atom(
         row: TrajectoryAtom,
         evaluator: JointPolicyEvaluator,

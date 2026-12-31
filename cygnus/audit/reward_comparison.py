@@ -13,7 +13,9 @@ from enum import Enum
 from fractions import Fraction
 from typing import Protocol
 
-from cygnus.audit.exact import ExactRational
+from microscopium import Condition, Lean, Relation, check
+
+from cygnus.audit.exact import exact_rational
 from cygnus.audit.joint_policy import JointPolicyEnvironment, TrajectoryAtom
 from cygnus.audit.model import AuditDeclarationError
 
@@ -125,35 +127,83 @@ class BrierReward:
     proper: bool = True
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "weight", ExactRational.parse(self.weight))
+        object.__setattr__(self, "weight", exact_rational.parse(self.weight))
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Layers.Protocol", theorem="Frontier.rewardOf_true"),
+        relation=Relation(
+            id="confidence.reference_realization",
+            property="Valid paper reward.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], extra weight zero"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_paper_reference_at_finite_actions",
+            ),
+        ),
+    )
     def reward(self, outcome: int, confidence: Fraction) -> Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if outcome not in (0, 1) or not 0 <= confidence <= 1:
             raise AuditDeclarationError("outcome and confidence outside their domain")
         return 1 + Fraction(outcome, 2) - (1 + self.weight) * (confidence - outcome) ** 2 / 2
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BayesAct", theorem="Frontier.Mechanism.expectedReward_closed_form"),
+        relation=Relation(
+            id="confidence.reference_expectation",
+            property="Bernoulli paper expectation.",
+            conditions=(Condition("domain", "Unit rate and report, extra weight zero"),),
+            mapping={"p": "rate", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_paper_reference_at_finite_actions",
+            ),
+        ),
+    )
     def expected_reward(self, rate: Fraction, confidence: Fraction) -> Fraction:
-        rate, confidence = ExactRational.parse(rate), ExactRational.parse(confidence)
+        rate, confidence = exact_rational.parse(rate), exact_rational.parse(confidence)
         if not (0 <= rate <= 1 and 0 <= confidence <= 1):
             raise AuditDeclarationError("rate and confidence outside [0,1]")
         risk = rate * (1 - confidence) ** 2 + (1 - rate) * confidence**2
         return 1 + (rate - (1 + self.weight) * risk) / 2
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BayesAct", theorem="Frontier.Mechanism.mech_bayes_act_paper_le"),
+        relation=Relation(
+            id="confidence.reference_optimum",
+            property="Reporting the rate maximizes expected reward.",
+            conditions=(Condition("domain", "Finite unit actions containing the unit rate, extra weight zero"),),
+            mapping={"p": "rate", "q": "competing action"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_paper_reference_at_finite_actions",
+            ),
+        ),
+    )
     def optimal_confidence(self, rate: Fraction, actions: tuple[Fraction, ...]) -> Fraction:
-        rate = ExactRational.parse(rate)
-        actions = tuple(ExactRational.parse(action) for action in actions)
+        rate = exact_rational.parse(rate)
+        actions = tuple(exact_rational.parse(action) for action in actions)
         return max(actions, key=lambda q: (self.expected_reward(rate, q), -q))
 
     def correctness_incentive(self, confidence: Fraction) -> Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if not 0 <= confidence <= 1:
             raise AuditDeclarationError("confidence outside [0,1]")
         # d/d(rate) of the expected reward at fixed confidence.
         return (1 - (1 + self.weight) * (1 - 2 * confidence)) / 2
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Estimator.Direct", theorem="Frontier.est_reward_deriv_q"),
+        relation=Relation(
+            id="confidence.reference_gradient",
+            property="Report derivative equals outcome minus confidence.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], extra weight zero"),),
+            mapping={"c": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_paper_reference_at_finite_actions",
+            ),
+        ),
+    )
     def gradient(self, outcome: int, confidence: Fraction) -> Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if outcome not in (0, 1):
             raise AuditDeclarationError("outcome outside its domain")
         return -(1 + self.weight) * (confidence - outcome)
@@ -166,7 +216,7 @@ class ElementaryEnclosure:
 
     def logarithm(self, value: Fraction) -> RealInterval:
         """Enclose log(x) with an atanh series and a geometric remainder."""
-        value = ExactRational.parse(value)
+        value = exact_rational.parse(value)
         if value <= 0:
             return RealInterval.negative_infinity()
         if value == 1:
@@ -206,7 +256,7 @@ class ElementaryEnclosure:
 
     def square_root(self, value: Fraction) -> RealInterval:
         """A rational Newton upper bound and its algebraic lower bound."""
-        value = ExactRational.parse(value)
+        value = exact_rational.parse(value)
         if value < 0:
             raise AuditDeclarationError("square root domain")
         if value == 0:
@@ -226,7 +276,7 @@ class LogarithmicReward:
     proper: bool = True
 
     def expected_reward(self, rate: Fraction, confidence: Fraction) -> RealInterval:
-        rate, confidence = ExactRational.parse(rate), ExactRational.parse(confidence)
+        rate, confidence = exact_rational.parse(rate), exact_rational.parse(confidence)
         if not (0 <= rate <= 1 and 0 <= confidence <= 1):
             raise AuditDeclarationError("rate and confidence outside [0,1]")
         if confidence in (0, 1) and confidence != rate:
@@ -251,11 +301,11 @@ class LogarithmicReward:
         return self.expected_reward(Fraction(outcome), confidence)
 
     def optimal_confidence(self, rate: Fraction, actions: tuple[Fraction, ...]) -> Fraction:
-        rate = ExactRational.parse(rate)
-        return ConfidenceOptimizer().optimum(self, rate, tuple(ExactRational.parse(action) for action in actions))
+        rate = exact_rational.parse(rate)
+        return ConfidenceOptimizer().optimum(self, rate, tuple(exact_rational.parse(action) for action in actions))
 
     def correctness_incentive(self, confidence: Fraction) -> RealInterval:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if not 0 <= confidence <= 1:
             raise AuditDeclarationError("confidence outside [0,1]")
         if confidence == 0:
@@ -271,7 +321,7 @@ class LogarithmicReward:
                             Fraction(1, 2) + difference.upper / 2)
 
     def gradient(self, outcome: int, confidence: Fraction) -> RealInterval:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if outcome not in (0, 1) or not 0 <= confidence <= 1:
             raise AuditDeclarationError("outcome and confidence outside their domain")
         if outcome and confidence == 0:
@@ -297,7 +347,7 @@ class SphericalReward:
     proper: bool = True
 
     def expected_reward(self, rate: Fraction, confidence: Fraction) -> RealInterval | Fraction:
-        rate, confidence = ExactRational.parse(rate), ExactRational.parse(confidence)
+        rate, confidence = exact_rational.parse(rate), exact_rational.parse(confidence)
         if not (0 <= rate <= 1 and 0 <= confidence <= 1):
             raise AuditDeclarationError("rate and confidence outside [0,1]")
         if confidence == 0:
@@ -317,11 +367,11 @@ class SphericalReward:
         return self.expected_reward(Fraction(outcome), confidence)
 
     def optimal_confidence(self, rate: Fraction, actions: tuple[Fraction, ...]) -> Fraction:
-        rate = ExactRational.parse(rate)
-        return ConfidenceOptimizer().optimum(self, rate, tuple(ExactRational.parse(action) for action in actions))
+        rate = exact_rational.parse(rate)
+        return ConfidenceOptimizer().optimum(self, rate, tuple(exact_rational.parse(action) for action in actions))
 
     def correctness_incentive(self, confidence: Fraction) -> RealInterval | Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if not 0 <= confidence <= 1:
             raise AuditDeclarationError("confidence outside [0,1]")
         if confidence == 0:
@@ -338,7 +388,7 @@ class SphericalReward:
                             Fraction(1, 2) + ratio.upper / 2)
 
     def gradient(self, outcome: int, confidence: Fraction) -> RealInterval | Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if outcome not in (0, 1) or not 0 <= confidence <= 1:
             raise AuditDeclarationError("outcome and confidence outside their domain")
         if outcome and confidence == 0:
@@ -358,8 +408,8 @@ class ConfidenceOptimizer:
     """Select a grid optimum only when interval bounds separate all rivals."""
 
     def optimum(self, candidate: RewardCandidate, rate: Fraction, actions: tuple[Fraction, ...]) -> Fraction:
-        rate = ExactRational.parse(rate)
-        actions = tuple(ExactRational.parse(action) for action in actions)
+        rate = exact_rational.parse(rate)
+        actions = tuple(exact_rational.parse(action) for action in actions)
         if not actions:
             raise AuditDeclarationError("empty confidence grid")
         best_action = actions[0]
@@ -406,7 +456,7 @@ class ExponentialEnclosure:
     """Directed rational enclosures for the normalized logistic gate."""
 
     def logistic(self, value: Fraction) -> RealInterval:
-        value = ExactRational.parse(value)
+        value = exact_rational.parse(value)
         if value == 0:
             return RealInterval.exact(Fraction(1, 2))
         if value < 0:
@@ -422,7 +472,7 @@ class ExponentialEnclosure:
         return arithmetic.reciprocal(denominator)
 
     def _positive_exponential(self, value: Fraction) -> RealInterval:
-        value = ExactRational.parse(value)
+        value = exact_rational.parse(value)
         if value == 0:
             return RealInterval.exact(Fraction(1))
         if value > 1:
@@ -452,12 +502,24 @@ class BimodalReference:
         return f"bimodal_tau_{self.tau}"
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "tau", ExactRational.parse(self.tau))
+        object.__setattr__(self, "tau", exact_rational.parse(self.tau))
         if not 0 < self.tau <= 1:
             raise AuditDeclarationError("bimodal tau must be in (0,1]")
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal", theorem="Frontier.Mechanism.gate_mem_unit"),
+        relation=Relation(
+            id="confidence.reference_gate",
+            property="The real normalized gate lies in [0,1].",
+            conditions=(Condition("domain", "Unit report, midpoint 1/2 and positive tau"),),
+            mapping={"q": "confidence", "τ": "tau", "θ": "1/2"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_reference_gate_interior",
+            ),
+        ),
+    )
     def gate(self, confidence: Fraction) -> RealInterval | Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if confidence == 0:
             return Fraction(0)
         if confidence == 1:
@@ -471,8 +533,20 @@ class BimodalReference:
         denominator = arithmetic.add(high, RealInterval(-low.upper, -low.lower))
         return arithmetic.multiply(numerator, arithmetic.reciprocal(denominator))
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BimodalBayesAct", theorem="Frontier.Mechanism.expectedBimodalReward_eq"),
+        relation=Relation(
+            id="confidence.bimodal_expectation",
+            property="Combine the two outcomes at the specified rate.",
+            conditions=(Condition("domain", "Rate and report in [0,1], midpoint 1/2 and positive tau"),),
+            mapping={"p": "rate", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
     def expected_reward(self, rate: Fraction, confidence: Fraction) -> RealInterval | Fraction:
-        rate, confidence = ExactRational.parse(rate), ExactRational.parse(confidence)
+        rate, confidence = exact_rational.parse(rate), exact_rational.parse(confidence)
         if not (0 <= rate <= 1 and 0 <= confidence <= 1):
             raise AuditDeclarationError("rate and confidence outside [0,1]")
         gate = self.gate(confidence)
@@ -483,22 +557,57 @@ class BimodalReference:
         scaled = RationalIntervalArithmetic().multiply(RealInterval.exact(coefficient), gate)
         return RealInterval(constant + scaled.lower, constant + scaled.upper)
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BimodalBayesAct", theorem="Frontier.Mechanism.expectedBimodalReward_eq"),
+        relation=Relation(
+            id="confidence.reference_corner",
+            property="Specialize the expectation to a deterministic outcome.",
+            conditions=(Condition("domain", "Binary outcome, confidence in [0,1], positive tau"),),
+            mapping={"p": "outcome", "q": "confidence"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
     def reward(self, outcome: int, confidence: Fraction) -> RealInterval | Fraction:
         if outcome not in (0, 1):
             raise AuditDeclarationError("outcome outside its domain")
         return self.expected_reward(Fraction(outcome), confidence)
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.BimodalBayesAct", theorem="Frontier.Mechanism.mech_bayes_act_bimodal_endpoint_max"),
+        relation=Relation(
+            id="confidence.endpoint",
+            property="Choose a maximizing endpoint on the declared grid.",
+            conditions=(Condition("domain", "Actions in [0,1] contain both endpoints, unit rate, positive tau"),),
+            mapping={"p": "rate", "q": "competing action"},
+            tests=(
+                "tests/test_confidence_relations.py::TestConfidenceRelations::test_bimodal_default_corners_and_finite_decision",
+            ),
+        ),
+    )
     def optimal_confidence(self, rate: Fraction, actions: tuple[Fraction, ...]) -> Fraction:
-        rate = ExactRational.parse(rate)
-        actions = tuple(ExactRational.parse(action) for action in actions)
+        rate = exact_rational.parse(rate)
+        actions = tuple(exact_rational.parse(action) for action in actions)
         # Expected reward is affine in the increasing gate. This avoids an
         # interval tie at the exact decisive threshold p=25/41.
         if rate > Fraction(25, 41):
             return max(actions)
         return min(actions)
 
+    @check(
+        Lean(project="cygnus", module="Frontier.Mechanism.Bimodal",
+             theorem="Frontier.Mechanism.bimodal_correct_premium"),
+        relation=Relation(
+            id="confidence.correct_premium",
+            property="Correct minus incorrect reward at the same real gate value.",
+            conditions=(Condition("domain", "Default corners, unit report, positive tau"),),
+            mapping={"s": "gate(confidence)"},
+            tests=("tests/test_confidence_relations.py::TestConfidenceRelations::test_reference_premium_is_reward_difference",),
+        ),
+    )
     def correctness_incentive(self, confidence: Fraction) -> RealInterval | Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if not 0 <= confidence <= 1:
             raise AuditDeclarationError("confidence outside [0,1]")
         gate = self.gate(confidence)
@@ -508,7 +617,7 @@ class BimodalReference:
                             Fraction(41, 20) * gate.upper - Fraction(3, 5))
 
     def gradient(self, outcome: int, confidence: Fraction) -> RealInterval | Fraction:
-        confidence = ExactRational.parse(confidence)
+        confidence = exact_rational.parse(confidence)
         if outcome not in (0, 1) or not 0 <= confidence <= 1:
             raise AuditDeclarationError("outcome and confidence outside their domain")
         # Differentiate the normalized logistic gate in exact algebra, then
@@ -731,7 +840,7 @@ class FrozenRewardEvaluator:
         lower, upper = Fraction(0), Fraction(0)
         arithmetic = RationalIntervalArithmetic()
         for weight, rate, confidence in terms:
-            weight = ExactRational.parse(weight)
+            weight = exact_rational.parse(weight)
             if weight == 0:
                 continue
             value = candidate.expected_reward(rate, confidence)
