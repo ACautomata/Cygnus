@@ -1,6 +1,8 @@
 # Frontier：rubric-RLCR 估计器与机制层定理包
 
 本包是 `cygnus/` 生产代码里 Microscopium `@check` 装饰器所绑定命题的 Lean 4 证明。
+整个 Lean 项目共 14 个 `.lean` 文件：13 个保留模块与根汇总模块 `Frontier.lean`，只保留
+被 `@check` 绑定的 55 条定理。
 
 - 工具链：Lean `v4.36.0`；依赖以 `mathlib` `v4.36.0` 为主，并拉取 `brownian-motion`
   （固定提交 `8fd8dc5183030cdd07cf9cc8eadd533e284425fa6f`，即 `8fd8dc5`）。保留模块只
@@ -36,6 +38,9 @@
 Python—Lean 关系以 `cygnus/` 中的 `@check` 装饰器为唯一来源：共 83 条绑定、61 个被装饰
 Python 目标，由 `cygnus/cli/proof_bindings.py` 经 Microscopium `SpecRegistry` 收集，不存在
 独立策略清单或盘点器。
+
+原 `proofs/tex/` 下的 TeX 推导稿只对应已删除的非绑定定理与旧网格层，已随本包收敛于
+2027-01-01（#283）整体移除；数学陈述以保留模块的 Lean 定理类型为准，不再另维护 TeX 副本。
 
 ## 构建
 
