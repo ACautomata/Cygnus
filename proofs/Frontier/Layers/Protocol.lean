@@ -1,5 +1,7 @@
 import Mathlib
 
+open scoped BigOperators
+
 /-!
 # Protocol / mechanism level reward function
 
@@ -15,6 +17,38 @@ the regular expression or the answer parser (explicit formalization boundary).
 -/
 
 namespace Frontier
+
+structure FinProb (Ω : Type) [Fintype Ω] where
+  w : Ω → ℚ
+  nonneg : ∀ ω, 0 ≤ w ω
+  total : (∑ ω, w ω) = 1
+
+namespace FinProb
+
+variable {Ω : Type} [Fintype Ω]
+
+def E (P : FinProb Ω) (X : Ω → ℚ) : ℚ := ∑ ω, P.w ω * X ω
+
+def Var (P : FinProb Ω) (X : Ω → ℚ) : ℚ := P.E (fun ω => (X ω - P.E X) ^ 2)
+
+variable {κ : Type} [Fintype κ] [DecidableEq κ]
+
+def mass (P : FinProb Ω) (Y : Ω → κ) (y : κ) : ℚ :=
+  ∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y), P.w ω
+
+def sliceSum (P : FinProb Ω) (Y : Ω → κ) (X : Ω → ℚ) (y : κ) : ℚ :=
+  ∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y), P.w ω * X ω
+
+structure CondMean (P : FinProb Ω) (Y : Ω → κ) (X : Ω → ℚ) where
+  c : κ → ℚ
+  spec : ∀ y, P.mass Y y * c y = P.sliceSum Y X y
+
+def sliceVar (P : FinProb Ω) (Y : Ω → κ) (X : Ω → ℚ) (m : CondMean P Y X) (y : κ) : ℚ :=
+  ∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y), P.w ω * (X ω - m.c y) ^ 2
+
+end FinProb
+
+abbrev GroupIndex (K : ℕ) := Fin K
 
 /-- The mechanism-level reward of one scored attempt.
 

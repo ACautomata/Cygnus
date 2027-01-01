@@ -13,7 +13,7 @@ Three symbols carry the layers:
 
 * `L1Rate P C = E_P[C]` is the L1 (per-question) rate functional;
 * `FinProb.IsDetGiven` (in `Frontier.Layers.Prob`) is the L2 determinacy symbol;
-* `GroupIndex K = Fin K` is the L3 group index.
+* `GroupIndex K = Fin K` (in `Frontier.Layers.Protocol`) is the L3 group index.
 
 No theorem of this package uses the L1 per-question accuracy `p` as a hypothesis.
 
@@ -30,12 +30,6 @@ The L1 (per-question) rate functional: the expectation of a `0/1`-valued correct
 indicator under the finite law `P`. This is the only L1 symbol of the package; no theorem
 uses it as a hypothesis. -/
 def L1Rate {Ω : Type} [Fintype Ω] (P : FinProb Ω) (C : Ω → ℚ) : ℚ := P.E C
-
-/-- `Layer: L3`.
-
-The group index: the `K` rollouts that share one question. This is the L3 group symbol,
-used as the index type of the baseline theorems in `Frontier/Estimator/Baseline.lean`. -/
-abbrev GroupIndex (K : ℕ) := Fin K
 
 /-- `Layer: agnostic` (cross-layer counterexample).
 
