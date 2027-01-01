@@ -1,13 +1,14 @@
 import Mathlib
 import Frontier.Layers.Protocol
 
-/-! # Frozen-rollout gradient estimators: bias, variance and signal identities for a group
-of `K` rollouts on a finite probability space; `d.E f` is the finite expectation under `d`. -/
+/-! # Frozen-rollout gradient estimators: bias, variance and signal for `K` rollouts on
+a finite law (`d.E f`); no real log-ratio, clipping or framework wiring is claimed. -/
 open scoped BigOperators
 namespace Frontier
 open FinProb
 variable {Ω : Type} [Fintype Ω]
 
+/-- Self-inclusive scaling: diagonal `g` and zero cross terms give expectation `(K-1)/K · g`. -/
 theorem audit_self_inclusive_scaling (d : FinProb Ω) (K : ℕ) (hK : 0 < K)
     (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
@@ -27,6 +28,7 @@ theorem audit_self_inclusive_scaling (d : FinProb Ω) (K : ℕ) (hK : 0 < K)
   rw [key, hsum, hdiag i, Nat.cast_sub (Nat.succ_le_of_lt hK), Nat.cast_one]
   have hKq : (K : ℚ) ≠ 0 := by exact_mod_cast (Nat.pos_iff_ne_zero.mp hK)
   field_simp [hKq]
+/-- Leave-one-out baseline is unbiased for `g` under the same diagonal and cross hypotheses. -/
 theorem audit_loo_unbiased (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
     (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
@@ -46,6 +48,7 @@ theorem audit_loo_unbiased (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
     rw [FinProb.E, FinProb.E, FinProb.E, Finset.mul_sum, ← Finset.sum_sub_distrib]
     exact Finset.sum_congr rfl fun ω _ => by ring
   rw [key, hsum, mul_zero, sub_zero, hdiag i]
+/-- Naively rescaling the self-inclusive baseline leaves bias `((K-2)/(K-1))·g`, not `g`. -/
 theorem audit_scale_compensated_bias (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
     (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
@@ -70,6 +73,7 @@ theorem audit_scale_compensated_bias (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
   have hK0 : (K : ℚ) ≠ 0 := by exact_mod_cast (lt_trans Nat.zero_lt_one hK).ne'
   field_simp
   ring
+/-- A normalised weighted baseline is unbiased exactly when its expectation against `D i` vanishes. -/
 theorem audit_weighted_baseline_unbiased_iff (d : FinProb Ω) (K : ℕ) (_hK : 0 < K)
     (X D : GroupIndex K → Ω → ℚ) (g : ℚ) (w : GroupIndex K → Ω → ℚ) (W : Ω → ℚ)
     (_hW : ∀ ω, W ω = ∑ j, w j ω) (_hW0 : ∀ ω, W ω ≠ 0)
@@ -89,6 +93,7 @@ theorem audit_weighted_baseline_unbiased_iff (d : FinProb Ω) (K : ℕ) (_hK : 0
   constructor
   · intro h; linarith
   · intro h; rw [h, sub_zero]
+/-- `Var G - Var (E[G | Y])` equals the sum of per-slice conditional variances. -/
 theorem audit_rao_blackwell_variance_drop
     {κ : Type} [Fintype κ] [DecidableEq κ]
     (P : FinProb Ω) (Y : Ω → κ) (G : Ω → ℚ)
@@ -149,6 +154,7 @@ theorem audit_rao_blackwell_variance_drop
   rw [htotal]
   ring
 omit [Fintype Ω] in
+/-- A constant group reward makes every self-inclusive and LOO advantage vanish identically. -/
 theorem audit_zero_variance_group_no_signal (K : ℕ) (hK : 1 < K) (c : ℚ)
     (X : GroupIndex K → Ω → ℚ) (hconst : ∀ i ω, X i ω = c) (D : GroupIndex K → Ω → ℚ) :
     (∀ i ω, (X i ω - (1 / (K : ℚ)) * ∑ j, X j ω) * D i ω = 0)

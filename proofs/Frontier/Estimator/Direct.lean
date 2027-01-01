@@ -1,6 +1,6 @@
 import Frontier.Layers.Protocol
 
-/-! # Direct dependence term of the reward on the confidence -/
+/-! # Direct dependence term of the reward on confidence: `∂R/∂q = c - q` in `ℝ`, not training. -/
 
 noncomputable section
 

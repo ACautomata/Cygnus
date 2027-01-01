@@ -2,7 +2,8 @@ import Mathlib
 
 open scoped BigOperators
 
-/-! # Protocol-level reward and shared finite-probability types -/
+/-! # Protocol-level reward, shared finite-probability types: `rewardOf` and `FinProb`.
+Does not formalize the answer parser, the format regex, or training dynamics. -/
 
 namespace Frontier
 
@@ -37,16 +38,13 @@ def sliceVar (P : FinProb Ω) (Y : Ω → κ) (X : Ω → ℚ) (m : CondMean P Y
 end FinProb
 
 abbrev GroupIndex (K : ℕ) := Fin K
-
-/-- Protocol reward of one scored attempt: a format-valid attempt with correctness
-indicator `c` and reported confidence `q` scores `1/2 + c/2 + (1 - (c - q)^2)/2`;
-a format-invalid attempt scores `0`. -/
+/-- Protocol reward of one attempt: `1/2 + c/2 + (1 - (c - q)^2)/2` if format-valid, else `0`. -/
 def rewardOf (formatValid : Bool) (c q : ℚ) : ℚ :=
   if formatValid then 1 / 2 + c / 2 + (1 - (c - q) ^ 2) / 2 else 0
-
+/-- A format-valid attempt scores the Brier-shaped protocol reward. -/
 @[simp] theorem rewardOf_true (c q : ℚ) :
     rewardOf true c q = 1 / 2 + c / 2 + (1 - (c - q) ^ 2) / 2 := rfl
-
+/-- A format-invalid attempt scores `0`. -/
 @[simp] theorem rewardOf_false (c q : ℚ) : rewardOf false c q = 0 := rfl
 
 end Frontier

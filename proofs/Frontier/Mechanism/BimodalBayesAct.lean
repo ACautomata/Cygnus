@@ -1,12 +1,10 @@
 import Frontier.Mechanism.Bimodal
 
-/-! # Bimodal-shape Bayes act: the optimum is attained at a corner -/
+/-! # Bimodal-shape Bayes act: the optimum is at a corner; `ℝ` expectation, no interior-optimum claim. -/
 
 namespace Frontier.Mechanism
 
-/-- Expected bimodal reward at true correctness probability `p` and reported
-confidence `q`: the two-point weighted average over `c ∈ {0, 1}` composed with the
-gate `s = gate θ τ q`. -/
+/-- Expected bimodal reward at correctness `p` and confidence `q`, using gate `s = gate θ τ q`. -/
 noncomputable def expectedBimodalReward (θ τ p q : ℝ) : ℝ :=
   p * bimodalRewardOf (gate θ τ q) 1 + (1 - p) * bimodalRewardOf (gate θ τ q) 0
 
@@ -16,9 +14,7 @@ theorem expectedBimodalReward_eq (θ τ p q : ℝ) :
       p * bimodalReward θ τ 1 q + (1 - p) * bimodalReward θ τ 0 q := by
   rfl
 
-/-- For `θ ∈ (0, 1)`, `τ > 0`, `q ∈ [0, 1]`, the expected bimodal reward is at most the
-better of its two endpoint values: being affine in the gate value, it is maximized at a
-corner. -/
+/-- For `θ ∈ (0, 1)`, `τ > 0`, `q ∈ [0, 1]` the reward is affine in the gate, so a corner is optimal. -/
 theorem mech_bayes_act_bimodal_endpoint_max (θ τ : ℝ) (hθ0 : 0 < θ) (hθ1 : θ < 1)
     (hτ : 0 < τ) (p q : ℝ) (_hp0 : 0 ≤ p) (_hp1 : p ≤ 1) (hq0 : 0 ≤ q) (hq1 : q ≤ 1) :
     expectedBimodalReward θ τ p q ≤

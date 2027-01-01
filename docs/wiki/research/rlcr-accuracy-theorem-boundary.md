@@ -21,6 +21,11 @@ tags: [rlcr, rlvr, accuracy, theorem, lean4]
 - 新 Lean 模块：`proofs/Frontier/Audit/PaperAccuracy.lean`；公理探针：`tests/audit/test_frontier_paper_accuracy.py`。
 - 不同信息状态下的既有联合策略边界：`docs/wiki/research/ticket-2-joint-policy.md` 与 `proofs/Frontier/Audit/JointPolicy.lean`。
 
+> **Superseded（2027-01-01，#276 / #283）**：`proofs/Frontier/Audit/PaperAccuracy.lean`、
+> `tests/audit/test_frontier_paper_accuracy.py` 与 `proofs/Frontier/Audit/JointPolicy.lean` 已随未绑定定理删除；
+> 下表 PA1–PA6 的 `paper_*` Lean 声明不再属于形式化承诺范围，其边界改由 Python 测试与文档声明。
+> PA7–PA8 仍为 empirical / 未证明。原始记录保留不改写。
+
 ## 主张—定理记录
 
 以下都使用论文 Eq. 8 `R(c,q)=c-(q-c)^2`，而不是 Cygnus 的格式加权仿射实现。`PaperCandidate` 显式要求 Bernoulli 正确率 `p` 与报告置信度 `q` 都在 `[0,1]`；`PaperCalibrated` 显式表示 `q=p`。所有定理位于 `Frontier` namespace。

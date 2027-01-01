@@ -12,9 +12,6 @@ import Frontier.Audit.PolicyOptimization
 import Frontier.Audit.SegmentTraining
 import Frontier.Audit.PromptComparison
 
-/-!
-# Frontier — umbrella module for the rubric-RLCR proof package.
+/-! # Frontier — umbrella module for the rubric-RLCR proof package.
 
-Imports the thirteen leaf modules carrying the 55 `@check`-bound theorems;
-nothing here asserts a theorem, the mathematics lives in the leaf modules.
--/
+Imports the thirteen leaf modules carrying the 55 `@check`-bound theorems; no mathematics here. -/

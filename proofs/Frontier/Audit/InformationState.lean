@@ -1,11 +1,13 @@
 import Mathlib
 import Frontier.Layers.Protocol
 
-/-! # Information-state Brier identities -/
+/-! # Information-state Brier identities: conditional risk decomposition on a finite law.
+Finite `ℚ` algebra; does not model the parser, verifier or training dynamics. -/
 open scoped BigOperators
 namespace Frontier
 variable {Ω κ : Type} [Fintype Ω] [Fintype κ] [DecidableEq κ]
 
+/-- Conditional Brier risk splits into conditional variance and the squared gap to `E[C | Y]`. -/
 theorem audit_cond_brier_risk_decomp (P : FinProb Ω) (Y : Ω → κ) (C : Ω → ℚ)
     (m : FinProb.CondMean P Y C) (q : κ → ℚ) :
     P.E (fun ω => (q (Y ω) - C ω) ^ 2)
@@ -41,6 +43,7 @@ theorem audit_cond_brier_risk_decomp (P : FinProb Ω) (Y : Ω → κ) (C : Ω �
       + 2 * ((q (Y ω) - m.c (Y ω)) * (m.c (Y ω) - C ω)) + (C ω - m.c (Y ω)) ^ 2 from
     funext fun ω => by ring]
   rw [h3, hcross, add_zero, hcosq]
+/-- Format-valid paper reward equals `1 + E[(E[C | Y])^2]/2 - E[(q(Y) - E[C | Y])^2]/2`. -/
 theorem audit_paper_reward_cond_decomp (P : FinProb Ω) (Y : Ω → κ) (C : Ω → ℚ)
     (m : FinProb.CondMean P Y C) (q : κ → ℚ) (hbin : ∀ ω, C ω = 0 ∨ C ω = 1) :
     P.E (fun ω => rewardOf true (C ω) (q (Y ω)))

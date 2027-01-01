@@ -1,6 +1,7 @@
 import Mathlib
 
-/-! # rubric-rlcr-st: finite joint segment-training algebra -/
+/-! # rubric-rlcr-st: finite joint segment-training algebra: centered advantage, masked
+token sums, joint objective; not PPO unbiasedness, differentiability, FSDP or training gain. -/
 namespace Frontier
 
 structure SegmentRow where
@@ -16,6 +17,7 @@ def segmentAdvantage (rows : List SegmentRow) (row : SegmentRow) : ℚ :=
 def segmentJoint (solve scoring : List SegmentRow) (weight : ℚ) : ℚ :=
   (solve.map segmentTokenSum).sum / (solve.map segmentEffective).sum +
     weight * ((scoring.map segmentTokenSum).sum / (scoring.map segmentEffective).sum)
+/-- Centering a finite reward list subtracts its length times the constant. -/
 theorem segment_centered_sum (rewards : List ℚ) (constant : ℚ) :
     (rewards.map (fun reward => reward - constant)).sum =
       rewards.sum - rewards.length * constant := by
@@ -25,6 +27,7 @@ theorem segment_centered_sum (rewards : List ℚ) (constant : ℚ) :
       simp only [List.map_cons, List.sum_cons, List.length_cons, Nat.cast_add, Nat.cast_one]
       rw [ih]
       ring
+/-- Advantages of a nonempty separated group sum to zero. -/
 theorem segment_advantage_sum_zero (rows : List SegmentRow) (hnonempty : rows ≠ []) :
     (rows.map (segmentAdvantage rows)).sum = 0 := by
   have hlength : (rows.length : ℚ) ≠ 0 := by
@@ -36,6 +39,7 @@ theorem segment_advantage_sum_zero (rows : List SegmentRow) (hnonempty : rows �
   simp only [List.length_map]
   field_simp
   ring
+/-- An all-false mask contributes no masked token numerator. -/
 theorem segment_zero_mask_no_token_contribution (reward : ℚ) (tokens : List ℚ) :
     segmentTokenSum ⟨reward, tokens, List.replicate tokens.length false⟩ = 0 := by
   unfold segmentTokenSum
@@ -45,14 +49,17 @@ theorem segment_zero_mask_no_token_contribution (reward : ℚ) (tokens : List �
       simp only [List.length_cons, List.replicate_succ, List.zip_cons_cons,
         List.map_cons, Bool.false_eq_true, ↓reduceIte, List.sum_cons]
       rw [ih, add_zero]
+/-- An all-false mask leaves the row reward field intact. -/
 theorem segment_zero_mask_retains_reward (reward : ℚ) (tokens : List ℚ) :
     (⟨reward, tokens, List.replicate tokens.length false⟩ : SegmentRow).reward = reward := rfl
+/-- At weight `1` the joint objective is the sum of the two segment token means. -/
 theorem segment_joint_main_arm (solve scoring : List SegmentRow) :
     segmentJoint solve scoring 1 =
       (solve.map segmentTokenSum).sum / (solve.map segmentEffective).sum +
         (scoring.map segmentTokenSum).sum / (scoring.map segmentEffective).sum := by
   unfold segmentJoint
   ring
+/-- An all-invalid group has zero token numerator and zero effective-token denominator. -/
 theorem segment_invalid_group_zero_loss (rows : List SegmentRow)
     (hmasked : ∀ row ∈ rows, row.mask = List.replicate row.token.length false) :
     (rows.map segmentTokenSum).sum = 0 ∧ (rows.map segmentEffective).sum = 0 := by
@@ -73,10 +80,12 @@ theorem segment_invalid_group_zero_loss (rows : List SegmentRow)
   have h2 : rows.map segmentEffective = rows.map (fun _ => (0 : ℚ)) :=
     List.map_congr_left heffective
   simp [h1, h2]
+/-- Concatenating micro-batches adds their masked token numerators. -/
 theorem segment_microbatch_numerator_concat (left right : List SegmentRow) :
     ((left ++ right).map segmentTokenSum).sum =
       (left.map segmentTokenSum).sum + (right.map segmentTokenSum).sum := by
   simp
+/-- A shared denominator commutes with concatenating the two micro-batch numerators. -/
 theorem segment_microbatch_token_mean_invariant
     (left right : List SegmentRow) (denominator : ℚ) :
     (left.map segmentTokenSum).sum / denominator +
@@ -84,12 +93,14 @@ theorem segment_microbatch_token_mean_invariant
         ((left ++ right).map segmentTokenSum).sum / denominator := by
   rw [segment_microbatch_numerator_concat]
   ring
+/-- Multiplying the joint square by the DP size restores the local sum of squares. -/
 theorem segment_gradient_dp_square_scale (dp : ℚ) (hdp : dp ≠ 0)
     (localSolveSquare localScoringSquare jointSquare : ℚ)
     (hjoint : jointSquare = (localSolveSquare + localScoringSquare) / dp) :
     dp * jointSquare = localSolveSquare + localScoringSquare := by
   rw [hjoint]
   field_simp
+/-- Disjoint solve/scoring support splits the joint sum of squares into the two sums. -/
 theorem segment_disjoint_gradient_square_sum (solve scoring : List ℚ)
     (hlength : solve.length = scoring.length)
     (hsolve : ∀ left right, (left, right) ∈ solve.zip scoring → left ≠ 0 → right = 0)

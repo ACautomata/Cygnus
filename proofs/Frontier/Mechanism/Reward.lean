@@ -1,11 +1,11 @@
 import Frontier.Layers.Protocol
 
-/-! # Mechanism-layer reward: format validity, imputation and the RLCR label -/
+/-! # Mechanism-layer reward: format validity, imputation and the RLCR label.
+Protocol facts only; the answer parser and math verification are not formalized. -/
 
 namespace Frontier.Mechanism
 
-/-- A format-valid attempt with correctness indicator `0` or `1` and confidence in
-`[0, 1]` scores at least `1/2`. -/
+/-- A format-valid attempt with `c ∈ {0, 1}` and `q ∈ [0, 1]` scores at least `1/2`. -/
 theorem mech_reward_ge_half_of_format_valid (c q : ℚ) (hc : c = 0 ∨ c = 1)
     (h0 : 0 ≤ q) (h1 : q ≤ 1) : 1 / 2 ≤ rewardOf true c q := by
   rw [rewardOf_true]
@@ -27,8 +27,7 @@ def imputeCount : List ℚ → ℕ
   | [] => 0
   | _ :: xs => Nat.succ (imputeCount xs)
 
-/-- Group-mean imputation of the valid reported confidences after one re-ask; a group
-without any valid value imputes to `1/2`. -/
+/-- Group-mean imputation after one re-ask; an empty group imputes to `1/2`. -/
 def impute (vals : List ℚ) : ℚ :=
   if imputeCount vals = 0 then 1 / 2 else imputeSum vals / (imputeCount vals : ℚ)
 
@@ -69,16 +68,14 @@ theorem mech_impute_mem_unit (vals : List ℚ) (h : ∀ v ∈ vals, 0 ≤ v ∧ 
       exact_mod_cast Nat.succ_pos (imputeCount xs)
     exact ⟨div_nonneg hb.1 (le_of_lt hpos), (div_le_one hpos).mpr hb.2⟩
 
-/-- A format-valid attempt whose group is imputed from values in `[0, 1]` scores at
-least `1/2`. -/
+/-- A format-valid attempt imputed from values in `[0, 1]` scores at least `1/2`. -/
 theorem mech_imputed_reward_ge_half (c : ℚ) (hc : c = 0 ∨ c = 1)
     (vals : List ℚ) (h : ∀ v ∈ vals, 0 ≤ v ∧ v ≤ 1) :
     1 / 2 ≤ rewardOf true c (impute vals) := by
   obtain ⟨h0, h1⟩ := mech_impute_mem_unit vals h
   exact mech_reward_ge_half_of_format_valid c (impute vals) hc h0 h1
 
-/-- Format predicate of the RLCR answer form: accepted exactly when the confidence label
-is present. -/
+/-- RLCR answer form: accepted exactly when the confidence label is present. -/
 def formatValidRLCR (hasConfidenceLabel : Bool) : Bool := hasConfidenceLabel
 
 /-- The same solve text in RLCR form without a confidence label scores `0`. -/

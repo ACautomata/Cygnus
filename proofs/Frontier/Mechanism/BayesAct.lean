@@ -1,11 +1,10 @@
 import Frontier.Layers.Protocol
 
-/-! # Paper-shape Bayes act: the optimum is `q* = p` -/
+/-! # Paper-shape Bayes act: `q* = p` maximizes expected reward; two-point `ℚ` law, not training. -/
 
 namespace Frontier.Mechanism
 
-/-- Expected reward of a format-valid attempt at true correctness probability `p` and
-reported confidence `q`: the two-point weighted average over `c ∈ {0, 1}`. -/
+/-- Expected reward at correctness probability `p` and confidence `q`: two-point average over `c ∈ {0, 1}`. -/
 def expectedReward (p q : ℚ) : ℚ :=
   p * rewardOf true 1 q + (1 - p) * rewardOf true 0 q
 

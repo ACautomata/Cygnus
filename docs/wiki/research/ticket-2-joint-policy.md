@@ -2,6 +2,12 @@
 
 工单 #127，父 spec #125。本文只交付联合策略反证，不给出 #131 的最终改进推荐。
 
+> **Superseded（2027-01-01，#276 / #283）**：本文引用的 `proofs/Frontier/Audit/JointPolicy.lean` 及
+> `audit_joint_*`、`audit_deterministic_*`、`audit_expectation_fine_conditional_mean` 等声明已作为未绑定
+> 定理删除，不再属于形式化承诺范围；下表「已证明」为当时历史证据，本片主张的边界改由 Python 测试与文档
+> 声明。保留的 `audit_paper_reward_cond_decomp` 仍在 `proofs/Frontier/Audit/InformationState.lean`。
+> 原始记录保留不改写。
+
 ## 一手命题与 steelman
 
 RLCR 原文 `iclr2026_conference.tex` L216 主张输出 `(y,q)` 同时最大化最可能正确答案与校准置信度。Theorem 1（L387–413）实际固定候选答案 `y` 与外生 `p_y`：其证明 L1398–1413 先把不依赖 `q` 的正确性项移出 `argmax_q`，再用 Brier properness 得 `q=p_y`；L1488–1491 在逐点 `p_y` 比较中使用 `W(p)=p²`。脚注 L405–407 明确说，生成答案后的客观对错已确定，`p_y` 至多是信息/计算受限预测者的主观不确定性。

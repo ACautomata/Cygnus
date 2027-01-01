@@ -5,7 +5,7 @@
 被 `@check` 绑定的 55 条定理。
 
 - 工具链：Lean `v4.36.0`；依赖以 `mathlib` `v4.36.0` 为主，并拉取 `brownian-motion`
-  （固定提交 `8fd8dc5183030cdd07cf9cc8eadd533e284425fa6f`，即 `8fd8dc5`）。保留模块只
+  （固定提交 `8fd8dc52830cdd07cf9cc8eadd533e284425fa6f`，即 `8fd8dc5`）。保留模块只
   `import Mathlib...` 与包内模块，不 `import BrownianMotion`，因此不会编译
   brownian-motion 自身的测度论与文档模块。
 - 依赖版本由 `lean-toolchain` 与 `lake-manifest.json` 固定；任何准备流程都不运行

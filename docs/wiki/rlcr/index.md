@@ -53,4 +53,4 @@ uv run python scripts/wiki/rlcr/prototype_numbers.py \
 ## 偏好与约定
 
 - 语言：中文正文，保留论文英文术语与代码标识符；术语对照见 [terminology-map.md](terminology-map.md)。
-- 决策记录与约定：位置 `docs/wiki/rlcr/`；全库总索引见 [docs/wiki/index.md](../index.md)；按主题分页；不新增 Lean4 模块（论文定理的验证由数值原型与原文证明共同承担，Cygnus 已有 `proofs/Frontier/Mechanism/` 的 L1–L5 可作对照，本库只引用不重建）。
+- 决策记录与约定：位置 `docs/wiki/rlcr/`；全库总索引见 [docs/wiki/index.md](../index.md)；按主题分页；不新增 Lean4 模块（论文定理的验证由数值原型与原文证明共同承担，Cygnus 已有 `proofs/Frontier/Mechanism/` 的 L1–L5 可作对照，本库只引用不重建；2027-01-01，#276 / #283：L5 所依据的 `RewardIdentityFailure` 模块已随未绑定定理移除，`Mechanism/` 保留 L1–L4，见 `docs/adr/0007-bimodal-reward.md` 的 superseded 说明）。
