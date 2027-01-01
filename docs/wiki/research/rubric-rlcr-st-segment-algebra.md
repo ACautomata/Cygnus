@@ -43,6 +43,12 @@
 | ST-C18 | Brier 回归超过 0.05 单独足以触发人工复评。 | `Frontier.prompt_brier_regression_triggers` | 其他两项按零输入，仅说明析取结构。 | `proved`；同上。 |
 | ST-C19 | AUROC 回归超过 0.10 单独足以触发人工复评。 | `Frontier.prompt_auroc_regression_triggers` | 其他两项按零输入，仅说明析取结构。 | `proved`；同上。 |
 
+> **Superseded（2027-01-01，#276 / #283）**：ST-C09（`Frontier.segment_joint_worked_example`）与
+> ST-C10（`Frontier.segment_mixed_group_counterexample`）的 Lean 声明已作为未绑定定理移除，
+> 不再属于形式化承诺范围；这两项主张的边界改由 Python 测试与文档声明。ST-C13–ST-C19 的证据
+> 所引 `tests/audit/test_frontier_prompt_comparison.py` 与下文 `tests/audit/test_frontier_segment_training.py`
+> 同批删除，保留下来的定理改由 `@check` 声明的 pytest 节点提供一致性证据。上文原始记录保留不改写。
+
 ## 验证与未覆盖主张
 
 当前 revision 在新增 ST-C11/ST-C12 后实际运行了
@@ -52,6 +58,10 @@ pytest 数量与耗时没有写入其输出，因此此处不沿用初版的 14 
 `#print axioms`；依赖只能是 `propext`、`Classical.choice`、`Quot.sound` 的子集，
 其中 ST-C04 不依赖任何公理。当时统计为 263 条定理（174 条主陈述、
 30 条 `_rat`、59 条辅助引理）、31 个叶子模块和 84 个 TeX 标签。
+
+> **Superseded（2027-01-01，#276 / #283）**：上述 `tests/audit/test_frontier_segment_training.py`、
+> 263 条定理、31 个叶子模块与 84 个 TeX 标签的统计属于 2026-12 revision；未绑定定理、Lean pytest
+> 与 TeX 已随 #276 / #283 移除，定理包只保留 13 个模块的 55 条 `@check` 绑定定理。
 
 以下保持 `empirical` / pending，不能由上述代数推出：完成 TQ rollout 的真实展开顺序、
 两段的 old logprob 重算与 PPO ratio/clip、原 verl GRPO 的实际分组和写回、跨 DP 分母、

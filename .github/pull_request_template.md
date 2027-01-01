@@ -47,8 +47,9 @@ and issue-link rules are checked by CI.
 <!-- For gradient-policy claims, state claim IDs, mathematical domain and
 assumptions, Lean theorem or counterexample names, and status (proved / refuted /
 hypothesis / empirical) per docs/agents/gradient-policy-formalization.md.
-For proof bindings, inventory or relation changes, list the stable relation IDs,
-parameter mapping and changed cygnus/cli/proof_policy.json entries, plus the exact
-consistency test node IDs. Link or cite the `proof` check result and the
-`reward-identity` artifact (reports/reward-identity.json and .md summary), or write
-"unchanged" when unaffected. Skipped or missing tests are not passing evidence. -->
+For proof binding or relation changes, list the stable relation IDs, parameter
+mapping and the `@check` decorator bindings (`module`/`theorem`) they change,
+plus the exact consistency test node IDs. Link or cite the `proof` check result
+and the `reward-identity` artifact (reports/reward-identity.json and .md
+summary), or write "unchanged" when unaffected. Skipped or missing tests are not
+passing evidence. -->

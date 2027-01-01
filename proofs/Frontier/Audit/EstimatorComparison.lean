@@ -1,81 +1,55 @@
-import Frontier.Estimator.Baseline
-import Frontier.Estimator.Variance
-import Frontier.Audit.InformationState
+import Mathlib
+import Frontier.Layers.Protocol
 
-/-!
-# T4: Frozen-rollout gradient estimators — bias, second moment, and SNR
-
-`Layer: L3` (group layer), spliced with the L2 confidence-conditioning layer.
-
-This module formalises only what ticket #129 adds on top of the already-proved
-baseline and variance lemmas; it does **not** repackage them as new results.
-
-* `audit_self_inclusive_scaling` and `audit_loo_unbiased` are thin aliases of
-  `est_self_inclusive_baseline_scaling_at_piTheta` and
-  `est_loo_baseline_unbiased_at_piTheta`, reused as lemmas.
-* `audit_scale_compensated_bias` is new: replacing the self-inclusive mean by the
-  naively rescaled baseline `(K/(K-1))·R̄` is **not** the bias correction of the
-  self-inclusive estimator. Only the baseline is rescaled, so its expected
-  first-order term is `g − g/(K-1) = ((K-2)/(K-1))·g`, not `g`.
-  The kernel witness `Grid.grid_t4_scale_compensated_zero_signal` instantiates the
-  exact `K = 2` policy of the Python audit where this yields a zero expected
-  gradient while the true target is `5/16`.
-* `audit_weighted_baseline_unbiased_iff` is new: for a normalised weighted
-  baseline `b = Σ j, w j·X j / Σ j, w j` and the group-mean score `D̄`,
-  `E[(X i − b)·D i] = g − E[b·D̄]`, so unbiasedness holds **iff** `E[b·D̄] = 0`.
-  The LOO cross condition is a sufficient hypothesis, not an identity that any
-  weighting inherits.
-* `audit_rao_blackwell_variance_drop` is new: exact confidence expectation
-  (conditioning on the solve segment) never increases the gradient variance, and
-  the removed amount is exactly the expected conditional variance, reusing
-  `est_total_variance`. The conditional variance **share** reported by the Python
-  audit is the ratio of this drop to the sampled-arm variance.
-* `audit_zero_variance_group_no_signal` is new: when the reward is constant on the
-  group, every self-inclusive/LOO advantage vanishes identically, so the gradient
-  is zero — a zero-variance group is never an improvement, regardless of variance.
--/
-
+/-! # Frozen-rollout gradient estimators: bias, variance and signal for `K` rollouts on
+a finite law (`d.E f`); no real log-ratio, clipping or framework wiring is claimed. -/
 open scoped BigOperators
-
 namespace Frontier
-
 open FinProb
-
 variable {Ω : Type} [Fintype Ω]
 
-/-- `Layer: L3` (lemma reuse, not a new result).
-
-The self-inclusive group mean scales the expected first-order term by `(K-1)/K`. -/
-theorem audit_self_inclusive_scaling
-    (d : FinProb Ω) (K : ℕ) (hK : 0 < K)
+/-- Self-inclusive scaling: diagonal `g` and zero cross terms give expectation `(K-1)/K · g`. -/
+theorem audit_self_inclusive_scaling (d : FinProb Ω) (K : ℕ) (hK : 0 < K)
     (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
     (hcross : ∀ i j, i ≠ j → d.E (fun ω => X j ω * D i ω) = 0) :
     ∀ i, d.E (fun ω => (X i ω - (1 / (K : ℚ)) * ∑ j, X j ω) * D i ω)
-      = ((K - 1 : ℕ) : ℚ) / (K : ℚ) * g :=
-  est_self_inclusive_baseline_scaling_at_piTheta d K hK X D g hdiag hcross
-
-/-- `Layer: L3` (lemma reuse, not a new result).
-
-The leave-one-out baseline is unbiased under the group-independence hypotheses. -/
-theorem audit_loo_unbiased
-    (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
+      = ((K - 1 : ℕ) : ℚ) / (K : ℚ) * g := by
+  intro i
+  have hsum : d.E (fun ω => (∑ j, X j ω) * D i ω) = g := by
+    rw [FinProb.E]; simp only [Finset.sum_mul, Finset.mul_sum]
+    rw [Finset.sum_comm, Finset.sum_eq_single i]
+    exacts [hdiag i, fun j _ hj => hcross i j hj.symm, fun h => absurd (Finset.mem_univ i) h]
+  have key : d.E (fun ω => (X i ω - (1 / (K : ℚ)) * ∑ j, X j ω) * D i ω)
+      = d.E (fun ω => X i ω * D i ω)
+        - (1 / (K : ℚ)) * d.E (fun ω => (∑ j, X j ω) * D i ω) := by
+    rw [FinProb.E, FinProb.E, FinProb.E, Finset.mul_sum, ← Finset.sum_sub_distrib]
+    exact Finset.sum_congr rfl fun ω _ => by ring
+  rw [key, hsum, hdiag i, Nat.cast_sub (Nat.succ_le_of_lt hK), Nat.cast_one]
+  have hKq : (K : ℚ) ≠ 0 := by exact_mod_cast (Nat.pos_iff_ne_zero.mp hK)
+  field_simp [hKq]
+/-- Leave-one-out baseline is unbiased for `g` under the same diagonal and cross hypotheses. -/
+theorem audit_loo_unbiased (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
     (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
     (hcross : ∀ i j, i ≠ j → d.E (fun ω => X j ω * D i ω) = 0) :
     ∀ i, d.E (fun ω => (X i ω - (1 / (((K - 1 : ℕ)) : ℚ))
-        * ∑ j ∈ Finset.univ.erase i, X j ω) * D i ω) = g :=
-  est_loo_baseline_unbiased_at_piTheta d K hK X D g hdiag hcross
-
-/-- `Layer: L3` (new).
-
-Naive `K/(K-1)` scale compensation of the baseline is a **different estimator**,
-not the debiasing of the self-inclusive mean: its expected first-order term is
-`g − g/(K-1) = ((K-2)/(K-1))·g`. At `K = 2` it therefore vanishes
-identically under the diagonal/cross hypotheses; this is not a general zero-gradient
-claim for every group size. -/
-theorem audit_scale_compensated_bias
-    (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
+        * ∑ j ∈ Finset.univ.erase i, X j ω) * D i ω) = g := by
+  intro i
+  rw [Nat.cast_sub (le_of_lt hK), Nat.cast_one]
+  have hsum : d.E (fun ω => (∑ j ∈ Finset.univ.erase i, X j ω) * D i ω) = 0 := by
+    rw [FinProb.E]; simp only [Finset.sum_mul, Finset.mul_sum]
+    rw [Finset.sum_comm]
+    exact Finset.sum_eq_zero fun j hj => hcross i j (Finset.ne_of_mem_erase hj).symm
+  have key : d.E (fun ω => (X i ω - (1 / ((K : ℚ) - 1))
+        * ∑ j ∈ Finset.univ.erase i, X j ω) * D i ω)
+      = d.E (fun ω => X i ω * D i ω) - (1 / ((K : ℚ) - 1))
+          * d.E (fun ω => (∑ j ∈ Finset.univ.erase i, X j ω) * D i ω) := by
+    rw [FinProb.E, FinProb.E, FinProb.E, Finset.mul_sum, ← Finset.sum_sub_distrib]
+    exact Finset.sum_congr rfl fun ω _ => by ring
+  rw [key, hsum, mul_zero, sub_zero, hdiag i]
+/-- Naively rescaling the self-inclusive baseline leaves bias `((K-2)/(K-1))·g`, not `g`. -/
+theorem audit_scale_compensated_bias (d : FinProb Ω) (K : ℕ) (hK : 1 < K)
     (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
     (hcross : ∀ i j, i ≠ j → d.E (fun ω => X j ω * D i ω) = 0) :
@@ -83,136 +57,111 @@ theorem audit_scale_compensated_bias
         * ((1 / (K : ℚ)) * ∑ j, X j ω)) * D i ω)
       = ((K : ℚ) - 2) / ((K : ℚ) - 1) * g := by
   intro i
-  have hsplit : (fun ω => (X i ω - ((K : ℚ) / ((K : ℚ) - 1))
-        * ((1 / (K : ℚ)) * ∑ j, X j ω)) * D i ω)
-      = fun ω => X i ω * D i ω
-        - (((K : ℚ) / ((K : ℚ) - 1)) * (1 / (K : ℚ))) * ((∑ j, X j ω) * D i ω) := by
-    funext ω
-    ring
-  rw [hsplit, E_sub, E_mul_left, hdiag i]
   have hsum : d.E (fun ω => (∑ j, X j ω) * D i ω) = g := by
-    have hpt : (fun ω => (∑ j, X j ω) * D i ω)
-        = fun ω => ∑ j, X j ω * D i ω := by
-      funext ω
-      exact Finset.sum_mul ..
-    rw [hpt, E_univ_sum, Finset.sum_eq_single i]
-    · exact hdiag i
-    · intro j _ hj
-      exact hcross i j hj.symm
-    · intro hmem
-      exact absurd (Finset.mem_univ i) hmem
-  rw [hsum]
-  have hK1 : (K : ℚ) - 1 ≠ 0 := by
-    have : (1 : ℚ) < (K : ℚ) := by exact_mod_cast hK
-    linarith
-  have hK0 : (K : ℚ) ≠ 0 := by
-    have : (0 : ℚ) < (K : ℚ) := by
-      have : 0 < K := lt_trans Nat.zero_lt_one hK
-      exact_mod_cast this
-    linarith
+    rw [FinProb.E]; simp only [Finset.sum_mul, Finset.mul_sum]
+    rw [Finset.sum_comm, Finset.sum_eq_single i]
+    exacts [hdiag i, fun j _ hj => hcross i j hj.symm, fun h => absurd (Finset.mem_univ i) h]
+  have key : d.E (fun ω => (X i ω - ((K : ℚ) / ((K : ℚ) - 1))
+        * ((1 / (K : ℚ)) * ∑ j, X j ω)) * D i ω)
+      = d.E (fun ω => X i ω * D i ω)
+        - ((K : ℚ) / ((K : ℚ) - 1) * (1 / (K : ℚ)))
+          * d.E (fun ω => (∑ j, X j ω) * D i ω) := by
+    rw [FinProb.E, FinProb.E, FinProb.E, Finset.mul_sum, ← Finset.sum_sub_distrib]
+    exact Finset.sum_congr rfl fun ω _ => by ring
+  rw [key, hsum, hdiag i]
+  have hK1 : (K : ℚ) - 1 ≠ 0 := sub_ne_zero.mpr (by exact_mod_cast hK.ne')
+  have hK0 : (K : ℚ) ≠ 0 := by exact_mod_cast (lt_trans Nat.zero_lt_one hK).ne'
   field_simp
   ring
-
-/-- `Layer: L3` (new).
-
-Weighted-baseline unbiasedness condition. For any normalised weights `w` and the
-group-mean score `D̄ = (1/K) Σ i, D i`, the expected first-order term is
-`g − E[b·D̄]`. Hence the weighted baseline is unbiased **iff** `E[b·D̄] = 0`;
-weights depending on the analysed rollout's own realisation violate the cross
-condition in general, and this identity is what the Python audit measures. -/
-theorem audit_weighted_baseline_unbiased_iff
-    (d : FinProb Ω) (K : ℕ) (_hK : 0 < K)
-    (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
-    (w : GroupIndex K → Ω → ℚ) (W : Ω → ℚ)
+/-- A normalised weighted baseline is unbiased exactly when its expectation against `D i` vanishes. -/
+theorem audit_weighted_baseline_unbiased_iff (d : FinProb Ω) (K : ℕ) (_hK : 0 < K)
+    (X D : GroupIndex K → Ω → ℚ) (g : ℚ) (w : GroupIndex K → Ω → ℚ) (W : Ω → ℚ)
     (_hW : ∀ ω, W ω = ∑ j, w j ω) (_hW0 : ∀ ω, W ω ≠ 0)
     (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g) :
     ∀ i, d.E (fun ω => (X i ω - (∑ j, w j ω * X j ω) / W ω) * D i ω) = g
       ↔ d.E (fun ω => ((∑ j, w j ω * X j ω) / W ω) * D i ω) = 0 := by
   intro i
-  have hsplit : (fun ω => (X i ω - (∑ j, w j ω * X j ω) / W ω) * D i ω)
-      = fun ω => X i ω * D i ω - ((∑ j, w j ω * X j ω) / W ω) * D i ω := by
-    funext ω
-    ring
   have hid : d.E (fun ω => (X i ω - (∑ j, w j ω * X j ω) / W ω) * D i ω)
       = g - d.E (fun ω => ((∑ j, w j ω * X j ω) / W ω) * D i ω) := by
-    rw [hsplit, E_sub, hdiag i]
+    have h : d.E (fun ω => (X i ω - (∑ j, w j ω * X j ω) / W ω) * D i ω)
+        = d.E (fun ω => X i ω * D i ω)
+          - d.E (fun ω => ((∑ j, w j ω * X j ω) / W ω) * D i ω) := by
+      rw [FinProb.E, FinProb.E, FinProb.E, ← Finset.sum_sub_distrib]
+      exact Finset.sum_congr rfl fun ω _ => by ring
+    rw [h, hdiag i]
   rw [hid]
-  constructor <;> intro h
-  · linarith
-  · rw [h, sub_zero]
-
-/-- `Layer: L3` (new, corollary).
-
-If `E[b·D̄] = 0` and the diagonal term is `g`, the weighted baseline is unbiased. -/
-theorem audit_weighted_baseline_unbiased_of_cross_zero
-    (d : FinProb Ω) (K : ℕ) (_hK : 0 < K)
-    (X D : GroupIndex K → Ω → ℚ) (g : ℚ)
-    (w : GroupIndex K → Ω → ℚ) (W : Ω → ℚ)
-    (_hW : ∀ ω, W ω = ∑ j, w j ω) (_hW0 : ∀ ω, W ω ≠ 0)
-    (hdiag : ∀ i, d.E (fun ω => X i ω * D i ω) = g)
-    (hcross : ∀ i, d.E (fun ω => ((∑ j, w j ω * X j ω) / W ω) * D i ω) = 0) :
-    ∀ i, d.E (fun ω => (X i ω - (∑ j, w j ω * X j ω) / W ω) * D i ω) = g := by
-  intro i
-  exact (audit_weighted_baseline_unbiased_iff d K _hK X D g w W _hW _hW0 hdiag i).2 (hcross i)
-
-/-- `Layer: L2` (new).
-
-Rao–Blackwellisation over the confidence channel never increases the gradient
-variance: writing `m` for the conditional mean of the gradient estimator given
-the solve segment `Y`, the total-variance decomposition gives
-`Var(G) = E[Var(G | Y)] + Var(m(Y)) ≥ Var(m(Y))`, and the removed amount is
-exactly `E[Var(G | Y)]` (the sum of within-slice variances). -/
+  constructor
+  · intro h; linarith
+  · intro h; rw [h, sub_zero]
+/-- `Var G - Var (E[G | Y])` equals the sum of per-slice conditional variances. -/
 theorem audit_rao_blackwell_variance_drop
     {κ : Type} [Fintype κ] [DecidableEq κ]
     (P : FinProb Ω) (Y : Ω → κ) (G : Ω → ℚ)
     (m : FinProb.CondMean P Y G) :
     P.Var G - P.Var (fun ω => m.c (Y ω)) = ∑ y, P.sliceVar Y G m y := by
-  rw [est_total_variance P Y G m]
+  have hdev : ∀ y, ∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y), P.w ω * (G ω - m.c y) = 0 := by
+    intro y
+    have h : (∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y), P.w ω * (G ω - m.c y))
+        = P.sliceSum Y G y - P.mass Y y * m.c y := by
+      rw [FinProb.sliceSum, FinProb.mass, Finset.sum_mul, ← Finset.sum_sub_distrib]
+      exact Finset.sum_congr rfl fun ω _ => by ring
+    rw [h, m.spec y, sub_self]
+  have hcross : P.E (fun ω => 2 * ((G ω - m.c (Y ω)) * (m.c (Y ω) - P.E G))) = 0 := by
+    rw [FinProb.E, ← Finset.sum_fiberwise (Finset.univ : Finset Ω) Y
+      (fun ω => P.w ω * (2 * ((G ω - m.c (Y ω)) * (m.c (Y ω) - P.E G))))]
+    refine Finset.sum_eq_zero fun y _ => ?_
+    have hinner : (∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y),
+          P.w ω * (2 * ((G ω - m.c (Y ω)) * (m.c (Y ω) - P.E G))))
+        = 2 * (m.c y - P.E G) * ∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y),
+            P.w ω * (G ω - m.c y) := by
+      rw [Finset.mul_sum]
+      exact Finset.sum_congr rfl fun ω hω => by rw [(Finset.mem_filter.mp hω).2]; ring
+    rw [hinner, hdev y, mul_zero]
+  have hcosq : P.E (fun ω => (G ω - m.c (Y ω)) ^ 2) = ∑ y, P.sliceVar Y G m y := by
+    rw [FinProb.E, ← Finset.sum_fiberwise (Finset.univ : Finset Ω) Y
+      (fun ω => P.w ω * (G ω - m.c (Y ω)) ^ 2)]
+    exact Finset.sum_congr rfl fun y _ => by
+      rw [FinProb.sliceVar]
+      exact Finset.sum_congr rfl fun ω hω => by rw [(Finset.mem_filter.mp hω).2]
+  have hE : P.E (fun ω => m.c (Y ω)) = P.E G := by
+    rw [FinProb.E, FinProb.E, ← Finset.sum_fiberwise (Finset.univ : Finset Ω) Y
+      (fun ω => P.w ω * m.c (Y ω)), ← Finset.sum_fiberwise (Finset.univ : Finset Ω) Y
+      (fun ω => P.w ω * G ω)]
+    exact Finset.sum_congr rfl fun y _ => by
+      have h : (∑ ω ∈ Finset.univ.filter (fun ω => Y ω = y), P.w ω * m.c (Y ω))
+          = P.mass Y y * m.c y := by
+        rw [FinProb.mass, Finset.sum_mul]
+        exact Finset.sum_congr rfl fun ω hω => by rw [(Finset.mem_filter.mp hω).2]
+      rw [h]
+      exact m.spec y
+  have hsecond : P.E (fun ω => (G ω - P.E G) ^ 2)
+      = P.E (fun ω => (G ω - m.c (Y ω)) ^ 2)
+        + P.E (fun ω => (m.c (Y ω) - P.E G) ^ 2) := by
+    have h3 : ∀ a b c : Ω → ℚ, P.E (fun ω => a ω + b ω + c ω) = P.E a + P.E b + P.E c := by
+      intro a b c
+      simp only [FinProb.E, mul_add, Finset.sum_add_distrib]
+    rw [show (fun ω => (G ω - P.E G) ^ 2) = fun ω => (G ω - m.c (Y ω)) ^ 2
+        + 2 * ((G ω - m.c (Y ω)) * (m.c (Y ω) - P.E G)) + (m.c (Y ω) - P.E G) ^ 2 from
+      funext fun ω => by ring]
+    rw [h3, hcross, add_zero]
+  have hVar2 : P.Var (fun ω => m.c (Y ω)) = P.E (fun ω => (m.c (Y ω) - P.E G) ^ 2) := by
+    rw [FinProb.Var, hE]
+  have htotal : P.Var G = (∑ y, P.sliceVar Y G m y) + P.Var (fun ω => m.c (Y ω)) := by
+    rw [hVar2]
+    change P.E (fun ω => (G ω - P.E G) ^ 2)
+      = (∑ y, P.sliceVar Y G m y) + P.E (fun ω => (m.c (Y ω) - P.E G) ^ 2)
+    rw [hsecond, hcosq]
+  rw [htotal]
   ring
-
-/-- `Layer: L2` (new, corollary).
-
-The conditional-mean (exact-confidence) arm has variance no larger than the
-sampled arm, because each within-slice variance is a sum of nonnegative terms. -/
-theorem audit_rao_blackwell_variance_nonincreasing
-    {κ : Type} [Fintype κ] [DecidableEq κ]
-    (P : FinProb Ω) (Y : Ω → κ) (G : Ω → ℚ)
-    (m : FinProb.CondMean P Y G) :
-    P.Var (fun ω => m.c (Y ω)) ≤ P.Var G := by
-  have hnn : 0 ≤ ∑ y, P.sliceVar Y G m y := by
-    simp only [FinProb.sliceVar]
-    apply Finset.sum_nonneg
-    intro y _
-    apply Finset.sum_nonneg
-    intro ω hω
-    have hw := P.nonneg ω
-    exact mul_nonneg hw (sq_nonneg _)
-  rw [est_total_variance P Y G m]
-  linarith
-
 omit [Fintype Ω] in
-/-- `Layer: L3` (new).
-
-A zero-variance group carries no gradient: if every reward in the group equals a
-common constant `c`, then both the self-inclusive and the leave-one-out advantage
-vanish identically, so the estimator is exactly zero for every realisation.
-Zero gradient variance here is **not** a variance-reduction improvement. -/
-theorem audit_zero_variance_group_no_signal
-    (K : ℕ) (hK : 1 < K) (c : ℚ) (X : GroupIndex K → Ω → ℚ)
-    (hconst : ∀ i ω, X i ω = c) (D : GroupIndex K → Ω → ℚ) :
+/-- A constant group reward makes every self-inclusive and LOO advantage vanish identically. -/
+theorem audit_zero_variance_group_no_signal (K : ℕ) (hK : 1 < K) (c : ℚ)
+    (X : GroupIndex K → Ω → ℚ) (hconst : ∀ i ω, X i ω = c) (D : GroupIndex K → Ω → ℚ) :
     (∀ i ω, (X i ω - (1 / (K : ℚ)) * ∑ j, X j ω) * D i ω = 0)
       ∧ (∀ i ω, (X i ω - (1 / (((K - 1 : ℕ)) : ℚ))
           * ∑ j ∈ Finset.univ.erase i, X j ω) * D i ω = 0) := by
-  have hKm1 : (((K - 1 : ℕ)) : ℚ) = (K : ℚ) - 1 := by
-    rw [Nat.cast_sub (le_of_lt hK), Nat.cast_one]
-  have hK0 : (K : ℚ) ≠ 0 := by
-    have : (0 : ℚ) < (K : ℚ) := by
-      have : 0 < K := lt_trans Nat.zero_lt_one hK
-      exact_mod_cast this
-    linarith
-  have hK1 : (K : ℚ) - 1 ≠ 0 := by
-    have : (1 : ℚ) < (K : ℚ) := by exact_mod_cast hK
-    linarith
+  have hKq : (K : ℚ) ≠ 0 := by exact_mod_cast (lt_trans Nat.zero_lt_one hK).ne'
+  have hK1 : (K : ℚ) - 1 ≠ 0 := sub_ne_zero.mpr (by exact_mod_cast hK.ne')
   have hsum : ∀ ω, ∑ j, X j ω = (K : ℚ) * c := by
     intro ω
     simp [hconst, Finset.sum_const, nsmul_eq_mul]
@@ -227,7 +176,7 @@ theorem audit_zero_variance_group_no_signal
     field_simp
     ring
   · intro i ω
-    rw [herase i ω, hconst i ω, hKm1]
+    rw [herase i ω, hconst i ω, Nat.cast_sub (le_of_lt hK), Nat.cast_one]
     field_simp
     ring
 

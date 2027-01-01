@@ -37,12 +37,12 @@ already enforces them.
   and experiments do not substitute for required Lean proofs. Flag `sorry`,
   `admit`, `native_decide` or new `axiom` declarations and disallowed axiom
   closures (`#print axioms` beyond `propext`, `Classical.choice`, `Quot.sound`).
-- For proof bindings and inventory, check that relation IDs, parameter mapping,
-  conditions and exact pytest node IDs in decorators match the
-  `docs/agents/requirement-to-runtime-trace.md` evidence, and that
-  `cygnus/cli/proof_policy.json` classifications stay consistent with source
-  targets. Skipped, deselected or missing consistency tests are never passing
-  proof evidence; the `proof` check and reward-identity evidence must come from
-  actual execution, not external review outcomes.
+- For proof bindings, check that relation IDs, parameter mapping, conditions and
+  exact pytest node IDs in `@check` decorators match the
+  `docs/agents/requirement-to-runtime-trace.md` evidence; `@check` decorators are
+  the single source of proof target relationships. Skipped, deselected or missing
+  consistency tests are never passing proof evidence; the `proof` compile gate
+  and reward-identity evidence must come from actual execution, not external
+  review outcomes.
 - Exercise changed runtime behavior in tests and trace core runtime requirements
   from production entry points to observable effects.

@@ -2,8 +2,8 @@
 
 The gradient-policy formalization standard forbids ``sorry``, ``admit``,
 ``native_decide`` and new ``axiom`` declarations in Frontier proofs. This
-textual scan enforces that rule for every Frontier source file; the per-claim
-``#print axioms`` probes remain in the proof-marked audit tests.
+textual scan enforces that rule for every Frontier source file; axiom closures
+are audited by the ``reward-identity`` Microscopium CheckRunner.
 """
 
 from __future__ import annotations
