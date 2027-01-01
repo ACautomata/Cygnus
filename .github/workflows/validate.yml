@@ -100,7 +100,6 @@ jobs:
           jq -r '
             "# Binding and coverage evidence",
             "Commit \(.git_sha) — passed: \(.summary.passed)",
-            "Inventory passed: \(.inventory.passed)",
             "Relations: \(.manifest.relations | length)",
             "Gaps: \(.summary.gaps)",
             (.summary.errors[] | "- " + .),

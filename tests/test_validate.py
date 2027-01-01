@@ -18,8 +18,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cygnus.cli.proof_inventory import PythonTargets
-
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / '.github' / 'scripts' / 'validate.py'
 WORKFLOW = ROOT / '.github' / 'workflows' / 'validate.yml'
@@ -38,10 +36,7 @@ class FacadeHarness:
             shutil.copy(ROOT / '.github' / 'scripts' / name, root / '.github' / 'scripts' / name)
         (root / 'cygnus' / 'cli').mkdir(parents=True)
         shutil.copy(ROOT / 'cygnus' / '__init__.py', root / 'cygnus' / '__init__.py')
-        for name in (
-            "__init__.py", "reward_identity.py", "proof_bindings.py", "proof_inventory.py",
-            "proof_policy.py",
-        ):
+        for name in ("__init__.py", "reward_identity.py", "proof_bindings.py"):
             shutil.copy(ROOT / 'cygnus' / 'cli' / name, root / 'cygnus' / 'cli' / name)
         return root
 
@@ -70,30 +65,6 @@ class FacadeHarness:
                     for index in range(decorator.lineno - 1, decorator.end_lineno):
                         lines[index] = ""
         shape.write_text("".join(lines))
-        helpers = [
-            name
-            for source in (root / "cygnus").rglob("*.py")
-            if source != root / "cygnus/reward/formula.py"
-            for name in PythonTargets(
-                ".".join(source.relative_to(root).with_suffix("").parts).removesuffix(".__init__")
-            ).collect(ast.parse(source.read_text()))
-        ]
-        policy = {
-            "python": [
-                {"owner": "#239", "reason": "Pilot reward formula", "targets": [
-                    "cygnus.reward.formula.RewardFormula.brier_term",
-                    "cygnus.reward.formula.RewardFormula.compose",
-                ]},
-                {"owner": None, "reason": "Supporting fixture types", "targets": helpers},
-            ],
-            "lean": [
-                {"owner": "#239", "reason": "Pilot identity",
-                 "targets": ["Frontier.est_reward_simplify_of_valid"]},
-                {"owner": None, "reason": "Expectation bridge outside pilot",
-                 "targets": ["Frontier.est_reward_expectation_bridge"]},
-            ],
-        }
-        (root / "cygnus/cli/proof_policy.json").write_text(json.dumps(policy))
         self.init_git_repo(root)
         return root
 
@@ -507,7 +478,7 @@ class TestValidate(unittest.TestCase):
         assert result.returncode == 1, payload
         report = json.loads((reward_checkout / 'reports/reward-identity.json').read_text())
         assert report['git_sha'] and report['suite']['microscopium_version']
-        assert report['inventory']['passed'], report['inventory']
+        assert 'inventory' not in report
         assert report['manifest']['coverage']['passed']
         assert len(report['suite']['entries']) == 2
         for entry in report['suite']['entries']:
@@ -599,7 +570,7 @@ class TestValidate(unittest.TestCase):
         assert result.returncode == 1
         report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
         assert report["summary"]["pytest_exit"] == 0
-        assert report["inventory"]["passed"]
+        assert "inventory" not in report
         assert not report["manifest"]["coverage"]["passed"]
         assert report["summary"]["gaps"] == [
             {"reason": "test_missing", "id": relation, "test": node}
@@ -607,7 +578,7 @@ class TestValidate(unittest.TestCase):
         ]
         assert report["tests"][node]["status"] == "missing"
 
-    def test_expanded_gate_reports_pending_classifications_and_executes_new_tests(self):
+    def test_new_relation_test_evidence_is_executed_and_gates_success(self):
         reward_checkout = self._make_reward_checkout()
         source = reward_checkout / "cygnus/reward/formula.py"
         source.write_text(source.read_text().replace(
@@ -629,4 +600,6 @@ class TestValidate(unittest.TestCase):
         assert result.returncode == 1
         report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
         assert report["tests"]["tests/reward/test_reward_identity.py::test_extra"]["status"] == "failed"
-        assert report["inventory"]["passed"] is False
+        assert "inventory" not in report
+        assert "reward.extra" in {row["id"] for row in report["manifest"]["relations"]}
+        assert report["summary"]["passed"] is False

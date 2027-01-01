@@ -11,8 +11,9 @@ boundary is recorded in `docs/wiki/research/rubric-rlcr-st-segment-algebra.md`.
 ## Proof evidence for runtime requirements
 
 Look up stable IDs in the matching commit's reward-identity artifact. Join
-each manifest relation's test IDs to the top-level tests map and check
-inventory and suite outcomes. The decorator owns the theorem mapping.
+each manifest relation's test IDs to the top-level tests map and check the
+manifest coverage, tests map and suite outcomes. The decorator owns the theorem
+mapping.
 
 | Runtime behavior | Example relation IDs |
 | --- | --- |
