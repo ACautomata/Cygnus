@@ -1,8 +1,7 @@
 """Collect logical Microscopium bindings from a single isolated checkout."""
 
 import ast
-import json
-from importlib import import_module
+import sys
 from pathlib import Path
 
 from microscopium import Manifest, SpecRegistry
@@ -14,8 +13,6 @@ class ProofBindings:
         self.projects = {"cygnus": root / "proofs"}
 
     def _imports_bindings(self, tree):
-        # Archived verifiers may require dev dependencies. Only skip known
-        # runner imports, keeping aliases, wildcard and module imports eligible.
         verifier = {"CheckRunner", "Manifest", "SpecRegistry", "SuiteResult", "Verdict"}
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
@@ -27,23 +24,23 @@ class ProofBindings:
         return False
 
     def collect(self):
+        package = self.root / "cygnus"
         registry = SpecRegistry()
-        policy = self.root / "cygnus/cli/proof_policy.json"
-        groups = json.loads(policy.read_text())["python"] if policy.exists() else []
-        targets = tuple(name for group in groups if group["owner"] for name in group["targets"])
-        for path in sorted((self.root / "cygnus").rglob("*.py")):
-            tree = ast.parse(path.read_text(), filename=str(path))
-            name = ".".join(path.relative_to(self.root).with_suffix("").parts).removesuffix(".__init__")
-            if not any(key.startswith(name + ".") for key in targets) and not self._imports_bindings(tree):
+        # The verl adapter needs optional external runtime packages absent from
+        # proof environments and declares no @check bindings of its own.
+        registry.collect(package, exclude=("verl", "verlplugin.py"))
+        # SpecRegistry._visit skips property objects, so visit fget explicitly.
+        for module in list(sys.modules.values()):
+            path = getattr(module, "__file__", None)
+            if not path or not Path(path).resolve().is_relative_to(package.resolve()):
                 continue
-            module = import_module(name)
-            if Path(module.__file__).resolve() != path.resolve():
-                raise ValueError(f"unexpected import outside checkout: {name}")
-            registry.collect_module(module)
-            for node in tree.body:
-                if isinstance(node, ast.ClassDef):
-                    for member in vars(getattr(module, node.name)).values():
-                        if isinstance(member, property) and member.fget:
+            source = Path(path)
+            if not self._imports_bindings(ast.parse(source.read_text(), filename=str(source))):
+                continue
+            for value in vars(module).values():
+                if isinstance(value, type) and value.__module__ == module.__name__:
+                    for member in vars(value).values():
+                        if isinstance(member, property) and member.fget is not None:
                             registry.collect(member.fget)
         return registry.bindings
 
