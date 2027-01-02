@@ -49,6 +49,18 @@ Brier-1 对应 `f(c)=1-(1-c)^2`、`g(c)=-c^2`。它与 RLCR 的正确性加 Brie
 
 **对 Cygnus.** 它适合作为独立 confidence source 的对照，不适合直接替换 rubric 分数。比较时保持答案文本相同，报告语言化置信度与序列概率的相关性、AUROC、Brier 和长度分层结果。该对照也检验共享参数下“自评”与“生成分布尖锐度”是否为同一对象。
 
+### P31. 正确性锚定的 Brier 代理能否同时保住准确率 {#p31}
+
+**The Confidence Dichotomy: Analyzing and Mitigating Miscalibration in Tool-Use Agents**. Xuan 等. [arXiv:2601.07264v1](https://arxiv.org/abs/2601.07264v1)，2026-01-12，ACL 2026。
+
+**方法.** 论文提出 margin-separated confidence reward（MSCR）。答对分支为 `1 + β₁(1 − (1 − q)²)`，答错分支为 `−β₂ q²`；对称情形 β₁ = β₂ = β 等价于 `(1+β)c − β(c−q)²`。论文同时比较 weighted Brier `c − λ(c−q)²`，并在附录给出间距引理：weighted Brier 的间距为 `1 − λ`，对称 MSCR 的间距为 `1`（与 β 无关）。注意非对称 β₁ ≠ β₂ 时最优报告一般偏离真实正确率 `p`，不再满足 properness。
+
+**论文证据.** Table 2 在 Qwen2.5-3B/7B 与 Qwen3-4B、NQ/HotpotQA/SimpleQA-verified 上对照。Qwen2.5-3B NQ 是代表性一列：weighted Brier λ=1 的 accuracy 为 22.3、ECE 0.091；λ=1/3 为 44.5、ECE 0.307；MSCR（β₁=β₂=0.5）为 45.5、ECE 0.303、Brier 0.303、AUROC 0.699（baseline accuracy 43.1）。多数设置中 MSCR 准确率高于 λ=1/3 臂，且 MSCR 各 β 变体在消融中较稳定。
+
+**边界.** 与 P01 一样，间距与 properness 是固定信息状态下的期望奖励性质；论文的准确率结果是其模型、数据与训练协议下的经验观察。任意联合策略族之间的准确率排序不被任何“正确性线性项 + 严格 proper 评分项”保证（本仓库 CS12 给出 Lean 反例）。
+
+**对 Cygnus.** 已由 `proofs/Frontier/Audit/CalibrationSurrogate.lean` 形式化（CS1–CS13，详见 `docs/wiki/research/calibration-surrogate-reward.md`）。Cygnus 论文代码奖励 `1 + c/2 − (1+w)(c−q)²/2` 的正确性间距为 `−w/2`：w > 0 是 T3 已否决方向，w = 0 为零间距（P01 / Eq. 8），w = −2/3（`brier_coefficient = 1/6`）等价于对称 MSCR β=1/2 与 weighted Brier λ=1/3，是待检验的单因素实验臂；本次未修改默认奖励或运行训练。
+
 ## 置信度对象与指标
 
 ### P04. 语言化概率和 token 条件概率是否等价 {#p04}

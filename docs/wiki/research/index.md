@@ -15,6 +15,7 @@ tags: [research, wiki, index]
 
 | 页面 | 内容 |
 | --- | --- |
+| [calibration-surrogate-reward.md](calibration-surrogate-reward.md) | Calibration 场景下相较 Brier 更优的代理奖励：正确性锚定 Brier 族（对称 MSCR）的 Lean 形式化、准确率激励边界与 Cygnus 权重方向 |
 | [rlcr-accuracy-theorem-boundary.md](rlcr-accuracy-theorem-boundary.md) | RLCR 准确率与 Theorem 1 的边界：区分静态共同最优和有限训练后的准确率比较 |
 | [rlcr-upstream-metric-alignment.md](rlcr-upstream-metric-alignment.md) | 2026-12-11 核对的 RLCR 上游指标实现与 Cygnus 协议对齐差异 |
 | [rubric-rlcr-st-segment-algebra.md](rubric-rlcr-st-segment-algebra.md) | ADR-0008 rubric-rlcr-st 分段训练代数的主张—定理记录（含 PromptComparison ST-C13–ST-C19） |
