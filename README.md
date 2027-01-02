@@ -77,17 +77,16 @@ uv run cygnus audit health \
 ## 服务器数据与模型配置
 
 在服务器上准备[数学评测](#数学评测)与[训练](#训练)所需的外部模型和数据集（不含本仓库自己训练出的
-checkpoint）。在仓库根目录运行交互式脚本 [`tools/setup-server.sh`](tools/setup-server.sh)（推荐经 `Makefile` 入口，也可以直接执行脚本）：
+checkpoint）。在仓库根目录运行交互式脚本 [`tools/setup-server.sh`](tools/setup-server.sh)：
 
 ```bash
-make setup-server
-# 或
 ./tools/setup-server.sh
 ```
 
 脚本逐个阶段确认后执行，可随时 `Ctrl-C` 中断并重跑；已下载或构建好的目录会跳过。
 配置写入仓库根目录的 `.cygnus-setup.env`（已列入 `.gitignore`），
-可用 `ENV_FILE=/path/to/file make setup-server` 指定其他位置。
+可用 `ENV_FILE=/path/to/file ./tools/setup-server.sh` 指定其他位置。
+（仓库测试禁止根目录 `Makefile`，因此入口是仓库内的可执行脚本，不经过 `make`。）
 
 - 阶段 1 检查 `uv` 与仓库位置，询问 `CYGNUS_MODELS_DIR`、`CYGNUS_DATA_DIR`
   （默认 `<仓库>/data/models`、`<仓库>/data`）。

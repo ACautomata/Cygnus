@@ -201,10 +201,8 @@ finish() {
 # ── Cygnus 服务器配置向导 ──────────────────────────────────────────────────
 #
 # 在仓库根目录运行：
-#   make setup-server
-# 或：
-#   bash tools/setup-server.sh
-# 可选：ENV_FILE=/path/to/file make setup-server
+#   ./tools/setup-server.sh
+# 可选：ENV_FILE=/path/to/file ./tools/setup-server.sh
 #
 # 该脚本准备运行 Cygnus 所需的外部模型与数据集（不含 Cygnus 自己训练出的
 # checkpoint）。路径与评测变量写入 ENV_FILE（默认仓库根目录的
