@@ -75,7 +75,7 @@ class HotpotQaModifiedRowReader:
 
 @dataclass(frozen=True)
 class HotpotQaVerlRow:
-    """One verl parquet row for HotPotQA-Modified rubric-rlcr training."""
+    """One verl parquet row for HotPotQA-Modified RSPO training."""
 
     example: HotpotQaExample
     split: str

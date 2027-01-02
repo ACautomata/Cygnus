@@ -12,7 +12,7 @@ from cygnus.adapters.run_report import (
     RunReportBuilder,
 )
 from cygnus.health.attempts import HealthAttemptSelection
-from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rspo_run import RunReportCommand
 import unittest
 import tempfile
 
@@ -34,13 +34,13 @@ class RunFixture:
     def write_launch_env(self) -> None:
         values = {
             "EXPERIMENT_MODE": self.mode,
-            "RUN_NAME": f"rubric-rlcr-{self.mode}-abcdef1",
+            "RUN_NAME": f"rspo-{self.mode}-abcdef1",
             "RUN_SHA": "abcdef1",
             "MODEL_PATH": "/mnt/model/Qwen2.5-7B",
             "DATA_DIR": "/mnt/data/big-math-digits",
             "CKPT_ROOT": "/mnt/checkpoints",
             "RUN_DIR": str(self.run_dir),
-            "CKPT_DIR": f"/mnt/checkpoints/cygnus/rubric-rlcr-{self.mode}-abcdef1/checkpoints",
+            "CKPT_DIR": f"/mnt/checkpoints/cygnus/rspo-{self.mode}-abcdef1/checkpoints",
             "TOTAL_STEPS": str(self.steps),
             "SAVE_FREQ": "10",
             "TRAIN_BATCH": "64" if self.mode == "full" else "2",
@@ -134,11 +134,11 @@ class RunFixture:
         counts = {item["name"]: item["n"] for item in reference["datasets"]}
         payload = {
             "metadata": {
-                "training_run_name": f"rubric-rlcr-{self.mode}-abcdef1",
-                "checkpoint_dir": f"/mnt/checkpoints/cygnus/rubric-rlcr-{self.mode}-abcdef1/checkpoints/global_step_{self.steps}/actor/huggingface",
+                "training_run_name": f"rspo-{self.mode}-abcdef1",
+                "checkpoint_dir": f"/mnt/checkpoints/cygnus/rspo-{self.mode}-abcdef1/checkpoints/global_step_{self.steps}/actor/huggingface",
                 "checkpoint_step": self.steps,
                 "models": [
-                    {"name": "rubric-rlcr", "confidence_source": "rubric"}
+                    {"name": "rspo", "confidence_source": "rubric"}
                 ],
                 "datasets": [{"name": name, "limit": None} for name in counts],
                 "generation": {
@@ -156,7 +156,7 @@ class RunFixture:
             },
             "results": [
                 {
-                    "model": "rubric-rlcr",
+                    "model": "rspo",
                     "dataset": name,
                     "n": count,
                     "accuracy": 0.5,
@@ -421,7 +421,7 @@ class TestRunReport(unittest.TestCase):
         fixture.write_evaluation()
         path = tmp_path / "evaluation" / "global_step_234" / "summary.json"
         payload = json.loads(path.read_text(encoding="utf-8"))
-        payload["metadata"]["training_run_name"] = "rubric-rlcr-smoke-other"
+        payload["metadata"]["training_run_name"] = "rspo-smoke-other"
         path.write_text(json.dumps(payload), encoding="utf-8")
 
         RunReportCommand().run([str(tmp_path)])
@@ -960,7 +960,7 @@ class TestRunReport(unittest.TestCase):
         f"sys.path.insert(0, {str(ROOT)!r}); "
         "sys.modules['math_verify'] = None; "
         "from cygnus.cli import main; "
-        f"raise SystemExit(main(['report', 'rubric-rlcr', {str(tmp_path)!r}]))"
+        f"raise SystemExit(main(['report', 'rspo', {str(tmp_path)!r}]))"
         )
         result = subprocess.run(
             [sys.executable, "-S", "-I", "-c", script],

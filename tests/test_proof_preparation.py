@@ -194,14 +194,70 @@ class EnvironmentPatch:
 
 # FakeLake models the Frontier build and axiom audits. The reward gate
 # requires real Lean verdicts from Microscopium and runs in the proof job.
-PROOF_AUDIT_FILES = sorted(
-    path for path in (ROOT / "tests" / "audit").glob("test_frontier_*.py")
-    if path.name != "test_frontier_reward_identity.py"
+# The repository no longer ships Lean pytest audits, so the proof build session
+# is exercised by fixture audit modules written into the temporary repository.
+PROOF_AUDIT_MODULES = (
+    "test_frontier_estimator_comparison.py",
+    "test_frontier_information_state.py",
+    "test_frontier_joint_policy.py",
+    "test_frontier_paper_accuracy.py",
+    "test_frontier_policy_optimization.py",
+    "test_frontier_prompt_comparison.py",
+    "test_frontier_reward_comparison.py",
+    "test_frontier_segment_training.py",
 )
+
+PROOF_AUDIT_FIXTURE = '''"""Fixture Lean audit for the shared proof build session."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import pytest
+
+from tests.conftest import FRONTIER_BUILD_SESSION
+
+ROOT = Path(__file__).resolve().parents[2]
+PROOFS = ROOT / "proofs"
+FORBIDDEN = re.compile(r"\\b(sorry|admit|native_decide|axiom)\\b")
+
+pytestmark = pytest.mark.proof
+
+
+class TestProofAuditFixture(unittest.TestCase):
+    def test_frontier_sources_avoid_unsound_shortcuts(self) -> None:
+        frontier_build = FRONTIER_BUILD_SESSION.get()
+        sources = sorted([*(PROOFS / "Frontier").rglob("*.lean"), PROOFS / "Frontier.lean"])
+        assert sources
+        for source in sources:
+            assert FORBIDDEN.findall(source.read_text(encoding="utf-8")) == [], source
+        frontier_build.require_success()
+
+    def test_public_theorems_have_only_standard_axioms(self) -> None:
+        tmp_path = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        frontier_build = FRONTIER_BUILD_SESSION.get()
+        frontier_build.require_success()
+        probe = tmp_path / "axioms.lean"
+        probe.write_text("#print axioms imported_theorem\\n", encoding="utf-8")
+        checked = subprocess.run(
+            ["lake", "env", "lean", str(probe)],
+            cwd=PROOFS,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert checked.returncode == 0, checked.stdout + checked.stderr
+        assert "sorryAx" not in checked.stdout
+        assert "depends on axioms" in checked.stdout
+'''
 
 
 class ProofRepo:
-    """A temporary repository carrying the real proof audits and preparation code."""
+    """A temporary repository carrying the proof build session and preparation code."""
 
     def copy(self, tmp_path: Path) -> Path:
         repo = tmp_path / "repo"
@@ -211,8 +267,10 @@ class ProofRepo:
             shutil.copy(ROOT / "tests" / name, repo / "tests" / name)
         (repo / "tests" / "__init__.py").write_text("", encoding="utf-8")
         (repo / "tests" / "audit" / "__init__.py").write_text("", encoding="utf-8")
-        for source in PROOF_AUDIT_FILES:
-            shutil.copy(source, repo / "tests" / "audit" / source.name)
+        for name in PROOF_AUDIT_MODULES:
+            (repo / "tests" / "audit" / name).write_text(
+                PROOF_AUDIT_FIXTURE, encoding="utf-8"
+            )
         shutil.copytree(
             ROOT / "proofs",
             repo / "proofs",
@@ -608,7 +666,7 @@ class TestProofPreparation(unittest.TestCase):
         tmp_path = self._make_tmp_path()
         repo = ProofRepo().copy(tmp_path)
         env = FakeLake().environment(tmp_path)
-        module = repo / "proofs" / "Frontier" / "Audit" / "JointPolicy.lean"
+        module = sorted((repo / "proofs" / "Frontier").rglob("*.lean"))[0]
         module.write_text(
             module.read_text(encoding="utf-8") + "\ntheorem shortcut : True := by sorry\n",
             encoding="utf-8",

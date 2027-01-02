@@ -8,7 +8,7 @@ import pytest
 from cygnus.adapters.training_evaluation import TrainingEvaluationBinding
 from cygnus.cli import main
 from cygnus.cli.eval_math import EvaluationRun, PaperEvalCommand
-from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rspo_run import RunReportCommand
 from cygnus.adapters.generator import OpenAIModelCatalog
 from cygnus.adapters import generator
 import unittest
@@ -54,7 +54,7 @@ class TrainingRunFixture:
         run_dir.mkdir(parents=True, exist_ok=True)
         (run_dir / "launch_env.txt").write_text(
             "EXPERIMENT_MODE=" + mode + "\n"
-            "RUN_NAME=rubric-rlcr-20261208-abcdef1\n"
+            "RUN_NAME=rspo-20261208-abcdef1\n"
             "TOTAL_STEPS=234\n"
             f"CKPT_DIR={run_dir.parent / 'checkpoints'}\n",
             encoding="utf-8",
@@ -66,7 +66,7 @@ class TrainingEvaluationScenario:
     def bound_arguments(self, run_dir, extra=()):
         return [
             "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-            "--model", "rubric-rlcr",
+            "--model", "rspo",
             "--training-run-dir", str(run_dir),
             "--judge-base-url", "http://127.0.0.1:8007/v1",
             "--judge-served-model", "llama-judge",
@@ -90,13 +90,13 @@ class TestTrainingEvaluation(unittest.TestCase):
 
     def test_training_binding_comes_from_the_final_checkpoint_of_the_same_run(self):
         tmp_path = self._tmp_path()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         checkpoint = TrainingRunFixture().write(run_dir)
 
         binding = TrainingEvaluationBinding.load(run_dir)
 
         assert binding.as_dict() == {
-            "training_run_name": "rubric-rlcr-20261208-abcdef1",
+            "training_run_name": "rspo-20261208-abcdef1",
             "checkpoint_dir": str(checkpoint),
             "checkpoint_step": 234,
         }
@@ -104,7 +104,7 @@ class TestTrainingEvaluation(unittest.TestCase):
 
     def test_training_binding_rejects_a_smoke_run(self):
         tmp_path = self._tmp_path()
-        run_dir = tmp_path / "rubric-rlcr-smoke" / "runs"
+        run_dir = tmp_path / "rspo-smoke" / "runs"
         TrainingRunFixture().write(run_dir, mode="smoke")
 
         with pytest.raises(ValueError, match="complete T10"):
@@ -113,7 +113,7 @@ class TestTrainingEvaluation(unittest.TestCase):
     def test_eval_command_passes_binding_to_the_eight_dataset_t8_flow(self):
         tmp_path = self._tmp_path()
         monkeypatch = self._monkeypatch()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         checkpoint = TrainingRunFixture().write(run_dir)
         captured = {}
         monkeypatch.setattr(
@@ -137,7 +137,7 @@ class TestTrainingEvaluation(unittest.TestCase):
         monkeypatch.setattr(EvaluationRun, "run", record_run)
         exit_code = PaperEvalCommand().run([
             "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-            "--model", "rubric-rlcr",
+            "--model", "rspo",
             "--training-run-dir", str(run_dir),
             "--judge-base-url", "http://127.0.0.1:8007/v1",
             "--judge-served-model", "llama-judge",
@@ -146,20 +146,20 @@ class TestTrainingEvaluation(unittest.TestCase):
         assert exit_code == 0
         assert len(captured["datasets"]) == 8
         assert captured["resume"] is True
-        assert captured["metadata"]["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+        assert captured["metadata"]["training_run_name"] == "rspo-20261208-abcdef1"
         assert captured["metadata"]["checkpoint_dir"] == str(checkpoint)
         assert captured["metadata"]["checkpoint_step"] == 234
         assert captured["metadata"]["judge_base_url"] == "http://127.0.0.1:8007/v1"
         assert all(dataset.limit is None for dataset in captured["datasets"])
         launch_record = json.loads((run_dir / "evaluation" / "global_step_234" / "launch.json").read_text())
-        assert launch_record["training_run_name"] == "rubric-rlcr-20261208-abcdef1"
+        assert launch_record["training_run_name"] == "rspo-20261208-abcdef1"
         assert launch_record["max_model_len"] == 12288
         assert captured["metadata"]["max_model_len"] == 12288
 
     def test_eval_command_records_real_argv_when_invoked_without_an_explicit_list(self):
         tmp_path = self._tmp_path()
         monkeypatch = self._monkeypatch()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         TrainingRunFixture().write(run_dir)
         captured = {}
         monkeypatch.setattr(
@@ -175,7 +175,7 @@ class TestTrainingEvaluation(unittest.TestCase):
         real_argv = [
             "cygnus", "eval", "math",
             "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-            "--model", "rubric-rlcr",
+            "--model", "rspo",
             "--training-run-dir", str(run_dir),
             "--judge-base-url", "http://127.0.0.1:8007/v1",
             "--judge-served-model", "llama-judge",
@@ -188,13 +188,13 @@ class TestTrainingEvaluation(unittest.TestCase):
     def test_bound_evaluation_rejects_a_different_checkpoint_before_reusing_generations(self):
         tmp_path = self._tmp_path()
         monkeypatch = self._monkeypatch()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         checkpoint = TrainingRunFixture().write(run_dir)
         output = run_dir / "evaluation" / "global_step_234"
         output.mkdir(parents=True)
-        (output / "generations.jsonl").write_text('{"model":"rubric-rlcr"}\n')
+        (output / "generations.jsonl").write_text('{"model":"rspo"}\n')
         (output / "launch.json").write_text(json.dumps({
-            "training_run_name": "rubric-rlcr-20261208-abcdef1",
+            "training_run_name": "rspo-20261208-abcdef1",
             "checkpoint_dir": str(run_dir.parent / "checkpoints" / "global_step_230" / "actor" / "huggingface"),
             "checkpoint_step": 230,
         }))
@@ -214,7 +214,7 @@ class TestTrainingEvaluation(unittest.TestCase):
     def test_bound_evaluation_has_a_fixed_output_and_auditable_argv(self):
         tmp_path = self._tmp_path()
         monkeypatch = self._monkeypatch()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         TrainingRunFixture().write(run_dir)
         reports = []
         monkeypatch.setattr(
@@ -239,18 +239,18 @@ class TestTrainingEvaluation(unittest.TestCase):
 
     def test_bound_evaluation_does_not_guess_the_source_of_an_unlabelled_journal(self):
         tmp_path = self._tmp_path()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         TrainingRunFixture().write(run_dir)
         binding = TrainingEvaluationBinding.load(run_dir)
         binding.output_dir.mkdir(parents=True)
-        (binding.output_dir / "generations.jsonl").write_text('{"model":"rubric-rlcr"}\n')
+        (binding.output_dir / "generations.jsonl").write_text('{"model":"rspo"}\n')
 
         with pytest.raises(ValueError, match="provenance"):
             binding.validate_launch(binding.output_dir)
 
     def test_training_binding_rejects_an_export_without_actual_weights(self):
         tmp_path = self._tmp_path()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         checkpoint = TrainingRunFixture().write(run_dir)
         (checkpoint / "model-00001-of-00001.safetensors").unlink()
 
@@ -266,7 +266,7 @@ class TestTrainingEvaluation(unittest.TestCase):
 
     def test_training_binding_accepts_a_nonempty_single_file_safetensors_export(self):
         tmp_path = self._tmp_path()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         checkpoint = TrainingRunFixture().write(run_dir)
         (checkpoint / "model.safetensors.index.json").unlink()
         (checkpoint / "model-00001-of-00001.safetensors").unlink()
@@ -278,7 +278,7 @@ class TestTrainingEvaluation(unittest.TestCase):
 
     def test_training_binding_rejects_an_empty_single_file_export(self):
         tmp_path = self._tmp_path()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         checkpoint = TrainingRunFixture().write(run_dir)
         (checkpoint / "model.safetensors.index.json").unlink()
         (checkpoint / "model-00001-of-00001.safetensors").unlink()
@@ -289,7 +289,7 @@ class TestTrainingEvaluation(unittest.TestCase):
 
     def test_training_binding_keeps_output_beside_the_run_when_checkpoint_subpath_is_linked(self):
         tmp_path = self._tmp_path()
-        base = tmp_path / "rubric-rlcr-20261208-abcdef1"
+        base = tmp_path / "rspo-20261208-abcdef1"
         run_dir = base / "runs"
         run_dir.mkdir(parents=True)
         external = tmp_path / "volume" / "global_step_234" / "actor" / "huggingface"
@@ -301,7 +301,7 @@ class TestTrainingEvaluation(unittest.TestCase):
         (checkpoints / "global_step_234").symlink_to(external.parents[1], target_is_directory=True)
         (run_dir / "launch_env.txt").write_text(
             "EXPERIMENT_MODE=full\n"
-            "RUN_NAME=rubric-rlcr-20261208-abcdef1\n"
+            "RUN_NAME=rspo-20261208-abcdef1\n"
             "TOTAL_STEPS=234\n"
             f"CKPT_DIR={checkpoints}\n",
             encoding="utf-8",
@@ -314,7 +314,7 @@ class TestTrainingEvaluation(unittest.TestCase):
     def test_eval_command_rejects_a_served_model_from_another_checkpoint(self):
         tmp_path = self._tmp_path()
         monkeypatch = self._monkeypatch()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         TrainingRunFixture().write(run_dir)
         monkeypatch.setattr(
             "cygnus.cli.eval_math.OpenAIModelCatalog.list_models",
@@ -327,7 +327,7 @@ class TestTrainingEvaluation(unittest.TestCase):
         with pytest.raises(SystemExit, match="not the training checkpoint"):
             PaperEvalCommand().run([
                 "--config", str(ROOT / "configs" / "eval" / "paper-all.json"),
-                "--model", "rubric-rlcr",
+                "--model", "rspo",
                 "--training-run-dir", str(run_dir),
                 "--served-model", "wrong-checkpoint",
                 "--judge-base-url", "http://127.0.0.1:8007/v1",
@@ -430,7 +430,7 @@ class TestTrainingEvaluation(unittest.TestCase):
 
     def test_eval_command_rejects_output_that_would_be_ignored(self):
         tmp_path = self._tmp_path()
-        run_dir = tmp_path / "rubric-rlcr-20261208-abcdef1" / "runs"
+        run_dir = tmp_path / "rspo-20261208-abcdef1" / "runs"
         TrainingRunFixture().write(run_dir)
 
         with pytest.raises(SystemExit, match="--output is fixed"):
@@ -439,7 +439,7 @@ class TestTrainingEvaluation(unittest.TestCase):
                     "--config",
                     str(ROOT / "configs" / "eval" / "paper-all.json"),
                     "--model",
-                    "rubric-rlcr",
+                    "rspo",
                     "--training-run-dir",
                     str(run_dir),
                     "--output",

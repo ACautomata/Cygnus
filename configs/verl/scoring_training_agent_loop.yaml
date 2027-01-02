@@ -1,4 +1,4 @@
-# AgentLoop registry entry for rubric-rlcr-st.
+# AgentLoop registry entry for RSPO-ST.
 #
 # actor_rollout_ref.rollout.agent.agent_loop_config_path points here, and
 # actor_rollout_ref.rollout.agent.default_agent_loop=scoring_training_agent

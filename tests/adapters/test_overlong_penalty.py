@@ -7,7 +7,7 @@ The expected numbers come from the server's verl 0.9.0 source,
     exceed_len = valid_response_length - expected_len
     overlong_reward = min(-exceed_len / overlong_buffer_len * penalty_factor, 0)
 
-The rubric-rlcr manager replaces verl's DAPO reward manager, so it must apply
+The RSPO manager replaces verl's DAPO reward manager, so it must apply
 the same formula when the recipe enables it.
 """
 

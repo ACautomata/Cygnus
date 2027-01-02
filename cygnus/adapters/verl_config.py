@@ -114,12 +114,12 @@ class SegmentExpandedBatchValidation:
         if not expanded:
             return train_batch_size
         if (
-            scoring_arm != "rubric-rlcr-st"
+            scoring_arm != "rspo-st"
             or segment_loss_mode != "joint_token_mean"
         ):
             raise ValueError(
                 "expanded actor validation requires the explicit "
-                "rubric-rlcr-st arm with two segment rows per prompt"
+                "RSPO-ST arm with two segment rows per prompt"
             )
         return train_batch_size * 2
 

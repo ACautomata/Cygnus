@@ -1,4 +1,4 @@
-"""Scorer health records on a fixed holdout slice during rubric-rlcr training.
+"""Scorer health records on a fixed holdout slice during RSPO training.
 
 The module has three parts:
 

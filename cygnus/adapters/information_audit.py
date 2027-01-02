@@ -87,7 +87,7 @@ class SoftwareVersionReader:
             for package in manifest.get("packages", []):
                 if package.get("name") == "mathlib":
                     mathlib_rev = str(package.get("rev", "unknown"))
-        package_version = "0.1.0"
+        package_version = "0.2.0"
         if pyproject_path.is_file():
             for line in pyproject_path.read_text(encoding="utf-8").splitlines():
                 if line.startswith("version = "):

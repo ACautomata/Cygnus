@@ -1,4 +1,4 @@
-"""The two confidence request paths for rubric-rlcr-st evaluation.
+"""The two confidence request paths for RSPO-ST evaluation.
 
 Both paths ask for the same confidence target: the probability that the final
 answer in a supplied solve segment correctly answers the original problem.

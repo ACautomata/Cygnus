@@ -11,7 +11,7 @@ from cygnus.adapters.paper_comparison import (
     EvaluationSummary,
     PaperComparison,
     PaperReference,
-    RUBRIC_RLCR_MODEL,
+    RSPO_MODEL,
 )
 from cygnus.adapters.math500_diagnostics import Math500DiagnosticsLoader
 from cygnus.evaluation.criteria import (
@@ -166,28 +166,28 @@ class CrossStackComparisonReport:
                 model_name, upstream, prompt_name, confidence_source
             )
 
-        rubric = results.get(RUBRIC_RLCR_MODEL)
+        rubric = results.get(RSPO_MODEL)
         if rubric is None:
-            raise ValueError("T11 report requires the rubric-rlcr full summary")
+            raise ValueError("T11 report requires the RSPO full summary")
         metadata = rubric.metadata
         run_name = metadata.get("training_run_name")
         if run_name != t10_report.run_name:
             raise ValueError(
-                f"rubric-rlcr training_run_name {run_name!r} does not match "
+                f"RSPO training_run_name {run_name!r} does not match "
                 f"T10 report run_name {t10_report.run_name!r}"
             )
         if t10_report.experiment_mode != "full":
             raise ValueError(
-                f"rubric-rlcr T10 experiment_mode {t10_report.experiment_mode!r} "
+                f"RSPO T10 experiment_mode {t10_report.experiment_mode!r} "
                 "is not a complete full run"
             )
         step = metadata.get("checkpoint_step")
         if step != 234:
             raise ValueError(
-                f"rubric-rlcr checkpoint_step {step!r} is not the final T10 step 234"
+                f"RSPO checkpoint_step {step!r} is not the final T10 step 234"
             )
         self.validate_model_protocol(
-            RUBRIC_RLCR_MODEL, rubric, "gen", "rubric"
+            RSPO_MODEL, rubric, "gen", "rubric"
         )
 
     def validate_model_protocol(
@@ -211,7 +211,7 @@ class CrossStackComparisonReport:
         self, results: Mapping[str, EvaluationSummary]
     ) -> list[ProtocolEvidence]:
         records = []
-        for model_name in (*self.UPSTREAM_PROTOCOLS, RUBRIC_RLCR_MODEL):
+        for model_name in (*self.UPSTREAM_PROTOCOLS, RSPO_MODEL):
             summary = results.get(model_name)
             if summary is None:
                 continue
@@ -273,11 +273,11 @@ class CrossStackComparisonReport:
         base = self.comparison.render(results)
         self.validate_binding(results, t10_report)
         lines = [
-            "# T11 rubric-rlcr 跨训练栈对照报告",
+            "# T11 RSPO 跨训练栈对照报告",
             "",
             "## 比较性质与归因边界",
             "",
-            "- rubric-rlcr 由**本框架训练**（verl + vLLM + FSDP2）。",
+            "- RSPO 由**本框架训练**（verl + vLLM + FSDP2）。",
             "- RLCR-math 与 RLVR-math（标准 GRPO）来自**上游发布的 checkpoint**，"
             "由论文训练栈产出，仅使用本框架评测代码跑八集全量。",
             "- 本表是**跨训练栈比较，不是同栈对照**：基线与方法在不同训练栈上训练，"
@@ -292,7 +292,7 @@ class CrossStackComparisonReport:
         ]
         for model_name, summary in results.items():
             model_entry = summary.metadata["models"][0]
-            if model_name == RUBRIC_RLCR_MODEL:
+            if model_name == RSPO_MODEL:
                 origin = "本框架训练"
                 run_name = str(t10_report.run_name)
                 step = summary.metadata.get("checkpoint_step", "n/a")
@@ -343,7 +343,7 @@ class CrossStackComparisonReport:
         models = {}
         for model_name, summary in results.items():
             model_entry = summary.metadata["models"][0]
-            is_rubric = model_name == RUBRIC_RLCR_MODEL
+            is_rubric = model_name == RSPO_MODEL
             models[model_name] = {
                 "origin": (
                     "cygnus_trained" if is_rubric else "upstream_checkpoint"
@@ -370,7 +370,7 @@ class CrossStackComparisonReport:
         return {
             "schema_version": 1,
             "comparison_scope": (
-                "跨训练栈比较，不是同栈对照：rubric-rlcr 由本框架训练，"
+                "跨训练栈比较，不是同栈对照：RSPO 由本框架训练，"
                 "RLCR-math 与 RLVR-math 来自上游发布的 checkpoint。"
             ),
             "same_stack_control_run": False,
@@ -407,9 +407,9 @@ class CrossStackComparisonReport:
     def calibration_evidence(
         self, results: Mapping[str, EvaluationSummary]
     ) -> dict[str, Any]:
-        """Compare rubric-rlcr against upstream RLCR-math on ID and OOD averages."""
+        """Compare RSPO against upstream RLCR-math on ID and OOD averages."""
         return self.verdict_policy.calibration_evidence(
-            self.metric_values(results[RUBRIC_RLCR_MODEL]),
+            self.metric_values(results[RSPO_MODEL]),
             self.metric_values(results["RLCR-math"]),
         )
 

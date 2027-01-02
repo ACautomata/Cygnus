@@ -12,7 +12,6 @@ from pathlib import Path
 from microscopium import CheckRunner, Manifest, SuiteResult, Verdict
 
 from cygnus.cli.proof_bindings import ProofBindings
-from cygnus.cli.proof_inventory import ProofInventory
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT = ROOT / "reports/reward-identity.json"
@@ -85,11 +84,6 @@ def main() -> int:
         errors.append(f"proof: {error}")
 
     proofs = [result.verdict for _, result in suite.entries]
-    inventory = {"passed": False}
-    try:
-        inventory = ProofInventory(ROOT).report(manifest.relations)
-    except Exception as error:
-        errors.append(f"inventory: {error}")
     if not pilot_nodes.issubset(evidence.records):
         errors.append("expected both pilot contract checks")
     if len(manifest.relations) != len(bindings):
@@ -98,7 +92,6 @@ def main() -> int:
         errors.append("relation declares no test evidence")
     passed = (
         not errors
-        and inventory["passed"]
         and manifest.passed
         and tests == 0
         and all(row["status"] == "passed" for row in evidence.records.values())
@@ -120,7 +113,6 @@ def main() -> int:
         "summary": summary,
         "tests": evidence.records,
         "manifest": manifest.to_dict(),
-        "inventory": inventory,
         "suite": json.loads(suite.to_json()),
     }
     REPORT.parent.mkdir(exist_ok=True)

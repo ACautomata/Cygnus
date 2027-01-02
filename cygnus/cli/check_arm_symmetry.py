@@ -11,7 +11,7 @@ directories, so a run-directory lookup would never find the sibling.
 
 Record mode (used by the launcher)::
 
-    cygnus train arm-symmetry record --arm b --recipe configs/verl/rubric-rlcr.yaml \
+    cygnus train arm-symmetry record --arm b --recipe configs/verl/rspo.yaml \
         --model-path /mnt/models/x --data-dir /mnt/data/y --rollout-n 32 \
         --record-dir /checkpoints/cygnus/arm-records \
         --reward-shape bimodal --reward-tau 0.2

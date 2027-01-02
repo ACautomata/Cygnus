@@ -559,7 +559,7 @@ class HotpotQaLaunchContract:
             f"{settings.repo_root / 'cygnus' / 'adapters' / 'verl_reward.py'}",
             "trainer.critic_warmup=0",
             "trainer.logger=[console,file]",
-            "trainer.project_name=cygnus-hotpotqa-rubric-rlcr-async",
+            "trainer.project_name=cygnus-hotpotqa-rspo-async",
             f"trainer.experiment_name={settings.run_name}",
             "trainer.nnodes=1",
             f"trainer.n_gpus_per_node={HotpotQaExperimentContract.WORLD_SIZE}",

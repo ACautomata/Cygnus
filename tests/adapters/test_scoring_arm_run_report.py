@@ -1,4 +1,4 @@
-"""The run report recognizes the rubric-rlcr-st arm.
+"""The run report recognizes the rspo-st arm.
 
 The st arm is not judged by the old arm's three acceptance criteria. Its
 report names the arm, rubric version, prompt hash, the segment telemetry path,
@@ -9,7 +9,7 @@ segment loss integration. The old arm's report stays unchanged.
 
 import json
 from cygnus.adapters.scoring_arm_run_report import ScoringArmRunReport
-from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rspo_run import RunReportCommand
 from tests.adapters.test_run_report import RunFixture
 import unittest
 import pytest
@@ -24,7 +24,7 @@ PRODUCTION_PATH = "cygnus/adapters/scoring_arm_run_report.py"
 
 
 class ScoringArmRunFixture:
-    """A run whose frozen environment selects the rubric-rlcr-st arm."""
+    """A run whose frozen environment selects the rspo-st arm."""
 
     def __init__(
         self,
@@ -43,7 +43,7 @@ class ScoringArmRunFixture:
         path = self.run.run_dir / "launch_env.txt"
         path.write_text(
             path.read_text(encoding="utf-8")
-            + "SCORING_ARM=rubric-rlcr-st\n"
+            + "SCORING_ARM=rspo-st\n"
             + f"RUBRIC_VERSION={self.rubric_version}\n"
             + f"SCORING_PROMPT_HASH={self.prompt_hash}\n"
             + "SCORING_TEMPERATURE=0.7\n"
@@ -149,7 +149,7 @@ class TestScoringArmRunReport(unittest.TestCase):
 
         report = ScoringArmRunReportFixture().report_of(tmp_path)
 
-        assert report["scoring_arm"] == "rubric-rlcr-st"
+        assert report["scoring_arm"] == "rspo-st"
         assert report["rubric_version"] == "reflective-v2"
         assert report["prompt_hash"] == "abc123template"
         assert report["scoring_temperature"] == "0.7"
@@ -170,7 +170,7 @@ class TestScoringArmRunReport(unittest.TestCase):
         # The old arm's three criteria are not applied to the st arm.
         assert "criteria" not in report
         markdown = (tmp_path / "report.md").read_text(encoding="utf-8")
-        assert "rubric-rlcr-st" in markdown
+        assert "rspo-st" in markdown
         assert "reflective-v2" in markdown
         assert "abc123template" in markdown
         assert f"reward_diagnostics/{TELEMETRY_FILE}" in markdown
@@ -257,11 +257,11 @@ class TestScoringArmRunReport(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        monkeypatch.setenv("SCORING_ARM", "rubric-rlcr-st")
+        monkeypatch.setenv("SCORING_ARM", "rspo-st")
 
         report = ScoringArmRunReportFixture().report_of(tmp_path)
 
-        assert report["scoring_arm"] == "rubric-rlcr-st"
+        assert report["scoring_arm"] == "rspo-st"
         assert "criteria" not in report
 
     def test_update_plan_norms_do_not_count_as_direct_patched_actor_evidence(self):

@@ -144,7 +144,7 @@ class VerlRewardFixture:
         return VerlRewardManager(
             config=None,
             tokenizer=tokenizer,
-            scoring_arm="rubric-rlcr-st",
+            scoring_arm="rspo-st",
             scoring_config=ScoringTrainingConfig(),
             segment_router=DualSegmentRewardRouter(tokenizer),
             segment_diagnostics=segment_diagnostics,
@@ -587,7 +587,7 @@ class TestVerlReward(unittest.TestCase):
         ]
         assert len(records) == 2
         solve_row, scoring_row = records
-        assert solve_row["arm"] == "rubric-rlcr-st"
+        assert solve_row["arm"] == "rspo-st"
         assert solve_row["segment_type"] == "solve"
         assert solve_row["question_group"] == "group-1"
         assert solve_row["source_rollout_id"] == "group-1:0"
@@ -645,7 +645,7 @@ class TestVerlReward(unittest.TestCase):
         (tmp_path / "segment-reward-diagnostics-1.jsonl").write_text(
             json.dumps(
                 {
-                    "arm": "rubric-rlcr-st",
+                    "arm": "rspo-st",
                     "segment_type": "scoring",
                     "group_id": "g1",
                     "parse_status": "success",

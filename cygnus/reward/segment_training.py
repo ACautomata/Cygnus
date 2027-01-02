@@ -1,6 +1,6 @@
 """Independent solve and scoring training rows and their GRPO advantages.
 
-The rubric-rlcr-st arm trains two kinds of rows in one shared actor update:
+The RSPO-ST arm trains two kinds of rows in one shared actor update:
 solve rows keep the paper reward shape (format gate, correctness, Brier term
 from the paired scoring segment), and scoring rows receive the pure Brier term
 from the scoring training gate. Invalid or truncated scoring rows keep zero

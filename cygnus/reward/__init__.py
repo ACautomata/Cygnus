@@ -1,1 +1,1 @@
-"""Reward kernel for rubric-rlcr."""
+"""Reward kernel for RSPO."""

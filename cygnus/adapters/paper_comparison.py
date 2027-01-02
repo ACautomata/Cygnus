@@ -12,7 +12,7 @@ from typing import Mapping
 from cygnus.adapters.metrics import MetricAverage
 from cygnus.evaluation.formatting import metric_format
 
-RUBRIC_RLCR_MODEL = "rubric-rlcr"
+RSPO_MODEL = "rspo"
 METRIC_NAMES = ("accuracy", "auroc", "brier_score", "ece")
 FAILURE_COUNT_NAMES = (
     "parse_failures",
@@ -377,8 +377,8 @@ class PaperReference:
     models: Mapping[str, ReferenceModel]
 
     def validate_models(self, results: Mapping[str, EvaluationSummary]) -> None:
-        required_models = set(self.models) - {RUBRIC_RLCR_MODEL}
-        allowed_models = set(self.models) | {RUBRIC_RLCR_MODEL}
+        required_models = set(self.models) - {RSPO_MODEL}
+        allowed_models = set(self.models) | {RSPO_MODEL}
         unknown = sorted(set(results) - allowed_models)
         if unknown:
             raise ValueError(

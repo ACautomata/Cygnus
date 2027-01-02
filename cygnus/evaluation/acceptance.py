@@ -1,4 +1,4 @@
-"""Acceptance criteria and thresholds for one complete rubric-rlcr run."""
+"""Acceptance criteria and thresholds for one complete RSPO run."""
 
 from __future__ import annotations
 

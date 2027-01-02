@@ -43,7 +43,7 @@ class SegmentTrainer:
             "ref_log_prob",
             "values",
         ]
-        if os.environ.get("CYGNUS_SCORING_ARM") == "rubric-rlcr-st":
+        if os.environ.get("CYGNUS_SCORING_ARM") == "rspo-st":
             fields.extend(["extra_fields", "prompts", "responses"])
         data = tq.kv_batch_get(
             keys=batch.keys, partition_id=batch.partition_id, select_fields=fields
@@ -132,11 +132,11 @@ class SegmentTrainer:
         """Observe actual ST GRPO groups without changing their computation."""
         if batch.partition_id != "train":
             return None
-        if os.environ.get("CYGNUS_SCORING_ARM") != "rubric-rlcr-st":
+        if os.environ.get("CYGNUS_SCORING_ARM") != "rspo-st":
             return None
         if os.environ.get("CYGNUS_SEGMENT_LOSS_MODE") != "joint_token_mean":
             raise ValueError(
-                "rubric-rlcr-st requires joint_token_mean for TQ GRPO telemetry"
+                "RSPO-ST requires joint_token_mean for TQ GRPO telemetry"
             )
         return segment_loss_update.SegmentTqAdvantageRecorder.from_environment(
             os.environ
@@ -146,7 +146,7 @@ class SegmentTrainer:
         """Observe the actual post-GRPO actor inputs before the shared update."""
         if batch.partition_id != "train":
             return
-        if os.environ.get("CYGNUS_SCORING_ARM") != "rubric-rlcr-st":
+        if os.environ.get("CYGNUS_SCORING_ARM") != "rspo-st":
             return
         if os.environ.get("CYGNUS_ST_GRADIENT_PILOT") != "1":
             return

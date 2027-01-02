@@ -1,6 +1,6 @@
 """Segment token-mean policy loss and the joint solve/scoring update inputs.
 
-``rubric-rlcr-st`` updates one shared actor with two independent segment
+``RSPO-ST`` updates one shared actor with two independent segment
 losses. Each segment is a token-mean over its own effective tokens:
 
     L_solve   = sum_{solve tokens}   surrogate / N_solve

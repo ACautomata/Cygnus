@@ -2,9 +2,9 @@
 status: accepted
 ---
 
-# rubric-rlcr-st 将打分段作为独立 GRPO 组训练
+# RSPO-ST 将打分段作为独立 GRPO 组训练
 
-新增并列臂 `rubric-rlcr-st`，让打分段的 token 接收策略梯度，解决 ADR-0001 中打分段只产生标量置信度、无法直接优化置信度报告的问题。解题段与打分段仍由同一个 policy 生成；两段分别按 question 成组、分别计算 GRPO advantage，在同一次共享权重更新中联合优化。本 ADR 只在 `rubric-rlcr-st` 臂上取代 ADR-0001，旧 `rubric-rlcr` 臂与其历史复算保持原样。
+新增并列臂 `RSPO-ST`，让打分段的 token 接收策略梯度，解决 ADR-0001 中打分段只产生标量置信度、无法直接优化置信度报告的问题。解题段与打分段仍由同一个 policy 生成；两段分别按 question 成组、分别计算 GRPO advantage，在同一次共享权重更新中联合优化。本 ADR 只在 `RSPO-ST` 臂上取代 ADR-0001，旧 `RSPO` 臂与其历史复算保持原样。
 
 解题段沿用 ADR-0002 的论文奖励形状；打分段只用 Brier 项 `1 − (o−q)²` 作为奖励。两者的最优置信报告都是实际正确率，因此本臂不与 ADR-0007 的判定型双峰奖励组合。两段分别做 token-mean，联合损失为 `L_solve + λL_scoring`，主臂 `λ=1`；两段保留各自的 old logprob、重要性采样比值与 PPO clip，不引入价值网络或独立 critique 权重。
 
@@ -31,4 +31,4 @@ status: accepted
 - 同步路径是本决策的首个实现范围。现有异步路径的延迟打分与权重同步时序不能直接提供本臂所需的同版本 old logprob，异步适配另行立项，配置不得静默启用。
 - 本臂仍是按需置信度，遵守 ADR-0005；常规解题响应不新增字段。两条置信度请求路径的提示分别固定，产物记录 rubric 版本和完整提示哈希。
 - 先以固定 checkpoint 做小规模提示对照，再做同步训练 pilot。只有真实训练实例中的打分段掩码、old logprob、独立 GRPO 优势、Brier 奖励与共享权重梯度均可审计，才算机制接通；框架无关测试不能替代这项证据。
-- 同预算对照沿用旧 rubric-rlcr。模式 1 的主判据是 held-out AUROC 提升且 Brier score 不恶化；模式 2 报告迁移结果，不设必然优于模式 1 的前提。常规解题准确率与原输出协议继续接受保留检查。
+- 同预算对照沿用旧 RSPO。模式 1 的主判据是 held-out AUROC 提升且 Brier score 不恶化；模式 2 报告迁移结果，不设必然优于模式 1 的前提。常规解题准确率与原输出协议继续接受保留检查。

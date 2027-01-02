@@ -13,7 +13,7 @@ from cygnus.reward.confidence_paths import ConfidenceRequestPath
 import unittest
 
 
-MODEL = "rubric-rlcr-st"
+MODEL = "rspo-st"
 
 
 TRAINING = ConfidenceRequestPath.TRAINING_PROMPT

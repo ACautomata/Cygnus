@@ -19,7 +19,7 @@ class DeferredScoring:
     def configure(self, v: dict[str, str], environ: Mapping[str, str]) -> None:
         if environ.get("SCORING_ARM"):
             raise ValueError(
-                "rubric-rlcr-st requires synchronous scoring training; asynchronous "
+                "RSPO-ST requires synchronous scoring training; asynchronous "
                 f"deferred scoring is not supported (SCORING_ARM={environ['SCORING_ARM']})"
             )
         defaults = {

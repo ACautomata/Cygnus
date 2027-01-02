@@ -135,15 +135,15 @@ class TestEvaluationConfig(unittest.TestCase):
 
         assert models["RLCR-math"].confidence_source == "response"
         assert models["RLVR-math"].confidence_source == "reask"
-        assert models["rubric-rlcr"].confidence_source == "rubric"
+        assert models["rspo"].confidence_source == "rubric"
         assert config.judge.model_id == "meta-llama/Llama-3.1-8B-Instruct"
         assert config.judge.temperature == 0.0
         assert config.judge.max_tokens == 20
         assert config.generation.rubric_max_tokens == 512
 
-    def test_rubric_rlcr_st_paired_config_uses_2048_and_keeps_legacy_configs(self):
+    def test_rspo_st_paired_config_uses_2048_and_keeps_legacy_configs(self):
         paired = EvaluationConfigLoader().load(
-            ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
+            ROOT / "configs" / "eval" / "rspo-st-paired.json"
         )
         assert paired.generation.rubric_max_tokens == 2048
         assert paired.generation.rubric_reask_max_tokens == 20
@@ -159,7 +159,7 @@ class TestEvaluationConfig(unittest.TestCase):
         payload = {
             "models": [
                 {
-                    "name": "rubric-rlcr",
+                    "name": "rspo",
                     "model_id": "local/model",
                     "prompt_name": "tabc",
                     "confidence_source": "rubric",
@@ -266,8 +266,8 @@ class TestEvaluationConfig(unittest.TestCase):
                 "CYGNUS_EVAL_OUTPUT_ROOT": "/openbayes/output-volume",
                 "CYGNUS_RLCR_CHECKPOINT": "/openbayes/checkpoint-volume/rlcr",
                 "CYGNUS_RLVR_CHECKPOINT": "/openbayes/checkpoint-volume/rlvr",
-                "CYGNUS_RUBRIC_RLCR_CHECKPOINT": (
-                    "/openbayes/checkpoint-volume/rubric-rlcr"
+                "CYGNUS_RSPO_CHECKPOINT": (
+                    "/openbayes/checkpoint-volume/rspo"
                 ),
                 "CYGNUS_LLAMA_JUDGE_MODEL": "/openbayes/model-volume/llama",
             }
@@ -281,7 +281,7 @@ class TestEvaluationConfig(unittest.TestCase):
         assert [model.model_id for model in config.models] == [
             "/openbayes/checkpoint-volume/rlcr",
             "/openbayes/checkpoint-volume/rlvr",
-            "/openbayes/checkpoint-volume/rubric-rlcr",
+            "/openbayes/checkpoint-volume/rspo",
         ]
         assert config.judge.model_id == "/openbayes/model-volume/llama"
         assert {
@@ -354,7 +354,7 @@ class TestEvaluationConfig(unittest.TestCase):
                 "CYGNUS_EVAL_OUTPUT_ROOT": "/openbayes/output",
                 "CYGNUS_RLCR_CHECKPOINT": "/openbayes/ckpt/rlcr",
                 "CYGNUS_RLVR_CHECKPOINT": "/openbayes/ckpt/rlvr",
-                "CYGNUS_RUBRIC_RLCR_CHECKPOINT": "/openbayes/ckpt/rubric-rlcr",
+                "CYGNUS_RSPO_CHECKPOINT": "/openbayes/ckpt/rspo",
                 "CYGNUS_LLAMA_JUDGE_MODEL": "/openbayes/models/llama",
                 "CYGNUS_EVAL_MATH_500": "/openbayes/ds/math500",
                 "CYGNUS_EVAL_BIG_MATH_DIGITS": "/openbayes/ds/bigmath",

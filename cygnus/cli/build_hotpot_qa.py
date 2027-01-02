@@ -106,7 +106,7 @@ class HotpotQaBuild:
             "--prompt-name",
             default="gen",
             choices=["gen"],
-            help="standard solve prompt baked into the parquet (rubric-rlcr uses 'gen')",
+            help="standard solve prompt baked into the parquet (RSPO uses 'gen')",
         )
         return parser
 

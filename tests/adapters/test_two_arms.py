@@ -28,7 +28,7 @@ from cygnus.reward.model import ConfidenceSource, RewardShapeKind
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-RECIPE_PATH = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
+RECIPE_PATH = ROOT / "configs" / "verl" / "rspo.yaml"
 SHAPE_OVERRIDE = (
     "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_SHAPE"
 )

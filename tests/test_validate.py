@@ -18,8 +18,6 @@ from pathlib import Path
 import pytest
 import yaml
 
-from cygnus.cli.proof_inventory import PythonTargets
-
 ROOT = Path(__file__).resolve().parents[1]
 VALIDATE = ROOT / '.github' / 'scripts' / 'validate.py'
 WORKFLOW = ROOT / '.github' / 'workflows' / 'validate.yml'
@@ -38,10 +36,7 @@ class FacadeHarness:
             shutil.copy(ROOT / '.github' / 'scripts' / name, root / '.github' / 'scripts' / name)
         (root / 'cygnus' / 'cli').mkdir(parents=True)
         shutil.copy(ROOT / 'cygnus' / '__init__.py', root / 'cygnus' / '__init__.py')
-        for name in (
-            "__init__.py", "reward_identity.py", "proof_bindings.py", "proof_inventory.py",
-            "proof_policy.py",
-        ):
+        for name in ("__init__.py", "reward_identity.py", "proof_bindings.py"):
             shutil.copy(ROOT / 'cygnus' / 'cli' / name, root / 'cygnus' / 'cli' / name)
         return root
 
@@ -70,32 +65,14 @@ class FacadeHarness:
                     for index in range(decorator.lineno - 1, decorator.end_lineno):
                         lines[index] = ""
         shape.write_text("".join(lines))
-        helpers = [
-            name
-            for source in (root / "cygnus").rglob("*.py")
-            if source != root / "cygnus/reward/formula.py"
-            for name in PythonTargets(
-                ".".join(source.relative_to(root).with_suffix("").parts).removesuffix(".__init__")
-            ).collect(ast.parse(source.read_text()))
-        ]
-        policy = {
-            "python": [
-                {"owner": "#239", "reason": "Pilot reward formula", "targets": [
-                    "cygnus.reward.formula.RewardFormula.brier_term",
-                    "cygnus.reward.formula.RewardFormula.compose",
-                ]},
-                {"owner": None, "reason": "Supporting fixture types", "targets": helpers},
-            ],
-            "lean": [
-                {"owner": "#239", "reason": "Pilot identity",
-                 "targets": ["Frontier.est_reward_simplify_of_valid"]},
-                {"owner": None, "reason": "Expectation bridge outside pilot",
-                 "targets": ["Frontier.est_reward_expectation_bridge"]},
-            ],
-        }
-        (root / "cygnus/cli/proof_policy.json").write_text(json.dumps(policy))
         self.init_git_repo(root)
         return root
+
+    def write_proof_script(self, root: Path, body: str) -> None:
+        """Install a stand-in proof build entry point at the facade's script path."""
+        target = root / 'proofs' / 'tools' / 'prepare_proofs.py'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(body)
 
     def run_facade(self, root: Path, *args: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run([sys.executable, str(root / '.github' / 'scripts' / 'validate.py'), *args], cwd=root, capture_output=True, text=True, check=False)
@@ -166,7 +143,8 @@ class TestValidate(unittest.TestCase):
         root = FacadeHarness().make_root(tmp_path)
         (root / 'pyproject.toml').write_text(PROOF_MARKER_CONFIG)
         (root / 'tests' / 'test_ok.py').write_text('def test_ok():\n    assert True\n')
-        (root / 'tests' / 'test_proof_ok.py').write_text('import pytest\npytestmark = pytest.mark.proof\n\ndef test_proof_ok():\n    assert True\n')
+        (root / 'tests' / 'test_proof_ok.py').write_text('import pytest\npytestmark = pytest.mark.proof\n\ndef test_proof_ok():\n    assert False\n')
+        FacadeHarness().write_proof_script(root, 'print("lake build succeeded")\n')
         result, payload = FacadeHarness().run_json(root, '--scope', 'full')
         assert result.returncode == 1
         assert payload['scope'] == 'full'
@@ -182,11 +160,11 @@ class TestValidate(unittest.TestCase):
     def test_proof_scope_includes_reward_identity(self) -> None:
         tmp_path = self._make_tmp_path()
         root = FacadeHarness().make_root(tmp_path)
+        FacadeHarness().write_proof_script(root, 'raise SystemExit(1)\n')
         result, payload = FacadeHarness().run_json(root, '--scope', 'proof')
         assert [check['name'] for check in payload['checks']] == ['proof', 'reward-identity']
         assert result.returncode != 0
         assert payload['checks'][0]['status'] == 'failed'
-        assert 'no proof' in payload['checks'][0]['reason']
 
     def test_ticket_scope_runs_only_targeted_tests(self) -> None:
         tmp_path = self._make_tmp_path()
@@ -414,47 +392,64 @@ class TestValidate(unittest.TestCase):
         command = payload['checks'][0]['command']
         assert any(('not proof' in part for part in command))
 
-    def test_proof_check_runs_only_proof_marked_tests(self) -> None:
+    def test_proof_check_runs_prepare_proofs_script(self) -> None:
         tmp_path = self._make_tmp_path()
         root = FacadeHarness().make_root(tmp_path)
         (root / 'pyproject.toml').write_text(PROOF_MARKER_CONFIG)
         (root / 'tests' / 'test_plain.py').write_text('def test_plain():\n    assert False\n')
-        (root / 'tests' / 'test_proof_marked.py').write_text('import pytest\npytestmark = pytest.mark.proof\n\ndef test_proof():\n    assert True\n')
+        (root / 'tests' / 'test_proof_marked.py').write_text('import pytest\npytestmark = pytest.mark.proof\n\ndef test_proof():\n    assert False\n')
+        FacadeHarness().write_proof_script(
+            root,
+            'from pathlib import Path\n'
+            'Path("proof-ran.txt").write_text("built")\n'
+            'print("lake build ok")\n',
+        )
         result, payload = FacadeHarness().run_json(root, '--scope', 'proof', '--check', 'proof')
         assert result.returncode == 0, result.stdout + result.stderr
-        assert payload['checks'][0]['status'] == 'passed'
-        command = payload['checks'][0]['command']
-        assert any(('proof' in part for part in command))
+        check = payload['checks'][0]
+        assert check['name'] == 'proof'
+        assert check['status'] == 'passed'
+        assert check['returncode'] == 0
+        command = check['command']
+        assert command[0] == sys.executable
+        assert 'proofs/tools/prepare_proofs.py' in command
+        assert 'pytest' not in command
+        assert '-m' not in command
+        assert (root / 'proof-ran.txt').read_text() == 'built'
+        assert 'lake build ok' in check['output']
 
-    def test_proof_check_fails_when_a_proof_marked_test_fails(self) -> None:
+    def test_proof_check_fails_when_build_script_fails(self) -> None:
         tmp_path = self._make_tmp_path()
-        root = FacadeHarness().make_root(tmp_path)
-        (root / 'pyproject.toml').write_text(PROOF_MARKER_CONFIG)
-        (root / 'tests' / 'test_proof_marked.py').write_text('import pytest\npytestmark = pytest.mark.proof\n\ndef test_proof():\n    assert False\n')
-        result, payload = FacadeHarness().run_json(root, '--scope', 'proof', '--check', 'proof')
-        assert result.returncode != 0
-        assert payload['checks'][0]['status'] == 'failed'
+        for exit_code in (1, 5):
+            with self.subTest(exit_code=exit_code):
+                root = FacadeHarness().make_root(tmp_path / str(exit_code))
+                (root / 'pyproject.toml').write_text(PROOF_MARKER_CONFIG)
+                (root / 'tests' / 'test_proof_marked.py').write_text('import pytest\npytestmark = pytest.mark.proof\n\ndef test_proof():\n    assert True\n')
+                FacadeHarness().write_proof_script(
+                    root,
+                    'import sys\n'
+                    f'print("lake build error: unsolved goals (exit {exit_code})", file=sys.stderr)\n'
+                    f'sys.exit({exit_code})\n',
+                )
+                result, payload = FacadeHarness().run_json(root, '--scope', 'proof', '--check', 'proof')
+                assert result.returncode != 0
+                check = payload['checks'][0]
+                assert check['name'] == 'proof'
+                assert check['status'] == 'failed'
+                assert check['returncode'] == exit_code
+                assert not check['reason'] or 'no proof' not in check['reason']
+                assert 'unsolved goals' in check['output']
 
-    def test_repository_proof_marker_selects_only_proof_audits(self) -> None:
-        proof = subprocess.run([sys.executable, '-m', 'pytest', '--collect-only', '-q', '-m', 'proof'], cwd=ROOT, capture_output=True, text=True, check=False)
-        assert proof.returncode == 0, proof.stdout + proof.stderr
-        collected = [line for line in proof.stdout.splitlines() if '::test_' in line]
-        assert collected, proof.stdout
-        assert all(('tests/audit/test_frontier_' in line for line in collected)), collected
-        ordinary = subprocess.run([sys.executable, '-m', 'pytest', '--collect-only', '-q', '-m', 'not proof'], cwd=ROOT, capture_output=True, text=True, check=False)
-        assert ordinary.returncode == 0, ordinary.stdout + ordinary.stderr
-        assert 'tests/audit/test_frontier_' not in ordinary.stdout
-
-    def test_proof_check_fails_when_no_proof_tests_are_collected(self) -> None:
+    def test_proof_check_passes_without_proof_marked_tests(self) -> None:
         tmp_path = self._make_tmp_path()
         root = FacadeHarness().make_root(tmp_path)
         (root / 'pyproject.toml').write_text(PROOF_MARKER_CONFIG)
         (root / 'tests' / 'test_plain.py').write_text('def test_plain():\n    assert True\n')
+        FacadeHarness().write_proof_script(root, 'pass\n')
         result, payload = FacadeHarness().run_json(root, '--scope', 'proof', '--check', 'proof')
-        assert result.returncode != 0
+        assert result.returncode == 0, result.stdout + result.stderr
         assert payload['checks'][0]['name'] == 'proof'
-        assert payload['checks'][0]['status'] == 'failed'
-        assert 'no proof' in payload['checks'][0]['reason']
+        assert payload['checks'][0]['status'] == 'passed'
 
     def test_targeted_tests_map_facade_sources_only(self) -> None:
         tmp_path = self._make_tmp_path()
@@ -483,7 +478,7 @@ class TestValidate(unittest.TestCase):
         assert result.returncode == 1, payload
         report = json.loads((reward_checkout / 'reports/reward-identity.json').read_text())
         assert report['git_sha'] and report['suite']['microscopium_version']
-        assert report['inventory']['passed'], report['inventory']
+        assert 'inventory' not in report
         assert report['manifest']['coverage']['passed']
         assert len(report['suite']['entries']) == 2
         for entry in report['suite']['entries']:
@@ -575,7 +570,7 @@ class TestValidate(unittest.TestCase):
         assert result.returncode == 1
         report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
         assert report["summary"]["pytest_exit"] == 0
-        assert report["inventory"]["passed"]
+        assert "inventory" not in report
         assert not report["manifest"]["coverage"]["passed"]
         assert report["summary"]["gaps"] == [
             {"reason": "test_missing", "id": relation, "test": node}
@@ -583,7 +578,7 @@ class TestValidate(unittest.TestCase):
         ]
         assert report["tests"][node]["status"] == "missing"
 
-    def test_expanded_gate_reports_pending_classifications_and_executes_new_tests(self):
+    def test_new_relation_test_evidence_is_executed_and_gates_success(self):
         reward_checkout = self._make_reward_checkout()
         source = reward_checkout / "cygnus/reward/formula.py"
         source.write_text(source.read_text().replace(
@@ -605,4 +600,6 @@ class TestValidate(unittest.TestCase):
         assert result.returncode == 1
         report = json.loads((reward_checkout / "reports/reward-identity.json").read_text())
         assert report["tests"]["tests/reward/test_reward_identity.py::test_extra"]["status"] == "failed"
-        assert report["inventory"]["passed"] is False
+        assert "inventory" not in report
+        assert "reward.extra" in {row["id"] for row in report["manifest"]["relations"]}
+        assert report["summary"]["passed"] is False
