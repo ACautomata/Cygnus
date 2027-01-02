@@ -74,6 +74,42 @@ uv run cygnus audit health \
 
 固定健康切片用于跟踪训练，不能替代独立留出测试。
 
+## 服务器数据与模型配置
+
+在服务器上准备[数学评测](#数学评测)与[训练](#训练)所需的外部模型和数据集（不含本仓库自己训练出的
+checkpoint）。在仓库根目录运行交互式脚本 [`tools/setup-server.sh`](tools/setup-server.sh)（推荐经 `Makefile` 入口，也可以直接执行脚本）：
+
+```bash
+make setup-server
+# 或
+./tools/setup-server.sh
+```
+
+脚本逐个阶段确认后执行，可随时 `Ctrl-C` 中断并重跑；已下载或构建好的目录会跳过。
+配置写入仓库根目录的 `.cygnus-setup.env`（已列入 `.gitignore`），
+可用 `ENV_FILE=/path/to/file make setup-server` 指定其他位置。
+
+- 阶段 1 检查 `uv` 与仓库位置，询问 `CYGNUS_MODELS_DIR`、`CYGNUS_DATA_DIR`
+  （默认 `<仓库>/data/models`、`<仓库>/data`）。
+- 阶段 2 询问 `HF_ENDPOINT`（默认 `https://huggingface.co`，中国大陆网络可填 `https://hf-mirror.com`）
+  与 HuggingFace token。token 用隐藏输入读取，只通过本次进程的环境变量 `HF_TOKEN` 传给子进程，
+  不写入 `.cygnus-setup.env` 或任何文件，也不进入命令行参数或日志；留空表示匿名访问。
+- 阶段 3–4 下载 `Qwen/Qwen2.5-7B`（训练基座）与 `meta-llama/Llama-3.1-8B-Instruct`（评测 LLM judge）。
+  Llama 是 gated 模型，需要先在模型页接受许可并提供有权限的 token。
+- 阶段 5–6 构建 `Big-Math-Digits`（`gen` 与 `tabc` 两套）、固定健康切片与 HotPotQA-Modified 训练数据。
+- 阶段 7 下载评测数据集，并把 8 个评测路径变量（`CYGNUS_EVAL_MATH_500`、
+  `CYGNUS_EVAL_BIG_MATH_DIGITS`、`CYGNUS_EVAL_GSM8K`、`CYGNUS_EVAL_GPQA`、
+  `CYGNUS_EVAL_COMMONSENSEQA`、`CYGNUS_EVAL_HOTPOTQA`、`CYGNUS_EVAL_SIMPLEQA`、
+  `CYGNUS_EVAL_TRIVIAQA`）与 `CYGNUS_LLAMA_JUDGE_MODEL` 写入 `.cygnus-setup.env`。
+
+`paper-all-external.json` 还需要自行设置 `CYGNUS_EVAL_OUTPUT_ROOT` 和三个 Cygnus checkpoint 变量
+（`CYGNUS_RLCR_CHECKPOINT`、`CYGNUS_RLVR_CHECKPOINT`、`CYGNUS_RUBRIC_RLCR_CHECKPOINT`），不在本脚本范围。
+使用前把配置载入当前 shell；访问 gated 模型时还需在当前 shell 中自行 `export HF_TOKEN`（脚本不会保存该变量）：
+
+```bash
+set -a; source .cygnus-setup.env; set +a
+```
+
 ## 数学评测
 
 **需要外部模型服务和数据。** 准备[默认配置](configs/eval/math-paper.json)中的 MATH-500 和 Big-Math-Digits
