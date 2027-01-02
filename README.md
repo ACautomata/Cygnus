@@ -110,6 +110,42 @@ make setup-server
 set -a; source .cygnus-setup.env; set +a
 ```
 
+### 与训练启动变量的对应
+
+脚本写出的是目录变量和评测路径变量，不改变启动器读取的变量名。按脚本默认目录
+（`CYGNUS_MODELS_DIR=<仓库>/data/models`、`CYGNUS_DATA_DIR=<仓库>/data`）对应如下：
+
+| 用途 | 启动器变量 | 脚本产出的默认路径 |
+| --- | --- | --- |
+| 训练基座 | `MODEL_PATH` | `$CYGNUS_MODELS_DIR/Qwen2.5-7B` |
+| Big-Math-Digits（GRPO 等） | `DATA_DIR` | `$CYGNUS_DATA_DIR/big-math-digits` |
+| Big-Math-Digits（RLCR） | `DATA_DIR` | `$CYGNUS_DATA_DIR/big-math-digits-tabc` |
+| HotPotQA-Modified | `DATA_DIR` | `$CYGNUS_DATA_DIR/hotpotqa` |
+| 固定健康切片 | `HEALTH_SLICE_PATH` | `$CYGNUS_DATA_DIR/health-slice/health-slice-500.jsonl` |
+| 评测 judge | `CYGNUS_LLAMA_JUDGE_MODEL` | `$CYGNUS_MODELS_DIR/Llama-3.1-8B-Instruct` |
+
+- `uv run poe train-rubric-rlcr`（`cygnus/launcher/rubric.py`）要求显式提供 `MODEL_PATH`、`DATA_DIR`、
+  `HEALTH_SLICE_PATH` 和可写的 `CKPT_ROOT`，不提供默认值；`DATA_DIR` 下需有 `train.parquet` 与
+  `test.parquet`。
+- `uv run poe train-grpo`、`train-rlcr`（`cygnus/launcher/baseline.py`）的默认路径相对
+  `PROJECT_ROOT`，而 `PROJECT_ROOT` 默认是仓库的**父目录**，不是仓库根目录
+  （`<PROJECT_ROOT>/data/models/Qwen2.5-7B`、`<PROJECT_ROOT>/data/<big-math-digits | big-math-digits-tabc>`）；
+  `uv run poe train-hotpotqa`（`cygnus/launcher/hotpotqa.py`）的 `MODEL_PATH`、`DATA_DIR` 也必须显式设置
+  （`DATA_DIR` 指向 `$CYGNUS_DATA_DIR/hotpotqa`）。脚本产物在 `<仓库>/data/...` 下，因此训练时把
+  `PROJECT_ROOT` 指向仓库根目录，或直接显式设置这些变量：
+
+```bash
+set -a; source .cygnus-setup.env; set +a
+
+export MODEL_PATH="$CYGNUS_MODELS_DIR/Qwen2.5-7B"
+export DATA_DIR="$CYGNUS_DATA_DIR/big-math-digits-tabc"   # GRPO 用 big-math-digits，HotPotQA 用 hotpotqa
+export HEALTH_SLICE_PATH="$CYGNUS_DATA_DIR/health-slice/health-slice-500.jsonl"
+export CKPT_ROOT=/path/to/writable/checkpoints              # 脚本不创建 checkpoint 目录
+
+# 只跑 train-grpo / train-rlcr 时也可只设 PROJECT_ROOT，让默认路径与脚本目录一致：
+# export PROJECT_ROOT="$(pwd)"
+```
+
 ## 数学评测
 
 **需要外部模型服务和数据。** 准备[默认配置](configs/eval/math-paper.json)中的 MATH-500 和 Big-Math-Digits
