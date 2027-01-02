@@ -40,6 +40,7 @@ COMMANDS = {
     "data build health-slice": "build_health_slice",
     "data build hotpotqa": "build_hotpot_qa",
     "data fetch paper-eval": "fetch_paper_eval_data",
+    "setup server": "setup_server",
     "summarize scoring-costs": "summarize_scoring_costs",
     "summarize reward-diagnostics": "summarize_reward_diagnostics",
     "summarize deferred-scoring": "summarize_deferred_scoring",
