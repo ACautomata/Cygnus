@@ -1,8 +1,9 @@
 # Frontier：rubric-RLCR 估计器与机制层定理包
 
 本包是 `cygnus/` 生产代码里 Microscopium `@check` 装饰器所绑定命题的 Lean 4 证明。
-整个 Lean 项目共 14 个 `.lean` 文件：13 个保留模块与根汇总模块 `Frontier.lean`，只保留
-被 `@check` 绑定的 55 条定理。
+整个 Lean 项目共 15 个 `.lean` 文件：13 个保留模块、1 个独立研究审计模块
+（`Frontier/Audit/CalibrationSurrogate.lean`，未绑定 `@check`）与根汇总模块 `Frontier.lean`；
+`@check` 绑定的 55 条定理全部位于 13 个保留模块。
 
 - 工具链：Lean `v4.36.0`；依赖以 `mathlib` `v4.36.0` 为主，并拉取 `brownian-motion`
   （固定提交 `8fd8dc52830cdd07cf9cc8eadd533e284425fa6f`，即 `8fd8dc5`）。保留模块只
@@ -13,10 +14,10 @@
 
 ## 模块
 
-`Frontier.lean` 是汇总导入模块，只 import 下列 13 个模块；`lakefile.toml` 的
+`Frontier.lean` 是汇总导入模块，只 import 下列 13 个保留模块与 1 个独立审计模块；`lakefile.toml` 的
 `globs = ["Frontier", "Frontier.+"]` 与 `defaultTargets = ["Frontier"]` 保证 `lake build`
-既编译根模块也编译全部模块。每个模块只保留本模块内被 `@check` 绑定的定理，定理名与
-所属 Lake 模块和 Python 侧 `@check(Lean(module=..., theorem=...))` 声明一致。
+既编译根模块也编译全部模块。13 个保留模块各自只保留本模块内被 `@check` 绑定的定理，
+定理名与所属 Lake 模块和 Python 侧 `@check(Lean(module=..., theorem=...))` 声明一致。
 
 | 模块 | 被 `@check` 绑定的公开定理数 |
 | --- | ---: |
@@ -33,7 +34,12 @@
 | `Frontier/Audit/PromptComparison.lean` | 7 |
 | `Frontier/Audit/SegmentTraining.lean` | 10 |
 | `Frontier/Grid/EstimatorComparisonGrid.lean` | 1 |
+| `Frontier/Audit/CalibrationSurrogate.lean` | 独立研究审计（未绑定 `@check`），13 |
 | **合计** | **55** |
+
+独立研究审计模块 `Frontier/Audit/CalibrationSurrogate.lean` 给出校准代理奖励的 13 条静态期望
+奖励定理（CS1–CS13，见 `docs/wiki/research/calibration-surrogate-reward.md`）；它不引入生产
+实现或 `@check` 绑定，仍随 Frontier 全量构建编译并受禁止项扫描。
 
 Python—Lean 关系以 `cygnus/` 中的 `@check` 装饰器为唯一来源：共 83 条绑定、61 个被装饰
 Python 目标，由 `cygnus/cli/proof_bindings.py` 经 Microscopium `SpecRegistry` 收集，不存在

@@ -35,6 +35,7 @@ tags: [hypotheses, experiment-design, rlcr, calibration, grpo]
 | I09 | 保持两类独立训练行，只比较配对共享 advantage 与分段 advantage | P23、ADR-0008 | AUROC、Brier、常规 accuracy、分段 advantage 与梯度 | 分离 advantage 无收益，或常规 accuracy 越过保护线 | 待检验 |
 | I10 | 在相同保存答案上比较 policy 自评与外部 correctness probe | P26、ADR-0005 | AUROC、Brier、ECE、增量判别信息、成本 | probe 无增量，或结论依赖单一 judge/小样本 OOD | 待检验 |
 | I11 | 在同预算多解题采样上比较一致率、logprob 加权和 verbalized confidence 加权 | P29、P30、ADR-0005 | AUROC、accuracy、ties、Brier、生成成本 | 自评不优于同预算一致率，或加权强化高一致错误 | 待检验 |
+| I12 | 固定 base、数据与预算，把论文代码奖励的 `brier_coefficient` 从 0.5 降到 1/6（w = −2/3，等价对称 MSCR β=1/2 与 weighted Brier λ=1/3），与 paper 臂（w = 0）及可选 weighted Brier λ=1 臂对照 | P01、P31、`docs/wiki/research/calibration-surrogate-reward.md` | held-out accuracy、Brier、ECE、AUROC、正确/错误奖励间距与低置信错误率 | accuracy 越过预注册保护线，或低置信错误奖励上升 | 数学已证（CS1–CS13）；训练待检验 |
 
 I01、I02 和 I09 最接近 ADR-0008 的现有实现方向。I03 对应 #125 已确认的原型问题。I05 是异步 #133 的前置诊断。排序只表示建议的实验顺序，不表示预期效果大小。
 
@@ -120,6 +121,12 @@ P29 表明同 policy 投票能提高最终答案准确率，但一致率不是�
 
 自评若不能在相同预算下超过一致率，就不能声称额外打分请求带来增量判别信息。高置信错误若被加权放大，应保留该负结果。常规单次解题路径仍遵守 ADR-0005，多样本聚合只属于独立测试时扩展。
 
+### I12. 降低 Brier 权重以恢复严格正确性间距 {#i12}
+
+P31 的对称 MSCR 在固定信息状态下同时给出 properness 与严格正确性间距（`R(1,q₁) > R(0,q₂)`）；Cygnus 论文代码族 `1 + c/2 − (1+w)(c−q)²/2` 在 w < 0 时恰好落入这一族，其中 w = −2/3 等价于 β = 1/2 的 MSCR 与 weighted Brier λ = 1/3。T3 只考察了 w > 0 并证明有低正确率反转，因此 w < 0 是尚未检验的方向。
+
+最小设计：保持格式项、outcome 项、base、数据、训练/评测 prompt 与生成预算不变，只把 `brier_coefficient` 从 0.5 改为 1/6。建议同时保留 paper 臂（w = 0）和可选的 weighted Brier λ = 1（w = 1）作为退化对照。报告 accuracy（多随机种子、逐题配对）、Brier、ECE、AUROC，并按正确率/置信度分桶审计奖励间距与低置信错误率。当前 `BrierReward` 的 `brier()` 只接受非负额外权重，若走审计入口需先决定是否允许负权重，或仅在实验配置中提供该候选。数学部分已在 `proofs/Frontier/Audit/CalibrationSurrogate.lean` 完成；训练收益仍是待检验假设。
+
 ## 不建议直接采用的做法
 
 | 做法 | 原因 |
@@ -144,6 +151,7 @@ P29 表明同 policy 投票能提高最终答案准确率，但一致率不是�
 - ADR-0007 的双峰目标是判定型置信度。Brier/ECE 仍是报告量，不能因 P01 的 properness 研究改写该目标。
 - ADR-0008 的独立打分组与双段损失是实现前提。P09、P10、P22 和 P23 是相近方法，不是它的验证证据。
 - `docs/wiki/research/spec-125-final-report.md` 的项目证明优先于外部论文的泛化描述。两者范围不同，不互相替代。
+- `docs/wiki/research/calibration-surrogate-reward.md` 给出 P31 的 Lean 形式化与 I12 的静态边界；它不修改 ADR-0002、ADR-0007 的默认奖励，也不替代训练实验。
 - `docs/wiki/research/ticket-10-health-diagnosis-2026-12-11.md` 的 AUROC、ties 和逐样本证据要求继续适用于所有新臂。
 
 ## 执行前检查

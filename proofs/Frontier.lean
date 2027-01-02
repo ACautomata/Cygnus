@@ -11,7 +11,10 @@ import Frontier.Grid.EstimatorComparisonGrid
 import Frontier.Audit.PolicyOptimization
 import Frontier.Audit.SegmentTraining
 import Frontier.Audit.PromptComparison
+import Frontier.Audit.CalibrationSurrogate
 
 /-! # Frontier — umbrella module for the rubric-RLCR proof package.
 
-Imports the thirteen leaf modules carrying the 55 `@check`-bound theorems; no mathematics here. -/
+Imports the thirteen leaf modules carrying the 55 `@check`-bound theorems plus the
+standalone calibration-surrogate audit module (`Audit/CalibrationSurrogate`, 13 unbound
+research theorems); no mathematics here. -/

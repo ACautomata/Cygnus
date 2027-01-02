@@ -23,6 +23,7 @@ tags: [wiki, index, research]
 
 | 页面 | 内容 |
 | --- | --- |
+| [research/calibration-surrogate-reward.md](research/calibration-surrogate-reward.md) | Calibration 场景下相较 Brier 更优的代理奖励：正确性锚定 Brier 族（对称 MSCR）的 Lean 形式化、准确率激励边界与 Cygnus 权重方向 |
 | [research/rlcr-accuracy-theorem-boundary.md](research/rlcr-accuracy-theorem-boundary.md) | RLCR 准确率与 Theorem 1 的边界：静态共同最优不等于有限训练后的准确率排序结论 |
 | [research/rlcr-upstream-metric-alignment.md](research/rlcr-upstream-metric-alignment.md) | 2026-12-11 核对：RLCR 上游源码指标实现与 Cygnus health/评测协议的对齐差异 |
 | [research/rubric-rlcr-st-segment-algebra.md](research/rubric-rlcr-st-segment-algebra.md) | ADR-0008 rubric-rlcr-st 分段训练代数的主张—定理记录（`SegmentTraining.lean` 与 ST-C13–ST-C19） |
@@ -58,7 +59,7 @@ tags: [wiki, index, research]
 
 | 页面 | 内容 |
 | --- | --- |
-| [related/reward-and-calibration.md](related/reward-and-calibration.md) | 奖励形状、置信度读出、校准指标、外部 probe，10 篇（稳定编号 `Pxx`） |
+| [related/reward-and-calibration.md](related/reward-and-calibration.md) | 奖励形状、置信度读出、校准指标、外部 probe，11 篇（稳定编号 `Pxx`） |
 | [related/confidence-and-scoring.md](related/confidence-and-scoring.md) | 独立自评、分离 advantage、采样聚合、自适应停止，11 篇（稳定编号 `Pxx`） |
 | [related/policy-optimization.md](related/policy-optimization.md) | RLOO、GRPO 变体、零方差组、异步失配，9 篇（稳定编号 `Pxx`） |
 | [related/improvement-index.md](related/improvement-index.md) | 改进假设、对照设计、证伪条件与不建议直接采用的做法（稳定编号 `Ixx`） |
