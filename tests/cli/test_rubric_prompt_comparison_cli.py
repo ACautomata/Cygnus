@@ -114,7 +114,7 @@ class ComparisonHarness:
                         "domain": "id",
                     }],
                     "models": [{
-                        "name": "rubric-rlcr-step234",
+                        "name": "rspo-step234",
                         "model_id": str(self.checkpoint),
                         "prompt_name": "gen",
                         "confidence_source": "rubric",
@@ -137,7 +137,7 @@ class ComparisonHarness:
     def run(self):
         return self.command().run([
             "--config", str(self.config_path),
-            "--model", "rubric-rlcr-step234",
+            "--model", "rspo-step234",
             "--output", str(self.output),
         ])
 
@@ -167,7 +167,7 @@ class TestRubricPromptComparisonCli(unittest.TestCase):
                     ],
                     "models": [
                         {
-                            "name": "rubric-rlcr-step234",
+                            "name": "rspo-step234",
                             "model_id": str(tmp_path / "global_step_234"),
                             "prompt_name": "gen",
                             "confidence_source": "rubric",
@@ -204,7 +204,7 @@ class TestRubricPromptComparisonCli(unittest.TestCase):
                 "--config",
                 str(config_path),
                 "--model",
-                "rubric-rlcr-step234",
+                "rspo-step234",
                 "--output",
                 str(tmp_path / "comparison"),
             ]
@@ -532,7 +532,7 @@ class TestRubricPromptComparisonCli(unittest.TestCase):
 
         code = harness.command().run([
             "--config", str(harness.config_path),
-            "--model", "rubric-rlcr-step234",
+            "--model", "rspo-step234",
             "--output", str(harness.output),
             "--no-resume",
         ])

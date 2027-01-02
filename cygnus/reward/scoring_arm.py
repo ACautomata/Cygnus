@@ -1,4 +1,4 @@
-"""Domain values for the rubric-rlcr-st scoring-gradient arm.
+"""Domain values for the RSPO-ST scoring-gradient arm.
 
 ``ScoringTrainingConfig`` is the explicit arm configuration: the arm name,
 the scoring sampling parameters, the scoring loss weight, and the rubric
@@ -23,7 +23,7 @@ from typing import Any, Mapping
 from cygnus.reward.model import ConfidenceSource, RewardShapeKind
 from cygnus.reward.reflective import ReflectiveRubric
 
-ARM_NAME = "rubric-rlcr-st"
+ARM_NAME = "rspo-st"
 
 
 class SegmentType(str, Enum):
@@ -35,7 +35,7 @@ class SegmentType(str, Enum):
 
 @dataclass(frozen=True)
 class ScoringTrainingConfig:
-    """The rubric-rlcr-st arm configuration and its run provenance."""
+    """The RSPO-ST arm configuration and its run provenance."""
 
     arm_name: str = ARM_NAME
     scoring_temperature: float = 0.7
@@ -72,34 +72,34 @@ class ScoringTrainingConfig:
         )
         if self.reward_shape is RewardShapeKind.BIMODAL:
             raise ValueError(
-                "rubric-rlcr-st cannot be combined with the bimodal reward "
+                "RSPO-ST cannot be combined with the bimodal reward "
                 "shape: the scoring segment is trained with the pure Brier "
                 "term, which has a different optimal confidence report"
             )
         if self.confidence_source is not ConfidenceSource.SCORING_SEGMENT:
             raise ValueError(
-                "rubric-rlcr-st requires confidence_source='scoring_segment', "
+                "RSPO-ST requires confidence_source='scoring_segment', "
                 f"got {self.confidence_source.value!r}"
             )
         if self.asynchronous or self.deferred_scoring:
             raise ValueError(
-                "rubric-rlcr-st supports only synchronous scoring training: "
+                "RSPO-ST supports only synchronous scoring training: "
                 "asynchronous or deferred scoring cannot provide the same "
                 "behavior-policy old logprobs for both segments"
             )
         if self.scoring_temperature != 0.7:
             raise ValueError(
-                "rubric-rlcr-st fixes scoring temperature at 0.7 (sampling, "
+                "RSPO-ST fixes scoring temperature at 0.7 (sampling, "
                 f"not greedy), got {self.scoring_temperature!r}"
             )
         if self.scoring_top_p != 1.0:
             raise ValueError(
-                "rubric-rlcr-st fixes scoring top_p at 1.0, got "
+                "RSPO-ST fixes scoring top_p at 1.0, got "
                 f"{self.scoring_top_p!r}"
             )
         if self.scoring_loss_weight != 1.0:
             raise ValueError(
-                "rubric-rlcr-st fixes the scoring loss weight at 1.0, got "
+                "RSPO-ST fixes the scoring loss weight at 1.0, got "
                 f"{self.scoring_loss_weight!r}"
             )
         if not self.rubric_version:

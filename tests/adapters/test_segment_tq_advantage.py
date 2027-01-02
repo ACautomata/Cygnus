@@ -1,4 +1,4 @@
-"""Post-GRPO observation contracts for the pinned rubric-rlcr-st trainer.
+"""Post-GRPO observation contracts for the pinned rspo-st trainer.
 
 These tests execute Cygnus's observer with real torch and TensorDict. They do
 not execute the verl plugin, Ray, TransferQueue or FSDP; that integration remains
@@ -33,7 +33,7 @@ class CompletedGrpoBatch:
         advantages = [[1.0] * 3, [0.3] * 2, [-1.0] * 3, [0.0] * 2]
         for fields_for_row in fields:
             fields_for_row.update({'global_steps': 1, 'min_global_steps': 0, 'max_global_steps': 0, 'raw_prompt': [{'role': 'user', 'content': 'Solve 1 + 1'}], 'question': 'What is 1 + 1?', 'gold_answer': '2'})
-            fields_for_row['segment_fields']['scoring_arm'] = 'rubric-rlcr-st'
+            fields_for_row['segment_fields']['scoring_arm'] = 'rspo-st'
         prompts = [[101, 102, 103], [101, 102, 103], [101, 102, 103], [101, 102, 103]]
         responses = [[11, 12, 13], [21, 22], [31, 32, 33], [41, 42]]
         rollout_log_probs = [[-0.1, -0.2, -0.3], [-0.4, -0.5], [-0.6, -0.7, -0.8], [-0.9, -1.0]]

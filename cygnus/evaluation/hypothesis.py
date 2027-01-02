@@ -23,7 +23,7 @@ class HypothesisVerdictPolicy:
         rubric: Mapping[str, Mapping[str, float | None]],
         upstream: Mapping[str, Mapping[str, float | None]],
     ) -> dict[str, Any]:
-        """Compare rubric-rlcr against upstream RLCR-math on ID and OOD."""
+        """Compare RSPO against upstream RLCR-math on ID and OOD."""
         evidence: dict[str, Any] = {}
         for partition in self.PARTITIONS:
             evidence[partition] = {}
@@ -32,7 +32,7 @@ class HypothesisVerdictPolicy:
                 upstream_value = upstream.get(partition, {}).get(metric)
                 if rubric_value is None or upstream_value is None:
                     evidence[partition][metric] = {
-                        "rubric_rlcr": rubric_value,
+                        "rspo": rubric_value,
                         "upstream_rlcr": upstream_value,
                         "delta": None,
                         "beats_upstream_rlcr": None,
@@ -44,7 +44,7 @@ class HypothesisVerdictPolicy:
                 better = delta > 0 if higher_is_better else delta < 0
                 worse = delta < 0 if higher_is_better else delta > 0
                 evidence[partition][metric] = {
-                    "rubric_rlcr": rubric_value,
+                    "rspo": rubric_value,
                     "upstream_rlcr": upstream_value,
                     "delta": delta,
                     "beats_upstream_rlcr": better,
@@ -73,7 +73,7 @@ class HypothesisVerdictPolicy:
             f"{partition.upper()} {metric}"
             for partition, metrics in evidence.items()
             for metric, item in metrics.items()
-            if item["rubric_rlcr"] is None or item["upstream_rlcr"] is None
+            if item["rspo"] is None or item["upstream_rlcr"] is None
         ]
         incomplete = [
             item.criterion_id
@@ -104,7 +104,7 @@ class HypothesisVerdictPolicy:
         ]
         if worse:
             return "REFUTED", [
-                "rubric-rlcr 校准指标劣于上游 RLCR-math：" + ", ".join(worse)
+                "RSPO 校准指标劣于上游 RLCR-math：" + ", ".join(worse)
             ]
 
         strictly_better = [
@@ -115,7 +115,7 @@ class HypothesisVerdictPolicy:
         ]
         reasons = [
             "T10 三条成立判据全部 PASS，且八集评测完整。",
-            "rubric-rlcr 的 ID 与 OOD 平均 AUROC 和准确率均不低于上游 RLCR-math，"
+            "RSPO 的 ID 与 OOD 平均 AUROC 和准确率均不低于上游 RLCR-math，"
             "Brier score 均不高于上游 RLCR-math。",
         ]
         if strictly_better:

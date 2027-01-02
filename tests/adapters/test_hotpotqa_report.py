@@ -301,7 +301,7 @@ class ReportRunFixture:
                 parse_status = "reasked_success"
             judge_status = "failed" if index in (3, 4, 5, 6) else "success"
             record: dict[str, object] = {
-                "model": "rubric-rlcr",
+                "model": "rspo",
                 "dataset": "HotPotQA-Modified",
                 "example_id": example_id,
                 "question": f"question-{index}",
@@ -339,7 +339,7 @@ class ReportRunFixture:
                 "checkpoint_step": checkpoint_step,
                 "models": [
                     {
-                        "name": "rubric-rlcr",
+                        "name": "rspo",
                         "model_id": str(
                             self.ckpt_dir / "global_step_312" / "actor" / "huggingface"
                         ),
@@ -378,7 +378,7 @@ class ReportRunFixture:
             },
             "results": [
                 {
-                    "model": "rubric-rlcr",
+                    "model": "rspo",
                     "dataset": "HotPotQA-Modified",
                     "n": count,
                     "accuracy": sum(outcomes) / len(outcomes) if outcomes else None,

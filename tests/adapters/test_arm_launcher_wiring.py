@@ -26,7 +26,7 @@ class LauncherRun:
 
     def __call__(self, **overrides: str):
         return subprocess.run(
-            [sys.executable, "-m", "cygnus.cli", "train", "rubric-rlcr"],
+            [sys.executable, "-m", "cygnus.cli", "train", "rspo"],
             env=self.env(**overrides),
             capture_output=True,
             text=True,

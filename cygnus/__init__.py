@@ -1,1 +1,1 @@
-"""Cygnus: rubric-rlcr training research framework."""
+"""Cygnus: RSPO training research framework."""

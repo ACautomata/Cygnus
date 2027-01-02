@@ -1,4 +1,4 @@
-# rubric-rlcr-st 分段训练代数的主张—定理记录
+# RSPO-ST 分段训练代数的主张—定理记录
 
 本记录界定 ADR-0008 的有限代数结论。生产对象是
 `cygnus/reward/segment_training.py` 的均值中心化、

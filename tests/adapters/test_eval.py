@@ -305,7 +305,7 @@ class TestEval(unittest.TestCase):
             [solve_response],
             "gen",
             [example_datasets.make("e1")],
-            model_name="rubric-rlcr",
+            model_name="rspo",
             confidence_source="rubric",
             scorer_script=scorer_script,
         )
@@ -475,7 +475,7 @@ class TestEval(unittest.TestCase):
         records = list(
             evaluator.evaluate_stream(
                 ModelSpec(
-                    name="rubric-rlcr",
+                    name="rspo",
                     model_id="checkpoint",
                     prompt_name="gen",
                     confidence_source="reask",
@@ -513,7 +513,7 @@ class TestEval(unittest.TestCase):
         record = next(
             evaluator.evaluate_stream(
                 ModelSpec(
-                    name="rubric-rlcr",
+                    name="rspo",
                     model_id="checkpoint",
                     prompt_name="gen",
                     confidence_source="reask",

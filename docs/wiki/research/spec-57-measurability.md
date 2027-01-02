@@ -8,8 +8,8 @@
 
 - 源码 revision：`d035c9cd46eee7af111c52914510a95e386aa104`（服务器 `/output/cygnus/src`
   的 `git log -1`；`/output` 是 `/openbayes/home` 的链接）。
-- 运行名：`rubric-rlcr-20261209-051727-d035c9c`。
-- 运行目录：`/input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/`。
+- 运行名：`rspo-20261209-051727-d035c9c`。
+- 运行目录：`/input2/cygnus/rspo-20261209-051727-d035c9c/`。
 - 采集日期：2026-12-13。
 - 控制面：`bayes` CLI 0.28.2，endpoint `http://211.81.52.30`。
 - 容器/任务：容器 `r82fcGfIh0E`（Andromeda），任务 `v1pkuyijuknm`（WORKSPACE，
@@ -43,7 +43,7 @@ revision 的产物为准，不能用本地较新 HEAD 的脚本字段反推服�
 ```bash
 cd /output/cygnus/src && PYTHONPATH=/output/cygnus/src:/openbayes/home/cygnus/python-packages \
   python3 scripts/summarize_reward_diagnostics.py \
-  /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/reward_diagnostics \
+  /input2/cygnus/rspo-20261209-051727-d035c9c/runs/reward_diagnostics \
   /tmp/spec57-reward-summary.json
 ```
 
@@ -53,16 +53,16 @@ cd /output/cygnus/src && PYTHONPATH=/output/cygnus/src:/openbayes/home/cygnus/py
 
 | 前提 | 估计量 | 数据来源 | 命令 | 源码 revision | 运行名 | 状态 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `Var(q\|y)`：同一解题文本 `y`、训练温度、多次打分 | 条件方差 `Var(q\|y)`（同 `y` 重复打分的经验方差） | `runs/reward_diagnostics/reward-diagnostics-254797.jsonl`（321,888 行、10,059 组）；打分段 `temperature = 0.0`（`cygnus/adapters/scoring_segment.py:36`），每条 rollout 只打分一次；每个 `rollout_id` 只有一行 | 确认证据不足的只读命令：`grep -nE 'temperature' /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/hydra/.hydra/config.yaml`；`sed -n '30,40p' /output/cygnus/src/cygnus/adapters/scoring_segment.py`；`wc -l /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/reward_diagnostics/reward-diagnostics-254797.jsonl`（无重复打分入口或产物） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **证据不足** |
-| 贪心翻牌率代理：相邻 checkpoint 上 `(question_hash, rollout_index)` 配对 | `flipRate = #{p ∈ Pairs : q_prev(p) ≠ q_next(p)} / #Pairs`（**精确代理定义见 `proofs/README.md` 的「直接依赖项的翻牌率代理（可测定义，非 Lean 定理）」一节**） | 11 个 checkpoint 存在（`checkpoints/global_step_{50,60,…,150}`）；但诊断行没有 `question`/`question_hash`，`group_id` 是每 step 新生成的 uuid（10,048 组跨 157 step，无任何 group 跨 step），没有逐样本配对产物 | 确认证据不足的只读命令：`ls /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/checkpoints/`；`grep -nE 'question_hash\|rollout_index' /output/cygnus/src/scripts/summarize_reward_diagnostics.py`（无命中，C1 不计算该比例）；`grep -c . /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/reward_diagnostics/reward-diagnostics-254797.jsonl` | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **证据不足** |
-| 解析失败率（打分段） | `reask_parse_failure_rate_before`（首次解析失败率）、`reask_parse_failure_rate_after`（重问与组内填补后的失败率）；定义见 `cygnus/adapters/verl_reward.py::_parse_failure_rates` | `reward-diagnostics-254797.jsonl`；`parse_status_counts = {success: 319685, reasked_success: 1639, imputed: 564}` | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **有值**（总体 0.006843995 / 0.001752162；按 step 见 §4.2） |
-| 重问成功率 | `reask_recovery_rate = #{reasked_success} / #{初次失败}`，其中初次失败 = `reasked_success + imputed + failed` | 同上 | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **有值**（总体 0.743985；按 step 见 §4.2） |
-| ties 与跨 outcome tie 对比例 | 同 confidence 对占比、跨 outcome（`c` 不同）tie 对占比；由逐样本 `(c, q)` 复算 | 需要 health 逐样本审计；该运行没有 `health_rollouts.jsonl`；部署 revision 不含 `report_health_evidence.py`；`grep -l "tie\|distinct" scripts/*.py` 无命中 | 确认证据不足的只读命令：`ls -l /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/health_rollouts.jsonl`（不存在）；`grep -lE 'tie\|distinct' /output/cygnus/src/scripts/*.py`（无命中）；`ls /output/cygnus/src/scripts/report_health_evidence.py`（部署 revision 不存在） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **证据不足**（T10 二手数字见 §6，不作本表值） |
-| 置信度离散化程度（分桶直方图） | `confidence_histogram`：5 个固定桶的计数 | `reward-diagnostics-254797.jsonl`；直方图见 §4.3 | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **有值**（粗粒度，仅分桶） |
-| 置信度离散化程度（不同取值个数 / 众数占比） | `#{distinct confidence}`、`mode_count / n` | C1 只输出固定分桶直方图；部署 `scripts/` 无计算不同取值数或众数占比的入口 | 确认证据不足的只读命令：`grep -nE 'confidence_histogram\|distinct\|mode' /output/cygnus/src/scripts/summarize_reward_diagnostics.py`（只有分桶直方图）；`grep -rlE 'distinct\|mode_count' /output/cygnus/src/scripts/`（无命中） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **证据不足** |
-| 平均置信度 | `confidence_mean`（同源 `confidence_std`、`confidence_min`、`confidence_max`） | 同上；总体值见 §4.1，按 step 见 §4.2 | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **有值** |
-| ESS 与 IS 权重分位（异步路径） | ESS `(∑w)² / ∑w²`；IS 权重分位（p50/p90/p99 等） | `runs/hydra/.hydra/config.yaml`：`trainer_mode: sync`、`rollout_is: null`、`rollout_rs: null`；同步路径不产生 IS 权重 | 只读判定命令：`grep -nE 'trainer_mode\|rollout_is\|rollout_rs' /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/hydra/.hydra/config.yaml`（无权重产物） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **不适用** |
-| 复算完整性（健康聚合复算） | 由逐样本审计复算 AUROC/Brier/ECE/accuracy，并与 `health_metrics.jsonl` 聚合行逐点比对 | `runs/health_metrics.jsonl` 有 16 行、覆盖 15 个 step（10..150；step 10 有重复 attempt）；没有 `health_rollouts.jsonl`；部署 revision 不含 `audit_health.py` | 确认证据不足的只读命令：`ls -l /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/health_rollouts.jsonl`（不存在）；`wc -l /input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/runs/health_metrics.jsonl`（16 行，仅聚合）；`ls /output/cygnus/src/scripts/audit_health.py`（部署 revision 不存在） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rubric-rlcr-20261209-051727-d035c9c` | **证据不足** |
+| `Var(q\|y)`：同一解题文本 `y`、训练温度、多次打分 | 条件方差 `Var(q\|y)`（同 `y` 重复打分的经验方差） | `runs/reward_diagnostics/reward-diagnostics-254797.jsonl`（321,888 行、10,059 组）；打分段 `temperature = 0.0`（`cygnus/adapters/scoring_segment.py:36`），每条 rollout 只打分一次；每个 `rollout_id` 只有一行 | 确认证据不足的只读命令：`grep -nE 'temperature' /input2/cygnus/rspo-20261209-051727-d035c9c/runs/hydra/.hydra/config.yaml`；`sed -n '30,40p' /output/cygnus/src/cygnus/adapters/scoring_segment.py`；`wc -l /input2/cygnus/rspo-20261209-051727-d035c9c/runs/reward_diagnostics/reward-diagnostics-254797.jsonl`（无重复打分入口或产物） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **证据不足** |
+| 贪心翻牌率代理：相邻 checkpoint 上 `(question_hash, rollout_index)` 配对 | `flipRate = #{p ∈ Pairs : q_prev(p) ≠ q_next(p)} / #Pairs`（**精确代理定义见 `proofs/README.md` 的「直接依赖项的翻牌率代理（可测定义，非 Lean 定理）」一节**） | 11 个 checkpoint 存在（`checkpoints/global_step_{50,60,…,150}`）；但诊断行没有 `question`/`question_hash`，`group_id` 是每 step 新生成的 uuid（10,048 组跨 157 step，无任何 group 跨 step），没有逐样本配对产物 | 确认证据不足的只读命令：`ls /input2/cygnus/rspo-20261209-051727-d035c9c/checkpoints/`；`grep -nE 'question_hash\|rollout_index' /output/cygnus/src/scripts/summarize_reward_diagnostics.py`（无命中，C1 不计算该比例）；`grep -c . /input2/cygnus/rspo-20261209-051727-d035c9c/runs/reward_diagnostics/reward-diagnostics-254797.jsonl` | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **证据不足** |
+| 解析失败率（打分段） | `reask_parse_failure_rate_before`（首次解析失败率）、`reask_parse_failure_rate_after`（重问与组内填补后的失败率）；定义见 `cygnus/adapters/verl_reward.py::_parse_failure_rates` | `reward-diagnostics-254797.jsonl`；`parse_status_counts = {success: 319685, reasked_success: 1639, imputed: 564}` | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **有值**（总体 0.006843995 / 0.001752162；按 step 见 §4.2） |
+| 重问成功率 | `reask_recovery_rate = #{reasked_success} / #{初次失败}`，其中初次失败 = `reasked_success + imputed + failed` | 同上 | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **有值**（总体 0.743985；按 step 见 §4.2） |
+| ties 与跨 outcome tie 对比例 | 同 confidence 对占比、跨 outcome（`c` 不同）tie 对占比；由逐样本 `(c, q)` 复算 | 需要 health 逐样本审计；该运行没有 `health_rollouts.jsonl`；部署 revision 不含 `report_health_evidence.py`；`grep -l "tie\|distinct" scripts/*.py` 无命中 | 确认证据不足的只读命令：`ls -l /input2/cygnus/rspo-20261209-051727-d035c9c/runs/health_rollouts.jsonl`（不存在）；`grep -lE 'tie\|distinct' /output/cygnus/src/scripts/*.py`（无命中）；`ls /output/cygnus/src/scripts/report_health_evidence.py`（部署 revision 不存在） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **证据不足**（T10 二手数字见 §6，不作本表值） |
+| 置信度离散化程度（分桶直方图） | `confidence_histogram`：5 个固定桶的计数 | `reward-diagnostics-254797.jsonl`；直方图见 §4.3 | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **有值**（粗粒度，仅分桶） |
+| 置信度离散化程度（不同取值个数 / 众数占比） | `#{distinct confidence}`、`mode_count / n` | C1 只输出固定分桶直方图；部署 `scripts/` 无计算不同取值数或众数占比的入口 | 确认证据不足的只读命令：`grep -nE 'confidence_histogram\|distinct\|mode' /output/cygnus/src/scripts/summarize_reward_diagnostics.py`（只有分桶直方图）；`grep -rlE 'distinct\|mode_count' /output/cygnus/src/scripts/`（无命中） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **证据不足** |
+| 平均置信度 | `confidence_mean`（同源 `confidence_std`、`confidence_min`、`confidence_max`） | 同上；总体值见 §4.1，按 step 见 §4.2 | C1 | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **有值** |
+| ESS 与 IS 权重分位（异步路径） | ESS `(∑w)² / ∑w²`；IS 权重分位（p50/p90/p99 等） | `runs/hydra/.hydra/config.yaml`：`trainer_mode: sync`、`rollout_is: null`、`rollout_rs: null`；同步路径不产生 IS 权重 | 只读判定命令：`grep -nE 'trainer_mode\|rollout_is\|rollout_rs' /input2/cygnus/rspo-20261209-051727-d035c9c/runs/hydra/.hydra/config.yaml`（无权重产物） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **不适用** |
+| 复算完整性（健康聚合复算） | 由逐样本审计复算 AUROC/Brier/ECE/accuracy，并与 `health_metrics.jsonl` 聚合行逐点比对 | `runs/health_metrics.jsonl` 有 16 行、覆盖 15 个 step（10..150；step 10 有重复 attempt）；没有 `health_rollouts.jsonl`；部署 revision 不含 `audit_health.py` | 确认证据不足的只读命令：`ls -l /input2/cygnus/rspo-20261209-051727-d035c9c/runs/health_rollouts.jsonl`（不存在）；`wc -l /input2/cygnus/rspo-20261209-051727-d035c9c/runs/health_metrics.jsonl`（16 行，仅聚合）；`ls /output/cygnus/src/scripts/audit_health.py`（部署 revision 不存在） | `d035c9cd46eee7af111c52914510a95e386aa104` | `rspo-20261209-051727-d035c9c` | **证据不足** |
 
 状态计数：10 行；有值 4 行，证据不足 5 行，不适用 1 行。
 
@@ -139,7 +139,7 @@ step 20 没有初次解析失败，恢复率无定义，摘要记为 `—`。
 `docs/wiki/research/ticket-10-health-diagnosis-2026-12-11.md` 记录了固定运行的**训练 batch**诊断：
 step 10 有 11 个不同 confidence 值，约 62% 为 0.9，跨 outcome 同分对占比 45.17%。
 该报告使用的 revision 与本表相同（`d035c9cd…`），运行名相同
-（`rubric-rlcr-20261209-051727-d035c9c`），但它记录的是 T10 时点的训练 batch 诊断，
+（`rspo-20261209-051727-d035c9c`），但它记录的是 T10 时点的训练 batch 诊断，
 不是 health 逐样本，也不是本次从已保存产物复算出的结果。
 
 因此这些数字只作**二手记录**：它们不改变上表 ties 行、离散化子项的状态（仍为

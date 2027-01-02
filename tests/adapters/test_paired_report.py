@@ -96,8 +96,8 @@ class TestPairedReport(unittest.TestCase):
         assert "reflective-v2" in markdown
         assert "temperature=0.0" in markdown
         assert "seed=42" in markdown
-        assert "| rubric-rlcr-st | training_prompt | MATH-500 | id | 2 | 2 |" in markdown
-        assert "| rubric-rlcr-st | user_followup | MATH-500 | id | 2 | 2 |" in markdown
+        assert "| rspo-st | training_prompt | MATH-500 | id | 2 | 2 |" in markdown
+        assert "| rspo-st | user_followup | MATH-500 | id | 2 | 2 |" in markdown
         assert "## ID/OOD partition averages" in markdown
         assert "## Pairing" in markdown
         assert "complete pairs: 2" in markdown

@@ -1,4 +1,4 @@
-"""The explicit rubric-rlcr-st arm configuration, launcher, and provenance."""
+"""The explicit rspo-st arm configuration, launcher, and provenance."""
 
 import tempfile
 import unittest
@@ -21,9 +21,9 @@ class TestScoringArmLauncher(unittest.TestCase):
         self.addCleanup(tmp_dir.cleanup)
         self._tmp_path = Path(tmp_dir.name)
 
-    def test_rubric_rlcr_st_recipe_keeps_the_grpo_training_recipe(self):
+    def test_rspo_st_recipe_keeps_the_grpo_training_recipe(self):
         grpo = GrpoRecipe.load(ROOT / "configs" / "verl" / "grpo.yaml")
-        recipe = GrpoRecipe.load(ROOT / "configs" / "verl" / "rubric-rlcr-st.yaml")
+        recipe = GrpoRecipe.load(ROOT / "configs" / "verl" / "rspo-st.yaml")
 
         recipe.validate()
         PaperMathRecipe(recipe).validate()
@@ -53,7 +53,7 @@ class TestScoringArmLauncher(unittest.TestCase):
             env={
                 **os.environ,
                 "PYTHONPATH": str(ROOT),
-                "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
+                "CYGNUS_SCORING_ARM": "rspo-st",
                 "CYGNUS_REWARD_SHAPE": "paper",
                 "CYGNUS_CONFIDENCE_SOURCE": "scoring_segment",
             },
@@ -64,7 +64,7 @@ class TestScoringArmLauncher(unittest.TestCase):
 
         assert result.returncode == 0, result.stderr
         values = dict(line.split("=", 1) for line in result.stdout.splitlines() if line)
-        assert values["arm"] == "rubric-rlcr-st"
+        assert values["arm"] == "rspo-st"
         assert values["rubric_version"] == ReflectiveRubric.VERSION
         assert values["prompt_hash"] == ReflectiveRubric().template_hash()
         assert values["scoring_temperature"] == "0.7"
@@ -92,14 +92,14 @@ class TestScoringArmLauncher(unittest.TestCase):
         result = ScoringArmLauncherFixture().run_sync(tmp_path, SCORING_ARM="c")
 
         assert result.returncode == 2
-        assert "SCORING_ARM must be rubric-rlcr-st" in result.stderr
+        assert "SCORING_ARM must be rspo-st" in result.stderr
         assert not list(tmp_path.iterdir())
 
     def test_the_st_arm_rejects_the_bimodal_reward_arm(self):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
             tmp_path,
-            SCORING_ARM="rubric-rlcr-st",
+            SCORING_ARM="rspo-st",
             REWARD_ARM="b",
             REWARD_TAU="0.2",
             ARM_RECORD_DIR=str(tmp_path / "checkpoints" / "arm-records"),
@@ -113,7 +113,7 @@ class TestScoringArmLauncher(unittest.TestCase):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
             tmp_path,
-            SCORING_ARM="rubric-rlcr-st",
+            SCORING_ARM="rspo-st",
             CYGNUS_DEFERRED_SCORING="1",
         )
 
@@ -124,7 +124,7 @@ class TestScoringArmLauncher(unittest.TestCase):
     def test_the_st_arm_passes_provenance_validation_before_path_checks(self):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
-            tmp_path, SCORING_ARM="rubric-rlcr-st"
+            tmp_path, SCORING_ARM="rspo-st"
         )
 
         assert result.returncode == 2
@@ -146,7 +146,7 @@ class TestScoringArmLauncher(unittest.TestCase):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
             tmp_path,
-            SCORING_ARM="rubric-rlcr-st",
+            SCORING_ARM="rspo-st",
             AGENT_LOOP_MANAGER_CLASS="cygnus.adapters.health.HealthAgentLoopManager",
         )
 
@@ -171,7 +171,7 @@ class TestScoringArmLauncher(unittest.TestCase):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
             tmp_path,
-            SCORING_ARM="rubric-rlcr-st",
+            SCORING_ARM="rspo-st",
             CYGNUS_SCORING_PROMPT_HASH="stale-hash",
             CYGNUS_RUBRIC_VERSION="stale-version",
             CYGNUS_REWARD_SHAPE="bimodal",
@@ -201,7 +201,7 @@ class ScoringArmLauncherFixture:
 
     def run_sync(self, tmp_path, **overrides):
         return subprocess.run(
-            [sys.executable, "-m", "cygnus.cli", "train", "rubric-rlcr"],
+            [sys.executable, "-m", "cygnus.cli", "train", "rspo"],
             env=ScoringArmLauncherFixture().launcher_env(tmp_path, **overrides),
             capture_output=True,
             text=True,
@@ -219,7 +219,7 @@ class TestScoringArmLauncher2(unittest.TestCase):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
             tmp_path,
-            CYGNUS_SCORING_ARM="rubric-rlcr-st",
+            CYGNUS_SCORING_ARM="rspo-st",
             CYGNUS_SEGMENT_LOSS_MODE="joint_token_mean",
             CYGNUS_SCORING_LOSS_WEIGHT="9",
             CYGNUS_RUBRIC_VERSION="stale",
@@ -237,7 +237,7 @@ class TestScoringArmLauncher2(unittest.TestCase):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
             tmp_path,
-            SCORING_ARM="rubric-rlcr-st",
+            SCORING_ARM="rspo-st",
             CYGNUS_ST_GRADIENT_PILOT="1",
         )
 
@@ -260,7 +260,7 @@ class TestScoringArmLauncher2(unittest.TestCase):
         tmp_path = self._tmp_path
         result = ScoringArmLauncherFixture().run_sync(
             tmp_path,
-            SCORING_ARM="rubric-rlcr-st",
+            SCORING_ARM="rspo-st",
             EXPERIMENT_MODE="st-pilot",
             TOTAL_STEPS="2",
         )

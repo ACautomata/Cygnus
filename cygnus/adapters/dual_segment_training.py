@@ -1,4 +1,4 @@
-"""verl adapter for the rubric-rlcr-st solve and scoring training rows.
+"""verl adapter for the RSPO-ST solve and scoring training rows.
 
 The synchronous dual-segment rollout (``ScoringTrainingAgentLoop``) records
 both trajectories in ``extra_fields``. This adapter turns those recordings
@@ -142,7 +142,7 @@ class DualSegmentRowConverter:
         if not isinstance(solve_payload, Mapping):
             raise ValueError(
                 "the rollout has no solve_trajectory in extra_fields; "
-                "rubric-rlcr-st rows require the synchronous dual-segment loop"
+                "RSPO-ST rows require the synchronous dual-segment loop"
             )
         solve = SegmentTrajectory.from_dict(solve_payload)
         scoring_payload = extra.get("scoring_trajectory")
@@ -509,7 +509,7 @@ class DualSegmentRewardRouter:
             raw_type = fields.get("segment_type")
         if not raw_type:
             raise ValueError(
-                "rubric-rlcr-st reward routing requires segment_type on the "
+                "RSPO-ST reward routing requires segment_type on the "
                 "expanded row"
             )
         segment_type = SegmentType(raw_type)
@@ -954,7 +954,7 @@ class DualSegmentAgentLoopWorker:
         expanded = self.expander.expand(data)
         if expanded.missing_pairs:
             raise ValueError(
-                "rubric-rlcr-st cannot train an outcome-only solve row from a "
+                "RSPO-ST cannot train an outcome-only solve row from a "
                 "missing scoring pair: "
                 f"{list(expanded.missing_pairs)!r}"
             )
@@ -989,7 +989,7 @@ class DualSegmentAgentLoopWorker:
             extra_fields={
                 "reward_extra_info": result["reward_extra_info"],
                 "segment_fields": expanded.non_tensor_batch["segment_fields"][index],
-                "scoring_arm": "rubric-rlcr-st",
+                "scoring_arm": "rspo-st",
             },
         )
 

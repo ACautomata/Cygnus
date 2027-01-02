@@ -347,10 +347,10 @@ class TestPaperComparison(unittest.TestCase):
         assert "missing.json" in captured.err
         assert "Traceback" not in captured.err
 
-    def test_comparison_lists_rubric_rlcr_beside_baselines_with_na_paper_numbers(self):
+    def test_comparison_lists_rspo_beside_baselines_with_na_paper_numbers(self):
         tmp_path = self._tmp_path()
         fixtures = ComparisonFixtures()
-        paths = fixtures.write_results(tmp_path, extra_models=("rubric-rlcr",))
+        paths = fixtures.write_results(tmp_path, extra_models=("rspo",))
         output = tmp_path / "comparison.md"
         command = PaperComparisonCommand()
 
@@ -359,7 +359,7 @@ class TestPaperComparison(unittest.TestCase):
                 "--reference", str(REFERENCE),
                 "--result", f"RLCR-math={paths['RLCR-math']}",
                 "--result", f"RLVR-math={paths['RLVR-math']}",
-                "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+                "--result", f"rspo={paths['rspo']}",
                 "--output", str(output),
             ]
         )
@@ -367,14 +367,14 @@ class TestPaperComparison(unittest.TestCase):
         assert exit_code == 0
         table = output.read_text(encoding="utf-8")
         assert (
-            "| rubric-rlcr | MATH-500 | 500 | n/a | 50.00 | n/a | 0.6000 | "
+            "| rspo | MATH-500 | 500 | n/a | 50.00 | n/a | 0.6000 | "
             "n/a | 0.2000 | n/a | 0.1000 |"
         ) in table
         assert (
-            "| rubric-rlcr | ID average (3 datasets) | — | n/a | 50.00 | "
+            "| rspo | ID average (3 datasets) | — | n/a | 50.00 | "
             "n/a | 0.6000 | n/a | 0.2000 | n/a | 0.1000 |"
         ) in table
-        assert table.count("| rubric-rlcr |") == 18
+        assert table.count("| rspo |") == 18
 
     def test_comparison_prints_provenance_and_per_dataset_failure_counts(self):
         tmp_path = self._tmp_path()

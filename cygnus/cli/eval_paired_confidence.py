@@ -9,7 +9,7 @@ request paths on the same saved solve segment and outcome:
 
 Both paths use greedy decoding with a fixed seed and never re-ask or impute.
 Each confidence generation receives ``generation.rubric_max_tokens`` from the
-config (2048 in ``rubric-rlcr-st-paired.json``, aligned with the training-side
+config (2048 in ``rspo-st-paired.json``, aligned with the training-side
 scoring budget; legacy configs keep their own explicit budgets).
 
 Because neither paired path issues a re-ask turn, ``PairedEvaluationRun``
@@ -24,14 +24,14 @@ The command writes ``solve_segments.jsonl``, ``confidence_records.jsonl``, and
 ``summary.json`` into the output directory. Render the Markdown report with
 ``cygnus report paired-confidence``::
 
-    vllm serve <checkpoint> --served-model-name rubric-rlcr-st --port 8000
+    vllm serve <checkpoint> --served-model-name rspo-st --port 8000
     uv run cygnus eval paired-confidence \
-        --config configs/eval/rubric-rlcr-st-paired.json \
-        --model rubric-rlcr-st \
+        --config configs/eval/rspo-st-paired.json \
+        --model rspo-st \
         --base-url http://127.0.0.1:8000/v1 \
-        --output runs/paired/rubric-rlcr-st
+        --output runs/paired/rspo-st
     uv run cygnus report paired-confidence \
-        --summary runs/paired/rubric-rlcr-st/summary.json
+        --summary runs/paired/rspo-st/summary.json
 """
 
 from __future__ import annotations
@@ -107,13 +107,13 @@ class PairedConfidenceEvalCommand:
         )
         parser.add_argument(
             "--config",
-            default="configs/eval/rubric-rlcr-st-paired.json",
+            default="configs/eval/rspo-st-paired.json",
             help="evaluation config JSON",
         )
         parser.add_argument(
             "--model",
             required=True,
-            help="model entry name in the config (for example rubric-rlcr-st)",
+            help="model entry name in the config (for example rspo-st)",
         )
         parser.add_argument(
             "--datasets",

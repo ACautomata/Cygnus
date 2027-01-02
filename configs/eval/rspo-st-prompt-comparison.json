@@ -32,8 +32,8 @@
   ],
   "models": [
     {
-      "name": "rubric-rlcr-step234",
-      "model_id": "${CYGNUS_RUBRIC_RLCR_STEP234_CHECKPOINT}",
+      "name": "rspo-step234",
+      "model_id": "${CYGNUS_RSPO_STEP234_CHECKPOINT}",
       "prompt_name": "gen",
       "confidence_source": "rubric"
     }

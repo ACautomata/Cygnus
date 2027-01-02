@@ -18,7 +18,7 @@ uv sync --locked
 uv run python -m cygnus.cli
 ```
 
-[示例程序](cygnus/cli/demo.py)读取[六条解答](examples/rubric-rlcr-rollouts.jsonl)和
+[示例程序](cygnus/cli/demo.py)读取[六条解答](examples/rspo-rollouts.jsonl)和
 [预写的打分文本](examples/scripted-scorer.json)，逐条打印奖励。用最后两行核对结果。
 
 ```text
@@ -39,8 +39,8 @@ reward_shape=paper tau=0.200
 示例中的 `r2` 和 `r5` 都符合格式要求，但答案都错了，目标值为 0。
 `r2` 的置信度为 0.8，奖励为 0.680。`r5` 的置信度为 0.2，更接近目标值，因此奖励更高（0.980）。
 
-- [`rubric-rlcr`][scoring] 将置信度移到解题段之后的打分段。只有解题段接收策略梯度。
-- [`rubric-rlcr-st`][segments] 也训练有效的打分段，打分段的奖励只用 Brier 项。
+- [**RSPO**][scoring]（Rubric-conditioned Self-assessment Policy Optimization）将置信度移到解题段之后的打分段。只有解题段接收策略梯度。
+- [**RSPO-ST**][segments] 也训练有效的打分段，打分段的奖励只用 Brier 项。
   解题段与打分段分别按题目成组，各自计算 GRPO advantage，共享模型权重。
 
 推理时，这两种方法都[按需提供置信度][on-demand]，常规解题响应不含置信度。
@@ -103,7 +103,7 @@ uv run cygnus setup server
   `CYGNUS_EVAL_TRIVIAQA`）与 `CYGNUS_LLAMA_JUDGE_MODEL` 写入 `.cygnus-setup.env`。
 
 `paper-all-external.json` 还需要自行设置 `CYGNUS_EVAL_OUTPUT_ROOT` 和三个 Cygnus checkpoint 变量
-（`CYGNUS_RLCR_CHECKPOINT`、`CYGNUS_RLVR_CHECKPOINT`、`CYGNUS_RUBRIC_RLCR_CHECKPOINT`），不在本向导范围。
+（`CYGNUS_RLCR_CHECKPOINT`、`CYGNUS_RLVR_CHECKPOINT`、`CYGNUS_RSPO_CHECKPOINT`），不在本向导范围。
 使用前把配置载入当前 shell；访问 gated 模型时还需在当前 shell 中自行 `export HF_TOKEN`（向导不会保存该变量）：
 
 ```bash
@@ -124,7 +124,7 @@ set -a; source .cygnus-setup.env; set +a
 | 固定健康切片 | `HEALTH_SLICE_PATH` | `$CYGNUS_DATA_DIR/health-slice/health-slice-500.jsonl` |
 | 评测 judge | `CYGNUS_LLAMA_JUDGE_MODEL` | `$CYGNUS_MODELS_DIR/Llama-3.1-8B-Instruct` |
 
-- `uv run poe train-rubric-rlcr`（`cygnus/launcher/rubric.py`）要求显式提供 `MODEL_PATH`、`DATA_DIR`、
+- `uv run poe train-rspo`（`cygnus/launcher/rubric.py`）要求显式提供 `MODEL_PATH`、`DATA_DIR`、
   `HEALTH_SLICE_PATH` 和可写的 `CKPT_ROOT`，不提供默认值；`DATA_DIR` 下需有 `train.parquet` 与
   `test.parquet`。
 - `uv run poe train-grpo`、`train-rlcr`（`cygnus/launcher/baseline.py`）的默认路径相对
@@ -173,10 +173,10 @@ uv run --with datasets \
 挂载模型、数据集与健康切片，为 checkpoint 准备可写的持久卷目录。
 
 - 比较论文代码的奖励形状与双峰奖励，请按[两臂配方](docs/wiki/two-arm-recipes.md)分别启动。
-- 训练打分段时，设置 `SCORING_ARM=rubric-rlcr-st` 以选用[分段训练配置](configs/verl/rubric-rlcr-st.yaml)，
+- 训练打分段时，设置 `SCORING_ARM=rspo-st` 以选用[分段训练配置](configs/verl/rspo-st.yaml)，
   不要同时设置 `REWARD_ARM`。
 - 预发布与训练提交只从干净的 `release/<x.y.z>` 分支发起，提交前运行 `uv run poe check-experiment-release` 并把分支与完整 SHA 记入发布 PR（服务器按该 release 分支或固定 SHA 检出）；实验 issue 在实验证据齐全前用 `Refs <完整 issue URL>` 保持 open。
-  本地预览可用 `uv run cygnus train recipe configs/verl/rubric-rlcr.yaml --arm b` 或查看 `uv run poe --help`。
+  本地预览可用 `uv run cygnus train recipe configs/verl/rspo.yaml --arm b` 或查看 `uv run poe --help`。
 
 仓库不附带训练产物。checkpoint、样本和数据集保存在持久卷。
 实验日志和最终运行记录发布到 [GitHub Releases](https://github.com/ACautomata/Cygnus/releases)。
@@ -218,4 +218,4 @@ CI 的必需 `proof` check 直接对应确定性的 `--check proof` 与 `--check
 [reward]: docs/adr/0002-reward-follows-paper-code.md
 [on-demand]: docs/adr/0005-confidence-on-demand.md
 [segments]: docs/adr/0008-train-scoring-segments-as-separate-grpo-groups.md
-[research]: docs/wiki/research/rubric-rlcr-st-segment-algebra.md
+[research]: docs/wiki/research/rspo-st-segment-algebra.md

@@ -46,7 +46,7 @@ class RubricPromptComparisonCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(description=__doc__)
-        parser.add_argument("--config", default="configs/eval/rubric-rlcr-st-prompt-comparison.json")
+        parser.add_argument("--config", default="configs/eval/rspo-st-prompt-comparison.json")
         parser.add_argument("--model", required=True)
         parser.add_argument("--datasets", default=None)
         parser.add_argument("--base-url", default="http://127.0.0.1:8000/v1")

@@ -18,7 +18,7 @@ tags: [research, wiki, index]
 | [calibration-surrogate-reward.md](calibration-surrogate-reward.md) | Calibration 场景下相较 Brier 更优的代理奖励：正确性锚定 Brier 族（对称 MSCR）的 Lean 形式化、准确率激励边界与 Cygnus 权重方向 |
 | [rlcr-accuracy-theorem-boundary.md](rlcr-accuracy-theorem-boundary.md) | RLCR 准确率与 Theorem 1 的边界：区分静态共同最优和有限训练后的准确率比较 |
 | [rlcr-upstream-metric-alignment.md](rlcr-upstream-metric-alignment.md) | 2026-12-11 核对的 RLCR 上游指标实现与 Cygnus 协议对齐差异 |
-| [rubric-rlcr-st-segment-algebra.md](rubric-rlcr-st-segment-algebra.md) | ADR-0008 rubric-rlcr-st 分段训练代数的主张—定理记录（含 PromptComparison ST-C13–ST-C19） |
+| [rspo-st-segment-algebra.md](rspo-st-segment-algebra.md) | ADR-0008 RSPO-ST 分段训练代数的主张—定理记录（含 PromptComparison ST-C13–ST-C19） |
 | [spec-57-measurability.md](spec-57-measurability.md) | spec #57 可测性表（工单 #64）：固定运行产物上有值、证据不足与不适用测量前提逐项登记（原 `proofs/docs/research/`） |
 | [spec-125-final-report.md](spec-125-final-report.md) | spec #125 最终审计报告（T6 / #131）：T1–T6 汇总与“保留奖励并修改估计器”首选方向 |
 | [ticket-2-joint-policy.md](ticket-2-joint-policy.md) | T2 联合策略桥梁（工单 #127）：跨联合策略正确率倒排的 Lean 证明、反例与信息状态边界 |

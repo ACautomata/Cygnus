@@ -1,6 +1,6 @@
-# rubric-rlcr async preset: colocate_async plus token-level truncated IS.
+# RSPO async preset: colocate_async plus token-level truncated IS.
 #
-# The training recipe is identical to configs/verl/rubric-rlcr.yaml. The
+# The training recipe is identical to configs/verl/rspo.yaml. The
 # differences are the trainer mode and the rollout-correction preset:
 #   - trainer.v1.trainer_mode=colocate_async (trainer and rollout share the 8
 #     cards; partial rollout and a replay buffer are enabled)
@@ -17,7 +17,7 @@
 #
 # This file contains the paper recipe plus the async switches. Runtime values
 # (model path, data path, run directories, total steps, smoke-run batch
-# reductions) are appended by uv run poe train-rubric-rlcr-async and
+# reductions) are appended by uv run poe train-rspo-async and
 # override these keys.
 
 trainer.total_epochs: 0.5

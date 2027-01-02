@@ -31,7 +31,7 @@ class BaselineLauncher:
     deferred: DeferredScoring | None = field(init=False, default=None)
 
     def __post_init__(self) -> None:
-        if self.family == "rubric-rlcr-async":
+        if self.family == "rspo-async":
             self.deferred = DeferredScoring()
 
     @property
@@ -41,7 +41,7 @@ class BaselineLauncher:
     @property
     def project(self) -> str:
         if self.deferred:
-            return "cygnus-t12-rubric-rlcr-async"
+            return "cygnus-t12-rspo-async"
         return "cygnus-t4-grpo" if self.family == "grpo" else "cygnus-t6-rlcr"
 
     def summaries(self, run: Path) -> list[list[str]]:

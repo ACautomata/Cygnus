@@ -7,8 +7,8 @@
 本报告只做分析、只读查询和实验设计。没有停止、重启或修改训练，没有删除 checkpoint，没有启动新训练。
 
 - 固定源码 revision：`d035c9cd46eee7af111c52914510a95e386aa104`
-- 运行：`rubric-rlcr-20261209-051727-d035c9c`
-- 远端：`/input2/cygnus/rubric-rlcr-20261209-051727-d035c9c/`
+- 运行：`rspo-20261209-051727-d035c9c`
+- 远端：`/input2/cygnus/rspo-20261209-051727-d035c9c/`
 - 直接确认时间：`2026-12-11T03:07:51Z`
 - 此时训练 metrics：80 行；health：8 行，最新 step 70；checkpoint 指针：80；没有 `exit_code`
 - 训练配置：Qwen2.5-7B、234 步、64 题 × 32 rollouts、temperature 0.7、seed 43；`trainer_mode='sync'`
@@ -331,7 +331,7 @@ Gap(M) = 1 - M
 
 1. 冻结 checkpoint；
 2. 八集全量评测；
-3. RLCR-math、标准 GRPO 与 rubric-rlcr 使用同一框架、同一数据、同一步数、同一协议；
+3. RLCR-math、标准 GRPO 与 RSPO 使用同一框架、同一数据、同一步数、同一协议；
 4. 同时报告原始指标、归一化改善、区间和保护指标；
 5. 未达到 50% 时如实报告，不只展示改善项。
 

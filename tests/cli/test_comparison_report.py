@@ -66,7 +66,7 @@ class CrossStackFixtures:
             "confidence_source": {
                 "RLCR-math": "response",
                 "RLVR-math": "reask",
-                "rubric-rlcr": "rubric",
+                "rspo": "rubric",
             }[model_name],
         }
         metadata = {
@@ -118,7 +118,7 @@ class CrossStackFixtures:
         return path
 
     def write_three_summaries(self, tmp_path: Path):
-        run_name = "rubric-rlcr-full-abc1234"
+        run_name = "rspo-full-abc1234"
         return {
             "RLCR-math": EvaluationSummary.load(
                 self.write_summary(tmp_path, "RLCR-math"), "RLCR-math"
@@ -126,18 +126,18 @@ class CrossStackFixtures:
             "RLVR-math": EvaluationSummary.load(
                 self.write_summary(tmp_path, "RLVR-math"), "RLVR-math"
             ),
-            "rubric-rlcr": EvaluationSummary.load(
+            "rspo": EvaluationSummary.load(
                 self.write_summary(
-                    tmp_path, "rubric-rlcr", run_name=run_name
+                    tmp_path, "rspo", run_name=run_name
                 ),
-                "rubric-rlcr",
+                "rspo",
             ),
         }
 
     def write_t10_report(
         self,
         tmp_path: Path,
-        run_name: str = "rubric-rlcr-full-abc1234",
+        run_name: str = "rspo-full-abc1234",
         statuses: dict[str, str] | None = None,
         complete_evaluation: bool | None = None,
     ) -> T10AcceptanceEvidence:
@@ -230,10 +230,10 @@ class ComparisonReportScenario:
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         for name, path in paths.items():
             payload = json.loads(path.read_text(encoding="utf-8"))
@@ -322,7 +322,7 @@ class TestComparisonReport(unittest.TestCase):
 
         assert "跨训练栈比较，不是同栈对照" in markdown
         assert "同栈对照未运行" in markdown
-        assert "rubric-rlcr-full-abc1234" in markdown
+        assert "rspo-full-abc1234" in markdown
         assert "234" in markdown
         assert "/checkpoints/RLCR-math" in markdown
         assert "上游发布的 checkpoint" in markdown
@@ -333,7 +333,7 @@ class TestComparisonReport(unittest.TestCase):
         fixtures = CrossStackFixtures()
         results = fixtures.write_three_summaries(tmp_path)
         t10_report = fixtures.write_t10_report(
-            tmp_path, run_name="rubric-rlcr-full-different"
+            tmp_path, run_name="rspo-full-different"
         )
 
         report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
@@ -348,21 +348,21 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
-        payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+        payload = json.loads(paths["rspo"].read_text(encoding="utf-8"))
         payload["metadata"]["models"][0]["confidence_source"] = "reask"
-        paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+        paths["rspo"].write_text(json.dumps(payload), encoding="utf-8")
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
         }
         t10_report = fixtures.write_t10_report(tmp_path)
 
         report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
-        with pytest.raises(ValueError, match="rubric-rlcr.*confidence_source"):
+        with pytest.raises(ValueError, match="rspo.*confidence_source"):
             report.render(results, t10_report)
 
     def test_t11_report_shows_pipeline_validation_deltas_and_three_criteria(self):
@@ -393,12 +393,12 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
-                auroc=0.7 if name == "rubric-rlcr" else 0.6,
-                brier_score=0.15 if name == "rubric-rlcr" else 0.2,
+                auroc=0.7 if name == "rspo" else 0.6,
+                brier_score=0.15 if name == "rspo" else 0.2,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
@@ -414,7 +414,7 @@ class TestComparisonReport(unittest.TestCase):
         assert "跨训练栈比较，不是同栈对照" in audit["comparison_scope"]
         assert "## Spec 假设结论" in markdown
         assert "**成立（SUPPORTED）**" in markdown
-        # RLCR-math ID AUROC 0.6000 < rubric-rlcr 0.7000; Brier 0.1500 < 0.2000
+        # RLCR-math ID AUROC 0.6000 < rspo 0.7000; Brier 0.1500 < 0.2000
         assert audit["calibration_evidence"]["id"]["auroc"]["delta"] == pytest.approx(0.1)
         assert audit["calibration_evidence"]["id"]["auroc"]["beats_upstream_rlcr"] is True
         assert audit["calibration_evidence"]["id"]["brier_score"]["beats_upstream_rlcr"] is True
@@ -439,18 +439,18 @@ class TestComparisonReport(unittest.TestCase):
         tmp_path = self._tmp_path()
         fixtures = CrossStackFixtures()
         results = fixtures.write_three_summaries(tmp_path)
-        # Give rubric-rlcr worse AUROC and Brier than upstream RLCR-math (0.6 / 0.2)
+        # Give rspo worse AUROC and Brier than upstream RLCR-math (0.6 / 0.2)
         paths = {
             name: fixtures.write_summary(
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
-                auroc=0.5 if name == "rubric-rlcr" else 0.6,
-                accuracy=0.4 if name == "rubric-rlcr" else 0.6,
+                auroc=0.5 if name == "rspo" else 0.6,
+                accuracy=0.4 if name == "rspo" else 0.6,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
@@ -473,17 +473,17 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
-        payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+        payload = json.loads(paths["rspo"].read_text(encoding="utf-8"))
         payload["summary"]["models"][0]["id_average"]["auroc"] = None
         for row in payload["results"]:
             if row["dataset"] in ("MATH-500", "Big-Math-Digits", "GSM8K"):
                 row["auroc"] = None
-        paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+        paths["rspo"].write_text(json.dumps(payload), encoding="utf-8")
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
         }
@@ -507,10 +507,10 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         t10 = fixtures.write_t10_report(tmp_path)
         output = tmp_path / "t11.md"
@@ -521,7 +521,7 @@ class TestComparisonReport(unittest.TestCase):
                 "--reference", str(REFERENCE_PATH),
                 "--result", f"RLCR-math={paths['RLCR-math']}",
                 "--result", f"RLVR-math={paths['RLVR-math']}",
-                "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+                "--result", f"rspo={paths['rspo']}",
                 "--t10-report", str(t10.source_path),
                 "--output", str(output),
                 "--json-output", str(json_output),
@@ -530,10 +530,10 @@ class TestComparisonReport(unittest.TestCase):
 
         assert exit_code == 0
         markdown = output.read_text(encoding="utf-8")
-        assert "# T11 rubric-rlcr 跨训练栈对照报告" in markdown
+        assert "# T11 RSPO 跨训练栈对照报告" in markdown
         assert "跨训练栈比较，不是同栈对照" in markdown
         audit = json.loads(json_output.read_text(encoding="utf-8"))
-        assert audit["t10_run_name"] == "rubric-rlcr-full-abc1234"
+        assert audit["t10_run_name"] == "rspo-full-abc1234"
         assert audit["same_stack_control_run"] is False
 
     def test_cli_require_final_fails_cleanly_without_t10_report(self):
@@ -546,10 +546,10 @@ class TestComparisonReport(unittest.TestCase):
                     tmp_path,
                     name,
                     run_name=(
-                        "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                        "rspo-full-abc1234" if name == "rspo" else None
                     ),
                 )
-                for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+                for name in ("RLCR-math", "RLVR-math", "rspo")
             }
 
             exit_code = PaperComparisonCommand().run(
@@ -557,7 +557,7 @@ class TestComparisonReport(unittest.TestCase):
                     "--reference", str(REFERENCE_PATH),
                     "--result", f"RLCR-math={paths['RLCR-math']}",
                     "--result", f"RLVR-math={paths['RLVR-math']}",
-                    "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+                    "--result", f"rspo={paths['rspo']}",
                     "--require-final",
                 ]
             )
@@ -573,7 +573,7 @@ class TestComparisonReport(unittest.TestCase):
         broken.write_text(
             json.dumps(
                 {
-                    "run_name": "rubric-rlcr-full-abc1234",
+                    "run_name": "rspo-full-abc1234",
                     "experiment_mode": "full",
                     "criteria": [
                         {"criterion_id": "training", "status": "PASS"}
@@ -595,10 +595,10 @@ class TestComparisonReport(unittest.TestCase):
                     tmp_path,
                     name,
                     run_name=(
-                        "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                        "rspo-full-abc1234" if name == "rspo" else None
                     ),
                 )
-                for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+                for name in ("RLCR-math", "RLVR-math", "rspo")
             }
             torn = tmp_path / "torn-report.json"
             torn.write_text('{"run_name":', encoding="utf-8")
@@ -608,7 +608,7 @@ class TestComparisonReport(unittest.TestCase):
                     "--reference", str(REFERENCE_PATH),
                     "--result", f"RLCR-math={paths['RLCR-math']}",
                     "--result", f"RLVR-math={paths['RLVR-math']}",
-                    "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+                    "--result", f"rspo={paths['rspo']}",
                     "--t10-report", str(torn),
                     "--require-final",
                 ]
@@ -639,7 +639,7 @@ class TestComparisonReport(unittest.TestCase):
             ("RLCR-math", "prompt_name", "gen", "RLCR-math.*prompt_name"),
             ("RLCR-math", "confidence_source", "rubric", "RLCR-math.*confidence_source"),
             ("RLVR-math", "confidence_source", "response", "RLVR-math.*confidence_source"),
-            ("rubric-rlcr", "prompt_name", "tabc", "rubric-rlcr.*prompt_name"),
+            ("rspo", "prompt_name", "tabc", "rspo.*prompt_name"),
         ]:
             with self.subTest(model_name=model_name, field=field, value=value, match=match):
                 tmp_path = self._tmp_path()
@@ -649,10 +649,10 @@ class TestComparisonReport(unittest.TestCase):
                         tmp_path,
                         name,
                         run_name=(
-                            "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                            "rspo-full-abc1234" if name == "rspo" else None
                         ),
                     )
-                    for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+                    for name in ("RLCR-math", "RLVR-math", "rspo")
                 }
                 payload = json.loads(paths[model_name].read_text(encoding="utf-8"))
                 payload["metadata"]["models"][0][field] = value
@@ -674,12 +674,12 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234"
-                    if name in ("RLCR-math", "rubric-rlcr")
+                    "rspo-full-abc1234"
+                    if name in ("RLCR-math", "rspo")
                     else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
@@ -698,21 +698,21 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
-        payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+        payload = json.loads(paths["rspo"].read_text(encoding="utf-8"))
         payload["metadata"]["generation"]["max_model_len"] = "not-an-int"
-        paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+        paths["rspo"].write_text(json.dumps(payload), encoding="utf-8")
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
         }
         t10_report = fixtures.write_t10_report(tmp_path)
 
         report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
-        with pytest.raises(ValueError, match="rubric-rlcr.*max_model_len"):
+        with pytest.raises(ValueError, match="rspo.*max_model_len"):
             report.render(results, t10_report)
 
     def test_t10_evidence_rejects_overall_status_inconsistent_with_criteria(self):
@@ -721,7 +721,7 @@ class TestComparisonReport(unittest.TestCase):
         broken.write_text(
             json.dumps(
                 {
-                    "run_name": "rubric-rlcr-full-abc1234",
+                    "run_name": "rspo-full-abc1234",
                     "experiment_mode": "full",
                     "overall_status": "PASS",
                     "criteria": [
@@ -743,7 +743,7 @@ class TestComparisonReport(unittest.TestCase):
         broken.write_text(
             json.dumps(
                 {
-                    "run_name": "rubric-rlcr-full-abc1234",
+                    "run_name": "rspo-full-abc1234",
                     "experiment_mode": "full",
                     "overall_status": "PASS",
                     "criteria": [
@@ -760,7 +760,7 @@ class TestComparisonReport(unittest.TestCase):
             T10AcceptanceEvidence.load(broken)
 
     def test_t11_report_rejects_summary_missing_max_model_len(self):
-        for model_name in ["RLCR-math", "RLVR-math", "rubric-rlcr"]:
+        for model_name in ["RLCR-math", "RLVR-math", "rspo"]:
             with self.subTest(model_name=model_name):
                 tmp_path = self._tmp_path()
                 fixtures = CrossStackFixtures()
@@ -769,10 +769,10 @@ class TestComparisonReport(unittest.TestCase):
                         tmp_path,
                         name,
                         run_name=(
-                            "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                            "rspo-full-abc1234" if name == "rspo" else None
                         ),
                     )
-                    for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+                    for name in ("RLCR-math", "RLVR-math", "rspo")
                 }
                 payload = json.loads(paths[model_name].read_text(encoding="utf-8"))
                 del payload["metadata"]["generation"]["max_model_len"]
@@ -794,25 +794,25 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
-        payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+        payload = json.loads(paths["rspo"].read_text(encoding="utf-8"))
         payload["metadata"]["generation"]["max_model_len"] = 12287
-        paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+        paths["rspo"].write_text(json.dumps(payload), encoding="utf-8")
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
         }
         t10_report = fixtures.write_t10_report(tmp_path)
 
         report = CrossStackComparisonReport(PaperReference.load(REFERENCE_PATH))
-        with pytest.raises(ValueError, match="rubric-rlcr.*max_model_len.*12287.*below 12288"):
+        with pytest.raises(ValueError, match="rspo.*max_model_len.*12287.*below 12288"):
             report.render(results, t10_report)
 
     def test_t11_report_rejects_summary_missing_judge_metadata(self):
-        for model_name in ["RLCR-math", "RLVR-math", "rubric-rlcr"]:
+        for model_name in ["RLCR-math", "RLVR-math", "rspo"]:
             with self.subTest(model_name=model_name):
                 tmp_path = self._tmp_path()
                 fixtures = CrossStackFixtures()
@@ -821,10 +821,10 @@ class TestComparisonReport(unittest.TestCase):
                         tmp_path,
                         name,
                         run_name=(
-                            "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                            "rspo-full-abc1234" if name == "rspo" else None
                         ),
                     )
-                    for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+                    for name in ("RLCR-math", "RLVR-math", "rspo")
                 }
                 payload = json.loads(paths[model_name].read_text(encoding="utf-8"))
                 del payload["metadata"]["judge"]
@@ -846,10 +846,10 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         payload = json.loads(paths["RLVR-math"].read_text(encoding="utf-8"))
         payload["metadata"]["judge"]["model_id"] = "/input0/Qwen2.5-7B"
@@ -871,10 +871,10 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         payload = json.loads(paths["RLCR-math"].read_text(encoding="utf-8"))
         payload["metadata"]["judge"]["temperature"] = 0.7
@@ -987,7 +987,7 @@ class TestComparisonReport(unittest.TestCase):
                     "--reference", str(REFERENCE_PATH),
                     "--result", f"RLCR-math={paths['RLCR-math']}",
                     "--result", f"RLVR-math={paths['RLVR-math']}",
-                    "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+                    "--result", f"rspo={paths['rspo']}",
                     "--t10-report", str(t10.source_path),
                     "--require-final",
                 ]
@@ -1016,7 +1016,7 @@ class TestComparisonReport(unittest.TestCase):
             "--reference", str(REFERENCE_PATH),
             "--result", f"RLCR-math={paths['RLCR-math']}",
             "--result", f"RLVR-math={paths['RLVR-math']}",
-            "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+            "--result", f"rspo={paths['rspo']}",
             "--t10-report", str(t10.source_path),
             "--require-final",
             "--output", str(output),
@@ -1040,11 +1040,11 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
                 accuracy=0.4 if name == "RLCR-math" else 0.6,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
@@ -1107,11 +1107,11 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
                 accuracy=0.4 if name == "RLCR-math" else 0.6,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
@@ -1166,11 +1166,11 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
                 accuracy=0.4 if name == "RLCR-math" else 0.6,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         t10 = fixtures.write_t10_report(
             tmp_path,
@@ -1187,7 +1187,7 @@ class TestComparisonReport(unittest.TestCase):
                 "--reference", str(REFERENCE_PATH),
                 "--result", f"RLCR-math={paths['RLCR-math']}",
                 "--result", f"RLVR-math={paths['RLVR-math']}",
-                "--result", f"rubric-rlcr={paths['rubric-rlcr']}",
+                "--result", f"rspo={paths['rspo']}",
                 "--t10-report", str(t10.source_path),
                 "--math500-diagnostics", str(diagnostics_dir),
                 "--require-final",
@@ -1210,13 +1210,13 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
-                accuracy=0.5 if name == "rubric-rlcr" else 0.6,
+                accuracy=0.5 if name == "rspo" else 0.6,
                 auroc=0.7,
                 brier_score=0.2,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
@@ -1240,11 +1240,11 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
                 accuracy=0.6,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         tie_results = {
             name: EvaluationSummary.load(path, name)
@@ -1263,11 +1263,11 @@ class TestComparisonReport(unittest.TestCase):
                 better_dir,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
-                accuracy=0.7 if name == "rubric-rlcr" else 0.6,
+                accuracy=0.7 if name == "rspo" else 0.6,
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
         better_results = {
             name: EvaluationSummary.load(path, name)
@@ -1287,17 +1287,17 @@ class TestComparisonReport(unittest.TestCase):
                 tmp_path,
                 name,
                 run_name=(
-                    "rubric-rlcr-full-abc1234" if name == "rubric-rlcr" else None
+                    "rspo-full-abc1234" if name == "rspo" else None
                 ),
             )
-            for name in ("RLCR-math", "RLVR-math", "rubric-rlcr")
+            for name in ("RLCR-math", "RLVR-math", "rspo")
         }
-        payload = json.loads(paths["rubric-rlcr"].read_text(encoding="utf-8"))
+        payload = json.loads(paths["rspo"].read_text(encoding="utf-8"))
         payload["summary"]["models"][0]["id_average"]["accuracy"] = None
         for row in payload["results"]:
             if row["dataset"] in ("MATH-500", "Big-Math-Digits", "GSM8K"):
                 row["accuracy"] = None
-        paths["rubric-rlcr"].write_text(json.dumps(payload), encoding="utf-8")
+        paths["rspo"].write_text(json.dumps(payload), encoding="utf-8")
         results = {
             name: EvaluationSummary.load(path, name) for name, path in paths.items()
         }
