@@ -12,7 +12,7 @@ from contextlib import redirect_stdout
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = [
     "--rollouts",
-    str(ROOT / "examples" / "rubric-rlcr-rollouts.jsonl"),
+    str(ROOT / "examples" / "rspo-rollouts.jsonl"),
     "--scorer",
     str(ROOT / "examples" / "scripted-scorer.json"),
 ]

@@ -1,6 +1,6 @@
 # Score rollouts
 
-Turns a JSONL file of rollouts into per-rollout rewards, diagnostics, and one calibration report. This is the user-visible form of the rubric-rlcr reward entry: the user supplies the policy's solve segments and a scripted scoring segment per rollout, and reads back reward, format, outcome, confidence, parse status, Brier term, the reward shape and its gate terms, then AUROC / Brier / ECE and the shape the run scored with.
+Turns a JSONL file of rollouts into per-rollout rewards, diagnostics, and one calibration report. This is the user-visible form of the RSPO reward entry: the user supplies the policy's solve segments and a scripted scoring segment per rollout, and reads back reward, format, outcome, confidence, parse status, Brier term, the reward shape and its gate terms, then AUROC / Brier / ECE and the shape the run scored with.
 
 ## Sub-features
 
@@ -22,7 +22,7 @@ From the repo root, after `uv sync`:
 uv run python -m cygnus.cli
 ```
 
-The command defaults to `examples/rubric-rlcr-rollouts.jsonl` and `examples/scripted-scorer.json`. A user with their own artifacts passes `--rollouts <file> --scorer <file>`. No config file, environment variable, or service is involved.
+The command defaults to `examples/rspo-rollouts.jsonl` and `examples/scripted-scorer.json`. A user with their own artifacts passes `--rollouts <file> --scorer <file>`. No config file, environment variable, or service is involved.
 
 ## Driving it with `uv run python`
 

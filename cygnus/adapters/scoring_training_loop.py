@@ -1,4 +1,4 @@
-"""Synchronous dual-segment rollout for the rubric-rlcr-st arm.
+"""Synchronous dual-segment rollout for the RSPO-ST arm.
 
 One rollout produces one solve segment and one scoring segment from the same
 behavior-policy step. The scoring request is the versioned reflective request

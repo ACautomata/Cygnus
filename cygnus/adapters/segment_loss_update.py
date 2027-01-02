@@ -1,4 +1,4 @@
-"""verl adapter seam for the rubric-rlcr-st joint segment loss update.
+"""verl adapter seam for the RSPO-ST joint segment loss update.
 
 ``DualSegmentBatchExpander`` (#147) produces the solve and scoring training
 rows of one rollout batch. This adapter turns those rows plus the actor's new
@@ -12,7 +12,7 @@ logprobs into the joint update inputs of the shared actor:
   the training stack does not report one.
 
 The old arm never constructs this adapter: ``from_environment`` rejects any
-configuration that is not the explicit ``rubric-rlcr-st`` arm, so the default
+configuration that is not the explicit ``RSPO-ST`` arm, so the default
 update path and its loss stay unchanged.
 """
 
@@ -122,7 +122,7 @@ class SegmentLossUpdateAdapter:
     def from_environment(
         cls, environ: Mapping[str, str]
     ) -> SegmentLossUpdateAdapter:
-        """Build the adapter only for the explicit rubric-rlcr-st arm."""
+        """Build the adapter only for the explicit RSPO-ST arm."""
         arm = environ.get("CYGNUS_SCORING_ARM", "")
         if arm != ARM_NAME:
             raise ValueError(
@@ -134,7 +134,7 @@ class SegmentLossUpdateAdapter:
         )
         if mode != JOINT_TOKEN_MEAN_LOSS_MODE:
             raise ValueError(
-                f"unsupported segment loss mode {mode!r}: rubric-rlcr-st "
+                f"unsupported segment loss mode {mode!r}: RSPO-ST "
                 f"requires {JOINT_TOKEN_MEAN_LOSS_MODE!r}"
             )
         clip_ratio = float(environ.get("CYGNUS_SEGMENT_CLIP_RATIO", "0.2"))
@@ -342,7 +342,7 @@ class SegmentLossUpdateSeam:
     def from_environment(
         cls, environ: Mapping[str, str]
     ) -> SegmentLossUpdateSeam:
-        """Build the seam only for the explicit rubric-rlcr-st arm."""
+        """Build the seam only for the explicit RSPO-ST arm."""
         return cls(
             adapter=SegmentLossUpdateAdapter.from_environment(environ),
             telemetry_log=SegmentUpdateTelemetryLog.from_environment(environ),
@@ -677,7 +677,7 @@ class SegmentTqAdvantageRecorder:
         cls, environ: Mapping[str, str]
     ) -> SegmentTqAdvantageRecorder:
         if environ.get("CYGNUS_SCORING_ARM") != ARM_NAME:
-            raise ValueError("ST TQ advantage telemetry requires rubric-rlcr-st")
+            raise ValueError("ST TQ advantage telemetry requires RSPO-ST")
         mode = environ.get("CYGNUS_SEGMENT_LOSS_MODE")
         if mode != JOINT_TOKEN_MEAN_LOSS_MODE:
             raise ValueError(

@@ -87,7 +87,7 @@ class TestBaselines(unittest.TestCase):
         )
 
     def test_paper_plan_ignores_ambient_bimodal_arm(self):
-        for family in ['grpo', 'rlcr', 'rubric-rlcr-async']:
+        for family in ['grpo', 'rlcr', 'rspo-async']:
             tmp_path = self._tmp_path()
             monkeypatch = self._monkeypatch()
             capsys = self._capsys()
@@ -146,7 +146,7 @@ class TestBaselines(unittest.TestCase):
         assert not (tmp_path / "checkpoints").exists()
 
     def test_precheck_validates_recipe_without_starting_processes(self):
-        for family in ['rlcr', 'rubric-rlcr-async']:
+        for family in ['rlcr', 'rspo-async']:
             tmp_path = self._tmp_path()
             deployment = self._deployment(tmp_path)
             with self.subTest(family=family):
@@ -200,7 +200,7 @@ class TestBaselines(unittest.TestCase):
                 assert "algorithm.adv_estimator=grpo" in (run / "recipe_overrides.txt").read_text()
 
     def test_frozen_launch_runs_from_run_directory_and_preserves_legacy_script(self):
-        for family in ['rlcr', 'rubric-rlcr-async']:
+        for family in ['rlcr', 'rspo-async']:
             tmp_path = self._tmp_path()
             deployment = self._deployment(tmp_path)
             with self.subTest(family=family):
@@ -271,18 +271,18 @@ class TestBaselines(unittest.TestCase):
         monkeypatch.setenv("PLAN_ONLY", "1")
         monkeypatch.setenv("TRAIN_BATCH", "3")
         monkeypatch.setenv("ROLLOUT_N", "5")
-        monkeypatch.setenv("SCORING_ARM", "rubric-rlcr-st")
-        assert main(["train", "rubric-rlcr-async"]) == 2
+        monkeypatch.setenv("SCORING_ARM", "rspo-st")
+        assert main(["train", "rspo-async"]) == 2
         assert "requires synchronous scoring" in capsys.readouterr().err
         monkeypatch.delenv("SCORING_ARM")
-        assert main(["train", "rubric-rlcr-async"]) == 1
+        assert main(["train", "rspo-async"]) == 1
         assert not list(tmp_path.iterdir())
 
     def test_async_scores_after_rollout_and_summarizes_evidence(self):
         tmp_path = self._tmp_path()
         deployment = self._deployment(tmp_path)
         runner = RecordingRunner()
-        launcher = BaselineLauncher("rubric-rlcr-async", runner)
+        launcher = BaselineLauncher("rspo-async", runner)
         assert launcher.run(deployment) == 0
         run = tmp_path / "runs/smoke"
         argv, env, log = runner.calls[2]
@@ -313,7 +313,7 @@ class TestBaselines(unittest.TestCase):
             options[ray + "REWARD_DIAGNOSTICS_DIR"] == env["CYGNUS_REWARD_DIAGNOSTICS_DIR"]
         )
         assert log == run / "train.log"
-        assert "rubric-rlcr-async.yaml" in (run / "env.txt").read_text()
+        assert "rspo-async.yaml" in (run / "env.txt").read_text()
         assert "SCORING_MAX_TOKENS=512" in (run / "launch_env.txt").read_text()
         assert [cmd[cmd.index("summarize") + 1 :] for cmd, _, _ in runner.calls[3:]] == [
             [
@@ -335,7 +335,7 @@ class TestBaselines(unittest.TestCase):
         ]
 
     def test_baseline_rejects_changed_batch_or_family_before_writing(self):
-        for family in ['grpo', 'rlcr', 'rubric-rlcr-async']:
+        for family in ['grpo', 'rlcr', 'rspo-async']:
             tmp_path = self._tmp_path()
             capsys = self._capsys()
             deployment = self._deployment(tmp_path)

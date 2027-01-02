@@ -334,7 +334,7 @@ class HotpotQaEvaluationLaunch:
 class HotpotQaHeldOutContract:
     """Fixed model, dataset, and decoding specification of held-out eval."""
 
-    MODEL_NAME = "rubric-rlcr"
+    MODEL_NAME = "rspo"
     DATASET_NAME = "HotPotQA-Modified"
     DATASET_ID = "mehuldamani/hotpot_qa"
     PROMPT_NAME = "gen"

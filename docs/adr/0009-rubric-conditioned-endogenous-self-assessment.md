@@ -4,7 +4,7 @@ status: accepted
 
 # 用 rubric 条件化的内生自评表述方法，不把 policy 称为分类器
 
-本项目的核心观点是：RLCR 用独立模型展示了「问题与解答 → 解答正确概率」这一外置正确性分类目标；`rubric-rlcr-st` 则用固定 rubric 引导同一个 policy 检查自己的完整解题段，并用打分段 Brier 奖励直接训练这一概率评估。正式名称采用 **rubric 条件化的内生自评**，简称 **内生自评**。贡献不是首次提出 Brier classifier，而是把外置正确性分类所监督的概率评估目标转化为共享 policy 的内生自评训练，同时保持按需置信度与原有解题协议。
+本项目的核心观点是：RLCR 用独立模型展示了「问题与解答 → 解答正确概率」这一外置正确性分类目标；`RSPO-ST` 则用固定 rubric 引导同一个 policy 检查自己的完整解题段，并用打分段 Brier 奖励直接训练这一概率评估。正式名称采用 **rubric 条件化的内生自评**，简称 **内生自评**。贡献不是首次提出 Brier classifier，而是把外置正确性分类所监督的概率评估目标转化为共享 policy 的内生自评训练，同时保持按需置信度与原有解题协议。
 
 本 ADR 只固定论文概念、解释和声明边界，不改变 ADR-0008 的训练设计，也不声称 `#142` 的实验已经验证该解释。
 
@@ -26,7 +26,7 @@ RLCR arXiv:2507.16806v2 §4.1 Eq. 9–10 分别从 Qwen2.5-7B Base 初始化独�
 
 ## 内生与 rubric 条件化
 
-「内生」指答案和正确性自评由同一个 policy 生成，且 `rubric-rlcr-st` 让打分段参与这套权重的更新。它不指读取 hidden states 的 probe、不指额外分类头，也不指先把外置 classifier 蒸馏进 policy。
+「内生」指答案和正确性自评由同一个 policy 生成，且 `RSPO-ST` 让打分段参与这套权重的更新。它不指读取 hidden states 的 probe、不指额外分类头，也不指先把外置 classifier 蒸馏进 policy。
 
 「rubric 条件化」指 rubric 把不确定推理、计算保真、独立验算与答案切题检查设为自评的计算脚手架。真正完成「证据 → 正确概率」映射的是 policy，rubric 是固定条件文本和归纳偏置。因此不采用 **rubric as the classifier**：它适合作为直观类比，但会误置学习主体。
 
@@ -66,7 +66,7 @@ RLCR 原文提供三类相容的观察，但没有单独证明上述因果：
 
 ## Consequences
 
-- 论文方法名统一用「rubric 条件化的内生自评」；「外置正确性分类器」只用于 RLCR 的独立 BCE/Brier 模型。不得把 `rubric-rlcr-st` 写成新增分类头或 critic 网络。
+- 论文方法名统一用「rubric 条件化的内生自评」；「外置正确性分类器」只用于 RLCR 的独立 BCE/Brier 模型。不得把 `RSPO-ST` 写成新增分类头或 critic 网络。
 - 核心贡献写成「外置正确性概率评估目标 → 共享 policy 的内生自评训练」，不写成「首次提出 Brier classifier」。
 - 与 RLCR 的比较必须同时交代共享 Brier 风险和不同优化机制，不能由静态 Bayes act 相同推出有限训练效果相同。
 - overconfidence 叙事可以解释方法动机，但实验报告必须把现象、机制假设与已识别因果分开；未运行的新消融不产生结果声明。

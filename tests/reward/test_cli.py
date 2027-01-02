@@ -44,7 +44,7 @@ class TestRewardCli(unittest.TestCase):
         exit_code = main(
             [
                 "--rollouts",
-                str(ROOT / "examples" / "rubric-rlcr-rollouts.jsonl"),
+                str(ROOT / "examples" / "rspo-rollouts.jsonl"),
                 "--scorer",
                 str(ROOT / "examples" / "scripted-scorer.json"),
             ]

@@ -54,12 +54,12 @@ class TestVerlConfig(unittest.TestCase):
 
         assert policy.prompt_rows(
             train_batch_size=1,
-            scoring_arm="rubric-rlcr-st",
+            scoring_arm="rspo-st",
             segment_loss_mode="joint_token_mean",
         ) == 2
         assert policy.prompt_rows(
             train_batch_size=64,
-            scoring_arm="rubric-rlcr-st",
+            scoring_arm="rspo-st",
             segment_loss_mode="joint_token_mean",
         ) == 128
         assert policy.prompt_rows(
@@ -107,12 +107,12 @@ class TestVerlConfig(unittest.TestCase):
         assert isinstance(payload, dict)
         assert payload["actor_rollout_ref.actor.strategy"] == "fsdp2"
 
-    def test_rubric_rlcr_preset_keeps_the_grpo_training_recipe(self):
+    def test_rspo_preset_keeps_the_grpo_training_recipe(self):
         grpo = GrpoRecipe.load(ROOT / "configs" / "verl" / "grpo.yaml")
-        rubric_rlcr = GrpoRecipe.load(ROOT / "configs" / "verl" / "rubric-rlcr.yaml")
+        rspo = GrpoRecipe.load(ROOT / "configs" / "verl" / "rspo.yaml")
 
-        rubric_rlcr.validate()
-        assert rubric_rlcr.values == grpo.values
+        rspo.validate()
+        assert rspo.values == grpo.values
 
     def test_rlcr_preset_keeps_the_grpo_training_recipe(self):
         grpo = GrpoRecipe.load(ROOT / "configs" / "verl" / "grpo.yaml")
@@ -121,16 +121,16 @@ class TestVerlConfig(unittest.TestCase):
         rlcr.validate()
         assert rlcr.values == grpo.values
 
-    def test_rubric_rlcr_async_preset_keeps_the_shared_training_recipe(self):
+    def test_rspo_async_preset_keeps_the_shared_training_recipe(self):
         grpo = GrpoRecipe.load(ROOT / "configs" / "verl" / "grpo.yaml")
-        asynchronous = GrpoRecipe.load(ROOT / "configs" / "verl" / "rubric-rlcr-async.yaml")
+        asynchronous = GrpoRecipe.load(ROOT / "configs" / "verl" / "rspo-async.yaml")
 
         asynchronous.validate()
         assert {key: asynchronous.values[key] for key in grpo.values} == grpo.values
 
-    def test_rubric_rlcr_async_preset_switches_on_colocate_async_and_token_tis(self):
+    def test_rspo_async_preset_switches_on_colocate_async_and_token_tis(self):
         values = GrpoRecipe.load(
-            ROOT / "configs" / "verl" / "rubric-rlcr-async.yaml"
+            ROOT / "configs" / "verl" / "rspo-async.yaml"
         ).values
 
         assert values["trainer.v1.trainer_mode"] == "colocate_async"
@@ -169,7 +169,7 @@ class TestVerlConfig(unittest.TestCase):
         }
 
         result = subprocess.run(
-            [sys.executable, "-m", "cygnus.cli", "train", "rubric-rlcr"],
+            [sys.executable, "-m", "cygnus.cli", "train", "rspo"],
             env=env,
             capture_output=True,
             text=True,
@@ -182,7 +182,7 @@ class TestVerlConfig(unittest.TestCase):
 
     def test_full_math_contract_rejects_a_custom_recipe_with_changed_values(self):
         values = dict(
-            GrpoRecipe.load(ROOT / "configs" / "verl" / "rubric-rlcr.yaml").values
+            GrpoRecipe.load(ROOT / "configs" / "verl" / "rspo.yaml").values
         )
         values["actor_rollout_ref.actor.optim.lr"] = 1e-3
         values["actor_rollout_ref.actor.strategy"] = "fsdp"
@@ -253,7 +253,7 @@ class TestVerlConfig(unittest.TestCase):
                 }
 
                 result = subprocess.run(
-                    [sys.executable, "-m", "cygnus.cli", "train", "rubric-rlcr"],
+                    [sys.executable, "-m", "cygnus.cli", "train", "rspo"],
                     env=env,
                     capture_output=True,
                     text=True,

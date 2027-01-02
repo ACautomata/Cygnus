@@ -1,5 +1,5 @@
 {
-  "output_dir": "runs/paired/rubric-rlcr-st",
+  "output_dir": "runs/paired/rspo-st",
   "concurrency": 32,
   "generation": {
     "temperature": 0.0,
@@ -105,8 +105,8 @@
   ],
   "models": [
     {
-      "name": "rubric-rlcr-st",
-      "model_id": "local/rubric-rlcr-st-checkpoint",
+      "name": "rspo-st",
+      "model_id": "local/rspo-st-checkpoint",
       "prompt_name": "gen",
       "confidence_source": "rubric"
     }

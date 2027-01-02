@@ -24,7 +24,7 @@ from cygnus.adapters.verl_config import (
 
 
 ROOT = Path(__file__).resolve().parents[2]
-RECIPE = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
+RECIPE = ROOT / "configs" / "verl" / "rspo.yaml"
 
 
 class ArmDeploymentFileScenario:

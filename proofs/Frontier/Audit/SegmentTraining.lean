@@ -1,6 +1,6 @@
 import Mathlib
 
-/-! # rubric-rlcr-st: finite joint segment-training algebra: centered advantage, masked
+/-! # RSPO-ST: finite joint segment-training algebra: centered advantage, masked
 token sums, joint objective; not PPO unbiasedness, differentiability, FSDP or training gain. -/
 namespace Frontier
 

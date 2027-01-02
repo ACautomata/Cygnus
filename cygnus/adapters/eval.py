@@ -7,7 +7,7 @@ The confidence rules follow the paper's evaluation code:
 - If the tag exists but is unparsable, use 0.0 and do not re-ask.
 - If the re-asked answer is unparsable, use 0.0.
 
-For a rubric-rlcr checkpoint the solve segment uses the ``gen`` prompt and the
+For a RSPO checkpoint the solve segment uses the ``gen`` prompt and the
 confidence comes from the policy's own rubric scoring segment, parsed by the
 same kernel rules (one greedy re-ask at most).
 """

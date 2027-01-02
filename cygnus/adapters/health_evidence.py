@@ -32,7 +32,7 @@ class HistoricalAurocCriterion:
     """Immutable historical facts, not retrospective per-sample estimates."""
 
     criterion: str = "AUROC >= 0.6"
-    run_name: str = "rubric-rlcr-t10"
+    run_name: str = "rspo-t10"
     scope: str = "historical T10 context only; unrelated to the analyzed run"
     status: str = "historical facts preserved, not recomputed"
     facts: tuple[dict[str, object], ...] = (

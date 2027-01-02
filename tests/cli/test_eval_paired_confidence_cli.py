@@ -70,7 +70,7 @@ class CliHarness:
                     ],
                     "models": [
                         {
-                            "name": "rubric-rlcr-st",
+                            "name": "rspo-st",
                             "model_id": "org/checkpoint-234",
                             "prompt_name": "gen",
                             "confidence_source": "rubric",
@@ -100,7 +100,7 @@ class CliHarness:
                 "--config",
                 str(self.config_path),
                 "--model",
-                "rubric-rlcr-st",
+                "rspo-st",
                 "--output",
                 str(self.tmp_path / "paired"),
                 *extra,
@@ -177,7 +177,7 @@ class SavedTrainingSmokeFixture:
             "RUN_NAME=pilot\n"
             "RUN_SHA=abc123\n"
             f"MODEL_PATH={model_id}\n"
-            "SCORING_ARM=rubric-rlcr-st\n"
+            "SCORING_ARM=rspo-st\n"
             "ST_PILOT=1\n"
             "ST_GRADIENT_PILOT=1\n"
             "SEGMENT_LOSS_MODE=joint_token_mean\n"
@@ -213,7 +213,7 @@ class SavedTrainingSmokeFixture:
             "--config",
             str(harness.config_path),
             "--model",
-            "rubric-rlcr-st",
+            "rspo-st",
             "--output",
             str(harness.tmp_path / "paired"),
             "--saved-training-solve",
@@ -263,7 +263,7 @@ class TestEvalPairedConfidenceCli(unittest.TestCase):
         code = command.run(
             [
                 "--model",
-                "rubric-rlcr-st",
+                "rspo-st",
                 "--datasets",
                 "MATH-500",
                 "--output",
@@ -333,23 +333,23 @@ class TestEvalPairedConfidenceCli(unittest.TestCase):
         assert summary["metadata"]["concurrency"] == 1
         assert len(harness.generator.requests) == 3
 
-    def test_cli_defaults_to_the_rubric_rlcr_st_paired_config(self):
+    def test_cli_defaults_to_the_rspo_st_paired_config(self):
         tmp_path = self._make_tmp_path()
         parser = PairedConfidenceEvalCommand(environment={}).build_parser()
 
-        args = parser.parse_args(["--model", "rubric-rlcr-st"])
+        args = parser.parse_args(["--model", "rspo-st"])
 
-        assert args.config == "configs/eval/rubric-rlcr-st-paired.json"
+        assert args.config == "configs/eval/rspo-st-paired.json"
 
-    def test_paired_config_declares_the_rubric_rlcr_st_model_and_concurrency(self):
+    def test_paired_config_declares_the_rspo_st_model_and_concurrency(self):
         config = EvaluationConfigLoader().load(
-            ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
+            ROOT / "configs" / "eval" / "rspo-st-paired.json"
         )
 
         assert [
             (model.name, model.prompt_name, model.confidence_source)
             for model in config.models
-        ] == [("rubric-rlcr-st", "gen", "rubric")]
+        ] == [("rspo-st", "gen", "rubric")]
         assert config.concurrency == 32
         assert config.generation.temperature == 0.0
         assert config.generation.seed == 42
@@ -380,7 +380,7 @@ class TestEvalPairedConfidenceCli(unittest.TestCase):
                 "--config",
                 str(tmp_path / "missing.json"),
                 "--model",
-                "rubric-rlcr-st",
+                "rspo-st",
             ]
         )
 

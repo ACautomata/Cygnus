@@ -6,7 +6,7 @@ runtime boundary in the PR. Test-only callers do not establish production use.
 
 For ST, follow `cygnus.verlplugin` from the launcher into Ray, TransferQueue and
 FSDP. Direct gradient evidence requires a real first-step pilot. The finite proof
-boundary is recorded in `docs/wiki/research/rubric-rlcr-st-segment-algebra.md`.
+boundary is recorded in `docs/wiki/research/rspo-st-segment-algebra.md`.
 
 ## Proof evidence for runtime requirements
 
@@ -39,7 +39,7 @@ The standalone commands `cygnus train hotpotqa-contract` and `cygnus train prove
 
 The production launcher selects the paper or bimodal arm, renders the arm recipe, records the shared arm deployment, exports the reward shape and tau, and the reward manager resolves that shape and tau at runtime.
 
-- `uv run poe train-rubric-rlcr`
+- `uv run poe train-rspo`
 - `cygnus/launcher/rubric.py` arm selection maps REWARD_ARM to paper or bimodal shape
 - `cygnus/launcher/rubric.py` renders the selected arm with `ArmRecipeRenderer`
 - `cygnus/launcher/rubric.py` arm deployment record is written to the shared record directory
@@ -113,7 +113,7 @@ Held-out evaluation binds the final full checkpoint, loads the frozen 500-row te
 
 The ST launcher derives versioned rubric provenance and fixed temperature 0.7, top_p 1.0 and lambda 1, exports them to Ray actors, and the synchronous scoring loop uses those sampling parameters.
 
-- `uv run poe train-rubric-rlcr`
+- `uv run poe train-rspo`
 - `cygnus/launcher/rubric.py` ST arm selects the synchronous dual-segment recipe
 - `cygnus/launcher/rubric.py` launcher derives provenance instead of inheriting ambient values
 - `ScoringTrainingConfig(...).provenance()` validates the ST configuration and supplies the prompt hash, sampling parameters and loss weight to the launcher
@@ -127,7 +127,7 @@ The ST launcher derives versioned rubric provenance and fixed temperature 0.7, t
 
 The audited TQ worker expands each completed rollout into independent solve and scoring rows, routes solve to the paper reward and scoring only to its Brier term, masks invalid scoring loss, and writes isolated replay keys and in-row GRPO uids before streaming reward processing.
 
-- `uv run poe train-rubric-rlcr`
+- `uv run poe train-rspo`
 - `cygnus/launcher/rubric.py` launcher selects the dual-segment TQ manager
 - `cygnus/verl/integration.py` TQ worker expands only after one completed rollout
 - `cygnus/adapters/dual_segment_training.py` Cygnus worker expands and scores each segment before TQ write
@@ -140,7 +140,7 @@ The audited TQ worker expands each completed rollout into independent solve and 
 
 The pinned trainer reads ST extra fields, executes its original multi-trajectory GRPO computation unchanged, and then records actual independent solve and scoring group rewards, effective tokens, advantages, confidence diversity and invalid-row diagnostics.
 
-- `uv run poe train-rubric-rlcr`
+- `uv run poe train-rspo`
 - `cygnus/launcher/rubric.py` launcher enables ST TQ telemetry on remote actors
 - `cygnus/verl/trainer.py` trainer reads extra fields required by the observer
 - `cygnus/verl/trainer.py` trainer keeps the original GRPO call and records only its result
@@ -153,7 +153,7 @@ The pinned trainer reads ST extra fields, executes its original multi-trajectory
 
 The ST FSDP mini-batch computes global solve and scoring effective-token denominators before micro-batch splitting, retains vanilla PPO ratio and clip, and combines independent segment token means as L_solve plus lambda L_scoring in one shared actor loss.
 
-- `uv run poe train-rubric-rlcr`
+- `uv run poe train-rspo`
 - `cygnus/launcher/rubric.py` launcher fixes the ST loss mode and main-arm weight
 - `cygnus/launcher/rubric.py` Ray actor environment enables the audited joint loss
 - `cygnus/verl/engine.py` FSDP prepares global segment denominators before micro batches
@@ -166,7 +166,7 @@ The ST FSDP mini-batch computes global solve and scoring effective-token denomin
 
 An explicit one-step ST pilot shares a worker-local loss trace, retains both segment terms only at real global step 1, observes both live segment graphs before each ordinary joint backward, restores the accumulated joint gradients for that backward, accumulates segment gradients across micro-batches, and writes their norms without making full training pay the extra backward.
 
-- `uv run poe train-rubric-rlcr`
+- `uv run poe train-rspo`
 - `cygnus/launcher/rubric.py` pilot launcher exports the explicit first-step switch and full exports zero
 - `cygnus/launcher/rubric.py` Ray actor receives the isolated pilot switch
 - `cygnus/verl/integration.py` trainer supplies the real actor global step
@@ -181,7 +181,7 @@ An explicit one-step ST pilot shares a worker-local loss trace, retains both seg
 - `cygnus/verl/engine.py` FSDP restores the original last-microbatch gradient sync before the ordinary joint backward
 - `cygnus/adapters/segment_actor.py` observer writes direct segment gradient events
 - `cygnus/verl/engine.py` FSDP identifies the actual DP rank of each event
-- `cygnus report rubric-rlcr` run report distinguishes direct actor evidence from framework-free diagnostics
+- `cygnus report rspo` run report distinguishes direct actor evidence from framework-free diagnostics
 
 ### st-fixed-checkpoint-rubric-prompt-comparison
 

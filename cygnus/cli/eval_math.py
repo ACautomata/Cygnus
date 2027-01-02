@@ -24,7 +24,7 @@ Full eight-dataset comparison runs (``configs/eval/paper-all.json`` or
 separate port, then pass ``--judge-base-url`` / ``--judge-served-model``.
 The external preset expands ``CYGNUS_EVAL_OUTPUT_ROOT``,
 ``CYGNUS_RLCR_CHECKPOINT``, ``CYGNUS_RLVR_CHECKPOINT``,
-``CYGNUS_RUBRIC_RLCR_CHECKPOINT``, ``CYGNUS_LLAMA_JUDGE_MODEL`` and the eight
+``CYGNUS_RSPO_CHECKPOINT``, ``CYGNUS_LLAMA_JUDGE_MODEL`` and the eight
 ``CYGNUS_EVAL_*`` dataset variables; unset or empty variables fail fast.
 ``cygnus eval serve-replicas`` requires ``HF_HOME`` for Hub model IDs (or an
 existing local checkpoint directory) and a numeric ``CARD_OFFSET``.
@@ -40,15 +40,15 @@ Afterwards compare ``summary.json`` files side by side::
     uv run cygnus eval compare-paper \
         --result RLCR-math=<rlcr>/summary.json \
         --result RLVR-math=<rlvr>/summary.json \
-        --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json
+        --result rspo=<t10-run>/runs/evaluation/global_step_234/summary.json
 
 For the final T11 cross-stack report and spec hypothesis verdict, pass the
-T10 run's ``report.json`` (written by ``cygnus report rubric-rlcr``)::
+T10 run's ``report.json`` (written by ``cygnus report rspo``)::
 
     uv run cygnus eval compare-paper \
         --result RLCR-math=<rlcr>/summary.json \
         --result RLVR-math=<rlvr>/summary.json \
-        --result rubric-rlcr=<t10-run>/runs/evaluation/global_step_234/summary.json \
+        --result rspo=<t10-run>/runs/evaluation/global_step_234/summary.json \
         --t10-report <t10-run>/report.json \
         --require-final \
         --output t11-comparison.md \
@@ -97,7 +97,7 @@ from cygnus.adapters.training_evaluation import (
     TrainingEvaluationLaunch,
 )
 from cygnus.cli.evaluation import EvaluationSetup
-from cygnus.cli.report_rubric_rlcr_run import RunReportCommand
+from cygnus.cli.report_rspo_run import RunReportCommand
 from cygnus.reward.calibration import Calibrator
 from cygnus.reward.parse import ConfidenceParser
 from cygnus.reward.rubric import Rubric

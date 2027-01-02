@@ -158,7 +158,7 @@ class RunReportRunner(Protocol):
 class TrainingEvaluationLaunch:
     """Coordinates options, launch journal, and report for one T10-bound run."""
 
-    REQUIRED_MODEL_NAME = "rubric-rlcr"
+    REQUIRED_MODEL_NAME = "rspo"
     REQUIRED_CONFIDENCE_SOURCE = "rubric"
 
     def __init__(
@@ -182,7 +182,7 @@ class TrainingEvaluationLaunch:
             model_name != self.REQUIRED_MODEL_NAME
             or confidence_source != self.REQUIRED_CONFIDENCE_SOURCE
         ):
-            raise SystemExit("a T10 training run requires the rubric-rlcr model")
+            raise SystemExit("a T10 training run requires the RSPO model")
 
     def validate_output_options(
         self,

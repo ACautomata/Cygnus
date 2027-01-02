@@ -21,7 +21,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
 HOTPOTQA_RECIPE = ROOT / "configs" / "verl" / "hotpotqa-async.yaml"
-MATH_RECIPE = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
+MATH_RECIPE = ROOT / "configs" / "verl" / "rspo.yaml"
 
 
 class HotpotQaRecipeFixture:

@@ -1,7 +1,7 @@
-"""Generate report.json and report.md for a rubric-rlcr training run.
+"""Generate report.json and report.md for a RSPO training run.
 
-The old rubric-rlcr arm keeps its three acceptance criteria. A run frozen with
-``SCORING_ARM=rubric-rlcr-st`` gets the scoring-gradient arm report instead:
+The old RSPO arm keeps its three acceptance criteria. A run frozen with
+``SCORING_ARM=rspo-st`` gets the scoring-gradient arm report instead:
 arm provenance (rubric version, prompt hash, scoring sampling, loss weight),
 the segment telemetry path, and the evidence gaps that remain until the
 training pilot validates the joint segment loss integration.
@@ -47,11 +47,11 @@ class RunReportCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
-            prog="cygnus report rubric-rlcr",
+            prog="cygnus report rspo",
             description=(
-                "Evaluate the three rubric-rlcr acceptance criteria from "
+                "Evaluate the three RSPO acceptance criteria from "
                 "frozen run artifacts; smoke runs remain INCOMPLETE. A run "
-                "frozen with SCORING_ARM=rubric-rlcr-st gets the scoring-arm "
+                "frozen with SCORING_ARM=rspo-st gets the scoring-arm "
                 "report instead."
             )
         )

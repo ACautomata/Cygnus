@@ -1,12 +1,12 @@
 # 验证实验的两臂配方（A：论文形状，B：双峰形状）
 
-spec #89 的验证实验只改变一个变量：奖励形状。A 臂就是现有的 rubric-rlcr 主运行，
+spec #89 的验证实验只改变一个变量：奖励形状。A 臂就是现有的 RSPO 主运行，
 B 臂把奖励换成双峰形状。两臂共用同一个基座 checkpoint、同一份数据与全部超参。
 
 | 臂 | 奖励形状 | 置信度读出 | 渲染命令 |
 | --- | --- | --- | --- |
-| A | `paper` | 文本解析（打分段） | `cygnus train recipe configs/verl/rubric-rlcr.yaml --arm a` |
-| B | `bimodal` | 文本解析（打分段） | `cygnus train recipe configs/verl/rubric-rlcr.yaml --arm b` |
+| A | `paper` | 文本解析（打分段） | `cygnus train recipe configs/verl/rspo.yaml --arm a` |
+| B | `bimodal` | 文本解析（打分段） | `cygnus train recipe configs/verl/rspo.yaml --arm b` |
 
 - 不带 `--arm` 时脚本输出与现有主运行逐字相同（只有配方自身的 override）。
 - 带 `--arm a` 时在配方输出之后追加一行
@@ -33,7 +33,7 @@ uv run python -m cygnus.cli \
 
 ## 用 launcher 启动某一臂
 
-真实启动走 `uv run poe train-rubric-rlcr`，新增三个变量：
+真实启动走 `uv run poe train-rspo`，新增三个变量：
 
 - `REWARD_ARM`：留空 = 现有单运行（逐字不变）；`a` = 论文形状；`b` = 双峰形状。
   其它取值直接 `exit 2`。
@@ -49,7 +49,7 @@ checkpoint 续训，冻结记录也停在 A 臂；共享的只有 `ARM_RECORD_DI
 ```bash
 REWARD_ARM=b REWARD_TAU=0.2 \
 ARM_RECORD_DIR=/mount/checkpoints/cygnus/arm-records/spec89-tau0.2 \
-uv run poe train-rubric-rlcr
+uv run poe train-rspo
 ```
 
 非空 `REWARD_ARM` 时，launcher 会：
@@ -65,7 +65,7 @@ uv run poe train-rubric-rlcr
 
 留空 `REWARD_ARM` 的默认单运行会显式 `export CYGNUS_REWARD_SHAPE=paper` 并
 `unset CYGNUS_REWARD_TAU`。另外三个 launcher（`uv run poe train-grpo`、
-`uv run poe train-rlcr`、`uv run poe train-rubric-rlcr-async`）做同样的钉死，因此环境里
+`uv run poe train-rlcr`、`uv run poe train-rspo-async`）做同样的钉死，因此环境里
 残留的 `CYGNUS_REWARD_SHAPE=bimodal` 不会静默改变任何对照臂的奖励。
 
 ## 续跑规则
@@ -161,23 +161,23 @@ uv run cygnus audit health --run-dir "$RUN_DIR" --step 10 \
   τ），同样只报告；
 - 报告标题与首部标出臂与形状，健康曲线多出 gate mean 与低置信准确率两栏。
 
-## 打分段训练臂（`SCORING_ARM=rubric-rlcr-st`）
+## 打分段训练臂（`SCORING_ARM=rspo-st`）
 
-ADR-0008 新增并列臂 `rubric-rlcr-st`：打分段作为独立训练行进入共享 actor 更新，
+ADR-0008 新增并列臂 `RSPO-ST`：打分段作为独立训练行进入共享 actor 更新，
 按 question 与段类型分别成组计算 GRPO advantage，打分段以纯 Brier 项
-`1 − (o−q)²` 训练。旧 `rubric-rlcr` 臂与默认路径逐字不变。
+`1 − (o−q)²` 训练。旧 `RSPO` 臂与默认路径逐字不变。
 
 ```bash
-SCORING_ARM=rubric-rlcr-st \
-uv run poe train-rubric-rlcr
+SCORING_ARM=rspo-st \
+uv run poe train-rspo
 ```
 
-- `SCORING_ARM`：留空 = 旧 `rubric-rlcr` 臂；`rubric-rlcr-st` = 同步双段打分段训练臂。
+- `SCORING_ARM`：留空 = 旧 `RSPO` 臂；`rspo-st` = 同步双段打分段训练臂。
   其它取值直接 `exit 2`。该臂不能与 `REWARD_ARM`（`a` 或 `b`）、延迟打分
   （`CYGNUS_DEFERRED_SCORING` 非 0）组合，异步 launcher
-  （`uv run poe train-rubric-rlcr-async`）也直接拒绝它；这些组合在启动时明确失败，
+  （`uv run poe train-rspo-async`）也直接拒绝它；这些组合在启动时明确失败，
   不会回退到旧打分段推理。
-- 该臂钉死配方 `configs/verl/rubric-rlcr-st.yaml`、agent loop
+- 该臂钉死配方 `configs/verl/rspo-st.yaml`、agent loop
   `scoring_training_agent`（`configs/verl/scoring_training_agent_loop.yaml`）与
   manager class `cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager`。
   旧臂钉死 `cygnus.adapters.health.HealthAgentLoopManager`；full 模式拒绝任何其它
@@ -200,7 +200,7 @@ launcher 通过 `cygnus train provenance` 从 `cygnus.reward.reflective`
 - `RUBRIC_VERSION`：`ReflectiveRubric.VERSION`（当前 `reflective-v2`）；
 - `SCORING_PROMPT_HASH`：`ReflectiveRubric().template_hash()`（版本化 rubric 模板哈希）；
 - 打分段 system context 独立于解题段的 `gen` 协议；训练、训练同款评测与固定 checkpoint 对照逐字复用 `ReflectiveRubric` 的完整请求。
-- 新臂 `scoring_max_tokens=2048`；固定 checkpoint 对照的两种提示各使用相同 greedy 预算 2048。旧 `rubric-rlcr` 的 512 配置不变。
+- 新臂 `scoring_max_tokens=2048`；固定 checkpoint 对照的两种提示各使用相同 greedy 预算 2048。旧 `RSPO` 的 512 配置不变。
 - `SCORING_TEMPERATURE=0.7`、`SCORING_TOP_P=1.0`：打分段采样参数（非 greedy）；
 - `SCORING_LOSS_WEIGHT=1.0`：`λ`；
 - `SEGMENT_LOSS_MODE=joint_token_mean`；
@@ -233,7 +233,7 @@ uv run cygnus summarize scoring-costs \
     "$RUN_DIR/scoring_costs.json"
 ```
 
-训练结束时调用的 `cygnus report rubric-rlcr` 会读 `launch_env.txt` 的
+训练结束时调用的 `cygnus report rspo` 会读 `launch_env.txt` 的
 `SCORING_ARM`（缺失时回退到环境变量）：st 臂输出单独的 `report.json` / `report.md`，
 列出臂名、rubric 版本、prompt 哈希、segment 遥测路径与证据缺口（遥测缺失、无
 `update_plan` 记录、梯度范数缺失、奖励诊断为空、`pilot_validation_required` 等），

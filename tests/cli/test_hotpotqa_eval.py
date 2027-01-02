@@ -368,7 +368,7 @@ class HeldOutEvalServer:
         self.server = make_server("127.0.0.1", 0, handler)
         handler.server = self.server
         self.server.checkpoint = checkpoint
-        self.server.served_model = "rubric-rlcr"
+        self.server.served_model = "rspo"
         self.server.payloads = []
         self.server.lock = threading.Lock()
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -573,7 +573,7 @@ class TestHotpotqaEval(unittest.TestCase):
         dataset = contract.dataset_spec()
         settings = contract.generation_settings()
 
-        assert model.name == "rubric-rlcr"
+        assert model.name == "rspo"
         assert model.prompt_name == "gen"
         assert model.confidence_source == "rubric"
         assert model.model_id == str(tmp_path / "model")
@@ -621,7 +621,7 @@ class TestHotpotqaEval(unittest.TestCase):
                 "--base-url",
                 "http://127.0.0.1:8000/v1, http://127.0.0.1:8001/v1",
                 "--served-model",
-                "rubric-rlcr",
+                "rspo",
                 "--concurrency",
                 "32",
                 "--test-parquet",
@@ -636,7 +636,7 @@ class TestHotpotqaEval(unittest.TestCase):
                     "http://127.0.0.1:8000/v1",
                     "http://127.0.0.1:8001/v1",
                 ),
-                "rubric-rlcr",
+                "rspo",
                 fixture.checkpoint.resolve(),
             )
         ]
@@ -645,7 +645,7 @@ class TestHotpotqaEval(unittest.TestCase):
         model = captured["models"][0]
         dataset = captured["datasets"][0]
         settings = captured["settings"]
-        assert model.name == "rubric-rlcr"
+        assert model.name == "rspo"
         assert model.model_id == str(fixture.checkpoint.resolve())
         assert model.prompt_name == "gen"
         assert model.confidence_source == "rubric"
@@ -700,7 +700,7 @@ class TestHotpotqaEval(unittest.TestCase):
 
         with pytest.raises(SystemExit, match="different root"):
             HotpotQaEvalCommand(reader=RecordingRowsReader(TestRowFactory().rows())).run(
-                [str(fixture.runs_dir), "--served-model", "rubric-rlcr"]
+                [str(fixture.runs_dir), "--served-model", "rspo"]
             )
 
         assert called is False
@@ -897,7 +897,7 @@ class TestHotpotqaEval(unittest.TestCase):
                     "--base-url",
                     server.base_url,
                     "--served-model",
-                    "rubric-rlcr",
+                    "rspo",
                     "--concurrency",
                     "4",
                     "--test-parquet",
@@ -925,7 +925,7 @@ class TestHotpotqaEval(unittest.TestCase):
             assert metadata["checkpoint_dir"] == str(fixture.checkpoint.resolve())
             assert metadata["models"] == [
                 {
-                    "name": "rubric-rlcr",
+                    "name": "rspo",
                     "model_id": str(fixture.checkpoint.resolve()),
                     "prompt_name": "gen",
                     "confidence_source": "rubric",
@@ -959,7 +959,7 @@ class TestHotpotqaEval(unittest.TestCase):
             }
             assert metadata["concurrency"] == 4
             assert metadata["resume"] is True
-            assert summary["results"][0]["model"] == "rubric-rlcr"
+            assert summary["results"][0]["model"] == "rspo"
             assert summary["results"][0]["dataset"] == "HotPotQA-Modified"
             assert summary["results"][0]["n"] == 500
             assert summary["results"][0]["accuracy"] == pytest.approx(499 / 500)
@@ -1021,7 +1021,7 @@ class TestHotpotqaEval(unittest.TestCase):
                         "--base-url",
                         server.base_url,
                         "--served-model",
-                        "rubric-rlcr",
+                        "rspo",
                         "--concurrency",
                         "2",
                         "--test-parquet",
@@ -1067,7 +1067,7 @@ class TestHotpotqaEval(unittest.TestCase):
                 [
                     str(fixture.runs_dir),
                     "--base-url", server.base_url,
-                    "--served-model", "rubric-rlcr",
+                    "--served-model", "rspo",
                     "--dry-run",
                 ]
             )

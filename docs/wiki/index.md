@@ -26,11 +26,11 @@ tags: [wiki, index, research]
 | [research/calibration-surrogate-reward.md](research/calibration-surrogate-reward.md) | Calibration 场景下相较 Brier 更优的代理奖励：正确性锚定 Brier 族（对称 MSCR）的 Lean 形式化、准确率激励边界与 Cygnus 权重方向 |
 | [research/rlcr-accuracy-theorem-boundary.md](research/rlcr-accuracy-theorem-boundary.md) | RLCR 准确率与 Theorem 1 的边界：静态共同最优不等于有限训练后的准确率排序结论 |
 | [research/rlcr-upstream-metric-alignment.md](research/rlcr-upstream-metric-alignment.md) | 2026-12-11 核对：RLCR 上游源码指标实现与 Cygnus health/评测协议的对齐差异 |
-| [research/rubric-rlcr-st-segment-algebra.md](research/rubric-rlcr-st-segment-algebra.md) | ADR-0008 rubric-rlcr-st 分段训练代数的主张—定理记录（`SegmentTraining.lean` 与 ST-C13–ST-C19） |
+| [research/rspo-st-segment-algebra.md](research/rspo-st-segment-algebra.md) | ADR-0008 RSPO-ST 分段训练代数的主张—定理记录（`SegmentTraining.lean` 与 ST-C13–ST-C19） |
 | [research/spec-57-measurability.md](research/spec-57-measurability.md) | spec #57 可测性表（工单 #64，原 `proofs/docs/research/`）：固定运行产物的测量前提与证据不足边界 |
 | [research/spec-125-final-report.md](research/spec-125-final-report.md) | spec #125 最终审计报告（T6 / #131）：T1–T6 交付汇总与“保留奖励并修改估计器”方向及有限原型边界 |
 | [research/ticket-2-joint-policy.md](research/ticket-2-joint-policy.md) | T2 联合策略桥梁（工单 #127）：跨信息状态 `G`/`F` 的正确率倒排反例、Lean 证明与保留边界 |
-| [research/ticket-10-health-diagnosis-2026-12-11.md](research/ticket-10-health-diagnosis-2026-12-11.md) | T10 health checkpoint 诊断与后续实验设计（2026-12-11，固定运行 `rubric-rlcr-20261209-051727-d035c9c`） |
+| [research/ticket-10-health-diagnosis-2026-12-11.md](research/ticket-10-health-diagnosis-2026-12-11.md) | T10 health checkpoint 诊断与后续实验设计（2026-12-11，固定运行 `rspo-20261209-051727-d035c9c`） |
 | [research/verl-off-policy-correction.md](research/verl-off-policy-correction.md) | verl 的 off-policy correction（TIS/RS）与异步训练模式的文档事实整理（2026-12-06 查） |
 | [research/verl-server-facts.md](research/verl-server-facts.md) | verl 服务器事实核对（2026-12-07）：verl-das 0.9.0 配置键、reward 接口、异步权重与 DCU 适配限制 |
 

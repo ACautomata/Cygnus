@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from types import ModuleType
 from typing import Any, Optional
 ROOT = Path(__file__).resolve().parents[2]
-ST_CONFIG = ROOT / 'configs' / 'verl' / 'rubric-rlcr-st.yaml'
+ST_CONFIG = ROOT / 'configs' / 'verl' / 'rspo-st.yaml'
 
 @dataclass
 class SegmentPolicyTestConfig:
@@ -99,7 +99,7 @@ class TestVerlPlugin(unittest.TestCase):
         plugin.install('0.9.0')
         assert 'verl.workers.utils.losses' not in callbacks
         assert 'verl.workers.config.optimizer' in callbacks
-        monkeypatch.setenv('CYGNUS_SCORING_ARM', 'rubric-rlcr-st')
+        monkeypatch.setenv('CYGNUS_SCORING_ARM', 'rspo-st')
         with pytest.raises(ValueError):
             plugin.install('0.9.0')
         monkeypatch.setenv('CYGNUS_SEGMENT_LOSS_MODE', 'joint_token_mean')

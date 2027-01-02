@@ -1,4 +1,4 @@
-# Frontier：rubric-RLCR 估计器与机制层定理包
+# Frontier：RSPO 估计器与机制层定理包
 
 本包是 `cygnus/` 生产代码里 Microscopium `@check` 装饰器所绑定命题的 Lean 4 证明。
 整个 Lean 项目共 15 个 `.lean` 文件：13 个保留模块、1 个独立研究审计模块

@@ -17,7 +17,7 @@ tags: [gaps, hypotheses, experiment-design, comparison]
 | G2 | 消融缺失 | 只比较 Brier 与 log 两种 proper scoring rule；未测试其它有界 proper scoring rule（如 spherical）与判定型/双峰奖励形状 | §3、附录 log vs Brier | 在相同训练配方下多臂对比即可检验 |
 | G3 | 论文未说明 | 未报告低置信分桶的准确率与高/低估两个方向的错误率；未检查 Brier 形状是否惩罚「做对但低置信」 | 图置信度直方图仅定性描述；CommonsenseQA/GSM8K 上 RLCR ECE 不占优 | 从保存的 confidence/outcome 计算分桶准确率即可检验 |
 | G4 | 理论边界 | Theorem 1 是静态期望结论，证明假设可微与 Savage–Dawid 表示，未考虑参数更新、GRPO 组内中心化、采样方差与任务难度非平稳 | 附录 Proof of Theorem 1，tex L1371–1510 | 可构造反例/数值实验或形式化验证 |
-| G5 | 与工程冲突 | 论文 always-on 的 `<analysis>`/`<confidence>` 协议改变输出协议；Cygnus rubric-rlcr 用按需打分段，二者训练路径与 token 成本不同 | ADR-0005、ADR-0001 | 实验上需分离协议差异 |
+| G5 | 与工程冲突 | 论文 always-on 的 `<analysis>`/`<confidence>` 协议改变输出协议；Cygnus RSPO 用按需打分段，二者训练路径与 token 成本不同 | ADR-0005、ADR-0001 | 实验上需分离协议差异 |
 | G6 | 消融缺失 | SFT+RLCR 的 OOD 准确率崩塌只用一行 prompt 的临时修复，未系统比较 KL 正则、多样 RL 数据、SFT 数据规模 | 附录 Analyzing SFT+RLCR | 可直接做对照臂 |
 | G7 | 论文与代码不一致 | warmup ratio 论文 0.1，官方 Hotpot 配置 0.05、Math 配置 0.20（且数学 `lr_scheduler_type: linear`）；epoch 论文写 1，官方 math 配置 0.5 | tex L1614–1617 vs `configs/Qwen-7B/*/RLCR.yaml` | 按配置重跑即可对齐 |
 | G8 | 文本笔误 | Long RLCR Prompt 的 LaTeX 文本中格式串为 `</analysis> <analysis>`，与正确顺序不符；官方 `system_prompts.py` 为 `</answer> <analysis>` | tex L1708 与 `system_prompts.py` | 对照代码确认 |
@@ -34,7 +34,7 @@ tags: [gaps, hypotheses, experiment-design, comparison]
 - **指标**：Acc、AUROC、Brier、ECE、组内置信度众数占比、低置信分桶准确率、解析失败率。
 - **预注册预期**：`λ=0` 在 toy arm 式低置信环境或 Hotpot 上学到低置信错误答案（准确率塌到 ~0）；`λ≥0.25` 保持非退化；存在阈值 λ*。
 - **中止线**：任一臂训练 20 步内组内置信度方差 < 0.01 或 accuracy 掉到 0 且不恢复，即中止该臂并记录。
-- **需改动文件**：`cygnus/reward/shape.py`（加入可配置 λ 的形状/参数）、`cygnus/reward/model.py`（`RewardConfig` 新字段）、`configs/verl/rubric-rlcr.yaml` 或独立臂配方；测试 `tests/reward/test_shape.py`。
+- **需改动文件**：`cygnus/reward/shape.py`（加入可配置 λ 的形状/参数）、`cygnus/reward/model.py`（`RewardConfig` 新字段）、`configs/verl/rspo.yaml` 或独立臂配方；测试 `tests/reward/test_shape.py`。
 
 ### H2（gap=0.31）：判定型/双峰奖励能否提升 AUROC 与决策质量
 
@@ -44,7 +44,7 @@ tags: [gaps, hypotheses, experiment-design, comparison]
 - **指标**：尽量复用 `GLOSSARY.md` 的**校准指标**定义 + 判定型**置信度双峰**（两簇各自与目标值对齐）；以 AUROC 与分桶准确率为报告量；不把 Brier/ECE 当成 bimodal 目标的改进。
 - **预注册预期**：双峰臂 AUROC 可能不降或略升，置信度分布明显双峰；低置信分桶（~0.35 以下）准确率可能受危害区影响（ADR-0007 危害区边界 q≈0.3530）。
 - **中止线**：pilot 必须带低置信分桶准确率中止线（ADR-0007）；若双峰臂低置信分桶准确率显著低于 paper 臂或训练 20 步内出现置信度坍缩，停止该 τ。
-- **需改动文件**：已存在 `cygnus/reward/shape.py`、`TwoArmRecipes`、`scripts/launch_rubric_rlcr_cygnus.sh`（`REWARD_ARM=b`）；只需运行与记录。
+- **需改动文件**：已存在 `cygnus/reward/shape.py`、`TwoArmRecipes`、`scripts/launch_rspo_cygnus.sh`（`REWARD_ARM=b`）；只需运行与记录。
 
 ### H1（gap=0.21）：OOD 绝对校准仍差（ECE 0.21）与低置信分桶
 
@@ -54,7 +54,7 @@ tags: [gaps, hypotheses, experiment-design, comparison]
 - **指标**：OOD 6 数据集平均 ECE/Brier/AUROC、分数据集分层、低置信分桶准确率、组内置信度分布熵。
 - **预注册预期**：OOD ECE 低于 0.21，但分布内 ECE 可能上升；CommonsenseQA 的 ECE 不恶化是必要条件。
 - **中止线**：OOD 准确率相对基线下降 > 1 个百分点即中止；低置信分桶准确率 < 随机水平（按数据集）即中止。
-- **需改动文件**：`cygnus/reward/rubric.py`（prompt 或 rubric 不直接改；探索策略在 `configs/verl/*.yaml`），`scripts/launch_rubric_rlcr_cygnus.sh`（如需新臂环境变量）。
+- **需改动文件**：`cygnus/reward/rubric.py`（prompt 或 rubric 不直接改；探索策略在 `configs/verl/*.yaml`），`scripts/launch_rspo_cygnus.sh`（如需新臂环境变量）。
 
 ### H3（gap=0.087）：SFT+RLCR 的 OOD 准确率崩塌修复
 

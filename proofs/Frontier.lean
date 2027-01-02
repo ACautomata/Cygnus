@@ -13,7 +13,7 @@ import Frontier.Audit.SegmentTraining
 import Frontier.Audit.PromptComparison
 import Frontier.Audit.CalibrationSurrogate
 
-/-! # Frontier — umbrella module for the rubric-RLCR proof package.
+/-! # Frontier — umbrella module for the RSPO proof package.
 
 Imports the thirteen leaf modules carrying the 55 `@check`-bound theorems plus the
 standalone calibration-surrogate audit module (`Audit/CalibrationSurrogate`, 13 unbound

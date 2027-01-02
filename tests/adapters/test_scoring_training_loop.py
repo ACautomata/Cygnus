@@ -1,4 +1,4 @@
-"""The synchronous dual-segment rollout of the rubric-rlcr-st arm."""
+"""The synchronous dual-segment rollout of the rspo-st arm."""
 
 import asyncio
 from dataclasses import dataclass, field
@@ -244,7 +244,7 @@ class TestScoringTrainingLoop(unittest.TestCase):
         assert GOLD_ANSWER not in sent[1]["content"]
         assert output.extra_fields["scoring_prompt_hash"] == request.prompt_hash
         assert output.extra_fields["rubric_version"] == ReflectiveRubric.VERSION
-        assert output.extra_fields["scoring_arm"] == "rubric-rlcr-st"
+        assert output.extra_fields["scoring_arm"] == "rspo-st"
 
     def test_scoring_request_ignores_the_solve_protocol_system_prompt(self):
         loop, _, _, tokenizer = Harness().make()
@@ -367,7 +367,7 @@ class TestScoringTrainingLoop(unittest.TestCase):
         assert solve.response_ids == (2, 3, 4)
         assert solve.old_logprobs == (-0.1, -0.2, -0.3)
         assert output.extra_fields["rubric_version"] == ReflectiveRubric.VERSION
-        assert output.extra_fields["scoring_arm"] == "rubric-rlcr-st"
+        assert output.extra_fields["scoring_arm"] == "rspo-st"
 
     def test_construction_rejects_bimodal_and_deferred_scoring_environment(self):
         monkeypatch = pytest.MonkeyPatch()

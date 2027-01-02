@@ -1,6 +1,6 @@
 import Mathlib
 
-/-! # rubric-rlcr-st: finite prompt-comparison reporting rules: shared outcome, parse
+/-! # RSPO-ST: finite prompt-comparison reporting rules: shared outcome, parse
 counts, quantile index, review triggers; lexical overlap is a proxy, not semantic grounding. -/
 namespace Frontier
 
