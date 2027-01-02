@@ -117,8 +117,8 @@
       "confidence_source": "reask"
     },
     {
-      "name": "rubric-rlcr",
-      "model_id": "local/rubric-rlcr-checkpoint",
+      "name": "rspo",
+      "model_id": "local/rspo-checkpoint",
       "prompt_name": "gen",
       "confidence_source": "rubric"
     }

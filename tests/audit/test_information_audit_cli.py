@@ -138,7 +138,7 @@ class TestInformationAuditCli(unittest.TestCase):
         assert report["input_sha256"]
         assert len(report["input_sha256"]) == 64
         assert report["software"]["python_version"]
-        assert report["software"]["package_version"] == "0.1.0"
+        assert report["software"]["package_version"] == "0.2.0"
         assert report["software"]["lean_toolchain"] == "leanprover/lean4:v4.36.0"
 
         semantics = report["semantics"]

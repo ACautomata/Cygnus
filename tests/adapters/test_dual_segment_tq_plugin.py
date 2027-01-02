@@ -333,7 +333,7 @@ class TestDualSegmentTqPlugin3(unittest.TestCase):
         assert result is None
 
         RecordingDualSegmentAdapter.calls = []
-        monkeypatch.setenv("CYGNUS_SCORING_ARM", "rubric-rlcr-st")
+        monkeypatch.setenv("CYGNUS_SCORING_ARM", "rspo-st")
         monkeypatch.setattr(integration, "DualSegmentAgentLoopWorker", RecordingDualSegmentAdapter)
         integration.CygnusPlugin.worker(types.SimpleNamespace(**namespace))
         output = object()

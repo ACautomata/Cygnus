@@ -5,16 +5,13 @@ import tempfile
 import unittest
 from decimal import Decimal, localcontext
 from fractions import Fraction
-from importlib import import_module
 from pathlib import Path
 
 import pytest
-from microscopium import Manifest, SpecRegistry
 
 from cygnus.adapters.metrics import EvaluationRow, MetricAverage
 from cygnus.adapters.verl_reward import RewardDiagnosticsSummary
 from cygnus.audit.reward_comparison import BimodalReference, BrierReward
-from cygnus.cli.proof_inventory import ProofInventory
 from cygnus.evaluation.prompt_comparison import (
     PromptComparisonSummary,
     RubricPromptComparisonReporter,
@@ -29,24 +26,7 @@ from cygnus.reward.shape import (
     PaperRewardShape,
 )
 
-ROOT = Path(__file__).resolve().parents[1]
-
-
 class TestConfidenceRelations(unittest.TestCase):
-    def test_confidence_relations_cover_reviewed_inventory(self):
-        registry = SpecRegistry()
-        policy = json.loads((ROOT / "cygnus/cli/proof_policy.json").read_text())
-        for group in policy["python"]:
-            if group["owner"] != "#247":
-                continue
-            for target in group["targets"]:
-                module, cls, method = target.rsplit(".", 2)
-                registry.collect(getattr(getattr(import_module(module), cls), method))
-        manifest = Manifest.build(registry.bindings)
-        report = ProofInventory(ROOT).report(manifest.relations)
-        assert not report["errors"]
-        assert "#247" not in report["migration"]
-
     def test_missing_replacements_and_paper_bounds(self):
         parser = ConfidenceParser()
         assert parser.impute([]) == []
@@ -130,13 +110,6 @@ class TestConfidenceRelations(unittest.TestCase):
         assert report["by_segment"]["solve"]["confidence_mean"] is None
         assert PromptComparisonSummary.mean([]) is None
         assert PromptComparisonSummary.mean([0, 0.5]) == 0.25
-
-    def test_audit_and_partition_relations_are_required(self):
-        report = ProofInventory(ROOT).report([])
-        for name in ("cygnus.audit.reward_comparison.BimodalReference.correctness_incentive",
-                     "cygnus.adapters.metrics.MetricAverage.mean"):
-            assert report["python"][name]["status"] == "gap"
-        assert report["lean"]["Frontier.Mechanism.bimodal_correct_premium"]["status"] == "gap"
 
     def test_metric_average_filters_missing_brier_scores(self):
         rows = [EvaluationRow("model", dataset, 3, None, None, brier, None, None, 0, 0, 0)

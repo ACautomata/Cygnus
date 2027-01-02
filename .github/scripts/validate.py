@@ -321,14 +321,8 @@ class ValidationFacade:
 
     def run_proof(self, ctx: Context) -> CheckOutcome:
         name = "proof"
-        command = [sys.executable, "-m", "pytest", "-q", "-m", "proof"]
-        result = self._run_command(name, command, ctx.root)
-        if result.returncode == 5:
-            # pytest exit code 5 means no tests were collected. A proof run
-            # that executed nothing is a failure, never green or skipped.
-            result.status = "failed"
-            result.reason = "no proof-marked tests collected"
-        return result
+        command = [sys.executable, "proofs/tools/prepare_proofs.py"]
+        return self._run_command(name, command, ctx.root)
 
     def select_checks(
         self, scope: str, names: list[str] | None

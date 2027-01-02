@@ -1,4 +1,4 @@
-"""The rubric-rlcr-st arm's configuration and trajectory value objects."""
+"""The rspo-st arm's configuration and trajectory value objects."""
 
 import unittest
 import pytest
@@ -17,11 +17,11 @@ PRODUCTION_PATH = "cygnus/reward/scoring_arm.py"
 
 class TestScoringArm(unittest.TestCase):
 
-    def test_config_defaults_match_the_rubric_rlcr_st_arm(self):
+    def test_config_defaults_match_the_rspo_st_arm(self):
         config = ScoringTrainingConfig()
 
-        assert ARM_NAME == "rubric-rlcr-st"
-        assert config.arm_name == "rubric-rlcr-st"
+        assert ARM_NAME == "rspo-st"
+        assert config.arm_name == "rspo-st"
         assert config.scoring_temperature == 0.7
         assert config.scoring_top_p == 1.0
         assert config.scoring_loss_weight == 1.0
@@ -34,7 +34,7 @@ class TestScoringArm(unittest.TestCase):
         config = ScoringTrainingConfig()
 
         assert config.provenance() == {
-            "arm": "rubric-rlcr-st",
+            "arm": "rspo-st",
             "rubric_version": ReflectiveRubric.VERSION,
             "prompt_hash": ReflectiveRubric().template_hash(),
             "scoring_temperature": 0.7,
@@ -73,7 +73,7 @@ class TestScoringArm(unittest.TestCase):
             {"scoring_temperature": 0.8},
             {"scoring_top_p": 0.9},
             {"scoring_loss_weight": 0.5},
-            {"arm_name": "rubric-rlcr"},
+            {"arm_name": "rspo"},
         ]:
             with self.subTest(overrides=overrides):
                 with pytest.raises(ValueError):
@@ -83,7 +83,7 @@ class TestScoringArm(unittest.TestCase):
         prompt_hash = ReflectiveRubric().template_hash()
         config = ScoringTrainingConfig.from_environment(
             {
-                "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
+                "CYGNUS_SCORING_ARM": "rspo-st",
                 "CYGNUS_RUBRIC_VERSION": ReflectiveRubric.VERSION,
                 "CYGNUS_SCORING_PROMPT_HASH": prompt_hash,
                 "CYGNUS_SCORING_TEMPERATURE": "0.7",

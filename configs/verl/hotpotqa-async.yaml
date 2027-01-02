@@ -1,4 +1,4 @@
-# hotpotqa-async preset: the fixed HotPotQA-Modified rubric-rlcr full recipe.
+# hotpotqa-async preset: the fixed HotPotQA-Modified RSPO full recipe.
 #
 # One epoch over the 20,000-row training split with drop_last gives
 # 20,000 // 64 = 312 optimizer steps. The solve prompt is 3072 tokens and the

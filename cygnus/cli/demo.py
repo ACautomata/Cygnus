@@ -18,7 +18,7 @@ from cygnus.reward.model import (
 )
 from cygnus.reward.scorer import Scorer
 
-DEFAULT_ROLLOUTS = "examples/rubric-rlcr-rollouts.jsonl"
+DEFAULT_ROLLOUTS = "examples/rspo-rollouts.jsonl"
 DEFAULT_SCORER = "examples/scripted-scorer.json"
 
 
@@ -41,7 +41,7 @@ class DemoCommand:
 
     def build_parser(self) -> argparse.ArgumentParser:
         parser = argparse.ArgumentParser(
-            description="Score rollouts with the rubric-rlcr reward entry."
+            description="Score rollouts with the RSPO reward entry."
         )
         parser.add_argument("--rollouts", default=DEFAULT_ROLLOUTS)
         parser.add_argument("--scorer", default=DEFAULT_SCORER)

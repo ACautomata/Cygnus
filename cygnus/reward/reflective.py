@@ -1,6 +1,6 @@
 """The versioned reflective rubric and the scoring training gate.
 
-``ReflectiveRubric`` owns the rubric-rlcr-st scoring request: one system
+``ReflectiveRubric`` owns the RSPO-ST scoring request: one system
 context owned by the rubric plus one user message. The user message carries
 the original question, the complete solve segment, the four reflective checks, and the output protocol. The
 request is versioned and hashed so training and evaluation can identify the

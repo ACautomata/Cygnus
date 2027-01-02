@@ -38,7 +38,7 @@ class PaperComparisonCommand:
             metavar="MODEL=SUMMARY_JSON",
             help=(
                 "full one-model evaluation summary; repeat for RLCR-math, "
-                "RLVR-math, and optionally rubric-rlcr"
+                "RLVR-math, and optionally RSPO"
             ),
         )
         parser.add_argument(
@@ -51,7 +51,7 @@ class PaperComparisonCommand:
             default=None,
             metavar="REPORT_JSON",
             help=(
-                "T10 run report.json (from cygnus report rubric-rlcr); "
+                "T10 run report.json (from cygnus report rspo); "
                 "required for the T11 cross-stack conclusion"
             ),
         )

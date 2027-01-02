@@ -3,6 +3,11 @@ version = "0.1.0"
 defaultTargets = ["Frontier"]
 
 [[require]]
+name = "brownian-motion"
+git = "https://github.com/RemyDegenne/brownian-motion.git"
+rev = "8fd8dc52830cdd07cf9cc8eadd533e284425fa6f"
+
+[[require]]
 name = "mathlib"
 scope = "leanprover-community"
 rev = "v4.36.0"

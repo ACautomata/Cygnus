@@ -15,7 +15,7 @@ import unittest
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[2]
-RECIPE = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
+RECIPE = ROOT / "configs" / "verl" / "rspo.yaml"
 MODEL = "/mnt/models/qwen2.5-math-7b"
 DATA = "/mnt/data/big-math-digits-tabc"
 

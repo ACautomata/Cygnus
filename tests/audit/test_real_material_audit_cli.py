@@ -73,7 +73,7 @@ class TestRealMaterialAuditCli(unittest.TestCase):
         assert report["declaration_sha256"] != report["input_sha256"]
 
         assert report["software"]["python_version"]
-        assert report["software"]["package_version"] == "0.1.0"
+        assert report["software"]["package_version"] == "0.2.0"
         assert report["software"]["lean_toolchain"] == "leanprover/lean4:v4.36.0"
         assert report["software"]["mathlib_rev"]
 

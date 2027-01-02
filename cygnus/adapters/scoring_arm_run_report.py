@@ -1,7 +1,7 @@
-"""Generate report.json and report.md for a rubric-rlcr training run.
+"""Generate report.json and report.md for a RSPO training run.
 
-The old rubric-rlcr arm keeps its three acceptance criteria. A run frozen with
-``SCORING_ARM=rubric-rlcr-st`` gets the scoring-gradient arm report instead:
+The old RSPO arm keeps its three acceptance criteria. A run frozen with
+``SCORING_ARM=rspo-st`` gets the scoring-gradient arm report instead:
 arm provenance (rubric version, prompt hash, scoring sampling, loss weight),
 the segment telemetry path, and the evidence gaps that remain until the
 training pilot validates the joint segment loss integration.
@@ -18,7 +18,7 @@ from typing import Any, Mapping
 
 @dataclass(frozen=True)
 class ScoringArmReport:
-    """The machine-readable report of one rubric-rlcr-st run."""
+    """The machine-readable report of one RSPO-ST run."""
 
     run_name: str
     scoring_arm: str
@@ -57,9 +57,9 @@ class ScoringArmReport:
 
 
 class ScoringArmRunReport:
-    """Builds and writes the report of a rubric-rlcr-st run directory."""
+    """Builds and writes the report of a RSPO-ST run directory."""
 
-    ARM_NAME = "rubric-rlcr-st"
+    ARM_NAME = "rspo-st"
     TELEMETRY_FILE = "segment_update_telemetry.jsonl"
     PILOT_INTEGRATION = "pilot_validation_required"
     REWARD_DIAGNOSTICS_GLOB = "segment-reward-diagnostics-*.jsonl"
@@ -282,7 +282,7 @@ class ScoringArmRunReport:
         diagnostics = report.reward_diagnostics
         diagnostics_dir = Path(diagnostics["directory"])
         lines = [
-            "# rubric-rlcr-st 运行报告",
+            "# RSPO-ST 运行报告",
             "",
             f"- 运行名：`{report.run_name}`",
             f"- 臂：`{report.scoring_arm}`",
@@ -295,7 +295,7 @@ class ScoringArmRunReport:
             f"- segment loss 模式：`{report.segment_loss_mode or '未记录'}`",
             f"- segment loss 集成状态：`{report.segment_loss_integration or '未记录'}`",
             "",
-            "本报告不套用旧 rubric-rlcr 臂的判据；同预算对照与模式 1/2 判据由八集评测与配对置信度报告给出。",
+            "本报告不套用旧 RSPO 臂的判据；同预算对照与模式 1/2 判据由八集评测与配对置信度报告给出。",
             "",
             "## 运行产物",
             "",

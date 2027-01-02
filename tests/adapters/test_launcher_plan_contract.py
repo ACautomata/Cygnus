@@ -32,7 +32,7 @@ import pytest
 from cygnus.adapters.verl_config import GrpoRecipe
 
 ROOT = Path(__file__).resolve().parents[2]
-RECIPE_PATH = ROOT / "configs" / "verl" / "rubric-rlcr.yaml"
+RECIPE_PATH = ROOT / "configs" / "verl" / "rspo.yaml"
 SHAPE_OVERRIDE = "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_SHAPE"
 TAU_OVERRIDE = "+ray_kwargs.ray_init.runtime_env.env_vars.CYGNUS_REWARD_TAU"
 
@@ -184,7 +184,7 @@ class PlanRunner:
             run_name=run_name,
         )
         result = subprocess.run(
-            [sys.executable, "-m", "cygnus.cli", "train", "rubric-rlcr"],
+            [sys.executable, "-m", "cygnus.cli", "train", "rspo"],
             env=env,
             capture_output=True,
             text=True,

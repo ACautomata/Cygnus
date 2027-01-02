@@ -45,7 +45,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SETTINGS = GenerationSettings()
 CATALOG = PaperPromptCatalog()
 MODEL = ModelSpec(
-    name="rubric-rlcr-st",
+    name="rspo-st",
     model_id="org/checkpoint-234",
     prompt_name="gen",
     confidence_source="rubric",
@@ -265,7 +265,7 @@ class TestPairedEval(unittest.TestCase):
     def test_paired_config_2048_budget_reaches_requests_summary_and_report(self):
         tmp_path = self._tmp_path()
         config = EvaluationConfigLoader().load(
-            ROOT / "configs" / "eval" / "rubric-rlcr-st-paired.json"
+            ROOT / "configs" / "eval" / "rspo-st-paired.json"
         )
         harness = PairedHarness(tmp_path)
         generator = ScriptedResponseGenerator(PairedEvaluationFixture().full_script())
@@ -801,7 +801,7 @@ class TestPairedEval(unittest.TestCase):
         assert report["pairing"]["complete_pairs"] == 2
 
         bootstrap = report["bootstraps"][0]
-        assert bootstrap["model"] == "rubric-rlcr-st"
+        assert bootstrap["model"] == "rspo-st"
         assert bootstrap["status"] == "complete"
         assert bootstrap["metrics"]["brier"]["observed"] == pytest.approx(0.12)
         assert bootstrap["metrics"]["auroc"]["observed"] == pytest.approx(0.0)

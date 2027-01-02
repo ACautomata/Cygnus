@@ -216,7 +216,7 @@ class SavedTrainingSolveImporter:
                 f"saved training launch environment is missing {missing!r}"
             )
         expected = {
-            "SCORING_ARM": "rubric-rlcr-st",
+            "SCORING_ARM": "rspo-st",
             "ST_PILOT": "1",
             "ST_GRADIENT_PILOT": "1",
             "SEGMENT_LOSS_MODE": "joint_token_mean",

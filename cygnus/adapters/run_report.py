@@ -1,4 +1,4 @@
-"""Generate an auditable report from one rubric-rlcr run directory."""
+"""Generate an auditable report from one RSPO run directory."""
 
 from __future__ import annotations
 
@@ -360,7 +360,7 @@ class EvaluationEvaluator:
                 errors.append(f"评测 {key} 应为 {expected}。")
         try:
             self.protocol_rules.resolve_max_model_len(
-                "rubric-rlcr",
+                "rspo",
                 metadata,
                 summary_sha256,
                 self.protocol_evidence,
@@ -368,13 +368,13 @@ class EvaluationEvaluator:
         except ValueError as error:
             errors.append(str(error))
         try:
-            self.protocol_rules.validate_judge("rubric-rlcr", metadata)
+            self.protocol_rules.validate_judge("rspo", metadata)
         except ValueError as error:
             errors.append(str(error))
         models = [
             dict(model)
             for model in metadata.get("models") or []
-            if model.get("name") == "rubric-rlcr"
+            if model.get("name") == "rspo"
         ]
         if len(models) != 1 or models[0].get("confidence_source") != "rubric":
             errors.append("评测模型或 rubric 置信度来源不匹配。")
@@ -478,7 +478,7 @@ class HealthCurveWriter:
             f'<svg xmlns="http://www.w3.org/2000/svg" width="960" '
             f'height="{height}" viewBox="0 0 960 {height}">',
             f'<rect width="960" height="{height}" fill="white"/>',
-            '<text x="30" y="28" font-family="sans-serif" font-size="18">rubric-rlcr scorer health</text>',
+            '<text x="30" y="28" font-family="sans-serif" font-size="18">RSPO scorer health</text>',
         ]
         for index, (key, label) in enumerate(metrics):
             x = 45 + (index % 2) * self.PANEL_WIDTH
@@ -593,7 +593,7 @@ class RunReportWriter:
         shape = AcceptanceEvaluator.reward_shape(report.environment)
         arm = report.environment.get("REWARD_ARM") or ""
         lines = [
-            f"# rubric-rlcr 主实验运行报告{self._arm_label(report)}",
+            f"# RSPO 主实验运行报告{self._arm_label(report)}",
             "",
             f"- 运行名：`{report.run_name}`",
             f"- 模式：`{report.experiment_mode}`",

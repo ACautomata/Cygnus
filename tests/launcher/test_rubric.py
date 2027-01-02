@@ -78,7 +78,7 @@ class TestRubricLauncher(unittest.TestCase):
                 deployment,
                 PRECHECK_ONLY="1",
                 EXPERIMENT_MODE="st-pilot",
-                SCORING_ARM="rubric-rlcr-st",
+                SCORING_ARM="rspo-st",
             )
             assert RubricLauncher(host).run(env) == 0
             assert "PRECHECK PILOT: st_pilot=1 gradient_pilot=1" in _stdout.getvalue()
@@ -95,8 +95,8 @@ class TestRubricLauncher(unittest.TestCase):
     def test_training_and_report(self):
         for mode, arm, batch, steps, status in [
             ("full", "", "64", "234", 0),
-            ("full", "rubric-rlcr-st", "128", "234", 7),
-            ("st-pilot", "rubric-rlcr-st", "2", "1", 0),
+            ("full", "rspo-st", "128", "234", 7),
+            ("st-pilot", "rspo-st", "2", "1", 0),
         ]:
             with self.subTest(mode=mode, arm=arm, batch=batch, steps=steps, status=status):
                 deployment = self._deployment()
@@ -162,7 +162,7 @@ class TestRubricLauncher(unittest.TestCase):
                 else:
                     assert "CYGNUS_SCORING_ARM" not in env
                     assert "CYGNUS_SEGMENT_LOSS_MODE" not in env
-                assert host.calls[-1][0][-3:] == ["report", "rubric-rlcr", str(run)]
+                assert host.calls[-1][0][-3:] == ["report", "rspo", str(run)]
                 assert [
                     call[0][call[0].index("summarize") + 1]
                     for call in host.calls
@@ -238,8 +238,8 @@ class TestRubricLauncher(unittest.TestCase):
     def test_health_scoring_budget_contract_defaults_to_2048(self):
         for mode, arm in [
             ("full", ""),
-            ("full", "rubric-rlcr-st"),
-            ("st-pilot", "rubric-rlcr-st"),
+            ("full", "rspo-st"),
+            ("st-pilot", "rspo-st"),
         ]:
             with self.subTest(mode=mode, arm=arm):
                 deployment = self._deployment()
@@ -295,7 +295,7 @@ class TestRubricLauncher(unittest.TestCase):
                 volume = Path(deployment["PROJECT_ROOT"])
                 settings = {**deployment, "PLAN_ONLY": "1", key: value}
                 with patch.dict(os.environ, settings, clear=False):
-                    assert main(["train", "rubric-rlcr"]) == 2
+                    assert main(["train", "rspo"]) == 2
                     assert not list((volume / "ckpt").iterdir())
 
     def test_real_launch_refuses_dirty_source(self):

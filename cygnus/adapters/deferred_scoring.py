@@ -1,4 +1,4 @@
-"""Delayed rubric scoring for asynchronous rubric-rlcr training.
+"""Delayed rubric scoring for asynchronous RSPO training.
 
 In ``colocate_async`` the rollout engine generates trajectories while the
 trainer updates the policy. A trajectory can therefore come from an older

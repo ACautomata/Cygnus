@@ -77,7 +77,7 @@ FULL_SAVE_STEPS = HotpotQaLaunchPolicy().experiment.scale("full").save_steps
 SMOKE_SAVE_STEPS = HotpotQaLaunchPolicy().experiment.scale("smoke").save_steps
 HELD_OUT_DATASET = "HotPotQA-Modified"
 HELD_OUT_COUNT = HotpotQaInputContract.TEST_COUNT
-HELD_OUT_EXPECTED_MODEL = "rubric-rlcr"
+HELD_OUT_EXPECTED_MODEL = "rspo"
 MISSING_ARTIFACT_TEXT = "产物缺失"
 
 

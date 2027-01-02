@@ -56,7 +56,7 @@ class OverlongPenalty:
         exceed_len = response_length - expected_len
         penalty = min(-exceed_len / buffer_len * penalty_factor, 0)
 
-    The rubric-rlcr manager replaces verl's DAPO reward manager, so it reads
+    The RSPO manager replaces verl's DAPO reward manager, so it reads
     the same ``reward.reward_kwargs`` keys and applies the same adjustment.
     A missing or disabled configuration leaves every reward unchanged.
     """
@@ -146,7 +146,7 @@ class RolloutRowIdentity:
 
 
 class SegmentRowFields(NamedTuple):
-    """The rubric-rlcr-st segment facts carried by one expanded row."""
+    """The RSPO-ST segment facts carried by one expanded row."""
 
     tool_extra_fields: Mapping[str, Any]
     segment_type: SegmentType | None = None
@@ -451,7 +451,7 @@ class RewardDiagnosticsLog:
 
 
 class SegmentRewardDiagnosticsLog:
-    """Append-only per-row reward diagnostics of the rubric-rlcr-st arm.
+    """Append-only per-row reward diagnostics of the RSPO-ST arm.
 
     The st arm expands each rollout into one solve row and one scoring row,
     each with its own reward contract, so its rows are written to a separate
@@ -462,7 +462,7 @@ class SegmentRewardDiagnosticsLog:
     """
 
     FILE_PREFIX = "segment-reward-diagnostics-"
-    ARM_NAME = "rubric-rlcr-st"
+    ARM_NAME = "rspo-st"
 
     def __init__(self, path: Path | None) -> None:
         self.path = Path(path) if path is not None else None
@@ -802,7 +802,7 @@ class RewardDiagnosticsSummary:
     def _segment_summary(
         self, rows: Sequence[Mapping[str, Any]]
     ) -> dict[str, dict[str, object]]:
-        """Per-segment statistics of the rubric-rlcr-st diagnostics rows."""
+        """Per-segment statistics of the RSPO-ST diagnostics rows."""
         segment_types = sorted(
             {
                 str(row["segment_type"])
@@ -1092,7 +1092,7 @@ class RewardExtraInfo:
     def segment_fields(
         self, routed: RoutedSegmentReward, overlong_penalty: float = 0.0
     ) -> dict[str, object]:
-        """Map one rubric-rlcr-st segment reward to the same contract."""
+        """Map one RSPO-ST segment reward to the same contract."""
         return self._contract(
             reward=float(routed.reward),
             format_flag=routed.accepted,
@@ -1148,7 +1148,7 @@ class RewardExtraInfo:
 
 
 class SegmentRewardHandler:
-    """Routes one expanded rubric-rlcr-st row to its segment reward contract."""
+    """Routes one RSPO-ST row to its segment reward contract."""
 
     def __init__(
         self,

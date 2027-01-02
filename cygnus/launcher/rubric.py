@@ -176,7 +176,7 @@ class RubricLauncher:
                 raise ValueError(f"set {key} to the external mount")
         project = e.get("PROJECT_ROOT") or str(root.parent)
         pilot = e.get("EXPERIMENT_MODE") == "st-pilot"
-        st = v["SCORING_ARM"] == "rubric-rlcr-st"
+        st = v["SCORING_ARM"] == "rspo-st"
         manager = (
             "cygnus.adapters.dual_segment_training.DualSegmentAgentLoopManager"
             if st
@@ -232,7 +232,7 @@ class RubricLauncher:
             RECIPE_PATH=str(
                 root
                 / "configs/verl"
-                / ("rubric-rlcr-st.yaml" if st else "rubric-rlcr.yaml")
+                / ("rspo-st.yaml" if st else "rspo.yaml")
             ),
             EXPERIMENT_MODE="full",
             VERL_DAS_ROOT=f"{project}/src/third_party/verl-das",
@@ -250,7 +250,7 @@ class RubricLauncher:
             sha = e.get("RUN_SHA") or Checkout(root).git("rev-parse", "--short", "HEAD")
         except subprocess.CalledProcessError:
             sha = "nogit"
-        name = e.get("RUN_NAME") or f"rubric-rlcr-{datetime.now():%Y%m%d-%H%M%S}-{sha}"
+        name = e.get("RUN_NAME") or f"rspo-{datetime.now():%Y%m%d-%H%M%S}-{sha}"
         ckpt = Path(v["CKPT_ROOT"]) / "cygnus"
         run = ckpt / name / "runs"
         v.update(
@@ -275,7 +275,7 @@ class RubricLauncher:
             raise ValueError("EXPERIMENT_MODE must be full or st-pilot")
         if pilot and not st:
             raise ValueError(
-                "EXPERIMENT_MODE=st-pilot requires SCORING_ARM=rubric-rlcr-st"
+                "EXPERIMENT_MODE=st-pilot requires SCORING_ARM=rspo-st"
             )
         if (
             e.get("CYGNUS_ST_GRADIENT_PILOT")
@@ -325,7 +325,7 @@ class RubricLauncher:
                 raise ValueError(
                     "the full Math context and health generation budgets are fixed; the complete Math settings cannot be reduced"
                 )
-            method = "rubric-rlcr-st" if st else "rubric-rlcr"
+            method = "rspo-st" if st else "rspo"
             if v["AGENT_LOOP_MANAGER_CLASS"] != manager:
                 raise ValueError(
                     f"{method} pins AGENT_LOOP_MANAGER_CLASS to {manager}, got '{v['AGENT_LOOP_MANAGER_CLASS']}'"
@@ -374,7 +374,7 @@ class RubricLauncher:
             v["REWARD_TAU"] = v["REWARD_TAU"] or str(TwoArmRecipes.DEFAULT_TAU)
         if v["SCORING_ARM"] and not st:
             raise ValueError(
-                f"SCORING_ARM must be rubric-rlcr-st, got '{v['SCORING_ARM']}'"
+                f"SCORING_ARM must be rspo-st, got '{v['SCORING_ARM']}'"
             )
         if st:
             if not (root / "cygnus/cli/scoring_arm_provenance.py").is_file():
@@ -383,15 +383,15 @@ class RubricLauncher:
                 )
             if arm == "b":
                 raise ValueError(
-                    "rubric-rlcr-st cannot be combined with the bimodal reward shape (REWARD_ARM=b)"
+                    "RSPO-ST cannot be combined with the bimodal reward shape (REWARD_ARM=b)"
                 )
             if arm:
                 raise ValueError(
-                    "REWARD_ARM applies only to the existing rubric-rlcr arm; select rubric-rlcr-st with SCORING_ARM=rubric-rlcr-st"
+                    "REWARD_ARM applies only to the existing RSPO arm; select rspo-st with SCORING_ARM=rspo-st"
                 )
             if e.get("CYGNUS_DEFERRED_SCORING") not in (None, "", "0"):
                 raise ValueError(
-                    "rubric-rlcr-st requires synchronous scoring training; deferred scoring is not supported"
+                    "RSPO-ST requires synchronous scoring training; deferred scoring is not supported"
                 )
             provenance = ScoringTrainingConfig(
                 arm_name=v["SCORING_ARM"], confidence_source=v["CONFIDENCE_SOURCE"]
@@ -627,7 +627,7 @@ class RubricLauncher:
             if (run / "launch_env.txt").is_file():
                 try:
                     self.runner.run(
-                        runtime.dtk([*cli, "report", "rubric-rlcr", str(run)]),
+                        runtime.dtk([*cli, "report", "rspo", str(run)]),
                         dict(env, PYTHONPATH=v["REPO_ROOT"]),
                         log,
                     )
@@ -669,7 +669,7 @@ class RubricLauncher:
             )
         runtime.freeze(
             run,
-            "rubric-rlcr",
+            "rspo",
             {
                 key: value
                 for key, value in v.items()
@@ -776,7 +776,7 @@ class RubricLauncher:
                 f"reward.reward_manager.module.path={v['REPO_ROOT']}/cygnus/adapters/verl_reward.py",
                 "trainer.critic_warmup=0",
                 "trainer.logger=[console,file]",
-                "trainer.project_name=cygnus-rubric-rlcr",
+                "trainer.project_name=cygnus-rspo",
                 f"trainer.experiment_name={v['RUN_NAME']}",
                 "trainer.nnodes=1",
                 "trainer.n_gpus_per_node=8",

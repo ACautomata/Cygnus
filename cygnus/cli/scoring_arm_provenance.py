@@ -1,4 +1,4 @@
-"""Print the rubric-rlcr-st arm's run provenance as key=value lines.
+"""Print the RSPO-ST arm's run provenance as key=value lines.
 
 The launcher calls this before writing ``launch_env.txt`` so the run records
 the arm name, rubric version, prompt template hash, scoring sampling

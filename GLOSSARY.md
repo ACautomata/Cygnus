@@ -7,11 +7,11 @@ Cygnus 研究一种训练推理模型的方法：模型先答题，再用 rubric
 ### 实验入口
 
 **训练启动器**：
-`cygnus train` 下负责校验环境、记录运行配置和启动训练的命令。例如，`uv run poe train-rubric-rlcr` 调用 `python -m cygnus.cli train rubric-rlcr`。
+`cygnus train` 下负责校验环境、记录运行配置和启动训练的命令。例如，`uv run poe train-rspo` 调用 `python -m cygnus.cli train rspo`。
 
 ### 方法
 
-**rubric-rlcr**:
+**RSPO (Rubric-conditioned Self-assessment Policy Optimization)**:
 本项目的方法。policy 先给出解题段，再用 rubric 打分给出置信度。奖励的组成和 RLCR 相同，区别是置信度来自打分段。
 _Avoid_: 我们的方法, RS-RLCR
 
@@ -28,7 +28,7 @@ _Avoid_: confidence reward, 校准奖励法
 _Avoid_: RL 后训练（它也指整个 RL 后训练阶段）, continual RL
 
 **格式习得 (Format Acquisition)**:
-模型通过训练学会输出协议要求的新标签。RLCR 要求模型学会 `<analysis>` 与 `<confidence>`；rubric-rlcr 的解题段格式与模型原有格式一致，不需要它。
+模型通过训练学会输出协议要求的新标签。RLCR 要求模型学会 `<analysis>` 与 `<confidence>`；RSPO 的解题段格式与模型原有格式一致，不需要它。
 _Avoid_: format learning, 格式对齐
 
 **输出协议 (Output Protocol)**:
@@ -44,15 +44,15 @@ _Avoid_: 格式兼容（会与奖励里的格式项混淆）, backward compatibi
 _Avoid_: 每轮置信度, always-on confidence
 
 **对比组 (Baseline Arm)**:
-和 rubric-rlcr 用同样数据、同样步数训练出来的另一个方法的结果。标准 GRPO 和 RLCR 是论文基线；旧 rubric-rlcr 同时是 rubric-rlcr-st 的同预算对照。
+和 RSPO 用同样数据、同样步数训练出来的另一个方法的结果。标准 GRPO 和 RLCR 是论文基线；旧 RSPO 同时是 RSPO-ST 的同预算对照。
 _Avoid_: baseline（不加说明时）
 
-**rubric-rlcr-st**:
-打分段也接收策略梯度的 rubric-rlcr 并列臂。解题段与打分段分别按题目成组，各自计算 GRPO advantage，共用同一套 policy 权重。它不包含价值网络。
+**RSPO-ST**:
+打分段也接收策略梯度的 RSPO 并列臂。解题段与打分段分别按题目成组，各自计算 GRPO advantage，共用同一套 policy 权重。它不包含价值网络。
 _Avoid_: actor-critic, critic 模型, critique 模型（作为独立模型时）
 
 **rubric 条件化的内生自评 (Rubric-conditioned Endogenous Self-assessment)**:
-同一个 policy 依据原始问题、自己的完整解题段与固定 rubric，评估最终答案正确概率的能力；`rubric-rlcr-st` 直接训练这种能力。「内生」指解题与自评由同一套权重生成和更新，不是额外分类头、隐状态探针或外置模型蒸馏。
+同一个 policy 依据原始问题、自己的完整解题段与固定 rubric，评估最终答案正确概率的能力；`RSPO-ST` 直接训练这种能力。「内生」指解题与自评由同一套权重生成和更新，不是额外分类头、隐状态探针或外置模型蒸馏。
 _Avoid_: 内生自评分类器, 内部分类器, 内化分类器, rubric as the classifier
 
 **rubric 条件化 (Rubric Conditioning)**:
@@ -82,7 +82,7 @@ policy 依据 rubric 逐条检查一段解题段并给出置信度的活动。
 _Avoid_: forward, 自评, 评判
 
 **自省 rubric (Reflective Rubric)**:
-rubric-rlcr-st 使用的版本化通用检查项。它要求打分段把具体证据、独立验算和答案切题检查连接到最终答案的正确概率。
+RSPO-ST 使用的版本化通用检查项。它要求打分段把具体证据、独立验算和答案切题检查连接到最终答案的正确概率。
 _Avoid_: critique prompt（它还包括消息结构与输出协议）, 每题 rubric
 
 **rubric**:
@@ -110,7 +110,7 @@ _Avoid_: 格式错误（这是解题段的概念）
 _Avoid_: 超长样本, overlong
 
 **打分段训练门 (Scoring Training Gate)**:
-rubric-rlcr-st 决定一条打分段能否接收梯度的输出协议判定。通过段的奖励是 Brier 项；未通过段的奖励为 0、损失掩码为 0，并保留在组统计和诊断中。
+RSPO-ST 决定一条打分段能否接收梯度的输出协议判定。通过段的奖励是 Brier 项；未通过段的奖励为 0、损失掩码为 0，并保留在组统计和诊断中。
 _Avoid_: 打分段格式奖励, 打分段填补
 
 **组 (Group)**:
@@ -118,7 +118,7 @@ _Avoid_: 打分段格式奖励, 打分段填补
 _Avoid_: batch
 
 **打分组 (Scoring Group)**:
-同一道题目的一批打分段。rubric-rlcr-st 在每组内用打分段各自的 Brier 项计算 GRPO advantage，与解题段的组分开。
+同一道题目的一批打分段。RSPO-ST 在每组内用打分段各自的 Brier 项计算 GRPO advantage，与解题段的组分开。
 _Avoid_: critique batch
 
 **打分段重问 (Scoring Re-ask)**:
@@ -229,7 +229,7 @@ _Avoid_: 默认值, fallback
 ### 评测
 
 **校准能力 (Calibration Ability)**:
-policy 借助 rubric 打分，把解题时已经形成的判断显式化为置信度，并使置信度与正确性保持一致的能力。旧 `rubric-rlcr` 通过解题段间接训练它，`rubric-rlcr-st` 直接训练打分段；它描述的是概率型置信度，判定型置信度的臂不追求它。
+policy 借助 rubric 打分，把解题时已经形成的判断显式化为置信度，并使置信度与正确性保持一致的能力。旧 `RSPO` 通过解题段间接训练它，`RSPO-ST` 直接训练打分段；它描述的是概率型置信度，判定型置信度的臂不追求它。
 _Avoid_: calibration 能力, 置信度能力, 自我校准
 
 **自评证据利用 (Self-assessment Evidence Use)**:

@@ -5,7 +5,7 @@ from cygnus.cli import main
 
 class TestReportCommands:
     @pytest.mark.parametrize(("command", "option"), [
-        ("report rubric-rlcr", "--protocol-evidence"),
+        ("report rspo", "--protocol-evidence"),
         ("report hotpotqa", "--publish-location"),
         ("report paired-confidence", "--json-output"),
         ("report prompt-comparison", "--summary"),

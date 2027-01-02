@@ -1,4 +1,4 @@
-"""verl adapter seam for the rubric-rlcr-st joint segment loss update."""
+"""verl adapter seam for the RSPO-ST joint segment loss update."""
 
 from pathlib import Path
 
@@ -67,7 +67,7 @@ class TestSegmentLossUpdate(unittest.TestCase):
         assert plan.joint.total == pytest.approx(
             plan.solve.loss + plan.scoring.loss
         )
-        assert plan.provenance["arm"] == "rubric-rlcr-st"
+        assert plan.provenance["arm"] == "rspo-st"
         assert plan.provenance["scoring_loss_weight"] == 1.0
         assert plan.provenance["loss_mode"] == "joint_token_mean"
         solve_telemetry, scoring_telemetry = plan.telemetry
@@ -156,24 +156,24 @@ class TestSegmentLossUpdate(unittest.TestCase):
         assert metrics["segment/joint/scoring_weight"] == 1.0
 
     def test_adapter_from_environment_only_activates_for_the_st_arm(self):
-        with pytest.raises(ValueError, match="rubric-rlcr-st"):
+        with pytest.raises(ValueError, match="rspo-st"):
             SegmentLossUpdateAdapter.from_environment({})
 
         adapter = SegmentLossUpdateAdapter.from_environment(
             {
-                "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
+                "CYGNUS_SCORING_ARM": "rspo-st",
                 "CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean",
                 "CYGNUS_REWARD_SHAPE": "paper",
                 "CYGNUS_CONFIDENCE_SOURCE": "scoring_segment",
             }
         )
-        assert adapter.config.arm_name == "rubric-rlcr-st"
+        assert adapter.config.arm_name == "rspo-st"
         assert adapter.config.scoring_loss_weight == 1.0
 
         with pytest.raises(ValueError, match="loss mode"):
             SegmentLossUpdateAdapter.from_environment(
                 {
-                    "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
+                    "CYGNUS_SCORING_ARM": "rspo-st",
                     "CYGNUS_SEGMENT_LOSS_MODE": "merged_token_mean",
                 }
             )
@@ -216,12 +216,12 @@ class TestSegmentLossUpdate(unittest.TestCase):
 
     def test_seam_from_environment_only_activates_for_the_st_arm(self):
         tmp_path = self._make_tmp_path()
-        with pytest.raises(ValueError, match="rubric-rlcr-st"):
+        with pytest.raises(ValueError, match="rspo-st"):
             SegmentLossUpdateSeam.from_environment({})
 
         seam = SegmentLossUpdateSeam.from_environment(
             {
-                "CYGNUS_SCORING_ARM": "rubric-rlcr-st",
+                "CYGNUS_SCORING_ARM": "rspo-st",
                 "CYGNUS_SEGMENT_LOSS_MODE": "joint_token_mean",
                 "CYGNUS_REWARD_SHAPE": "paper",
                 "CYGNUS_CONFIDENCE_SOURCE": "scoring_segment",
@@ -229,7 +229,7 @@ class TestSegmentLossUpdate(unittest.TestCase):
             }
         )
 
-        assert seam.adapter.config.arm_name == "rubric-rlcr-st"
+        assert seam.adapter.config.arm_name == "rspo-st"
         assert seam.telemetry_log.path == tmp_path / "segment_update_telemetry.jsonl"
 
     def test_seam_records_per_group_segment_telemetry_with_failures_and_truncation(self):

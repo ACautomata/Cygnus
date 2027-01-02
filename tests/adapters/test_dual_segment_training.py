@@ -1,4 +1,4 @@
-"""verl adapter for the rubric-rlcr-st solve and scoring training rows."""
+"""verl adapter for the RSPO-ST solve and scoring training rows."""
 
 import unittest
 import tempfile
@@ -405,7 +405,7 @@ class DualSegmentRolloutFixture:
         return VerlRewardManager(
             config=None,
             tokenizer=tokenizer,
-            scoring_arm="rubric-rlcr-st",
+            scoring_arm="rspo-st",
             scoring_config=ScoringTrainingConfig(),
             segment_router=DualSegmentRewardRouter(
                 tokenizer, converter=DualSegmentRolloutFixture().converter(tokenizer)
@@ -934,7 +934,7 @@ class TestDualSegmentTraining(unittest.TestCase):
             "create",
             lambda self, config: tokenizer,
         )
-        monkeypatch.setenv("CYGNUS_SCORING_ARM", "rubric-rlcr-st")
+        monkeypatch.setenv("CYGNUS_SCORING_ARM", "rspo-st")
         monkeypatch.setattr(
             DualSegmentAgentLoopManager,
             "_verl_manager_class",

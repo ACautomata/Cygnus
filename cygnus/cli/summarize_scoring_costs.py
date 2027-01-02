@@ -1,4 +1,4 @@
-"""Compute the scoring-segment time share of a rubric-rlcr run."""
+"""Compute the scoring-segment time share of a RSPO run."""
 
 from __future__ import annotations
 
