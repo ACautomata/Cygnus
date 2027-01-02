@@ -77,16 +77,17 @@ uv run cygnus audit health \
 ## 服务器数据与模型配置
 
 在服务器上准备[数学评测](#数学评测)与[训练](#训练)所需的外部模型和数据集（不含本仓库自己训练出的
-checkpoint）。在仓库根目录运行交互式脚本 [`tools/setup-server.sh`](tools/setup-server.sh)：
+checkpoint）。在仓库根目录运行交互式向导（`cygnus setup server` 子命令，并附同名 poe 任务）：
 
 ```bash
-./tools/setup-server.sh
+uv run poe setup-server
+# 或
+uv run cygnus setup server
 ```
 
-脚本逐个阶段确认后执行，可随时 `Ctrl-C` 中断并重跑；已下载或构建好的目录会跳过。
+向导逐个阶段确认后执行，可随时 `Ctrl-C` 中断并重跑；已下载或构建好的目录会跳过。
 配置写入仓库根目录的 `.cygnus-setup.env`（已列入 `.gitignore`），
-可用 `ENV_FILE=/path/to/file ./tools/setup-server.sh` 指定其他位置。
-（仓库测试禁止根目录 `Makefile`，因此入口是仓库内的可执行脚本，不经过 `make`。）
+可用 `ENV_FILE=/path/to/file uv run poe setup-server` 指定其他位置。
 
 - 阶段 1 检查 `uv` 与仓库位置，询问 `CYGNUS_MODELS_DIR`、`CYGNUS_DATA_DIR`
   （默认 `<仓库>/data/models`、`<仓库>/data`）。
@@ -102,8 +103,8 @@ checkpoint）。在仓库根目录运行交互式脚本 [`tools/setup-server.sh`
   `CYGNUS_EVAL_TRIVIAQA`）与 `CYGNUS_LLAMA_JUDGE_MODEL` 写入 `.cygnus-setup.env`。
 
 `paper-all-external.json` 还需要自行设置 `CYGNUS_EVAL_OUTPUT_ROOT` 和三个 Cygnus checkpoint 变量
-（`CYGNUS_RLCR_CHECKPOINT`、`CYGNUS_RLVR_CHECKPOINT`、`CYGNUS_RUBRIC_RLCR_CHECKPOINT`），不在本脚本范围。
-使用前把配置载入当前 shell；访问 gated 模型时还需在当前 shell 中自行 `export HF_TOKEN`（脚本不会保存该变量）：
+（`CYGNUS_RLCR_CHECKPOINT`、`CYGNUS_RLVR_CHECKPOINT`、`CYGNUS_RUBRIC_RLCR_CHECKPOINT`），不在本向导范围。
+使用前把配置载入当前 shell；访问 gated 模型时还需在当前 shell 中自行 `export HF_TOKEN`（向导不会保存该变量）：
 
 ```bash
 set -a; source .cygnus-setup.env; set +a
@@ -111,10 +112,10 @@ set -a; source .cygnus-setup.env; set +a
 
 ### 与训练启动变量的对应
 
-脚本写出的是目录变量和评测路径变量，不改变启动器读取的变量名。按脚本默认目录
+向导写出的是目录变量和评测路径变量，不改变启动器读取的变量名。按向导默认目录
 （`CYGNUS_MODELS_DIR=<仓库>/data/models`、`CYGNUS_DATA_DIR=<仓库>/data`）对应如下：
 
-| 用途 | 启动器变量 | 脚本产出的默认路径 |
+| 用途 | 启动器变量 | 向导产出的默认路径 |
 | --- | --- | --- |
 | 训练基座 | `MODEL_PATH` | `$CYGNUS_MODELS_DIR/Qwen2.5-7B` |
 | Big-Math-Digits（GRPO 等） | `DATA_DIR` | `$CYGNUS_DATA_DIR/big-math-digits` |
@@ -130,7 +131,7 @@ set -a; source .cygnus-setup.env; set +a
   `PROJECT_ROOT`，而 `PROJECT_ROOT` 默认是仓库的**父目录**，不是仓库根目录
   （`<PROJECT_ROOT>/data/models/Qwen2.5-7B`、`<PROJECT_ROOT>/data/<big-math-digits | big-math-digits-tabc>`）；
   `uv run poe train-hotpotqa`（`cygnus/launcher/hotpotqa.py`）的 `MODEL_PATH`、`DATA_DIR` 也必须显式设置
-  （`DATA_DIR` 指向 `$CYGNUS_DATA_DIR/hotpotqa`）。脚本产物在 `<仓库>/data/...` 下，因此训练时把
+  （`DATA_DIR` 指向 `$CYGNUS_DATA_DIR/hotpotqa`）。向导产物在 `<仓库>/data/...` 下，因此训练时把
   `PROJECT_ROOT` 指向仓库根目录，或直接显式设置这些变量：
 
 ```bash
@@ -139,9 +140,9 @@ set -a; source .cygnus-setup.env; set +a
 export MODEL_PATH="$CYGNUS_MODELS_DIR/Qwen2.5-7B"
 export DATA_DIR="$CYGNUS_DATA_DIR/big-math-digits-tabc"   # GRPO 用 big-math-digits，HotPotQA 用 hotpotqa
 export HEALTH_SLICE_PATH="$CYGNUS_DATA_DIR/health-slice/health-slice-500.jsonl"
-export CKPT_ROOT=/path/to/writable/checkpoints              # 脚本不创建 checkpoint 目录
+export CKPT_ROOT=/path/to/writable/checkpoints              # 向导不创建 checkpoint 目录
 
-# 只跑 train-grpo / train-rlcr 时也可只设 PROJECT_ROOT，让默认路径与脚本目录一致：
+# 只跑 train-grpo / train-rlcr 时也可只设 PROJECT_ROOT，让默认路径与向导目录一致：
 # export PROJECT_ROOT="$(pwd)"
 ```
 
